@@ -12,9 +12,9 @@ const rm = (x?: HTMLElement | null) => { if (x && x.parentNode) x.parentNode.rem
 
 /** STATIC asset map — dynamic require is not allowed on web */
 const ASSET_MAP = {
-  "glow_cursor.png": require("../assets/cursors/glow_cursor.png"),
-  "orb_cursor.png": require("../assets/cursors/orb_cursor.png"),
-  "star_trail_cursor.png": require("../assets/cursors/star_trail_cursor.png"),
+  "glow_cursor.png": require("../assets/shop/glow_cursor.png"),
+  "orb_cursor.png": require("../assets/shop/orb_cursor.png"),
+  "star_trail_cursor.png": require("../assets/shop/star_trail_cursor.png"),
 } as const;
 
 function assetUrl(name: keyof typeof ASSET_MAP): string | null {

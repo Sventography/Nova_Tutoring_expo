@@ -405,12 +405,16 @@ async function withTimeout<T>(
   }
 }
 
-async function persistProfile(profile: LocalUserProfile | null) {
-  if (!profile) {
-    await AsyncStorage.removeItem(PROFILE_KEY);
-  } else {
-    await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
-  }
+// Profile saves and sign-out share one legacy cache key. Preserve call order
+// even when native storage is still finishing the previous account's write.
+let profileWrites = Promise.resolve();
+function persistProfile(profile: LocalUserProfile | null) {
+  const write = profileWrites.then(() => {
+    if (profile) return AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+    return AsyncStorage.removeItem(PROFILE_KEY);
+  });
+  profileWrites = write.catch(() => {});
+  return write;
 }
 
 function isInvalidRefreshTokenError(err: any) {
@@ -440,13 +444,12 @@ function toFriendlyAuthError(error: any) {
   const raw = formatRawError(error);
   const msg = raw.toLowerCase();
 
-  console.log("[UserContext] auth error raw:", raw);
-  console.log("[UserContext] auth error object:", error);
+  if (typeof error?.status === "number" && error.status >= 500 && error.status < 600) {
+    return new Error("Nova’s account service is temporarily unavailable. Please try again later.");
+  }
 
-  if (msg.includes("network request failed")) {
-    return new Error(
-      "Nova could not connect right now. Please check your connection and try again."
-    );
+  if (msg.includes("network request failed") || msg.includes("failed to fetch") || (msg === "load failed" || msg === "typeerror: load failed")) {
+    return new Error("Nova couldn’t reach the account service. Check your connection and try again.");
   }
 
   if (msg.includes("invalid login credentials")) {
@@ -608,22 +611,45 @@ export function UserProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<LocalUserProfile | null>(null);
   const profileRef = useRef<LocalUserProfile | null>(null);
   const [session, setSession] = useState<Session | null>(null);
-  const [supabaseUserId, setSupabaseUserId] = useState<string | null>(null);
+  const supabaseUserId = session?.user.id ?? null;
   const [ready, setReady] = useState(false);
 
-  useEffect(() => {
-    profileRef.current = profile;
-  }, [profile]);
+  const activeSession = useRef<Session | null | undefined>(undefined);
+  const ownerVersion = useRef(0);
 
   const setProfileSnapshot = (next: LocalUserProfile | null) => {
     profileRef.current = next;
     setProfile(next);
   };
 
+  function selectSession(next: Session | null) {
+    const owner = next?.user.id ?? null;
+    if (activeSession.current === undefined || (activeSession.current?.user.id ?? null) !== owner) {
+      ownerVersion.current++;
+      if (profileRef.current?.id !== (owner ?? "local")) setProfileSnapshot(null);
+    }
+    activeSession.current = next;
+    setSession(next);
+  }
+
+  async function restoreCachedProfile() {
+    const version = ownerVersion.current;
+    try {
+      const stored = await AsyncStorage.getItem(PROFILE_KEY);
+      if (!stored || version !== ownerVersion.current || profileRef.current) return;
+      const cached = JSON.parse(stored);
+      if (cached?.id === (activeSession.current?.user.id ?? "local")) setProfileSnapshot(cached);
+    } catch {
+      // A missing or malformed cache does not prevent server hydration.
+    }
+  }
+
   async function hydrateProfileFromSupabase(
     userId: string,
     authUser?: SupabaseUser | null
   ) {
+    const version = ownerVersion.current;
+    if (activeSession.current?.user.id !== userId) return;
     try {
       const meta: any = authUser?.user_metadata || {};
 
@@ -640,8 +666,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
         .eq("id", userId)
         .maybeSingle();
 
+      if (version !== ownerVersion.current) return;
       if (error) {
         console.warn("[UserContext] hydrate profile select error:", error);
+        return;
       }
 
       if (!row) {
@@ -652,6 +680,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
         );
       }
 
+      if (version !== ownerVersion.current) return;
       const usernameRaw = row?.username ?? metaUsername ?? null;
       const normalizedUsername = normalizeUsername(usernameRaw);
 
@@ -706,6 +735,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      if (version !== ownerVersion.current) return;
       setProfileSnapshot(next);
       await persistProfile(next);
     } catch (e) {
@@ -725,23 +755,12 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
     (async () => {
       try {
-        const stored = await AsyncStorage.getItem(PROFILE_KEY);
-
-        if (stored) {
-          try {
-            const parsed = JSON.parse(stored);
-
-            if (!cancelled) {
-              setProfileSnapshot(parsed);
-            }
-          } catch {}
-        }
-
         let sess: Session | null = null;
 
         try {
           const { data, error } = await supabase.auth.getSession();
 
+          if (cancelled || activeSession.current !== undefined) return;
           if (error) {
             console.warn("[UserContext] getSession error:", error);
 
@@ -752,6 +771,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
             sess = data?.session ?? null;
           }
         } catch (e) {
+          if (cancelled || activeSession.current !== undefined) return;
           console.warn("[UserContext] getSession threw:", e);
 
           if (isInvalidRefreshTokenError(e)) {
@@ -759,24 +779,18 @@ export function UserProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        if (!cancelled) {
-          setSession(sess);
-        }
-
+        if (cancelled || activeSession.current !== undefined) return;
+        selectSession(sess);
+        const version = ownerVersion.current;
+        await restoreCachedProfile();
+        if (cancelled || version !== ownerVersion.current) return;
         if (sess?.access_token) {
           await AsyncStorage.setItem(SUPABASE_JWT_KEY, sess.access_token);
         } else {
           await AsyncStorage.removeItem(SUPABASE_JWT_KEY);
         }
-
-        const authUser = sess?.user ?? null;
-
-        if (authUser) {
-          if (!cancelled) {
-            setSupabaseUserId(authUser.id);
-          }
-
-          await hydrateProfileFromSupabase(authUser.id, authUser);
+        if (sess?.user && version === ownerVersion.current) {
+          await hydrateProfileFromSupabase(sess.user.id, sess.user);
         }
       } catch (e) {
         console.warn("[UserContext] init error:", e);
@@ -804,16 +818,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
     const { data } = supabase.auth.onAuthStateChange((_event, sess) => {
       console.log("[UserContext] onAuthStateChange:", _event);
 
-      setSession(sess ?? null);
-
+      selectSession(sess ?? null);
+      const version = ownerVersion.current;
       const authUser = sess?.user ?? null;
-
-      if (authUser) {
-        setSupabaseUserId(authUser.id);
-      } else {
-        setSupabaseUserId(null);
-        setProfileSnapshot(null);
-      }
 
       setReady(true);
 
@@ -824,6 +831,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
       setTimeout(() => {
         void (async () => {
           try {
+            if (version !== ownerVersion.current || activeSession.current?.access_token !== sess?.access_token) return;
+            if (_event === "INITIAL_SESSION") await restoreCachedProfile();
+            if (version !== ownerVersion.current || activeSession.current?.access_token !== sess?.access_token) return;
             if (sess?.access_token) {
               await AsyncStorage.setItem(
                 SUPABASE_JWT_KEY,
@@ -840,6 +850,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
                 )) || ""
               );
 
+              if (version !== ownerVersion.current) return;
               if (
                 pendingEmailChange &&
                 cleanEmail(authUser.email || "") ===
@@ -861,13 +872,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
               error
             );
 
-            if (isInvalidRefreshTokenError(error)) {
+            if (version === ownerVersion.current && isInvalidRefreshTokenError(error)) {
               await repairInvalidRefreshToken(
                 "deferred_onAuthStateChange"
               );
-              setSession(null);
-              setSupabaseUserId(null);
-              setProfileSnapshot(null);
+              if (version === ownerVersion.current) selectSession(null);
             }
           }
         })();
@@ -890,6 +899,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     let active = true;
 
     async function refreshAuthenticatedUser() {
+      const version = ownerVersion.current;
       try {
         const { data, error } = await supabase.auth.refreshSession();
 
@@ -904,12 +914,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
         const refreshedSession = data.session ?? null;
         const authUser = data.user ?? refreshedSession?.user ?? null;
 
-        if (!active || !refreshedSession || !authUser) {
+        if (!active || version !== ownerVersion.current || !refreshedSession || !authUser) {
           return;
         }
 
-        setSession(refreshedSession);
-        setSupabaseUserId(authUser.id);
+        selectSession(refreshedSession);
 
         if (refreshedSession.access_token) {
           await AsyncStorage.setItem(
@@ -965,15 +974,17 @@ export function UserProvider({ children }: { children: ReactNode }) {
      * This prevents an unrelated action such as changing Nova personality
      * from accidentally resubmitting stale Ask-memory data.
      */
+    const version = ownerVersion.current;
+    if ((activeSession.current?.user.id ?? null) !== supabaseUserId) return;
     const previous =
-      profileRef.current ||
-      profile || {
+      profileRef.current || {
         id: supabaseUserId || "local",
       };
 
     const next: LocalUserProfile = {
       ...previous,
       ...patch,
+      id: supabaseUserId ?? "local",
     };
 
     // Optimistic local update.
@@ -981,7 +992,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     await persistProfile(next);
 
     // Guests keep only local profile state.
-    if (!supabaseUserId) {
+    if (!supabaseUserId || version !== ownerVersion.current) {
       return;
     }
 
@@ -1100,7 +1111,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
       }
 
       // Keep local storage aligned with the completed server write.
-      await persistProfile(next);
+      if (version === ownerVersion.current && profileRef.current === next) await persistProfile(next);
     } catch (error) {
       console.warn(
         "[UserContext] updateProfile threw:",
@@ -1112,6 +1123,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
        * rejected. Restore the last committed profile before surfacing the
        * friendly error.
        */
+      if (version !== ownerVersion.current || profileRef.current !== next) throw toFriendlyAuthError(error);
       setProfileSnapshot(previous);
 
       try {
@@ -1134,12 +1146,12 @@ export function UserProvider({ children }: { children: ReactNode }) {
   const checkUsername = async (name: string): Promise<string> => {
     const candidate = String(name || "").trim();
 
-    const { data, error } = await supabase.rpc("check_username", {
+    const { data, error, status } = await supabase.rpc("check_username", {
       desired_username: candidate,
     });
 
     if (error) {
-      throw toFriendlyAuthError(error);
+      throw toFriendlyAuthError({ message: error.message, status });
     }
 
     return String(data || "error").trim().toLowerCase();
@@ -1249,8 +1261,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
     }
 
     if (verificationData.session) {
-      setSession(verificationData.session);
-      setSupabaseUserId(verificationData.user.id);
+      if (activeSession.current?.user.id !== verificationData.user.id) throw new Error("The active account changed.");
+      selectSession(verificationData.session);
 
       if (verificationData.session.access_token) {
         await AsyncStorage.setItem(
@@ -1391,11 +1403,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
       const normalizedUsername = normalizeUsername(username);
       const normalizedEmail = cleanEmail(email);
 
-      console.log("[UserContext] signUp start:", {
-        email: normalizedEmail,
-        username: normalizedUsername,
-      });
-
       const usernameStatus = await checkUsername(normalizedUsername);
 
       if (usernameStatus !== "ok") {
@@ -1408,8 +1415,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       await clearSupabaseAuthStorage("before signUp");
 
-      setSession(null);
-      setSupabaseUserId(null);
+      selectSession(null);
       setProfileSnapshot(null);
 
       const { data, error } = await supabase.auth.signUp({
@@ -1424,7 +1430,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
       });
 
       if (error) {
-        console.log("[REAL SUPABASE SIGNUP ERROR]", error);
         throw error;
       }
 
@@ -1451,9 +1456,13 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       const authUser = data.user ?? null;
       const sess = data.session ?? null;
+      if (!authUser?.id || (sess && (!sess.access_token || sess.user?.id !== authUser.id))) {
+        throw new Error("Nova could not confirm the registration response. Try signing in before registering again.");
+      }
       const needsEmailConfirmation = !sess;
 
-      setSession(sess);
+      selectSession(sess);
+      const version = ownerVersion.current;
 
       if (sess?.access_token) {
         await AsyncStorage.setItem(SUPABASE_JWT_KEY, sess.access_token);
@@ -1461,15 +1470,15 @@ export function UserProvider({ children }: { children: ReactNode }) {
         await AsyncStorage.removeItem(SUPABASE_JWT_KEY);
       }
 
+      if (version !== ownerVersion.current) throw new Error("The active account changed.");
       if (authUser && sess) {
-        setSupabaseUserId(authUser.id);
-
         await seedProfileIfNeeded(
           authUser.id,
           normalizedUsername,
           normalizedEmail
         );
 
+        if (version !== ownerVersion.current) throw new Error("The active account changed.");
         const next: LocalUserProfile = {
           id: authUser.id,
 
@@ -1496,7 +1505,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
         await hydrateProfileFromSupabase(authUser.id, authUser);
       } else {
-        setSupabaseUserId(null);
         setProfileSnapshot(null);
         await persistProfile(null);
       }
@@ -1508,7 +1516,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
         email: normalizedEmail,
       };
     } catch (e) {
-      console.warn("[UserContext] signUpWithEmailPassword threw:", e);
       setReady(true);
       throw toFriendlyAuthError(e);
     }
@@ -1518,51 +1525,30 @@ export function UserProvider({ children }: { children: ReactNode }) {
     try {
       const normalizedEmail = cleanEmail(email);
 
-      console.log("[UserContext] login start:", {
-        email: normalizedEmail,
-      });
-
       const { data, error } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
         password,
       });
 
       if (error) {
-        console.log("[REAL SUPABASE LOGIN ERROR]", error);
         throw error;
       }
 
       const authUser = data.user ?? null;
       const sess = data.session ?? null;
 
-      setSession(sess);
-
-      if (sess?.access_token) {
-        await AsyncStorage.setItem(SUPABASE_JWT_KEY, sess.access_token);
-      } else {
-        await AsyncStorage.removeItem(SUPABASE_JWT_KEY);
+      if (!authUser?.id || !sess?.access_token || sess.user?.id !== authUser.id) {
+        throw new Error("Nova could not start your session. Please try signing in again.");
       }
 
-      if (authUser) {
-        setSupabaseUserId(authUser.id);
-
-        // Authentication is complete at this point. Do not hold the login
-        // screen open while the profile table finishes hydrating.
-        setReady(true);
-
-        void hydrateProfileFromSupabase(
-          authUser.id,
-          authUser
-        );
-      } else {
-        setSupabaseUserId(null);
-        setProfileSnapshot(null);
-        setReady(true);
-      }
-
+      selectSession(sess);
+      const version = ownerVersion.current;
+      await AsyncStorage.setItem(SUPABASE_JWT_KEY, sess.access_token);
+      if (version !== ownerVersion.current) throw new Error("The active account changed.");
+      setReady(true);
+      void hydrateProfileFromSupabase(authUser.id, authUser);
       await AsyncStorage.removeItem(PENDING_EMAIL_CHANGE_KEY);
     } catch (e) {
-      console.warn("[UserContext] loginWithEmailPassword threw:", e);
       setReady(true);
       throw toFriendlyAuthError(e);
     }
@@ -1593,11 +1579,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
       );
 
       if (error) {
-        console.log("[REAL SUPABASE RESET ERROR]", error);
         throw error;
       }
     } catch (e) {
-      console.warn("[UserContext] resetPassword threw:", e);
       throw toFriendlyAuthError(e);
     }
   };
@@ -1609,11 +1593,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
       });
 
       if (error) {
-        console.log("[REAL SUPABASE UPDATE PASSWORD ERROR]", error);
         throw error;
       }
     } catch (e) {
-      console.warn("[UserContext] updatePassword threw:", e);
       throw toFriendlyAuthError(e);
     }
   };
@@ -1679,8 +1661,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     }
 
     // Update the visible app state after guest storage is clean.
-    setSession(null);
-    setSupabaseUserId(null);
+    selectSession(null);
     setProfileSnapshot(null);
     setReady(true);
 
@@ -1706,7 +1687,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     // Always clear every locally stored authentication value.
     await Promise.allSettled([
       clearSupabaseAuthStorage("signOut"),
-      AsyncStorage.removeItem(PROFILE_KEY),
+      persistProfile(null),
       AsyncStorage.removeItem(
         "nova.auth.pending-confirmation-email.v1"
       ),
@@ -1821,8 +1802,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
      * The server has removed the Auth user and linked database data.
      * Clear all local identity state without waiting for another remote call.
      */
-    setSession(null);
-    setSupabaseUserId(null);
+    selectSession(null);
     setProfileSnapshot(null);
     setReady(true);
 
@@ -1834,7 +1814,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
         "@nova/journal/v1/user/" + encodeURIComponent(currentUser.id),
         "@nova/journal/v1/user/" + encodeURIComponent(currentUser.id) + "/draft",
       ]),
-      AsyncStorage.removeItem(PROFILE_KEY),
+      persistProfile(null),
       AsyncStorage.removeItem(
         "nova.auth.pending-confirmation-email.v1"
       ),

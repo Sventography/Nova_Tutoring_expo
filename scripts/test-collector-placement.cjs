@@ -59,7 +59,7 @@ for (const flag of ['EXPO_PUBLIC_COLLECTOR_REDEMPTION_ENABLED', 'EXPO_PUBLIC_COL
 function appConfig(env = {}) {
   const source = fs.readFileSync(path.join(root, 'app.config.js'), 'utf8').replace('export default', 'module.exports =');
   const module = {exports: {}};
-  vm.runInNewContext(source, {module, process: {env}});
+  vm.runInNewContext(source, {module, process: {env}, Buffer, URL});
   return module.exports({config: {}});
 }
 assert.equal(appConfig().name, 'Nova Tutoring');
@@ -69,3 +69,20 @@ for (const flag of ['EXPO_PUBLIC_COLLECTOR_STAGING_MODE', 'EXPO_PUBLIC_COLLECTOR
   assert.throws(() => appConfig({[flag]: 'true'}), /not allowed/);
 }
 console.log('PASS: production build flags and staging exclusion');
+
+const authUrl = 'https://fixture-a.supabase.co';
+function configWithKey(key, url = authUrl) {
+  return appConfig({ EXPO_PUBLIC_SUPABASE_URL: url, EXPO_PUBLIC_SUPABASE_ANON_KEY: key });
+}
+function legacyKey(ref, role = 'anon') {
+  const payload = Buffer.from(JSON.stringify({ref, role})).toString('base64url');
+  return 'fixture-header.' + payload + '.fixture-signature';
+}
+assert.doesNotThrow(() => configWithKey(legacyKey('fixture-a')));
+assert.doesNotThrow(() => configWithKey('sb_publishable_opaque'));
+assert.doesNotThrow(() => configWithKey(legacyKey('fixture-a'), 'https://auth.example.test'));
+assert.throws(() => configWithKey(legacyKey('fixture-b')), /different projects/);
+assert.throws(() => configWithKey(legacyKey('fixture-a', 'service_role')), /public Supabase anon key/);
+assert.throws(() => configWithKey('sb_secret_fixture'), /public Supabase client key/);
+assert.throws(() => configWithKey('bad.invalid.payload'), /malformed/);
+console.log('PASS: mismatched hosted legacy project refs and private keys rejected before export');

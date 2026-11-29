@@ -96,7 +96,10 @@ export default function HeaderBar() {
       !todayChecked &&
       typeof markToday === "function"
     ) {
-      markToday();
+      void markToday().catch(() => {
+        // An unavailable streak service must not interrupt account recovery or navigation.
+        console.warn("[HeaderBar] Daily streak could not be updated.");
+      });
     }
   }, [loaded, todayChecked, markToday, isLoggedIn]);
 

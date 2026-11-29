@@ -7,7 +7,6 @@ import {
   TextInput,
   StyleSheet,
   TouchableOpacity,
-  Platform,
 } from "react-native";
 
 import { LinearGradient } from "expo-linear-gradient";
@@ -38,32 +37,6 @@ export default function ForgotPassword() {
       setBusy(true);
 
       await resetPassword(email.trim());
-
-      // Web fallback
-      if (Platform.OS === "web") {
-        alert(
-          "Reset Email Sent",
-          "If an account exists for this email, a password reset email has been sent."
-        );
-
-        return;
-      }
-
-      // Native mail composer confirmation
-      const MailComposer = await import("expo-mail-composer");
-
-      const available =
-        await MailComposer.isAvailableAsync();
-
-      if (available) {
-        await MailComposer.composeAsync({
-          recipients: [email.trim()],
-          subject:
-            "Nova Tutoring Password Reset",
-          body:
-            "A password reset was requested for your Nova Tutoring account.\n\nPlease check your inbox for the reset link.",
-        });
-      }
 
       alert(
         "Reset Email Sent",

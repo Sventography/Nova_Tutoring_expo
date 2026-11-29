@@ -5,10 +5,10 @@ import { Audio, InterruptionModeAndroid, InterruptionModeIOS } from "expo-av";
 type Track = { id: string; title: string; source: any };
 
 const TRACKS: Track[] = [
-  { id: "calm",      title: "Calm",      source: require("app/assets/sounds/calm.mp3") },
-  { id: "ocean",     title: "Ocean",     source: require("app/assets/sounds/ocean.mp3") },
-  { id: "fireplace", title: "Fireplace", source: require("app/assets/sounds/fireplace.mp3") },
-  { id: "rain",      title: "Rain",      source: require("app/assets/sounds/rain.mp3") },
+  { id: "calm",      title: "Calm",      source: require("../assets/sounds/calm.mp3") },
+  { id: "ocean",     title: "Ocean",     source: require("../assets/sounds/ocean.mp3") },
+  { id: "fireplace", title: "Fireplace", source: require("../assets/sounds/fireplace.mp3") },
+  { id: "rain",      title: "Rain",      source: require("../assets/sounds/rain.mp3") },
 ];
 
 export default function SoundBar() {

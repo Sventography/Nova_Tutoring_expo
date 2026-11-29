@@ -1,6 +1,31 @@
 // app.config.js
 
+// Legacy hosted anon keys carry a project ref. Catch mismatched build inputs
+// before Expo embeds them. Modern publishable keys are opaque.
+function checkPublicAuthConfig(url, key) {
+  if (key?.startsWith("sb_secret_")) {
+    throw new Error("The app requires a public Supabase client key.");
+  }
+  if (!key || key.split(".").length !== 3) return;
+  let claims;
+  try {
+    claims = JSON.parse(Buffer.from(key.split(".")[1], "base64url").toString("utf8"));
+  } catch {
+    throw new Error("The legacy Supabase client key is malformed.");
+  }
+  if (claims?.role !== "anon") {
+    throw new Error("The app requires a public Supabase anon key.");
+  }
+  if (url && claims.ref) {
+    const hosted = /^([a-z0-9-]+)\.supabase\.co$/i.exec(new URL(url).hostname);
+    if (hosted && hosted[1] !== claims.ref) {
+      throw new Error("The Supabase URL and public client key identify different projects.");
+    }
+  }
+}
+
 export default ({ config }) => {
+  checkPublicAuthConfig(process.env.EXPO_PUBLIC_SUPABASE_URL?.trim(), process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim());
   // This branch builds the production app only. Staging/preview entitlements
   // belong to the isolated staging app and must not enter this release.
   for (const flag of [

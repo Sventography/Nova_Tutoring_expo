@@ -1,7 +1,42 @@
 {
   "buildCommand": "node scripts/export-vercel.cjs",
+  "git": {
+    "deploymentEnabled": {
+      "repair/integrated-release-recovery": false
+    }
+  },
   "outputDirectory": "dist",
   "cleanUrls": true,
+  "rewrites": [
+    {
+      "source": "/assets/app/assets/sounds/calm.0ea90398626c592828837561f3a12f9c.mp3",
+      "destination": "/assets/assets/sounds/calm.0ea90398626c592828837561f3a12f9c.mp3"
+    },
+    {
+      "source": "/assets/app/assets/sounds/fireplace.334c114deed0476dc54caa4adbd5d916.mp3",
+      "destination": "/assets/assets/sounds/fireplace.334c114deed0476dc54caa4adbd5d916.mp3"
+    },
+    {
+      "source": "/assets/app/assets/sounds/ocean.65f6ac2b3a19f8040ac410f9957474ba.mp3",
+      "destination": "/assets/assets/sounds/ocean.65f6ac2b3a19f8040ac410f9957474ba.mp3"
+    },
+    {
+      "source": "/assets/app/assets/sounds/rain.c64852b8311545e7a2b790c5e19663dc.mp3",
+      "destination": "/assets/assets/sounds/rain.c64852b8311545e7a2b790c5e19663dc.mp3"
+    },
+    {
+      "source": "/assets/app/assets/cursors/glow_cursor.acec1c0aa3b531ecc4210ca1b11d16d3.png",
+      "destination": "/assets/app/assets/shop/glow_cursor.acec1c0aa3b531ecc4210ca1b11d16d3.png"
+    },
+    {
+      "source": "/assets/app/assets/cursors/orb_cursor.70df16f3a0aef00b87b551a063789150.png",
+      "destination": "/assets/app/assets/shop/orb_cursor.70df16f3a0aef00b87b551a063789150.png"
+    },
+    {
+      "source": "/assets/app/assets/cursors/star_trail_cursor.443c820197f91ebae43f1331840529d8.png",
+      "destination": "/assets/app/assets/shop/star_trail_cursor.443c820197f91ebae43f1331840529d8.png"
+    }
+  ],
   "headers": [
     {
       "source": "/archive-field-notes",

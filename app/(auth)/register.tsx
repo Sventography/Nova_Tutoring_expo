@@ -1,14 +1,14 @@
 // app/(auth)/register.tsx
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
-  Alert,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { useAuthAlert } from "../_lib/useAuthAlert";
 import { useUser } from "../context/UserContext";
 
 export default function Register() {
@@ -18,20 +18,24 @@ export default function Register() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const { alert, feedback } = useAuthAlert();
 
   async function submit() {
+    if (inFlight.current) return;
     const trimmedEmail = email.trim();
 
     if (!trimmedEmail || !password.trim()) {
-      Alert.alert("Register", "Please enter your email and password.");
+      alert("Register", "Please enter your email and password.");
       return;
     }
 
     if (password.length < 6) {
-      Alert.alert("Register", "Password must be at least 6 characters.");
+      alert("Register", "Password must be at least 6 characters.");
       return;
     }
 
+    inFlight.current = true;
     setBusy(true);
 
     try {
@@ -42,20 +46,21 @@ export default function Register() {
       );
 
       if (result.needsEmailConfirmation) {
-        Alert.alert(
+        alert(
           "Check your email",
-          `We sent a confirmation link to ${result.email}.\n\nOpen that email on this iPhone and tap Confirm Email. Nova Tutoring should open automatically and finish signing you in.`
+          `Check ${result.email} for instructions to confirm your Nova Tutoring account.`
         );
         return;
       }
 
-      Alert.alert("Account created", "Your Nova Tutoring account is ready.");
+      alert("Account created", "Your Nova Tutoring account is ready.");
     } catch (e: any) {
-      Alert.alert(
+      alert(
         "Registration Failed",
         e?.message || "Could not create account."
       );
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -108,6 +113,7 @@ export default function Register() {
       >
         <Text style={s.bt}>{busy ? "Creating…" : "Create Account"}</Text>
       </Pressable>
+      {feedback}
     </View>
   );
 }

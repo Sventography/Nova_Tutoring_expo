@@ -17,11 +17,13 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function screen(relative, { platform = 'web', session = null } = {}) {
+function screen(relative, { platform = 'web', session = null, params = { mode: 'login' } } = {}) {
   const slots = [], modules = new Map();
   let cursor = 0, dirty = false, tree;
-  const calls = { reset: [], login: [], update: [], navigate: [], nativeAlerts: [] };
+  const calls = { reset: [], login: [], signup: [], update: [], resend: [], verify: [], navigate: [], nativeAlerts: [] };
   const hooks = {
+    useMemo(factory) { return factory(); },
+    useEffect() {},
     useRef(initial) {
       const index = cursor++;
       if (!slots[index]) slots[index] = { current: initial };
@@ -38,7 +40,7 @@ function screen(relative, { platform = 'web', session = null } = {}) {
   };
   const auth = { ready: true, session };
   for (const [method, target] of [
-    ['resetPassword', 'reset'], ['loginWithEmailPassword', 'login'], ['updatePassword', 'update'],
+    ['signUpWithEmailPassword', 'signup'], ['resetPassword', 'reset'], ['loginWithEmailPassword', 'login'], ['updatePassword', 'update'],
   ]) {
     auth[method] = (...args) => {
       const request = deferred();
@@ -46,7 +48,7 @@ function screen(relative, { platform = 'web', session = null } = {}) {
       return request.promise;
     };
   }
-  auth.signUpWithEmailPassword = () => { throw Error('Unexpected signup'); };
+
 
   const jsx = (type, props) => ({ type, props: props || {} });
   function load(file) {
@@ -58,7 +60,7 @@ function screen(relative, { platform = 'web', session = null } = {}) {
       },
     });
     const sandbox = {
-      exports: {}, console: { log() {}, warn() {} },
+      exports: {}, process: { env: {} }, console: { log() {}, warn() {} },
       setTimeout(callback) { queueMicrotask(callback); return 1; }, clearTimeout() {},
       fetch() { throw Error('Auth UI tests must not send network requests'); },
       require(name) {
@@ -74,10 +76,16 @@ function screen(relative, { platform = 'web', session = null } = {}) {
         };
         if (name === 'expo-router') return {
           useRouter: () => ({ replace: route => calls.navigate.push(route) }),
-          useLocalSearchParams: () => ({ mode: 'login' }),
+          useLocalSearchParams: () => params,
         };
         if (name === 'expo-linear-gradient') return { LinearGradient: 'LinearGradient' };
         if (name === 'expo-haptics') return { impactAsync: async () => {}, ImpactFeedbackStyle: { Medium: 'medium' } };
+        if (name === 'expo-image-picker') return {};
+        if (name.endsWith('/context/StreakContext')) return { useStreak: () => ({}) };
+        if (name.endsWith('/lib/supabase')) return { supabase: { auth: {
+          resend(args) { const req = deferred(); calls.resend.push({args, ...req}); return req.promise; },
+          verifyOtp(args) { const req = deferred(); calls.verify.push({args, ...req}); return req.promise; },
+        } } };
         if (name === 'expo-linking') return { openURL: async () => {} };
         if (name === '@react-native-async-storage/async-storage') return {
           default: { setItem: async () => {}, removeItem: async () => {} },
@@ -184,6 +192,99 @@ async function resetRequestChecks(relative, label) {
   await resetRequestChecks('app/sign-in.tsx', 'Forgot Password?');
   await resetRequestChecks('app/(auth)/forgot.tsx', 'Send Reset Email');
 
+  const direct = screen('app/(auth)/login.tsx');
+  direct.press('Sign In');
+  await direct.settle();
+  assert.match(direct.text(), /Please enter your email and password/);
+  direct.dismiss();
+  direct.input(0, 'tester@example.test');
+  direct.input(1, 'test-password');
+  const directSubmit = direct.button('Sign In').props.onPress;
+  directSubmit(); directSubmit();
+  assert.equal(direct.calls.login.length, 1);
+  direct.calls.login[0].reject(new Error('Account service unavailable'));
+  await direct.settle();
+  assert.match(direct.text(), /Account service unavailable/);
+  direct.dismiss();
+  direct.press('Sign In');
+  direct.calls.login[1].resolve();
+  await direct.settle();
+  assert.deepEqual(direct.calls.navigate, ['/(tabs)/account']);
+
+  const register = screen('app/(auth)/register.tsx');
+  register.input(0, 'tester');
+  register.input(1, 'tester@example.test');
+  register.input(2, 'test-password');
+  const create = register.button('Create Account').props.onPress;
+  create(); create();
+  assert.equal(register.calls.signup.length, 1);
+  register.calls.signup[0].resolve({email: 'tester@example.test', needsEmailConfirmation: true});
+  await register.settle();
+  assert.match(register.text(), /Check your email/);
+  assert.doesNotMatch(register.text(), /iPhone/);
+  register.dismiss();
+  register.press('Create Account');
+  register.calls.signup[1].reject(new Error('This email is already in use.'));
+  await register.settle();
+  assert.match(register.text(), /already in use/);
+
+  for (const platform of ['ios', 'android']) {
+    const forgot = screen('app/(auth)/forgot.tsx', {platform});
+    forgot.input(0, 'tester@example.test');
+    forgot.press('Send Reset Email');
+    forgot.calls.reset[0].resolve();
+    await forgot.settle();
+    assert.equal(forgot.calls.nativeAlerts[0]?.[0], 'Reset Email Sent');
+  }
+
+  const account = screen('app/(tabs)/account.tsx', {session: {user: {id: 'test', email: 'tester@example.test'}}});
+  const sendFromAccount = account.button('Forgot password? Send reset email').props.onPress;
+  sendFromAccount(); sendFromAccount();
+  assert.equal(account.calls.reset.length, 1);
+  account.calls.reset[0].reject(new Error('Account service unavailable'));
+  await account.settle();
+  assert.match(account.text(), /Account service unavailable/);
+  account.dismiss();
+  account.press('Forgot password? Send reset email');
+  account.calls.reset[1].resolve();
+  await account.settle();
+  assert.match(account.text(), /Check your email/);
+
+  const confirmation = screen('app/confirm-email.tsx', {params: {email: 'tester@example.test'}});
+  confirmation.press('Confirm Account');
+  await confirmation.settle();
+  assert.match(confirmation.text(), /Enter the complete confirmation code/);
+  confirmation.dismiss();
+  confirmation.input(0, '123456');
+  const verify = confirmation.button('Confirm Account').props.onPress;
+  verify(); verify();
+  assert.equal(confirmation.calls.verify.length, 1);
+  confirmation.calls.verify[0].resolve({data: {session: {user: {email: 'tester@example.test'}}}, error: null});
+  await confirmation.settle();
+  assert.match(confirmation.text(), /Account confirmed/);
+  confirmation.press('Continue');
+  assert.deepEqual(confirmation.calls.navigate, ['/(tabs)/account']);
+
+  const recoveryOutage = screen('app/confirm-email.tsx', {params: {email: 'tester@example.test'}});
+  recoveryOutage.input(0, '123456');
+  recoveryOutage.press('Confirm Account');
+  recoveryOutage.calls.verify[0].resolve({error: {status: 503, message: 'Service unavailable'}});
+  await recoveryOutage.settle();
+  assert.equal(recoveryOutage.calls.verify.length, 1, 'No second OTP request during service outages');
+  assert.match(recoveryOutage.text(), /Service unavailable/);
+  recoveryOutage.dismiss();
+  recoveryOutage.press('Confirm Account');
+  recoveryOutage.calls.verify[1].resolve({data: {session: null}, error: null});
+  await recoveryOutage.settle();
+  assert.match(recoveryOutage.text(), /could not start a session/);
+  assert.deepEqual(recoveryOutage.calls.navigate, []);
+  recoveryOutage.dismiss();
+  recoveryOutage.press('Confirm Account');
+  recoveryOutage.calls.verify[2].resolve({data: {session: {user: {email: 'other@example.test'}}}});
+  await recoveryOutage.settle();
+  assert.match(recoveryOutage.text(), /could not start a session/);
+  assert.deepEqual(recoveryOutage.calls.navigate, []);
+
   const login = screen('app/sign-in.tsx');
   login.press('Log In');
   await login.settle();
@@ -191,8 +292,10 @@ async function resetRequestChecks(relative, label) {
   login.dismiss();
   login.input(0, ' Owner@Example.Test ');
   login.input(1, 'private-test-password');
-  login.press('Log In');
+  const primaryLogin = login.button('Log In').props.onPress;
+  primaryLogin(); primaryLogin();
   await login.settle();
+  assert.equal(login.calls.login.length, 1);
   assert.deepEqual(login.calls.login[0].args, ['owner@example.test', 'private-test-password']);
   login.calls.login[0].reject(new Error('Incorrect email or password.'));
   await login.settle();

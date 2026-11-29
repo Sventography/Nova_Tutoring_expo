@@ -64,7 +64,7 @@ function ArchiveFieldNotesBody({ owner }: { owner: string | null }) {
   return (
     <ScrollView style={s.page} contentContainerStyle={s.content}>
       <Pressable accessibilityRole="button" style={s.link}
-        onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/ask")}>
+        onPress={() => router.replace("/(tabs)/ask")}>
         <Text style={s.action}>← Back to Ask Nova</Text>
       </Pressable>
       <Text style={s.eyebrow}>NOVA // ARCHIVE</Text>

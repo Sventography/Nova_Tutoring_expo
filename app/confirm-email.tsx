@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -17,6 +16,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 
+import { useAuthAlert } from "./_lib/useAuthAlert";
 import { supabase } from "./lib/supabase";
 
 export const PENDING_CONFIRMATION_EMAIL_KEY =
@@ -63,8 +63,13 @@ async function verifySignupCode(email: string, token: string) {
     type: "signup" as any,
   });
 
-  if (!signupAttempt.error && signupAttempt.data?.session) {
+  if (!signupAttempt.error) {
     return signupAttempt.data;
+  }
+
+  if (signupAttempt.error.status === 429 || (signupAttempt.error.status ?? 0) >= 500 ||
+      signupAttempt.error.name === "AuthRetryableFetchError") {
+    throw signupAttempt.error;
   }
 
   const emailAttempt = await supabase.auth.verifyOtp({
@@ -82,6 +87,8 @@ async function verifySignupCode(email: string, token: string) {
 
 export default function ConfirmEmailScreen() {
   const router = useRouter();
+  const { alert, feedback } = useAuthAlert();
+  const inFlight = useRef(false);
 
   const params = useLocalSearchParams<{
     email?: string | string[];
@@ -167,11 +174,12 @@ export default function ConfirmEmailScreen() {
   }, [cooldown]);
 
   async function confirmCode() {
+    if (inFlight.current) return;
     const trimmedEmail = normalizeEmail(email);
     const trimmedCode = normalizeCode(code);
 
     if (!trimmedEmail) {
-      Alert.alert(
+      alert(
         "Email missing",
         "Return to registration and enter your email address again."
       );
@@ -182,13 +190,14 @@ export default function ConfirmEmailScreen() {
       trimmedCode.length < OTP_MIN_LENGTH ||
       trimmedCode.length > OTP_MAX_LENGTH
     ) {
-      Alert.alert(
+      alert(
         "Enter the code",
         "Enter the complete confirmation code from the Nova Tutoring email."
       );
       return;
     }
 
+    inFlight.current = true;
     setVerifying(true);
 
     try {
@@ -197,28 +206,15 @@ export default function ConfirmEmailScreen() {
         trimmedCode
       );
 
-      let activeSession = data?.session ?? null;
-
-      if (!activeSession) {
-        const { data: sessionData, error: sessionError } =
-          await supabase.auth.getSession();
-
-        if (sessionError) {
-          throw sessionError;
-        }
-
-        activeSession = sessionData.session ?? null;
-      }
-
-      if (!activeSession) {
+      if (!data?.session || normalizeEmail(data.session.user.email) !== trimmedEmail) {
         throw new Error(
-          "Your email was confirmed, but Nova could not start your session. Continue to Login with the email and password you registered."
+          "Nova could not start a session for this email. Continue to Login with the email and password you registered."
         );
       }
 
       await AsyncStorage.removeItem(PENDING_CONFIRMATION_EMAIL_KEY);
 
-      Alert.alert(
+      alert(
         "Account confirmed!",
         "You are now signed in to Nova Tutoring.",
         [
@@ -229,17 +225,19 @@ export default function ConfirmEmailScreen() {
         ]
       );
     } catch (error) {
-      Alert.alert("Could not confirm account", friendlyMessage(error));
+      alert("Could not confirm account", friendlyMessage(error));
     } finally {
+      inFlight.current = false;
       setVerifying(false);
     }
   }
 
   async function resendEmail() {
+    if (inFlight.current) return;
     const trimmedEmail = normalizeEmail(email);
 
     if (!trimmedEmail) {
-      Alert.alert(
+      alert(
         "Email missing",
         "Return to registration and enter your email address again."
       );
@@ -250,6 +248,7 @@ export default function ConfirmEmailScreen() {
       return;
     }
 
+    inFlight.current = true;
     setResending(true);
 
     try {
@@ -272,13 +271,14 @@ export default function ConfirmEmailScreen() {
 
       setCooldown(RESEND_COOLDOWN_SECONDS);
 
-      Alert.alert(
+      alert(
         "Email sent",
         "Look for an email from Nova Tutoring. Check Inbox, Promotions, Spam, or Junk."
       );
     } catch (error) {
-      Alert.alert("Could not resend email", friendlyMessage(error));
+      alert("Could not resend email", friendlyMessage(error));
     } finally {
+      inFlight.current = false;
       setResending(false);
     }
   }
@@ -421,6 +421,7 @@ export default function ConfirmEmailScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+      {feedback}
     </SafeAreaView>
   );
 }

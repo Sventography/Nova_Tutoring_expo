@@ -137,7 +137,7 @@ export default function SignInScreen() {
   const [loading, setLoading] =
     useState(false);
   const [sendingReset, setSendingReset] = useState(false);
-  const resetInFlight = useRef(false);
+  const inFlight = useRef(false);
   const authBusy = loading || sendingReset;
 
   const [
@@ -162,7 +162,7 @@ export default function SignInScreen() {
   ) => {
     if (
       mode === next ||
-      authBusy || resetInFlight.current
+      authBusy || inFlight.current
     ) {
       return;
     }
@@ -190,7 +190,7 @@ export default function SignInScreen() {
   const sendResetEmail = async (
     emailValue: string
   ) => {
-    if (resetInFlight.current || loading) return;
+    if (inFlight.current || loading) return;
 
     const email =
       normalizeEmail(emailValue);
@@ -208,7 +208,7 @@ export default function SignInScreen() {
       return;
     }
 
-    resetInFlight.current = true;
+    inFlight.current = true;
     setSendingReset(true);
 
     try {
@@ -225,13 +225,13 @@ export default function SignInScreen() {
           "Please try again."
       );
     } finally {
-      resetInFlight.current = false;
+      inFlight.current = false;
       setSendingReset(false);
     }
   };
 
   const handleSignUp = async () => {
-    if (authBusy || resetInFlight.current) return;
+    if (authBusy || inFlight.current) return;
 
     const username =
       suUsername.trim();
@@ -312,6 +312,7 @@ export default function SignInScreen() {
       return;
     }
 
+    inFlight.current = true;
     setLoading(true);
 
     try {
@@ -371,11 +372,6 @@ export default function SignInScreen() {
       );
       goToMainTabs();
     } catch (error: any) {
-      console.log(
-        "signUp error:",
-        error
-      );
-
       const code =
         errorCode(error);
       const message =
@@ -460,12 +456,13 @@ export default function SignInScreen() {
         );
       }
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   };
 
   const handleLogin = async () => {
-    if (authBusy || resetInFlight.current) return;
+    if (authBusy || inFlight.current) return;
 
     const email =
       normalizeEmail(liEmail);
@@ -482,6 +479,7 @@ export default function SignInScreen() {
       return;
     }
 
+    inFlight.current = true;
     setLoading(true);
 
     try {
@@ -506,11 +504,6 @@ export default function SignInScreen() {
       );
       goToMainTabs();
     } catch (error: any) {
-      console.log(
-        "login error:",
-        error
-      );
-
       const message =
         errorMessage(error);
       const lower =
@@ -560,6 +553,7 @@ export default function SignInScreen() {
         );
       }
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   };
