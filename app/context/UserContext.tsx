@@ -438,13 +438,12 @@ function toFriendlyAuthError(error: any) {
   const raw = formatRawError(error);
   const msg = raw.toLowerCase();
 
-  console.log("[UserContext] auth error raw:", raw);
-  console.log("[UserContext] auth error object:", error);
+  if (typeof error?.status === "number" && error.status >= 500 && error.status < 600) {
+    return new Error("Nova’s account service is temporarily unavailable. Please try again later.");
+  }
 
-  if (msg.includes("network request failed")) {
-    return new Error(
-      "Nova could not connect right now. Please check your connection and try again."
-    );
+  if (msg.includes("network request failed") || msg.includes("failed to fetch") || msg === "load failed") {
+    return new Error("Nova couldn’t reach the account service. Check your connection and try again.");
   }
 
   if (msg.includes("invalid login credentials")) {

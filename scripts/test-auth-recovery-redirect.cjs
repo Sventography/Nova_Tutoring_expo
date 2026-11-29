@@ -34,6 +34,20 @@ for (const webRedirect of [
 // Execute the real context's reset method with auth doubles, including its redirect wiring.
 const context = fs.readFileSync(path.join(root, 'app/context/UserContext.tsx'), 'utf8');
 const ast = ts.createSourceFile('UserContext.tsx', context, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+// Exercise the same error mapping used by registration, login and recovery.
+const errorFunctions = ast.statements.filter(node => ts.isFunctionDeclaration(node) &&
+  ['formatRawError', 'toFriendlyAuthError'].includes(node.name?.text));
+const friendly = execute(errorFunctions.map(node => node.getText(ast)).join('\n') +
+  '\nexports.friendly = toFriendlyAuthError;').exports.friendly;
+for (const status of [500, 502, 503, 504]) {
+  assert.match(friendly({status, message: 'Unexpected response'}).message, /account service is temporarily unavailable/);
+}
+for (const message of ['Network request failed', 'Failed to fetch', 'Load failed']) {
+  assert.match(friendly(new TypeError(message)).message, /reach the account service/);
+}
+assert.equal(friendly({status: 400, message: 'Invalid login credentials'}).message,
+  'Incorrect email or password.');
+assert.equal(friendly({message: 'User already registered'}).code, 'EMAIL_ALREADY_REGISTERED');
 let method;
 function visit(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'resetPassword' && node.initializer) method = node.initializer.getText(ast);
