@@ -1,6 +1,6 @@
 // app/(tabs)/account.tsx
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -19,6 +19,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
 
+import { useAuthAlert } from "../_lib/useAuthAlert";
 import { useUser } from "../context/UserContext";
 import { useTheme } from "../context/ThemeContext";
 import { useStreak } from "../context/StreakContext";
@@ -46,6 +47,10 @@ export default function AccountScreen() {
   const [deletePassword, setDeletePassword] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+
+  const { alert, feedback } = useAuthAlert();
+  const resetInFlight = useRef(false);
+  const [sendingReset, setSendingReset] = useState(false);
 
   const isLoggedIn = !!session?.user?.id;
 
@@ -285,28 +290,22 @@ export default function AccountScreen() {
   }
 
   async function onForgotPassword() {
+    if (resetInFlight.current) return;
     if (!loginEmail) {
-      Alert.alert(
-        "No login email",
-        "Sign in first so Nova knows which account to reset."
-      );
+      alert("No login email", "Sign in first so Nova knows which account to reset.");
       return;
     }
 
+    resetInFlight.current = true;
+    setSendingReset(true);
     try {
-      await resetPassword?.(loginEmail);
-
-      Alert.alert(
-        "Check your email",
-        `We sent a clickable password-reset button to:
-
-${loginEmail}`
-      );
+      await resetPassword(loginEmail);
+      alert("Check your email", "Check your inbox for password-reset instructions.");
     } catch (error: any) {
-      Alert.alert(
-        "Reset error",
-        error?.message || "Could not send the reset email."
-      );
+      alert("Reset error", error?.message || "Could not send the reset email.");
+    } finally {
+      resetInFlight.current = false;
+      setSendingReset(false);
     }
   }
 
@@ -547,9 +546,9 @@ ${loginEmail}`
             Password-reset messages are sent to your current login email.
           </Text>
 
-          <Pressable onPress={onForgotPassword} style={S.textLinkWrap}>
+          <Pressable onPress={onForgotPassword} disabled={sendingReset} style={S.textLinkWrap}>
             <Text style={S.textLink}>
-              Forgot password? Send reset email
+              {sendingReset ? "Sending reset email…" : "Forgot password? Send reset email"}
             </Text>
           </Pressable>
 
@@ -820,6 +819,7 @@ ${loginEmail}`
           </View>
         </View>
       </Modal>
+      {feedback}
     </LinearGradient>
   );
 }

@@ -1,6 +1,5 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
-  Alert,
   Pressable,
   StyleSheet,
   Text,
@@ -8,6 +7,7 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
+import { useAuthAlert } from "../_lib/useAuthAlert";
 import { useUser } from "../context/UserContext";
 
 export default function AccountLogin() {
@@ -17,21 +17,26 @@ export default function AccountLogin() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const { alert, feedback } = useAuthAlert();
 
   async function submit() {
+    if (inFlight.current) return;
     if (!email.trim() || !password.trim()) {
-      Alert.alert("Log In", "Please enter your email and password.");
+      alert("Log In", "Please enter your email and password.");
       return;
     }
 
+    inFlight.current = true;
     setBusy(true);
 
     try {
       await loginWithEmailPassword(email, password);
       router.replace("/(tabs)/account");
     } catch (e: any) {
-      Alert.alert("Log In Failed", e?.message || "Could not log in.");
+      alert("Log In Failed", e?.message || "Could not log in.");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -69,6 +74,7 @@ export default function AccountLogin() {
       >
         <Text style={s.bt}>{busy ? "Signing in…" : "Sign In"}</Text>
       </Pressable>
+      {feedback}
     </View>
   );
 }
