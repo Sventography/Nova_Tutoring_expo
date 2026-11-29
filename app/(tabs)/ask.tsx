@@ -27,6 +27,7 @@ import { useUser } from "../context/UserContext";
 import { useIsland } from "../context/IslandContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useAiPlan } from "../context/AiPlanContext";
+import { BACKEND_URL } from "../utils/ask";
 
 /* ────────────────────────────────────────── */
 /* ✨ Nova Thinking — Bounce + Dark Shimmer   */
@@ -160,9 +161,7 @@ type AskApiResponse = {
   ai_period_end?: string | null;
 };
 
-const BACKEND_BASE =
-  (process.env.EXPO_PUBLIC_BACKEND_URL || "").replace(/\/$/, "") ||
-  "http://127.0.0.1:5055";
+const BACKEND_BASE = (process.env.EXPO_PUBLIC_BACKEND_URL || BACKEND_URL).replace(/\/+$/, "");
 
 
 const ASK_EXPERIENCE_DETAILS_KEY =
@@ -231,47 +230,19 @@ async function getOrCreateGuestAiInstallationId(): Promise<string> {
   }
 }
 
-function normalizeGuestUsagePayload(
-  json: any
-): AskApiResponse {
-  return {
-    code:
-      typeof json?.code === "string"
-        ? json.code
-        : null,
-    ai_plan_id:
-      typeof json?.ai_plan_id === "string"
-        ? json.ai_plan_id
-        : "guest",
-    ai_question_limit:
-      Number.isFinite(Number(json?.ai_question_limit))
-        ? Number(json.ai_question_limit)
-        : null,
-    ai_questions_used:
-      Number.isFinite(Number(json?.ai_questions_used))
-        ? Number(json.ai_questions_used)
-        : null,
-    ai_questions_reserved:
-      Number.isFinite(Number(json?.ai_questions_reserved))
-        ? Number(json.ai_questions_reserved)
-        : null,
-    ai_questions_remaining:
-      Number.isFinite(Number(json?.ai_questions_remaining))
-        ? Number(json.ai_questions_remaining)
-        : null,
-    ai_period_end:
-      typeof json?.ai_period_end === "string"
-        ? json.ai_period_end
-        : null,
-  };
-}
+type GuestQuota = {
+  limit: number;
+  remaining: number;
+};
 
-async function fetchGuestAiUsageApi(): Promise<{
-  ok: boolean;
-  data?: AskApiResponse;
-  error?: string;
-  status?: number;
-}> {
+type GuestUsageResult =
+  | { ok: true; quota: GuestQuota }
+  | { ok: false; error: string };
+
+async function fetchGuestAiUsageApi(): Promise<GuestUsageResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+
   try {
     const guestId =
       await getOrCreateGuestAiInstallationId();
@@ -280,6 +251,7 @@ async function fetchGuestAiUsageApi(): Promise<{
       `${BACKEND_BASE}/api/ask/guest-usage`,
       {
         method: "GET",
+        signal: controller.signal,
         headers: {
           "X-Nova-Guest-Id": guestId,
         },
@@ -300,19 +272,24 @@ async function fetchGuestAiUsageApi(): Promise<{
     if (!res.ok || json?.error) {
       return {
         ok: false,
-        status: res.status,
         error: askErrorText(
           json?.error || responseText,
           res.status
         ),
-        data: normalizeGuestUsagePayload(json),
       };
     }
 
-    return {
-      ok: true,
-      data: normalizeGuestUsagePayload(json),
-    };
+    const limit = json?.ai_question_limit;
+    const remaining = json?.ai_questions_remaining;
+    if (
+      json?.ok !== true || json.ai_plan_id !== "guest" ||
+      !Number.isSafeInteger(limit) || limit < 0 ||
+      !Number.isSafeInteger(remaining) || remaining < 0 || remaining > limit
+    ) {
+      return { ok: false, error: "Guest trial usage is unavailable." };
+    }
+
+    return { ok: true, quota: { limit, remaining } };
   } catch (error: any) {
     return {
       ok: false,
@@ -320,6 +297,8 @@ async function fetchGuestAiUsageApi(): Promise<{
         error?.message || error
       ),
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -1229,7 +1208,6 @@ export default function Ask() {
     questionsUsed,
     questionsReserved,
     questionsRemaining,
-    guestTrialQuestionLimit,
     effectiveMemoryMessageLimit,
     periodEnd: aiPeriodEnd,
     loading: aiPlanLoading,
@@ -1269,14 +1247,10 @@ export default function Ask() {
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [usageExpanded, setUsageExpanded] = useState(false);
 
-  const [guestQuestionsUsed, setGuestQuestionsUsed] =
-    useState(0);
-  const [guestQuestionsReserved, setGuestQuestionsReserved] =
-    useState(0);
-  const [guestUsageLoading, setGuestUsageLoading] =
-    useState(false);
-  const [guestUsageReady, setGuestUsageReady] =
-    useState(false);
+  const [guestUsage, setGuestUsage] = useState<
+    { status: "loading" | "error" } | { status: "ready"; quota: GuestQuota }
+  >({ status: "loading" });
+  const guestUsageRequest = useRef(0);
 
   const [memoryTier, setMemoryTier] = useState<string | null>(null);
   const [memoryLimit, setMemoryLimit] = useState<number | null>(null);
@@ -1297,47 +1271,24 @@ export default function Ask() {
   }, [askMemoryTier, askMemoryLimit]);
 
   const refreshGuestAiUsage = useCallback(async () => {
-    if (!isAiGuest) {
-      setGuestQuestionsUsed(0);
-      setGuestQuestionsReserved(0);
-      setGuestUsageLoading(false);
-      setGuestUsageReady(false);
-      return;
-    }
+    const request = ++guestUsageRequest.current;
+    setGuestUsage({ status: "loading" });
+    if (!isAiGuest) return;
 
-    setGuestUsageLoading(true);
+    const result = await fetchGuestAiUsageApi();
+    if (request !== guestUsageRequest.current) return;
 
-    try {
-      const result = await fetchGuestAiUsageApi();
-
-      if (result.ok && result.data) {
-        setGuestQuestionsUsed(
-          Math.max(
-            0,
-            Number(result.data.ai_questions_used) || 0
-          )
-        );
-        setGuestQuestionsReserved(
-          Math.max(
-            0,
-            Number(result.data.ai_questions_reserved) || 0
-          )
-        );
-        setGuestUsageReady(true);
-      } else {
-        setGuestUsageReady(false);
-        console.warn(
-          "[Ask] guest usage refresh failed",
-          result.error
-        );
-      }
-    } finally {
-      setGuestUsageLoading(false);
+    if (result.ok === true) {
+      setGuestUsage({ status: "ready", quota: result.quota });
+    } else {
+      setGuestUsage({ status: "error" });
+      console.warn("[Ask] guest usage refresh failed", result.error);
     }
   }, [isAiGuest]);
 
   useEffect(() => {
     void refreshGuestAiUsage();
+    return () => { guestUsageRequest.current++; };
   }, [refreshGuestAiUsage]);
 
   useEffect(() => {
@@ -1395,25 +1346,8 @@ export default function Ask() {
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
   }, [messages]);
 
-  const guestQuestionLimit = Math.max(
-    1,
-    Number(guestTrialQuestionLimit) || 2
-  );
-
-  const guestQuestionsRemaining = Math.max(
-    0,
-    guestQuestionLimit -
-      guestQuestionsUsed -
-      guestQuestionsReserved
-  );
-
-  const guestAskUnavailable =
-    isAiGuest &&
-    (
-      guestUsageLoading ||
-      !guestUsageReady ||
-      guestQuestionsRemaining <= 0
-    );
+  const guestQuota = guestUsage.status === "ready" ? guestUsage.quota : null;
+  const guestAskUnavailable = isAiGuest && (!guestQuota || guestQuota.remaining <= 0);
 
   const aiLimitReached = isAiGuest
     ? guestAskUnavailable
@@ -1506,18 +1440,6 @@ export default function Ask() {
              */
             onAskQuestion?.();
 
-            setGuestQuestionsUsed(
-              Math.max(
-                0,
-                Number(apiRes.data.ai_questions_used) || 0
-              )
-            );
-            setGuestQuestionsReserved(
-              Math.max(
-                0,
-                Number(apiRes.data.ai_questions_reserved) || 0
-              )
-            );
             await refreshGuestAiUsage();
           } else {
             /*
@@ -1803,28 +1725,10 @@ export default function Ask() {
   const aiUsageWidth = `${aiUsedPercent}%` as `${number}%`;
   const aiResetLabel = prettyPeriodEnd(aiPeriodEnd);
 
-  const guestConsumed = Math.min(
-    guestQuestionLimit,
-    Math.max(
-      0,
-      guestQuestionsUsed +
-        guestQuestionsReserved
-    )
-  );
-
-  const guestUsedPercent =
-    guestQuestionLimit > 0
-      ? Math.min(
-          100,
-          Math.max(
-            0,
-            (guestConsumed / guestQuestionLimit) * 100
-          )
-        )
-      : 0;
-
-  const guestUsageWidth =
-    `${guestUsedPercent}%` as `${number}%`;
+  const guestUsedPercent = guestQuota && guestQuota.limit > 0
+    ? ((guestQuota.limit - guestQuota.remaining) / guestQuota.limit) * 100
+    : 0;
+  const guestUsageWidth = `${guestUsedPercent}%` as `${number}%`;
 
   return (
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
@@ -1911,7 +1815,7 @@ export default function Ask() {
                   <View style={S.aiUsageTitleRow}>
                     <Ionicons
                       name={
-                        guestQuestionsRemaining <= 0
+                        guestQuota?.remaining === 0
                           ? "lock-closed-outline"
                           : "sparkles-outline"
                       }
@@ -1927,52 +1831,53 @@ export default function Ask() {
                     >
                       Guest trial
                       {" • "}
-                      {guestUsageLoading
-                        ? "Updating…"
-                        : `${guestQuestionsRemaining} of ${guestQuestionLimit} left`}
+                      {guestQuota
+                        ? `${guestQuota.remaining} of ${guestQuota.limit} left`
+                        : guestUsage.status === "loading" ? "Updating…" : "Usage unavailable"}
                     </Text>
                   </View>
                 </View>
 
-                <View
-                  style={[
-                    S.aiUsageTrack,
-                    {
-                      backgroundColor: tokens.isDark
-                        ? "rgba(148,163,184,0.16)"
-                        : "rgba(15,23,42,0.10)",
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      S.aiUsageFill,
-                      {
-                        width: guestUsageWidth,
-                        backgroundColor: activeExperience.accent,
-                      },
-                    ]}
-                  />
-                </View>
-
-                {guestQuestionsRemaining <= 0 ? (
-                  <Text
-                    style={[
+                {guestQuota && (
+                  <>
+                    <View
+                      style={[
+                        S.aiUsageTrack,
+                        {
+                          backgroundColor: tokens.isDark
+                            ? "rgba(148,163,184,0.16)"
+                            : "rgba(15,23,42,0.10)",
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          S.aiUsageFill,
+                          { width: guestUsageWidth, backgroundColor: activeExperience.accent },
+                        ]}
+                      />
+                    </View>
+                    <Text style={[
                       S.aiUsagePending,
-                      { color: activeExperience.accent },
-                    ]}
+                      { color: guestQuota.remaining === 0 ? activeExperience.accent : tokens.cardText },
+                    ]}>
+                      {guestQuota.remaining === 0
+                        ? "Guest trial complete • create a free account to keep asking Nova"
+                        : `${guestQuota.limit} total guest questions • no conversation history is stored by Nova`}
+                    </Text>
+                  </>
+                )}
+                {guestUsage.status === "error" && (
+                  <Pressable
+                    onPress={refreshGuestAiUsage}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry guest trial check"
+                    hitSlop={8}
                   >
-                    Guest trial complete • create a free account to keep asking Nova
-                  </Text>
-                ) : (
-                  <Text
-                    style={[
-                      S.aiUsagePending,
-                      { color: tokens.cardText },
-                    ]}
-                  >
-                    2 total guest questions • no conversation history is stored by Nova
-                  </Text>
+                    <Text style={[S.aiUsagePending, { color: activeExperience.accent }]}>
+                      Retry guest trial check
+                    </Text>
+                  </Pressable>
                 )}
               </View>
             ) : (
@@ -2193,12 +2098,8 @@ export default function Ask() {
               >
                 <TextInput
                   placeholder={
-                    isAiGuest &&
-                    (
-                      guestUsageLoading ||
-                      !guestUsageReady
-                    )
-                      ? "Checking guest trial…"
+                    isAiGuest && !guestQuota
+                      ? guestUsage.status === "loading" ? "Checking guest trial…" : "Guest trial unavailable"
                       : aiLimitReached
                       ? isAiGuest
                         ? "Guest trial used — create a free account"
