@@ -6,6 +6,16 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
+function loadProfileIdentity() {
+  const source = fs.readFileSync(path.join(process.env.NOVA_TEST_ROOT || path.resolve(__dirname, '..'), 'app/_lib/profileIdentity.ts'), 'utf8');
+  const code = ts.transpileModule(source, {compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
+  }}).outputText;
+  const exported = {};
+  vm.runInNewContext(code, {exports: exported, URL, URLSearchParams, decodeURIComponent, encodeURIComponent, require});
+  return exported;
+}
+
 function pending() {
   let resolve;
   const promise = new Promise(done => { resolve = done; });
@@ -69,6 +79,7 @@ async function main() {
   const exported = {};
   vm.runInNewContext(code, {
     exports: exported, process: {env: {}}, console: {log() {}, warn() {}},
+    URL, URLSearchParams, decodeURIComponent, encodeURIComponent,
     setTimeout(fn, delay) { if (!delay) queueMicrotask(fn); return 1; }, clearTimeout() {},
     require(name) {
       if (name === 'react') return react;
@@ -76,6 +87,7 @@ async function main() {
       if (name === 'react-native') return {AppState: {addEventListener: () => ({remove() {}})}, Platform: {OS: 'web'}};
       if (name === '@react-native-async-storage/async-storage') return {default: disk};
       if (name === '../lib/supabase') return {supabase: db};
+      if (name === '../_lib/profileIdentity') return loadProfileIdentity();
       if (['expo-constants', '../_lib/passwordRecovery', '../_lib/journalStorage', '../utils/argState'].includes(name)) return {};
       throw new Error('Unexpected import ' + name);
     },

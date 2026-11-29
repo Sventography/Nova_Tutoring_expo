@@ -8,6 +8,13 @@ import React, {
 import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
+import {
+  canonicalAvatarWrite,
+  isPlaceholderUsername,
+  preferSavedAvatar,
+  preferSavedUsername,
+  usernameForNewAccount,
+} from "../app/_lib/profileIdentity";
 
 type LocalUserProfile = {
   id: string;
@@ -62,10 +69,9 @@ const PROFILE_KEY = "user.profile.v1";
 const SUPABASE_JWT_KEY = "auth.supabase.jwt";
 const SUPABASE_AUTH_TOKEN_KEY = "@supabase.auth.token";
 
-// Normalizes username: trim, default, and limit to 8 chars
+// New accounts still get a short fallback. Saved names are not run through this.
 function normalizeUsername(raw: string | null | undefined): string {
-  const base = (raw ?? "").trim() || "Student";
-  return base.slice(0, 8); // keep case, just clamp length
+  return usernameForNewAccount(raw);
 }
 
 async function persistProfile(profile: LocalUserProfile | null) {
@@ -155,47 +161,74 @@ export function UserProvider({ children }: { children: ReactNode }) {
           daily_streak_current: 0,
           daily_streak_last_utc: null,
           daily_streak_best: 0,
-          avatar_url: null,
         };
 
         console.log(
           "[UserContext] hydrateProfile: seeding empty profile row",
           seedRow
         );
-        const { data: inserted, error: insertErr } = await supabase
+        // Insert only. Upsert would merge avatar_url/username over a saved row
+        // when the select could not see it.
+        const { error: insertErr } = await supabase
           .from("profiles")
-          .upsert(seedRow, { onConflict: "id" })
-          .select("id, username, contact_email, avatar_url")
-          .maybeSingle();
-
-        if (insertErr) {
-          console.warn(
-            "[UserContext] hydrateProfile seed upsert error (continuing with local only):",
-            insertErr
-          );
-        } else if (inserted) {
-          rowData = inserted;
+          .insert(seedRow);
+        let inserted: any = null;
+        if (!insertErr) {
+          const reread = await supabase
+            .from("profiles")
+            .select("id, username, contact_email, avatar_url")
+            .eq("id", userId)
+            .maybeSingle();
+          inserted = reread.data;
+        } else {
+          const code = String((insertErr as any)?.code || "");
+          const message = String((insertErr as any)?.message || insertErr).toLowerCase();
+          if (code !== "23505" && !message.includes("duplicate key")) {
+            console.warn(
+              "[UserContext] hydrateProfile seed insert error (continuing with local only):",
+              insertErr
+            );
+          } else {
+            const reread = await supabase
+              .from("profiles")
+              .select("id, username, contact_email, avatar_url")
+              .eq("id", userId)
+              .maybeSingle();
+            inserted = reread.data;
+          }
         }
+
+        if (inserted) rowData = inserted;
       }
 
       // 3) If we successfully have a row (fetched or seeded), build profile from it
       if (rowData) {
         console.log("[UserContext] hydrateProfile rowData:", rowData);
 
-        let usernameRaw: string | null =
-          (rowData && rowData.username) ?? metaUsername ?? null;
-        let contactEmailRaw: string | null =
+        const contactEmailRaw: string | null =
           (rowData && rowData.contact_email) ?? authEmail ?? null;
-        let avatarRaw: string | null =
-          (rowData && rowData.avatar_url) ?? null;
-
-        const normalizedUsername = normalizeUsername(usernameRaw);
+        const savedUsername = preferSavedUsername(
+          rowData?.username,
+          local && local.id === userId
+            ? local.username ?? local.name ?? local.displayName
+            : null,
+          metaUsername
+        );
+        const savedAvatar = preferSavedAvatar({
+          serverUrl: rowData?.avatar_url,
+          localUrl:
+            local && local.id === userId
+              ? local.avatarUrl ?? local.avatarUri ?? local.avatar ?? local.photoURL ?? local.imageUrl
+              : null,
+          localKey: local && local.id === userId ? (local as any).avatarKey : null,
+        });
+        const avatarRaw = savedAvatar.durableUrl;
 
         const next: LocalUserProfile = {
           id: userId,
-          username: normalizedUsername || null,
-          name: normalizedUsername || null,
-          displayName: normalizedUsername || null,
+          username: savedUsername,
+          name: savedUsername,
+          displayName: savedUsername,
           contactEmail: contactEmailRaw,
           avatar: avatarRaw,
           avatarUrl: avatarRaw,
@@ -222,14 +255,14 @@ export function UserProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // 5) Last-resort fallback: synthesize a minimal local profile from auth
-      const normalizedUsername = normalizeUsername(metaUsername);
+      // 5) Last-resort fallback: keep a real metadata name, but do not invent "Student".
+      const savedUsername = preferSavedUsername(null, null, metaUsername);
 
       const fallback: LocalUserProfile = {
         id: userId,
-        username: normalizedUsername || null,
-        name: normalizedUsername || null,
-        displayName: normalizedUsername || null,
+        username: savedUsername,
+        name: savedUsername,
+        displayName: savedUsername,
         contactEmail: authEmail,
         avatar: null,
         avatarUrl: null,
@@ -441,8 +474,16 @@ export function UserProvider({ children }: { children: ReactNode }) {
       updated_at: new Date().toISOString(),
     };
 
-    if (usernameNormalized || existingUsername) {
-      row.username = usernameNormalized || existingUsername;
+    const nextUsername = usernameNormalized || existingUsername;
+    if (
+      nextUsername &&
+      !(
+        isPlaceholderUsername(nextUsername) &&
+        existingUsername &&
+        !isPlaceholderUsername(existingUsername)
+      )
+    ) {
+      row.username = nextUsername;
     }
 
     const candidateEmail =
@@ -467,8 +508,14 @@ export function UserProvider({ children }: { children: ReactNode }) {
       profile?.photoURL ??
       profile?.imageUrl;
 
-    if (typeof candidateAvatar === "string") {
-      row.avatar_url = candidateAvatar;
+    const durableAvatar = canonicalAvatarWrite(
+      typeof candidateAvatar === "string" ? candidateAvatar : null
+    );
+    if (durableAvatar?.avatar_url) {
+      row.avatar_url = durableAvatar.avatar_url;
+    }
+    if (durableAvatar?.avatar_key) {
+      row.avatar_key = durableAvatar.avatar_key;
     }
 
     console.log("[UserContext] updateProfile Supabase upsert row:", row);
@@ -620,12 +667,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
         daily_streak_current: 0,
         daily_streak_last_utc: null,
         daily_streak_best: 0,
-        avatar_url: null,
       };
 
       const { error: profileError } = await supabase
         .from("profiles")
-        .upsert(seedRow, { onConflict: "id" });
+        .insert(seedRow);
 
       if (profileError) {
         console.warn(
@@ -633,8 +679,15 @@ export function UserProvider({ children }: { children: ReactNode }) {
           profileError
         );
 
-        // Only block sign-up if username is actually taken
-        if ((profileError as any).code === "23505") {
+        // Only block sign-up if the username itself is taken.
+        // A duplicate profile id means the row already exists; leave it as saved.
+        const profileErrorText = String(
+          (profileError as any)?.message || profileError || ""
+        ).toLowerCase();
+        if (
+          (profileError as any).code === "23505" &&
+          profileErrorText.includes("username")
+        ) {
           const err = new Error(
             "That username is already taken. Please choose another."
           );

@@ -3,6 +3,7 @@ import { View, Text, TextInput, Pressable, Image, StyleSheet, Alert } from "reac
 import { LinearGradient } from "expo-linear-gradient";
 import * as ImagePicker from "expo-image-picker";
 import { useUser } from "../context/UserContext";
+import { canonicalAvatarWrite, isPlaceholderUsername } from "../_lib/profileIdentity";
 import { showToast } from "../utils/toast";
 
 const CYAN = "#00E5FF";
@@ -24,8 +25,16 @@ export default function AccountScreen(){
     }catch(e){ Alert.alert("Error", String(e)); }
   }
   async function onSave(){
-    const newName = name.trim() || "Student";
-    await updateProfile({ username: newName, avatarUri: avatar });
+    const newName = name.trim();
+    if (newName && !isPlaceholderUsername(newName) && newName !== (user?.username || "")) {
+      await setUsername(newName);
+    }
+    const durableAvatar = canonicalAvatarWrite(avatar);
+    if (durableAvatar?.avatar_url) {
+      await setAvatar(durableAvatar.avatar_url);
+    } else if (avatar && avatar.startsWith("data:image/")) {
+      await setAvatar(avatar);
+    }
     showToast("Profile saved");
   }
   async function onQuickLogin(){
