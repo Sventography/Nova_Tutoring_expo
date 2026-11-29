@@ -6721,6 +6721,13 @@ function LunisResidentModel() {
   const furSoft = "#3a3337";
   const innerEar = "#f3c56b";
   const nose = "#43d7e8";
+  const smile = useMemo(() => new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.115, 1.615, 0.72),
+    new THREE.Vector3(-0.07, 1.575, 0.732),
+    new THREE.Vector3(0, 1.603, 0.737),
+    new THREE.Vector3(0.07, 1.575, 0.732),
+    new THREE.Vector3(0.115, 1.615, 0.72),
+  ]), []);
 
   return (
     <group
@@ -6826,23 +6833,24 @@ function LunisResidentModel() {
         />
       </mesh>
 
-      {/* Chest tuft */}
+      {/* Soft chest patch */}
       <mesh
         position={[
           0,
-          1.03,
-          0.49,
+          1.0,
+          0.4,
         ]}
         scale={[
-          0.34,
-          0.21,
-          0.1,
+          0.3,
+          0.25,
+          0.13,
         ]}
       >
-        <octahedronGeometry
+        <sphereGeometry
           args={[
             1,
-            0,
+            18,
+            12,
           ]}
         />
         <meshStandardMaterial
@@ -6953,7 +6961,7 @@ function LunisResidentModel() {
           position={[
             0,
             0,
-            0.26,
+            0.1,
           ]}
           scale={[
             0.21,
@@ -7016,7 +7024,7 @@ function LunisResidentModel() {
           position={[
             0,
             0,
-            0.26,
+            0.1,
           ]}
           scale={[
             0.21,
@@ -7041,171 +7049,49 @@ function LunisResidentModel() {
         </mesh>
       </group>
 
-      {/* Eyes */}
-      <group
-        ref={eyes}
-        position={[
-          0,
-          1.86,
-          0.65,
-        ]}
-      >
-        {[-0.24, 0.24].map(
-          (x) => (
-            <group
-              key={x}
-              position={[
-                x,
-                0,
-                0,
-              ]}
-            >
-              <mesh
-                scale={[
-                  0.15,
-                  0.2,
-                  0.052,
-                ]}
-              >
-                <sphereGeometry
-                  args={[
-                    1,
-                    16,
-                    12,
-                  ]}
-                />
-                <meshBasicMaterial
-                  color="#f8fafc"
-                />
-              </mesh>
-
-              <mesh
-                position={[
-                  0,
-                  -0.012,
-                  0.044,
-                ]}
-                scale={[
-                  0.078,
-                  0.106,
-                  0.028,
-                ]}
-              >
-                <sphereGeometry
-                  args={[
-                    1,
-                    14,
-                    10,
-                  ]}
-                />
-                <meshBasicMaterial
-                  color="#171215"
-                />
-              </mesh>
-
-              <mesh
-                position={[
-                  -0.022,
-                  0.05,
-                  0.064,
-                ]}
-                scale={[
-                  0.024,
-                  0.03,
-                  0.009,
-                ]}
-              >
-                <sphereGeometry
-                  args={[
-                    1,
-                    10,
-                    8,
-                  ]}
-                />
-                <meshBasicMaterial
-                  color="#ffffff"
-                />
-              </mesh>
-            </group>
-          )
-        )}
+      {/* Smaller glossy eyes keep their existing blink pivot. */}
+      <group ref={eyes} position={[0, 1.86, 0.65]}>
+        {[-0.24, 0.24].map((x) => (
+          <group key={x} position={[x, 0, 0]}>
+            <mesh scale={[0.112, 0.148, 0.055]}>
+              <sphereGeometry args={[1, 16, 12]} />
+              <meshStandardMaterial color="#17141b" roughness={0.22} />
+            </mesh>
+            <mesh position={[0, -0.008, 0.047]} scale={[0.074, 0.1, 0.022]}>
+              <sphereGeometry args={[1, 14, 10]} />
+              <meshStandardMaterial color="#09080d" roughness={0.18} />
+            </mesh>
+            <mesh position={[-0.026, 0.044, 0.065]} scale={[0.017, 0.021, 0.008]}>
+              <sphereGeometry args={[1, 10, 8]} />
+              <meshBasicMaterial color="#fff8e9" />
+            </mesh>
+          </group>
+        ))}
       </group>
 
-      {/* Nose */}
-      <mesh
-        position={[
-          0,
-          1.66,
-          0.71,
-        ]}
-        scale={[
-          0.145,
-          0.09,
-          0.07,
-        ]}
-      >
-        <sphereGeometry
-          args={[
-            1,
-            16,
-            12,
-          ]}
-        />
+      {/* A softly rounded muzzle gives the closed smile a readable surface. */}
+      {[-0.07, 0.07].map((x) => (
+        <mesh key={x} position={[x, 1.62, 0.68]} scale={[0.115, 0.077, 0.055]}>
+          <sphereGeometry args={[1, 16, 12]} />
+          <meshStandardMaterial color="#51474f" roughness={0.88} />
+        </mesh>
+      ))}
+
+      {/* Lunis keeps his cyan nose, with a smaller and less emissive shape. */}
+      <mesh position={[0, 1.675, 0.728]} scale={[0.065, 0.042, 0.035]}>
+        <sphereGeometry args={[1, 16, 12]} />
         <meshStandardMaterial
           color={nose}
           emissive="#0891b2"
-          emissiveIntensity={0.58}
-          roughness={0.3}
+          emissiveIntensity={0.1}
+          roughness={0.38}
         />
       </mesh>
 
-      {/* Smile */}
-      <mesh
-        position={[
-          0,
-          1.52,
-          0.69,
-        ]}
-        scale={[
-          0.19,
-          0.125,
-          0.048,
-        ]}
-      >
-        <sphereGeometry
-          args={[
-            1,
-            16,
-            12,
-          ]}
-        />
-        <meshBasicMaterial
-          color="#5d241b"
-        />
-      </mesh>
-
-      <mesh
-        position={[
-          0,
-          1.48,
-          0.73,
-        ]}
-        scale={[
-          0.1,
-          0.05,
-          0.019,
-        ]}
-      >
-        <sphereGeometry
-          args={[
-            1,
-            14,
-            10,
-          ]}
-        />
-        <meshBasicMaterial
-          color="#ff9b75"
-        />
+      {/* Gentle closed smile instead of an open mouth and tongue. */}
+      <mesh>
+        <tubeGeometry args={[smile, 20, 0.01, 6, false]} />
+        <meshStandardMaterial color="#110f14" roughness={0.78} />
       </mesh>
 
       {/* Tail */}
@@ -11000,20 +10886,6 @@ function FriendshipResidentVisual({
         >
           <ChibiResidentBody variant="star_throw" />
 
-          {/* Star hair accent */}
-          <group
-            position={[
-              -0.27,
-              1.37,
-              0.02,
-            ]}
-          >
-            <MiniStar
-              scale={0.54}
-              color="#fde68a"
-            />
-          </group>
-
           {/* Glowing star in the throwing hand */}
           <group
             position={[
@@ -11093,21 +10965,6 @@ function FriendshipResidentVisual({
           scale={0.72}
         >
           <ChibiResidentBody variant={neon ? "party_3d_2" : "party_3d"} />
-
-          <group
-            position={[
-              neon
-                ? 0.26
-                : -0.27,
-              1.37,
-              0.02,
-            ]}
-          >
-            <MiniStar
-              scale={0.58}
-              color={trimColor}
-            />
-          </group>
 
           {/* Orbiting celebration stars */}
           <group
