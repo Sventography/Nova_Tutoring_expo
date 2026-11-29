@@ -1,16 +1,50 @@
 const { spawnSync } = require("node:child_process");
 
 const STAGING_REF = "gouhhltupxaycuysdtrw";
-const STAGING_URL = `https://${STAGING_REF}.supabase.co`;
+const PRODUCTION_REF = "owlbqyiqsyfcrpqqfacp";
+const PREVIEW_SUPABASE_REFS = new Set([STAGING_REF, PRODUCTION_REF]);
+
+function hostedSupabaseRef(url) {
+  const hosted = /^https:\/\/([a-z0-9-]+)\.supabase\.co$/i.exec(
+    String(url || "").replace(/\/+$/, "")
+  );
+  return hosted ? hosted[1].toLowerCase() : "";
+}
+
+function jwtAnonRef(key) {
+  const parts = String(key || "").split(".");
+  if (parts.length !== 3) return "";
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    if (payload?.role !== "anon") return "";
+    return String(payload.ref || "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function isPublishableClientKey(key) {
+  return /^sb_publishable_[A-Za-z0-9_-]+$/.test(key || "");
+}
 
 function previewEnvironment(env) {
   if (env.VERCEL_ENV !== "preview") return env;
-  if (env.EXPO_PUBLIC_SUPABASE_URL?.replace(/\/+$/, "") !== STAGING_URL) {
-    throw new Error("Set this preview branch's EXPO_PUBLIC_SUPABASE_URL to the isolated staging project.");
+  const ref = hostedSupabaseRef(env.EXPO_PUBLIC_SUPABASE_URL);
+  if (!PREVIEW_SUPABASE_REFS.has(ref)) {
+    throw new Error(
+      "Set this preview branch's EXPO_PUBLIC_SUPABASE_URL to the isolated staging project or the nova-tutoring production project."
+    );
   }
-  // Only a client publishable key is safe to embed in a static bundle.
-  if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "")) {
-    throw new Error("Set this preview branch's EXPO_PUBLIC_SUPABASE_ANON_KEY to the staging publishable key.");
+  // Only a public client key is safe to embed in a static bundle.
+  // Publishable keys have no project ref in the string; JWT anon keys must
+  // name the same project as the URL. Reject secrets and mismatched refs.
+  const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "";
+  const keyMatchesProject =
+    isPublishableClientKey(key) || jwtAnonRef(key) === ref;
+  if (key.startsWith("sb_secret_") || !keyMatchesProject) {
+    throw new Error(
+      "Set this preview branch's EXPO_PUBLIC_SUPABASE_ANON_KEY to a public key that matches the chosen Supabase project."
+    );
   }
   const host = env.VERCEL_BRANCH_URL || env.VERCEL_URL;
   if (!host || !/^[a-z0-9-]+\.vercel\.app$/i.test(host)) {

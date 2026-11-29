@@ -32,4 +32,28 @@ for (const VERCEL_ENV of ["development", "production", undefined]) {
   const original = {VERCEL_ENV};
   assert.strictEqual(previewEnvironment(original), original);
 }
+
+function jwt(role, ref) {
+  const payload = Buffer.from(JSON.stringify({role, ref})).toString("base64url");
+  return `eyJhbGciOiJub25lIn0.${payload}.sig`;
+}
+const production = {
+  ...stage,
+  EXPO_PUBLIC_SUPABASE_URL: "https://owlbqyiqsyfcrpqqfacp.supabase.co",
+  EXPO_PUBLIC_SUPABASE_ANON_KEY: "sb_publishable_owl_test",
+};
+assert.equal(previewEnvironment(production).EXPO_PUBLIC_ISOLATED_PREVIEW, "true");
+assert.equal(
+  previewEnvironment({...production, EXPO_PUBLIC_SUPABASE_ANON_KEY: jwt("anon", "owlbqyiqsyfcrpqqfacp")}).EXPO_PUBLIC_BACKEND_URL,
+  "https://nova-backend-disabled.invalid"
+);
+assert.equal(
+  previewEnvironment({...stage, EXPO_PUBLIC_SUPABASE_ANON_KEY: jwt("anon", "gouhhltupxaycuysdtrw")}).EXPO_PUBLIC_ISOLATED_PREVIEW,
+  "true"
+);
+for (const override of [
+  {EXPO_PUBLIC_SUPABASE_URL: "https://zgrixkqcowitlygbvrlw.supabase.co"},
+  {EXPO_PUBLIC_SUPABASE_URL: "https://owlbqyiqsyfcrpqqfacp.supabase.co", EXPO_PUBLIC_SUPABASE_ANON_KEY: jwt("anon", "zgrixkqcowitlygbvrlw")},
+  {EXPO_PUBLIC_SUPABASE_ANON_KEY: jwt("service_role", "gouhhltupxaycuysdtrw")},
+]) assert.throws(() => previewEnvironment({...stage, ...override}));
 console.log("PASS isolated preview target, public-key validation, callback and closed backend; native and production configuration preserved.");
