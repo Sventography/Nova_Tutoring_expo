@@ -57,10 +57,11 @@ if (__DEV__) {
   });
 }
 
-if (
-  !SUPABASE_URL ||
-  !SUPABASE_ANON_KEY
-) {
+export const isSupabaseConfigured = Boolean(
+  SUPABASE_URL && SUPABASE_ANON_KEY
+);
+
+if (!isSupabaseConfigured) {
   console.error(
     "[SUPABASE] Missing configuration",
     {
@@ -70,11 +71,16 @@ if (
       ),
     }
   );
-
-  throw new Error(
-    "Missing Supabase configuration. Check EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in EAS environment variables."
-  );
 }
+
+// If this build has no account credentials, still create a client so the
+// web bundle and static renderer can load. Import-time throws were blanking
+// the page before account screens could show an outage message. Requests
+// fail against an invalid host instead of crashing the app.
+const CLIENT_URL =
+  SUPABASE_URL || "https://supabase.invalid";
+const CLIENT_KEY =
+  SUPABASE_ANON_KEY || "public-anon-key-unavailable";
 
 const supabaseFetch: typeof fetch =
   async (input: any, init?: any) => {
@@ -141,8 +147,8 @@ const authStorage = {
 };
 
 export const supabase = createClient(
-  SUPABASE_URL,
-  SUPABASE_ANON_KEY,
+  CLIENT_URL,
+  CLIENT_KEY,
   {
     global: {
       fetch: supabaseFetch,
