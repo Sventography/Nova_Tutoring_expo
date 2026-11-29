@@ -40,14 +40,31 @@ function previewEnvironment(env) {
   };
 }
 
-if (require.main === module) {
+async function exportWeb() {
+  const { ensureLfsAssets } = require("./ensure-lfs-assets.cjs");
+  await ensureLfsAssets();
+  const env = previewEnvironment(process.env);
+  const hasUrl = Boolean(env.EXPO_PUBLIC_SUPABASE_URL);
+  const hasKey = Boolean(env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+  if (!hasUrl || !hasKey) {
+    console.warn(
+      "[export-vercel] EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY is not set. The web export will still complete, but account sign-in will be unavailable in this build."
+    );
+  }
   const expo = require.resolve("expo/bin/cli");
   const run = spawnSync(process.execPath, [expo, "export", "-p", "web", ...process.argv.slice(2)], {
-    env: previewEnvironment(process.env),
+    env,
     stdio: "inherit",
   });
   if (run.error) throw run.error;
   process.exitCode = run.status ?? 1;
+}
+
+if (require.main === module) {
+  exportWeb().catch((error) => {
+    console.error(error.message || error);
+    process.exitCode = 1;
+  });
 }
 
 module.exports = { previewEnvironment };
