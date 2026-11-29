@@ -3,10 +3,10 @@ import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Audio } from 'expo-av';
 
 const SOUNDS = [
-  { key:'fireplace', file: require('../assets/sounds/fireplace.mp3') },
-  { key:'calm',      file: require('../assets/sounds/calm.mp3') },
-  { key:'ocean',     file: require('../assets/sounds/ocean.mp3') },
-  { key:'rain',      file: require('../assets/sounds/rain.mp3') },
+  { key:'fireplace', file: require('../../assets/sounds/fireplace.mp3') },
+  { key:'calm',      file: require('../../assets/sounds/calm.mp3') },
+  { key:'ocean',     file: require('../../assets/sounds/ocean.mp3') },
+  { key:'rain',      file: require('../../assets/sounds/rain.mp3') },
 ];
 
 export default function Relax() {
