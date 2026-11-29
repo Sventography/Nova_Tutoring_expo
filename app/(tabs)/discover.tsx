@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Clipboard from "expo-clipboard";
 import { discoveryNote } from "../_lib/discoveryReflection";
+import { buildJournalCopy } from "../_lib/journalModel";
+import { saveJournalCopy } from "../_lib/journalStorage";
 import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import { useTheme } from "../context/ThemeContext";
 import { useUser } from "../context/UserContext";
@@ -174,7 +175,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
       {current.id === "art-color" && <ColorLab />}
       <DiscoveryLabs key={`lab-${current.id}`} discoveryId={current.id} />
       <DiscoveryPractice key={`practice-${current.id}`} discoveryId={current.id} />
-      <DiscoveryReflection key={current.id} discoveryId={current.id} onOpenJournal={() => go("/journal")} />
+      <DiscoveryReflection key={current.id} discoveryId={current.id} owner={owner} onOpenJournal={() => go("/journal")} />
       {button(journey.saved.includes(current.id) ? "Remove from my saved discoveries" : "Save to my discoveries", () => updateJourney(old => toggleSaved(old,current.id)), !journeyReady || journeyBusy)}
       {button("Visit my Island interest garden", () => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never))}
       {button("Explore further with Ask Nova", () => router.push({ pathname: "/ask", params: { discovery: current.id } } as any))}
@@ -238,35 +239,44 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   </ScrollView>;
 }
 
-function DiscoveryReflection({ discoveryId, onOpenJournal }: { discoveryId: string; onOpenJournal: () => void }) {
+function DiscoveryReflection({ discoveryId, owner, onOpenJournal }: { discoveryId: string; owner: string | null; onOpenJournal: () => void }) {
   const { tokens } = useTheme();
   const [copyStatus,setCopyStatus] = useState("");
+  const [saving,setSaving] = useState(false);
   const [showNote,setShowNote] = useState(false);
   const note = discoveryNote(discoveryId);
   const ink = { color: tokens.text };
-  const action = (title: string, run: () => void) => <Pressable accessibilityRole="button"
-    onPress={run} style={[s.button,{borderColor:tokens.border,backgroundColor:tokens.bg}]}>
+  const action = (title: string, run: () => void, disabled = false) => <Pressable accessibilityRole="button"
+    accessibilityState={{ disabled }} disabled={disabled}
+    onPress={run} style={[s.button,{borderColor:tokens.border,backgroundColor:tokens.bg}, disabled && { opacity: .5 }]}>
     <Text style={[s.buttonText,ink]}>{title}</Text>
   </Pressable>;
-  async function copy() {
-    if (!note) return;
+  async function saveToJournal() {
+    if (!note || saving) return;
+    setSaving(true);
     try {
-      if (await Clipboard.setStringAsync(note)) {
-        setCopyStatus("Copied. Open your Journal and paste into a note you choose.");
-        return;
-      }
-    } catch { /* Use the selectable template below. */ }
-    setShowNote(true); setCopyStatus("Clipboard unavailable. Select and copy the template manually.");
+      const title = note.split("\n", 1)[0] || "Discovery note";
+      const saved = await saveJournalCopy(owner, buildJournalCopy("discovery", discoveryId, title, note, "Discover"));
+      setCopyStatus(saved.duplicate
+        ? "Already in your Journal."
+        : saved.syncFailed
+          ? "Saved on this device. Journal sync will retry."
+          : "Saved to Journal.");
+    } catch {
+      setCopyStatus("Could not save to Journal.");
+    } finally {
+      setSaving(false);
+    }
   }
   return <View style={{gap:10,borderTopWidth:1,borderColor:tokens.border,paddingTop:12}}>
     <Text style={[s.heading,ink]}>Make it your own</Text>
     <Text style={[s.body,ink]}>Keep the discovery in your Journal, add your own thoughts, or write a question for later.</Text>
-    {action("Copy discovery note template",()=>void copy())}
+    {action(saving ? "Saving…" : "Save to Journal", () => void saveToJournal(), saving || !note)}
     {action(showNote ? "Hide note template" : "Preview note template",()=>setShowNote(x=>!x))}
     {showNote && <Text selectable style={[s.body,ink]}>{note}</Text>}
     {!!copyStatus && <Text accessibilityLiveRegion="polite" style={[s.small,ink]}>{copyStatus}</Text>}
     {action("Open My Journal",onOpenJournal)}
-    <Text style={[s.small,ink]}>Nothing is added to your Journal automatically. Copying includes only the public lesson, not your private notes.</Text>
+    <Text style={[s.small,ink]}>Saving adds this public lesson template to your private Journal. It does not include other notes you have written.</Text>
   </View>;
 }
 

@@ -24,7 +24,7 @@ import { isLegacyArchiveQuestion, openLanternFieldNotes, resolveArchiveReply, ty
 import { completeArchive, archiveReceiptText } from "../_lib/archiveReward";
 import { CHAPTER_PROMPT } from "../_lib/archiveArtifacts";
 import { makeJournalNote } from "../_lib/journalModel";
-import { saveJournalNote, syncJournal } from "../_lib/journalStorage";
+import { commitJournalNote } from "../_lib/journalStorage";
 import { showToast } from "../utils/toast";
 
 import { LinearGradient } from "expo-linear-gradient";
@@ -2457,11 +2457,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           {!isUser && !item.novaIntrusion && item.text.trim() ? (
             <Pressable accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}
               onPress={() => {
-                const owner = session?.user?.id ?? null;
+                const noteOwner = session?.user?.id ?? archiveOwner;
                 const note = makeJournalNote("Ask Nova response", item.text.slice(0, 60000), "Ask Nova");
-                void saveJournalNote(owner, note).then(() => {
-                  showToast("Saved to Journal");
-                  if (owner) void syncJournal(owner).catch(() => undefined);
+                void commitJournalNote(noteOwner, note).then(saved => {
+                  showToast(saved.syncFailed
+                    ? "Saved on this device. Journal sync will retry."
+                    : "Saved to Journal");
                 }).catch(() => showToast("Could not save to Journal"));
               }}>
               <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Save to Journal</Text>

@@ -53,4 +53,10 @@ assert.deepEqual(m.matchingNotes([a,b],'').map(n=>n.title),['History','Biology']
 assert.deepEqual(m.matchingNotes([a,b],'science').map(n=>n.title),['Biology']);
 assert.ok(!m.noteHtml({title:'<script>',body:'<img src=x onerror=alert(1)>'}).includes('<script>'));
 assert.ok(m.noteHtml({title:'<script>',body:'x'}).includes('&lt;script&gt;'));
+const copy=m.buildJournalCopy('discovery','film-cut','T'.repeat(200),'B'.repeat(20),'S'.repeat(100));
+assert.equal(copy.id,'discovery-film-cut');
+assert.equal(copy.title.length,160);
+assert.equal(copy.subject.length,80);
+assert.equal(m.buildJournalCopy('discovery','film-cut','Title','Body').id,copy.id);
+assert.equal(m.buildJournalCopy('discovery','y','   ','body').title,'Untitled note');
 console.log('PASS: recovered-note gates, late heading, unique records, account keys, search, pinning, HTML escaping.');

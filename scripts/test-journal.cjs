@@ -12,7 +12,7 @@ const storage = {
   removeItem: async k => { values.delete(k); },
   multiRemove: async keys => { keys.forEach(k => values.delete(k)); },
 };
-let owner = 'a', offline = false, calls = 0;
+let owner = 'a', offline = false, hideSelect = false, calls = 0;
 const remote = new Map();
 const supabase = {
   auth: { getSession: async () => ({data:{session:{user:{id:owner}}},error:null}) },
@@ -34,7 +34,7 @@ const supabase = {
       },
       select() {
         return {eq(field,uid) { assert.equal(field,'user_id'); assert.equal(uid,owner);
-          return {order(){return {async range(start,end) { if(fail())return fail(); return {data:[...remote.values()].filter(r=>r.user_id===uid).slice(start,end+1),error:null}; }};}};
+          return {order(){return {async range(start,end) { if(fail())return fail(); if(hideSelect) return {data:[],error:null}; return {data:[...remote.values()].filter(r=>r.user_id===uid).slice(start,end+1),error:null}; }};}};
         }};
       },
     };
@@ -149,18 +149,50 @@ const args=load(path.join(root,'app/utils/argState.ts'));
   assert.equal(await store.readJournalDraft('b'),null);
   offline=false;
   assert.equal((await store.syncJournal('a')).pending,0);
+  hideSelect=true;
+  const copied=model.buildJournalCopy('discovery','film-cut','Copied lesson','Keep this explanation','Discover');
+  const hidden=await store.saveJournalCopy('a', copied);
+  assert.equal(hidden.duplicate,false);
+  assert.equal(hidden.syncFailed,true);
+  assert.equal(hidden.notes.some(n=>n.id==='discovery-film-cut'&&n.title==='Copied lesson'),true);
+  assert.equal(hidden.notes.some(n=>n.title==='Biology'),true,'a hidden read cannot drop notes already on the device');
+  const hiddenStored=await store.loadJournalLocal('a');
+  assert.equal(hiddenStored.notes.some(n=>n.id==='discovery-film-cut'),true);
+  assert.equal(hiddenStored.pending>=1,true);
+  hideSelect=false;
+  const shown=await store.syncJournal('a');
+  assert.equal(shown.syncFailed,false);
+  assert.equal(shown.pending,0);
+  assert.equal(shown.notes.some(n=>n.id==='discovery-film-cut'),true);
+  assert.equal(shown.notes.some(n=>n.title==='Biology'),true);
+  await store.saveJournalNote('a',{...copied,title:'Edited lesson',body:'Learner notes'});
+  await store.syncJournal('a');
+  const again=await store.saveJournalCopy('a', copied);
+  assert.equal(again.duplicate,true);
+  assert.equal((await store.loadJournalLocal('a')).notes.find(n=>n.id==='discovery-film-cut').title,'Edited lesson');
   owner='b';
   await store.saveJournalNote('b',{...note,title:'B'});
   assert.equal((await store.syncJournal('b')).notes[0].title,'B');
   assert.equal((await store.syncJournal('a')).syncFailed,true,'wrong authenticated user cannot sync');
   owner='a';
-  assert.equal((await store.syncJournal('a')).notes[0].title,'Biology');
+  assert.equal((await store.syncJournal('a')).notes.some(n=>n.title==='Biology'),true);
   await store.deleteJournalNote('a',note.id);
-  assert.equal((await store.syncJournal('a')).notes.length,0);
+  const remaining=await store.syncJournal('a');
+  assert.equal(remaining.notes.some(n=>n.id===note.id),false);
+  assert.equal(remaining.notes.some(n=>n.title==='Edited lesson'),true);
   assert.equal(remote.get('b/same-id').title,'B');
   await store.clearJournalOwner('a');
   assert.equal(await store.readJournalDraft('a'),null);
   assert.equal((await store.loadJournalLocal(null)).notes[0].title,'Guest');
+  const callsBeforeGuestCopy=calls;
+  const guestCopy=model.buildJournalCopy('discovery','art-color','Colors','Contrast','Discover');
+  const guestSaved=await store.saveJournalCopy(null, guestCopy);
+  assert.equal(guestSaved.duplicate,false);
+  assert.equal(guestSaved.syncFailed,false);
+  assert.equal((await store.loadJournalLocal(null)).notes.some(n=>n.id==='discovery-art-color'&&n.body==='Contrast'),true);
+  assert.equal(await store.saveJournalCopy(null,{...guestCopy,body:'overwrite'}).then(r=>r.duplicate),true);
+  assert.equal((await store.loadJournalLocal(null)).notes.find(n=>n.id==='discovery-art-color').body,'Contrast');
+  assert.equal(calls,callsBeforeGuestCopy,'guest copy is not uploaded');
   assert.equal(model.matchingNotes([note],'SCIENCE').length,1);
   assert.doesNotMatch(model.noteHtml(note),/<script>/);
   assert.match(model.noteHtml(note),/&lt;script&gt;/);
