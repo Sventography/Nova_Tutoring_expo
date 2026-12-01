@@ -697,7 +697,7 @@ def fetch_owned_purchase_skus(
       print(
         f"[ask] purchases entitlement lookup exception "
         f"for {column}:",
-        error,
+        type(error).__name__,
       )
       continue
 
@@ -706,7 +706,6 @@ def fetch_owned_purchase_skus(
         f"[ask] purchases entitlement lookup skipped "
         f"for {column}:",
         response.status_code,
-        response.text[:500],
       )
       continue
 
@@ -716,7 +715,7 @@ def fetch_owned_purchase_skus(
       print(
         f"[ask] purchases entitlement parse error "
         f"for {column}:",
-        error,
+        type(error).__name__,
       )
       continue
 
@@ -790,7 +789,6 @@ def fetch_profile_ask_settings(
       print(
         "[ask] profile fetch error:",
         response.status_code,
-        response.text,
       )
       return (
         ASK_FREE_MEMORY_LIMIT,
@@ -801,10 +799,6 @@ def fetch_profile_ask_settings(
     rows = response.json()
 
     if not rows:
-      print(
-        "[ask] profile fetch: no profile row for user",
-        user_id,
-      )
       return (
         ASK_FREE_MEMORY_LIMIT,
         "free",
@@ -821,15 +815,10 @@ def fetch_profile_ask_settings(
       for value in owned_skus
     }
 
-    print(
-      f"[ask] merged owned entitlement keys for {user_id}:",
-      sorted(owned_skus),
-    )
 
     # ---------------- Memory ----------------
     memory_limit = ASK_FREE_MEMORY_LIMIT
     memory_tier_code = "free"
-    memory_sku_used = None
 
     for sku, limit in sorted(
       ASK_MEMORY_TIERS.items(),
@@ -838,7 +827,6 @@ def fetch_profile_ask_settings(
     ):
       if _normalize_purchase_token(sku) in owned_tokens:
         memory_limit = limit
-        memory_sku_used = sku
 
         if sku == "ask_memory_tier4":
           memory_tier_code = "tier4"
@@ -894,25 +882,6 @@ def fetch_profile_ask_settings(
     else:
       personality_code = ASK_PERSONALITY_FREE
 
-    if (
-      requested_personality
-      and requested_code not in allowed_personalities
-    ):
-      print(
-        f"[ask] requested personality {requested_code!r} "
-        "is not owned; using",
-        repr(personality_code),
-      )
-
-    print(
-      f"[ask] profile ask settings for {user_id}: "
-      f"memory_limit={memory_limit}, "
-      f"memory_tier={memory_tier_code!r}, "
-      f"memory_sku={memory_sku_used!r}, "
-      f"personality={personality_code!r}, "
-      f"allowed={sorted(allowed_personalities)}"
-    )
-
     return (
       memory_limit,
       memory_tier_code,
@@ -920,7 +889,7 @@ def fetch_profile_ask_settings(
     )
 
   except Exception as error:
-    print("[ask] profile fetch exception:", error)
+    print("[ask] profile fetch exception:", type(error).__name__)
     return (
       ASK_FREE_MEMORY_LIMIT,
       "free",
@@ -960,13 +929,9 @@ def fetch_memory_messages(user_id: str, memory_limit: int):
     # the conversation in chronological order.
     rows.reverse()
 
-    print(
-      f"[ask] fetched {len(rows)} recent memory messages "
-      f"for user {user_id}"
-    )
     return rows
   except Exception as e:
-    print("[ask] memory fetch exception:", e)
+    print("[ask] memory fetch exception:", type(e).__name__)
     return []
 
 
@@ -1553,24 +1518,6 @@ def rebuild_memory_summary(
     completion
   )
 
-  print(
-    "[ask-memory] summary rebuilt:",
-    {
-      "user_id":
-        user_id,
-      "memory_limit":
-        memory_limit,
-      "summarized_messages":
-        len(older_messages),
-      "summary_chars":
-        len(summary),
-      "prompt_tokens":
-        usage.get(
-          "prompt_tokens",
-          0,
-        ),
-    },
-  )
 
   return {
     "rebuilt": True,
@@ -2307,7 +2254,7 @@ def _classify_nova_archive_intent(
     # Never make the real tutoring experience depend on the hidden story.
     print(
       "[nova-archive] classifier failed; falling back to normal Ask:",
-      repr(error),
+      type(error).__name__,
     )
 
   return None
@@ -2996,8 +2943,7 @@ def _ask_logic():
           finalized_usage.get("finalized")
         ):
           raise RuntimeError(
-            "Quota finalization did not succeed: "
-            + repr(finalized_usage)
+            "Quota finalization did not succeed."
           )
 
       except Exception as finalize_error:

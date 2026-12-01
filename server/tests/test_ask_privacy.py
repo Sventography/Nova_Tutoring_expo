@@ -1,8 +1,9 @@
 """Exercise the release Flask routes using synthetic Auth, database and OpenAI responses."""
 import importlib.util
+import io
 import os
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -129,6 +130,17 @@ class AskPrivacyTests(unittest.TestCase):
             with self.assertRaises(api._AiPermissionChanged):
                 api._require_current_ai_permission(owner)
         self.provider.chat.completions.create.assert_not_called()
+
+    def test_profile_diagnostics_do_not_log_the_owner_or_provider_error_body(self):
+        private = "fixture-private-account-detail"
+        with patch.multiple(api, SUPABASE_URL="https://fixture.invalid", SUPABASE_SERVICE_ROLE_KEY="fixture"), \
+             patch.object(api.requests, "get", return_value=Mock(status_code=503, text=private)), \
+             redirect_stdout(io.StringIO()) as output:
+            api.fetch_owned_purchase_skus(private)
+            api.fetch_profile_ask_settings(private)
+            api.fetch_memory_messages(private, 5)
+        self.assertIn("503", output.getvalue())
+        self.assertNotIn(private, output.getvalue())
 
     def test_unavailable_consent_store_stays_closed(self):
         self.db.get.side_effect = OSError("synthetic unavailable")
