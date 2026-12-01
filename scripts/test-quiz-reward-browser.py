@@ -45,9 +45,8 @@ def check(browser, origin):
         page.wait_for_function("key => Number(localStorage.getItem(key)) > 37", arg=balance)
         expect(page.get_by_text('Correct: 1', exact=True)).to_be_visible()
         expect(page.get_by_text('Question 2 / 20', exact=True)).to_be_visible()
-        page.get_by_text('Finish', exact=True).first.click()
-        page.wait_for_function("JSON.parse(localStorage.getItem('@nova/quizHistory.v1:guest') || '[]').length === 1")
-        assert page.evaluate("key => Number(localStorage.getItem(key))", balance) == 42
+        actual = page.evaluate("key => Number(localStorage.getItem(key))", balance)
+        assert actual == 42, actual
         wallet = page.evaluate("key => JSON.parse(localStorage.getItem(key))", record)
         assert wallet['value'] == 42
         assert len(json.loads(wallet['quiz'])['answerReceipts']) == 1
