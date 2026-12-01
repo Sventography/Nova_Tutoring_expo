@@ -14,36 +14,45 @@ const storage = {
 };
 let owner = 'a', offline = false, hideSelect = false, calls = 0;
 const remote = new Map();
+const cursors = new Map();
+let dropMutationReply = false;
+let rpcAvailable = true;
 let interceptPage;
 let failedUpsertId;
 let failPointRead = false;
 let writes = 0;
 const supabase = {
   auth: { getSession: async () => ({data:{session:{user:{id:owner}}},error:null}) },
+  async rpc(name, args) {
+    assert.equal(name, 'nova_apply_journal_mutation');
+    calls++;
+    if (!rpcAvailable || offline || args.p_id === failedUpsertId) return {error: Error('RPC unavailable')};
+    assert.equal(args.p_owner, owner);
+    const durable = JSON.parse(values.get(model.journalStorageKey(owner)));
+    assert.equal(durable.cursor.client, args.p_client);
+    assert.equal(durable.pending.find(p => p.id === args.p_id).sequence, args.p_sequence);
+    const clientKey = owner + '/' + args.p_client;
+    const noteKey = owner + '/' + args.p_id;
+    const last = cursors.get(clientKey) ?? 0;
+    const applied = args.p_op !== 'confirm' && args.p_sequence > last;
+    if (applied) {
+      writes++;
+      cursors.set(clientKey, args.p_sequence);
+      if (args.p_op === 'save') remote.set(noteKey, {...args.p_note, id: args.p_id, user_id: owner});
+      else if (args.p_op === 'delete') remote.delete(noteKey);
+      else assert.fail('unexpected mutation');
+    }
+    if (dropMutationReply) {
+      dropMutationReply = false;
+      throw Error('response lost after commit');
+    }
+    return {data: {status: applied ? 'applied' : 'replayed', present: remote.has(noteKey)}, error: null};
+  },
   from(table) {
     assert.equal(table,'journal_notes');
     calls++;
     const fail = () => offline ? {error:Error('offline')} : null;
     return {
-      async upsert(row) {
-        if (fail()) return fail();
-        if (row.id === failedUpsertId) return { error: Error('write interrupted') };
-        assert.equal(row.user_id,owner);
-        writes++;
-        remote.set(row.user_id+'/'+row.id,row);
-        return {error:null};
-      },
-      delete() {
-        return {eq(field,uid) { assert.equal(field,'user_id'); assert.equal(uid,owner);
-          return {async eq(field,id) {
-            assert.equal(field,'id');
-            if (fail()) return fail();
-            writes++;
-            remote.delete(uid + '/' + id);
-            return {error:null};
-          }};
-        }};
-      },
       select() {
         return {eq(field,uid) { assert.equal(field,'user_id'); assert.equal(uid,owner);
           return {
@@ -75,6 +84,7 @@ function load(filename) {
   const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
   assert.equal(compiled.diagnostics.length,0,filename);
   new Function('exports','require',compiled.outputText)(m,name=>{
+    if(name==='react-native-get-random-values') return {};
     if(name==='@react-native-async-storage/async-storage')return {default:storage};
     if(name==='../lib/supabase')return {supabase};
     return load(path.resolve(path.dirname(filename),name+'.ts'));
@@ -273,6 +283,46 @@ async function deleteDuringRecovery() {
   assert.equal(writes, writesBeforeRetry, 'confirmation must not delete the new version');
 }
 
+async function restartAfterServerCommit() {
+  for (const peerOp of ['edit', 'delete', 'recreate']) {
+    owner = 'dropped-' + peerOp;
+    const note = model.makeJournalNote('Original');
+    const key = owner + '/' + note.id;
+    if (peerOp === 'recreate') {
+      await store.commitJournalNote(owner, note);
+      await store.deleteJournalNote(owner, note.id);
+    } else {
+      await store.saveJournalNote(owner, note);
+    }
+    dropMutationReply = true;
+    const uncertain = await store.syncJournal(owner);
+    assert.equal(uncertain.syncFailed, true);
+    assert.equal(uncertain.pending, 1);
+    const before = writes;
+    if (peerOp === 'delete') remote.delete(key);
+    else remote.set(key, { id: note.id, user_id: owner, title: 'Peer version', body: '', subject: '',
+      pinned: false, created_at: note.createdAt, updated_at: note.updatedAt });
+    const recovered = await restartJournal().syncJournal(owner);
+    assert.equal(recovered.syncFailed, false);
+    assert.equal(recovered.pending, 0);
+    assert.equal(writes, before, 'the lost response must never replay a mutation after restart');
+    if (peerOp === 'delete') assert.deepEqual(recovered.notes, []);
+    else assert.equal(recovered.notes[0].title, 'Peer version');
+  }
+  owner = 'migration-pending';
+  const note = model.makeJournalNote('Local until migration is ready');
+  await store.saveJournalNote(owner, note);
+  rpcAvailable = false;
+  const before = writes;
+  const local = await store.syncJournal(owner);
+  assert.equal(local.syncFailed, true);
+  assert.equal(local.pending, 1);
+  assert.equal(writes, before);
+  assert.equal(local.notes[0].title, note.title);
+  rpcAvailable = true;
+  assert.equal((await restartJournal().syncJournal(owner)).pending, 0);
+}
+
 async function switchAccountDuringRead() {
   const origin = 'switching';
   owner = origin;
@@ -316,9 +366,15 @@ async function mixedSaveAndDelete() {
   hideSelect = false;
   remote.delete(owner + '/' + edit.id);
   const before = writes;
+  // Without the authoritative owner check a missing list row is still ambiguous.
+  rpcAvailable = false;
   const ambiguous = await restartJournal().syncJournal(owner);
   assert.equal(ambiguous.pending, 1);
   assert.equal(ambiguous.notes[0].body, edit.body);
+  rpcAvailable = true;
+  const corroborated = await store.syncJournal(owner);
+  assert.equal(corroborated.pending, 0);
+  assert.deepEqual(corroborated.notes, []);
   assert.equal(remote.has(owner + '/' + edit.id), false);
   assert.equal(writes, before);
   await store.deleteJournalNote(owner, edit.id);
@@ -470,6 +526,7 @@ async function mixedSaveAndDelete() {
   await interruptSecondPage();
   await interruptedBatch();
   await deleteDuringRecovery();
+  await restartAfterServerCommit();
   await switchAccountDuringRead();
   await mixedSaveAndDelete();
   console.log('PASS: progressive clue visibility, scoped drafts and notes, offline retries, interrupted reads and restarts, cross-device reconciliation, deletion, and HTML escaping.');

@@ -1,19 +1,25 @@
+import "react-native-get-random-values";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { clipJournalText, journalStorageKey, journalDraftKey, type JournalScope, type JournalNote } from "./journalModel";
 
 // Older v1 queues have no awaitingRead flag and still need to be sent.
-type Pending = { id: string; awaitingRead?: true } & (
+type Pending = { id: string; sequence?: number; awaitingRead?: true } & (
   | { op: "save"; note: JournalNote }
   | { op: "delete" }
 );
-type Store = { notes: JournalNote[]; pending: Pending[] };
+type Store = { notes: JournalNote[]; pending: Pending[]; cursor?: { client: string; sequence: number } };
 export type JournalResult = { notes: JournalNote[]; pending: number; syncFailed: boolean; revision: number };
 const queues = new Map<string, Promise<unknown>>();
 let revision = 0;
 const listeners = new Set<(owner: JournalScope, result: JournalResult) => void>();
 function serial<T>(key: string, task: () => Promise<T>): Promise<T> {
-  const next = (queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(task);
+  // Tabs sharing one storage key must allocate and send the cursor in the same order.
+  const locks = (globalThis.navigator as {
+    locks?: { request<R>(key: string, action: () => Promise<R>): Promise<R> };
+  } | undefined)?.locks;
+  const next = (queues.get(key) ?? Promise.resolve()).catch(() => undefined)
+    .then(() => locks ? locks.request(key, task) : task());
   queues.set(key, next);
   void next.finally(() => { if (queues.get(key) === next) queues.delete(key); }).catch(() => undefined);
   return next;
@@ -57,8 +63,8 @@ function durableNote(note: JournalNote): JournalNote {
     pinned: Boolean(note.pinned),
   };
 }
-function toRow(owner: string, note: JournalNote) {
-  return { user_id: owner, id: note.id, title: note.title, subject: note.subject, body: note.body,
+function notePayload(note: JournalNote) {
+  return { title: note.title, subject: note.subject, body: note.body,
     pinned: note.pinned, created_at: note.createdAt, updated_at: note.updatedAt };
 }
 function fromRow(row: any): JournalNote {
@@ -75,8 +81,33 @@ function sameNote(a: JournalNote, b: JournalNote) {
     a.body === b.body && a.pinned === b.pinned &&
     Date.parse(a.createdAt) === Date.parse(b.createdAt) && Date.parse(a.updatedAt) === Date.parse(b.updatedAt);
 }
-async function readConfirms(owner: string, change: Pending, listed: JournalNote | undefined) {
-  if (!listed) return change.op === "delete";
+function newClientId() {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+async function journalRpc(owner: string, store: Store, change: Pending, op: "save" | "delete" | "confirm") {
+  if (!store.cursor || !change.sequence) throw Error("Missing durable Journal mutation identity.");
+  const { data, error } = await supabase.rpc("nova_apply_journal_mutation", {
+    p_owner: owner, p_client: store.cursor.client, p_sequence: change.sequence, p_op: op,
+    p_id: change.id, p_note: op === "save" && change.op === "save" ? notePayload(change.note) : null,
+  });
+  if (error) throw error;
+  if (!data || !["applied", "replayed"].includes(data.status) || typeof data.present !== "boolean") {
+    throw Error("Invalid Journal mutation receipt.");
+  }
+  return data.present as boolean;
+}
+async function readConfirms(owner: string, store: Store, change: Pending, listed: JournalNote | undefined) {
+  if (!listed) {
+    if (change.op === "delete") return true;
+    // A filtered list and a real deletion both omit the row. Only the owner's
+    // authoritative, already-applied cursor can corroborate the latter.
+    return !!change.sequence && !(await journalRpc(owner, store, change, "confirm"));
+  }
   if (change.op === "save" && sameNote(change.note, listed)) return true;
 
   // A conflicting list entry may be stale or may be another device's later write.
@@ -89,34 +120,42 @@ async function readConfirms(owner: string, change: Pending, listed: JournalNote 
 async function reconcile(owner: string, store: Store, remote: Map<string, JournalNote>): Promise<Store> {
   const pending: Pending[] = [];
   for (const change of store.pending) {
-    if (!(await readConfirms(owner, change, remote.get(change.id)))) pending.push(change);
+    if (!(await readConfirms(owner, store, change, remote.get(change.id)))) pending.push(change);
   }
-  if (!pending.length) return { notes: [...remote.values()], pending };
+  if (!pending.length) return { ...store, notes: [...remote.values()], pending };
 
   // A stale/filtered read can still supply edits and additions for other rows.
   // Keep omitted cached notes until a complete, confirmed read can reconcile deletions.
   // Absence on that same suspect read cannot retire a pending delete either.
   pending.push(...store.pending.filter(change => change.op === "delete" && !remote.has(change.id)));
   const notes = new Map(store.notes.map(note => [note.id, note]));
+  for (const change of store.pending) {
+    if (change.op === "save" && !remote.has(change.id) && !pending.includes(change)) notes.delete(change.id);
+  }
   for (const [id, note] of remote) notes.set(id, note);
   for (const change of pending) {
     if (change.op === "save") notes.set(change.id, change.note);
     else notes.delete(change.id);
   }
-  return { notes: [...notes.values()], pending };
+  return { ...store, notes: [...notes.values()], pending };
 }
 async function sync(owner: JournalScope, store: Store): Promise<JournalResult> {
   if (!owner) return result(store);
   try {
     await requireJournalOwner(owner);
-    for (const change of store.pending) {
+    for (let index = 0; index < store.pending.length; index++) {
+      let change = store.pending[index];
       if (change.awaitingRead) continue;
-      const response = change.op === "save"
-        ? await supabase.from("journal_notes").upsert(toRow(owner, change.note), { onConflict: "user_id,id" })
-        : await supabase.from("journal_notes").delete().eq("user_id", owner).eq("id", change.id);
-      if (response.error) throw response.error;
-      // A delete can appear to succeed against zero rows after an account switch.
-      if (change.op === "delete") await requireJournalOwner(owner);
+      if (!change.sequence) {
+        const cursor = { client: store.cursor?.client ?? newClientId(), sequence: (store.cursor?.sequence ?? 0) + 1 };
+        if (!Number.isSafeInteger(cursor.sequence)) throw Error("Journal cursor exhausted.");
+        change = { ...change, sequence: cursor.sequence };
+        const next = { ...store, cursor, pending: store.pending.map((p, i) => i === index ? change : p) };
+        // Persist the identity even for v1 queues before the server can see a write.
+        await write(owner, next);
+        store = next;
+      }
+      await journalRpc(owner, store, change, change.op);
       const delivered: Pending = { ...change, awaitingRead: true };
       const next = { ...store, pending: store.pending.map(p => p.id === change.id ? delivered : p) };
       await write(owner, next);
@@ -152,7 +191,7 @@ export function saveJournalNote(owner: JournalScope, note: JournalNote, options?
     const stored = durableNote(note);
     const store = await read(owner);
     if (options?.ifAbsent && store.notes.some(n => n.id === stored.id)) return { ...result(store), duplicate: true };
-    const next: Store = { notes: [stored, ...store.notes.filter(n => n.id !== stored.id)],
+    const next: Store = { ...store, notes: [stored, ...store.notes.filter(n => n.id !== stored.id)],
       pending: owner ? [...store.pending.filter(p => p.id !== stored.id), { id: stored.id, op: "save", note: stored }] : [] };
     await write(owner, next);
     return { ...finish(owner, next), duplicate: false };
@@ -172,7 +211,7 @@ export async function saveJournalCopy(owner: JournalScope, note: JournalNote): P
 export function deleteJournalNote(owner: JournalScope, id: string): Promise<JournalResult> {
   return serial(journalStorageKey(owner), async () => {
     const store = await read(owner);
-    const next: Store = { notes: store.notes.filter(n => n.id !== id),
+    const next: Store = { ...store, notes: store.notes.filter(n => n.id !== id),
       pending: owner ? [...store.pending.filter(p => p.id !== id), { id, op: "delete" }] : [] };
     await write(owner, next);
     return finish(owner, next);
