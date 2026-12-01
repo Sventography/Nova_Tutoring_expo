@@ -27,7 +27,8 @@ function load(name) {
   const mod = {};
   new Function('exports','require',outputText)(mod, dep => {
     if (dep === '@react-native-async-storage/async-storage') return {default: storage};
-    if (dep === '../lib/supabase') return {supabase: {auth}};
+    if (dep.endsWith('/lib/supabase')) return {supabase: {auth}};
+    if (dep === '../../features/learning/historyStore') return load(dep);
     if (dep.startsWith('./')) return load(dep.slice(2));
     throw Error('Unexpected import ' + dep);
   });
@@ -83,7 +84,7 @@ async function verify() {
   afterRead = async () => { afterRead = undefined; entered(); await hold; };
   const pending = focus.recordFocusMistake(miss);
   await paused;
-  const cleanup = load('learningHistoryStore').clearLearningHistoryOwner('a');
+  const cleanup = load('../../features/learning/historyStore').clearLearningHistoryOwner('a');
   resume(); await Promise.all([pending,cleanup]);
   assert.deepEqual(await quiz.getAll(),[]);
   assert.deepEqual(await focus.getFocusMistakes(),[]);

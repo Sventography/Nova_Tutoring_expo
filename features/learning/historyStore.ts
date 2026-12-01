@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { supabase } from "../lib/supabase";
+import { supabase } from "../../app/lib/supabase";
 
 type HistoryKind = "quizHistory" | "focusPractice";
 type Owner = string | null;

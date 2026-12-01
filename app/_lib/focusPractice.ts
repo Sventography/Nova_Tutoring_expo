@@ -1,6 +1,6 @@
 // app/_lib/focusPractice.ts
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { readLearningHistory, withLearningHistory } from "./learningHistoryStore";
+import { readLearningHistory, withLearningHistory } from "../../features/learning/historyStore";
 
 const MAX_ITEMS = 500;
 
