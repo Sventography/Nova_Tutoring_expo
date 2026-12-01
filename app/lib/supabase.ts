@@ -34,94 +34,26 @@ const SUPABASE_ANON_KEY = String(
 const SUPABASE_STORAGE_KEY =
   "nova.supabase.auth.v3";
 
-if (__DEV__) {
-  console.log("[SUPABASE CONFIG]", {
-    url: SUPABASE_URL,
-    hasAnonKey: Boolean(
-      SUPABASE_ANON_KEY
-    ),
-    storageKey: SUPABASE_STORAGE_KEY,
-    hasExpoExtraUrl: Boolean(
-      extra.EXPO_PUBLIC_SUPABASE_URL
-    ),
-    hasExpoExtraAnonKey: Boolean(
-      extra.EXPO_PUBLIC_SUPABASE_ANON_KEY
-    ),
-    hasProcessUrl: Boolean(
-      process.env.EXPO_PUBLIC_SUPABASE_URL
-    ),
-    hasProcessAnonKey: Boolean(
-      process.env
-        .EXPO_PUBLIC_SUPABASE_ANON_KEY
-    ),
+function hasValidAccountUrl(value: string): boolean {
+  if (!/^https?:\/\//i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return Boolean(url.hostname) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export const isSupabaseConfigured =
+  Boolean(SUPABASE_ANON_KEY) && hasValidAccountUrl(SUPABASE_URL);
+
+// Keep the SDK response contract for callers while preventing any HTTP
+// request or saved-session refresh with missing or malformed configuration.
+const unavailableFetch: typeof fetch = async () =>
+  new Response(JSON.stringify({ message: "The account service is unavailable in this build." }), {
+    status: 503,
+    headers: { "Content-Type": "application/json" },
   });
-}
-
-export const isSupabaseConfigured = Boolean(
-  SUPABASE_URL && SUPABASE_ANON_KEY
-);
-
-if (!isSupabaseConfigured) {
-  console.error(
-    "[SUPABASE] Missing configuration",
-    {
-      hasUrl: Boolean(SUPABASE_URL),
-      hasAnonKey: Boolean(
-        SUPABASE_ANON_KEY
-      ),
-    }
-  );
-}
-
-// If this build has no account credentials, still create a client so the
-// web bundle and static renderer can load. Import-time throws were blanking
-// the page before account screens could show an outage message. Requests
-// fail against an invalid host instead of crashing the app.
-const CLIENT_URL =
-  SUPABASE_URL || "https://supabase.invalid";
-const CLIENT_KEY =
-  SUPABASE_ANON_KEY || "public-anon-key-unavailable";
-
-const supabaseFetch: typeof fetch =
-  async (input: any, init?: any) => {
-    if (!__DEV__) {
-      return fetch(input, init);
-    }
-
-    const url =
-      typeof input === "string"
-        ? input
-        : input?.url
-        ? input.url
-        : String(input);
-
-    console.log(
-      "[SUPABASE FETCH START]",
-      url
-    );
-
-    try {
-      const response = await fetch(
-        input,
-        init
-      );
-
-      console.log(
-        "[SUPABASE FETCH OK]",
-        url,
-        response.status
-      );
-
-      return response;
-    } catch (error: any) {
-      console.log(
-        "[SUPABASE FETCH FAILED]",
-        url,
-        error?.message || error
-      );
-      throw error;
-    }
-  };
 
 // Expo Router also renders the web app in Node, where browser window and
 // localStorage do not exist. Native platforms still use AsyncStorage as before.
@@ -147,18 +79,15 @@ const authStorage = {
 };
 
 export const supabase = createClient(
-  CLIENT_URL,
-  CLIENT_KEY,
+  isSupabaseConfigured ? SUPABASE_URL : "https://supabase.invalid",
+  isSupabaseConfigured ? SUPABASE_ANON_KEY : "public-anon-key-unavailable",
   {
-    global: {
-      fetch: supabaseFetch,
-    },
+    global: isSupabaseConfigured ? {} : { fetch: unavailableFetch },
     auth: {
-      storage: authStorage,
-      storageKey:
-        SUPABASE_STORAGE_KEY,
-      autoRefreshToken: true,
-      persistSession: true,
+      storage: isSupabaseConfigured ? authStorage : undefined,
+      storageKey: isSupabaseConfigured ? SUPABASE_STORAGE_KEY : "nova.supabase.unavailable",
+      autoRefreshToken: isSupabaseConfigured,
+      persistSession: isSupabaseConfigured,
       detectSessionInUrl: false,
       flowType: "implicit",
     },
