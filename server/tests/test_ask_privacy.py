@@ -116,6 +116,21 @@ class AskPrivacyTests(unittest.TestCase):
                 api.rebuild_memory_summary("owner-a", 10, plan)
             persist.assert_not_called()
 
+    def test_trim_uses_verified_owner_and_revision_without_loading_history(self):
+        self.rows["owner-a"] = DISCLOSURE
+        with api.app.test_request_context("/api/ask", headers=self.auth), ExitStack() as mocks:
+            mocks.enter_context(patch.object(api, "SUPABASE_URL", "https://fixture.invalid"))
+            mocks.enter_context(patch.object(api, "SUPABASE_SERVICE_ROLE_KEY", "fixture"))
+            post = mocks.enter_context(patch.object(api.requests, "post"))
+            owner, _ = api.ask_privacy.permitted_account()
+            api.trim_memory_non_pinned(owner, 3)
+            post.assert_called_once_with(
+                "https://fixture.invalid/rest/v1/rpc/nova_trim_ask_memory",
+                headers=api.supabase_headers(),
+                json={"p_owner": "owner-a", "p_revision": self.revision, "p_limit": 3},
+                timeout=10,
+            )
+
     def test_clear_uses_verified_identity_and_invalidates_inflight_request(self):
         self.rows["owner-a"] = DISCLOSURE
         self.db.post.side_effect = lambda *args, **kw: Mock()

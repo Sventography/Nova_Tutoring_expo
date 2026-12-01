@@ -909,7 +909,7 @@ def fetch_memory_messages(user_id: str, memory_limit: int):
   params = {
     "user_id": f"eq.{user_id}",
     "select": "role,content,created_at",
-    "order": "created_at.desc",
+    "order": "created_at.desc.nullslast,id.desc",
     "limit": memory_limit,
   }
   headers = supabase_headers()
@@ -1543,56 +1543,16 @@ def insert_memory_messages(user_id: str, question: str, answer: str):
 
 
 def trim_memory_non_pinned(user_id: str, memory_limit: int):
-  """
-  Trims non-pinned messages if there are more than memory_limit.
-  Here we treat memory_limit as the cap for NON-pinned messages (pinned can accumulate).
-  """
+  """Trim this account's oldest unpinned messages without fetching IDs or content."""
   if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and user_id and memory_limit > 0):
-    print("[ask] trim_memory_non_pinned skipped (missing config or user_id/memory_limit)")
     return
-
-  url = supabase_rest_url("ask_messages")
-  headers = supabase_headers()
-
-  # Fetch ALL non-pinned IDs ordered oldest-first
-  params = {
-    "user_id": f"eq.{user_id}",
-    "pinned": "eq.false",
-    "select": "id",
-    "order": "created_at.asc",
-  }
-
   try:
-    resp = requests.get(url, headers=headers, params=params, timeout=10)
-    if resp.status_code >= 400:
-      print("[ask] trim fetch error:", resp.status_code)
-      return
+    response = requests.post(supabase_rest_url("rpc/nova_trim_ask_memory"), headers=supabase_headers(),
+      json={"p_owner": user_id, "p_revision": g.ask_memory_revision, "p_limit": memory_limit}, timeout=10)
+    response.raise_for_status()
+  except requests.RequestException as error:
+    print("[ask] memory trim failed:", type(error).__name__)
 
-    rows = resp.json()
-    ids = [row["id"] for row in rows if "id" in row]
-    print(f"[ask] trim check: {len(ids)} non-pinned rows for user {user_id}, limit={memory_limit}")
-    if len(ids) <= memory_limit:
-      return
-
-    overflow = len(ids) - memory_limit
-    ids_to_delete = ids[:overflow]
-    if not ids_to_delete:
-      return
-
-    in_clause = ",".join(ids_to_delete)
-    delete_params = {
-      "user_id": f"eq.{user_id}",
-      "pinned": "eq.false",
-      "id": f"in.({in_clause})",
-    }
-
-    del_resp = requests.delete(url, headers=headers, params=delete_params, timeout=10)
-    if del_resp.status_code >= 400:
-      print("[ask] trim delete error:", del_resp.status_code)
-    else:
-      print(f"[ask] trimmed {len(ids_to_delete)} non-pinned memory messages")
-  except Exception as e:
-    print("[ask] trim exception:", e)
 
 # -------------------------------------------------
 # Health
