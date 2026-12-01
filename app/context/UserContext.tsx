@@ -658,13 +658,14 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       const authEmail = authUser?.email ?? null;
 
-      const { data: row, error } = await supabase
+      const readProfile = () => supabase
         .from("profiles")
         .select(
           "id, username, username_changed_at, contact_email, avatar_url, ask_personality, ask_memory_tier, ask_memory_limit"
         )
         .eq("id", userId)
         .maybeSingle();
+      let { data: row, error } = await readProfile();
 
       if (version !== ownerVersion.current) return;
       if (error) {
@@ -678,11 +679,16 @@ export function UserProvider({ children }: { children: ReactNode }) {
           normalizeUsername(metaUsername),
           authEmail
         );
+        if (version !== ownerVersion.current) return;
+        // A concurrent creator may already have saved a name and photo.
+        // Only the owner-scoped read can establish which profile was created.
+        const reread = await readProfile();
+        if (reread.error || !reread.data) return;
+        row = reread.data;
       }
 
       if (version !== ownerVersion.current) return;
-      const usernameRaw = row?.username ?? metaUsername ?? null;
-      const normalizedUsername = normalizeUsername(usernameRaw);
+      const savedUsername = row.username?.trim() || normalizeUsername(metaUsername);
 
       let askMemoryLimit: number | null = null;
 
@@ -696,9 +702,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
       const next: LocalUserProfile = {
         id: userId,
 
-        username: normalizedUsername,
-        name: normalizedUsername,
-        displayName: normalizedUsername,
+        username: savedUsername,
+        name: savedUsername,
+        displayName: savedUsername,
         usernameChangedAt: row?.username_changed_at ?? null,
 
         contactEmail: authEmail ?? row?.contact_email ?? null,
@@ -896,55 +902,20 @@ export function UserProvider({ children }: { children: ReactNode }) {
    * so a newly changed email appears without requiring an app restart.
    */
   useEffect(() => {
-    let active = true;
+    let refreshing = false;
 
     async function refreshAuthenticatedUser() {
-      const version = ownerVersion.current;
+      if (refreshing || !activeSession.current?.user) return;
+      refreshing = true;
       try {
-        const { data, error } = await supabase.auth.refreshSession();
-
-        if (error) {
-          console.warn(
-            "[UserContext] foreground refreshSession error:",
-            error
-          );
-          return;
-        }
-
-        const refreshedSession = data.session ?? null;
-        const authUser = data.user ?? refreshedSession?.user ?? null;
-
-        if (!active || version !== ownerVersion.current || !refreshedSession || !authUser) {
-          return;
-        }
-
-        selectSession(refreshedSession);
-
-        if (refreshedSession.access_token) {
-          await AsyncStorage.setItem(
-            SUPABASE_JWT_KEY,
-            refreshedSession.access_token
-          );
-        }
-
-        const pendingEmailChange = cleanEmail(
-          (await AsyncStorage.getItem(PENDING_EMAIL_CHANGE_KEY)) || ""
-        );
-
-        if (
-          pendingEmailChange &&
-          cleanEmail(authUser.email || "") === pendingEmailChange
-        ) {
-          await AsyncStorage.removeItem(PENDING_EMAIL_CHANGE_KEY);
-        }
-
-        await hydrateProfileFromSupabase(authUser.id, authUser);
-        setReady(true);
+        // The SDK emits TOKEN_REFRESHED before this resolves. The auth listener
+        // already persists the session and reloads the matching profile.
+        const { error } = await supabase.auth.refreshSession();
+        if (error) console.warn("[UserContext] foreground refreshSession error:", error);
       } catch (error) {
-        console.warn(
-          "[UserContext] foreground auth refresh warning:",
-          error
-        );
+        console.warn("[UserContext] foreground auth refresh warning:", error);
+      } finally {
+        refreshing = false;
       }
     }
 
@@ -958,7 +929,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
     );
 
     return () => {
-      active = false;
       subscription.remove();
     };
   }, []);

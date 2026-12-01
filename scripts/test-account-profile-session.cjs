@@ -15,6 +15,8 @@ function pending() {
 async function main() {
   const storage = new Map([['user.profile.v1', JSON.stringify({id: 'A', username: 'Cached A'})]]);
   const reads = [], updates = [], effects = [], hooks = [];
+  const seeds = [], refreshes = [];
+  let foreground;
   const initial = pending();
   let usernameResult = {data: 'ok'};
   let signupData, loginData, listener, value, cursor, dirty;
@@ -42,6 +44,12 @@ async function main() {
   const auth = {
     getSession: () => initial.promise,
     onAuthStateChange(fn) { listener = fn; return {data: {subscription: {unsubscribe() {}}}}; },
+    async refreshSession() {
+      const req = pending(); refreshes.push(req);
+      const result = await req.promise;
+      if (result.data?.session) listener('TOKEN_REFRESHED', result.data.session);
+      return result;
+    },
     async signUp() { return {data: signupData}; },
     async signInWithPassword() { return {data: loginData}; },
     async signOut() { listener('SIGNED_OUT', null); return {}; },
@@ -51,6 +59,7 @@ async function main() {
     from() {
       let id, updating = false;
       return {
+        async upsert(row, opts) { assert.equal(opts.ignoreDuplicates, true); seeds.push(row); return {}; },
         select() { return this; }, eq(_field, owner) { id = owner; return this; },
         update() { updating = true; return this; },
         maybeSingle() {
@@ -73,7 +82,7 @@ async function main() {
     require(name) {
       if (name === 'react') return react;
       if (name === 'react/jsx-runtime') return {jsx: (_type, props) => props};
-      if (name === 'react-native') return {AppState: {addEventListener: () => ({remove() {}})}, Platform: {OS: 'web'}};
+      if (name === 'react-native') return {AppState: {addEventListener: (_event, fn) => { foreground = fn; return {remove() {}}; }}, Platform: {OS: 'web'}};
       if (name === '@react-native-async-storage/async-storage') return {default: disk};
       if (name === '../lib/supabase') return {supabase: db};
       if (['expo-constants', '../_lib/passwordRecovery', '../_lib/journalStorage', '../utils/argState'].includes(name)) return {};
@@ -135,7 +144,25 @@ async function main() {
   assert.equal(value.username, 'Restored', 'A confirmed session may load its own cached profile offline');
   reads.at(-1).resolve({error: new Error('Offline')}); await settle();
   assert.equal(value.username, 'Restored');
+  signIn('A'); await settle();
+  reads.at(-1).resolve({data: null}); await settle();
+  assert.equal(seeds.length, 1);
+  const afterSeed = reads.at(-1);
+  afterSeed.resolve({data: {id: 'A', username: 'LongSavedUsername', avatar_url: 'https://example.test/synthetic.jpg', contact_email: 'A@example.test'}});
+  await settle();
+  assert.equal(value.username, 'LongSavedUsername', 'After create-only seed, read the actual existing account row');
+  assert.equal(value.user.avatarUrl, 'https://example.test/synthetic.jpg');
+  foreground('active'); foreground('active'); await settle();
+  assert.equal(refreshes.length, 1, 'Coalesce repeated foreground notifications');
+  const beforeRefresh = reads.length;
+  refreshes[0].resolve({data: {session: session('A'), user: session('A').user}}); await settle();
+  assert.equal(reads.length, beforeRefresh + 1, 'The SDK refresh notification hydrates exactly once');
+  finish(reads.at(-1), 'LongSavedUsername'); await settle();
+  assert.equal(value.user.avatarUrl, null, 'Server-cleared photo replaces the local cached photo');
+  assert.equal(JSON.parse(storage.get('user.profile.v1')).avatarUrl, null);
   await value.signOut(); await settle();
+  foreground('active'); await settle();
+  assert.equal(refreshes.length, 1, 'Foregrounding as a guest never requests a session refresh');
   usernameResult = {status: 503, error: {message: 'Gateway response'}};
   await assert.rejects(value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture'), /account service is temporarily unavailable/);
   usernameResult = {data: 'ok'};
