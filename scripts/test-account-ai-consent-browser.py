@@ -29,10 +29,12 @@ def exercise(browser, origin):
     granted = False
     mutations = []
     questions = []
+    clear_attempts = []
+    failed_history_read = False
     clear_intent = {"revision": str(uuid.uuid4()), "request_id": str(uuid.uuid4())}
 
     def intercept(route):
-        nonlocal granted
+        nonlocal granted, failed_history_read
         request = route.request
         url = urlsplit(request.url)
         if url.hostname != "nova-fixture.invalid":
@@ -62,14 +64,21 @@ def exercise(browser, origin):
             return reply({"ok": True, "disclosure_version": disclosure, "granted": granted})
         if url.path == "/api/ask" and request.method == "POST":
             assert granted and request.headers.get("x-nova-ai-disclosure") == disclosure
+            if not failed_history_read:
+                failed_history_read = True
+                return reply({"error":"History unavailable", "code":"AI_MEMORY_UNAVAILABLE"}, 503)
             questions.append(request.post_data_json["question"])
-            return reply({"answer": "Synthetic classroom answer.", "coins_awarded": 0})
+            return reply({"answer": "Synthetic classroom answer.", "coins_awarded": 0, "memory_saved": False})
         if url.path == "/api/ask/memory" and request.method == "POST":
+            clear_attempts.append("prepare")
             return reply(clear_intent)
         if url.path == "/api/ask/memory" and request.method == "DELETE":
             assert request.post_data_json == clear_intent
+            clear_attempts.append("apply")
+            if "erase" in mutations:
+                return reply({"cleared": True})
             mutations.append("erase")
-            return reply({"cleared": True})
+            return reply({"code": "LOST_CLEAR_REPLY"}, 503)
         return reply({}, 404)
 
     context.route("**/*", intercept)
@@ -106,7 +115,12 @@ def exercise(browser, origin):
         button("Close AI privacy").click()
         field.fill(question)
         button("Send message").click()
+        expect(page.get_by_text("Nova is temporarily unavailable.", exact=False).last).to_be_visible()
+        expect(field).to_have_value(question)
+        assert questions == []
+        button("Send message").click()
         expect(page.get_by_text("Synthetic classroom answer.", exact=True)).to_be_visible()
+        expect(page.get_by_text("Nova could not confirm saving this turn", exact=False)).to_be_visible()
 
         page.reload()
         expect(page.get_by_text("Online tutoring is on.", exact=True)).to_be_visible()
@@ -124,7 +138,13 @@ def exercise(browser, origin):
         button("Clear tutoring history and memory").click()
         assert "erase" not in mutations
         button("Confirm deletion of tutoring history and memory").click()
+        expect(page.get_by_text("Deletion could not be confirmed.", exact=False)).to_be_visible()
+        page.reload()
+        button("AI privacy").click()
+        button("Clear tutoring history and memory").click()
+        button("Confirm deletion of tutoring history and memory").click()
         expect(page.get_by_text("Tutoring history and saved memory cleared.", exact=False)).to_be_visible()
+        assert clear_attempts == ["prepare", "apply", "apply"], clear_attempts
         assert mutations == ["allow", "withdraw", "erase"]
         assert not errors, errors
     finally:

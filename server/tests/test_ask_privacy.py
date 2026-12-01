@@ -42,7 +42,10 @@ class AskPrivacyTests(unittest.TestCase):
         self.provider = stack.enter_context(patch.object(api, "openai_client"))
         completion = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Fixture answer."))], usage=None)
         self.provider.chat.completions.create.return_value = completion
-        self.plan = stack.enter_context(patch.object(api, "resolve_ai_entitlement", return_value={"plan_id": "free", "question_limit": 5, "memory_message_limit": 0}))
+        self.plan = stack.enter_context(patch.object(api, "resolve_ai_entitlement", return_value={"plan_id": "free", "question_limit": 5}))
+        stack.enter_context(patch.multiple(api, SUPABASE_URL="https://fixture.invalid", SUPABASE_SERVICE_ROLE_KEY="fixture"))
+        stack.enter_context(patch.object(api.requests, "get", return_value=Mock(status_code=200, **{"json.return_value": []})))
+        self.save = stack.enter_context(patch.object(api.requests, "post", return_value=Mock(status_code=200, **{"json.return_value": True})))
         stack.enter_context(patch.object(api, "fetch_profile_ask_settings", return_value=(0, "free", api.ASK_PERSONALITY_FREE)))
         self.reserve = stack.enter_context(patch.object(api, "reserve_ai_question", return_value={"allowed": True, "request_id": "fixture"}))
         stack.enter_context(patch.object(api, "finalize_ai_question", return_value={"finalized": True, "questions_used": 1}))
@@ -85,6 +88,8 @@ class AskPrivacyTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.json)
             self.assertEqual(response.json["answer"], "Fixture answer.")
         self.assertEqual(self.provider.chat.completions.create.call_count, 2)
+        self.assertEqual(self.save.call_count, 2)
+        self.assertTrue(all(call.kwargs["json"]["p_owner"] == "owner-a" for call in self.save.call_args_list))
         self.account["app_metadata"] = {}
         self.assertFalse(self.client.delete(url, headers=self.auth).json["granted"])
         self.assertEqual(self.rows, {"other": DISCLOSURE})

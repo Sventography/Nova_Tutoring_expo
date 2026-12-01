@@ -6,14 +6,13 @@ a new PostgreSQL transaction as the actual service role.
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import runpy
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
