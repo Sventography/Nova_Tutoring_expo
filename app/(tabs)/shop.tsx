@@ -24,6 +24,8 @@ import { RABBIT_LABEL, PENCIL_TRACE, LANTERN_TRACE } from "../_lib/archiveArtifa
 import { useCoins } from "../context/CoinsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useCursor } from "../context/CursorContext";
+import { Link } from "expo-router";
+import { isEligible, SHOP_RESTRICTED, verifyShopSession } from "../../features/privacy/eligibility";
 import { useUser } from "../context/UserContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useDailyDeal } from "../context/DailyDealContext";
@@ -2089,6 +2091,32 @@ function CompanionEffectOverlay({
 
 /* --------------------------------- Screen -------------------------------- */
 export default function Shop() {
+  const { session, ready } = useUser();
+  const owner = session?.user.id;
+  const eligible = ready && isEligible(session?.user, "shop");
+  const token = session?.access_token;
+  const [verifiedToken, setVerifiedToken] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    setVerifiedToken(undefined);
+    if (eligible && owner && token) {
+      verifyShopSession(supabase.auth, owner).then(current => {
+        if (active && current.access_token === token) setVerifiedToken(token);
+      }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [eligible, owner, token]);
+  if (eligible && token && verifiedToken === token) return <EligibleShop key={owner} />;
+  return (
+    <View style={{ flex: 1, justifyContent: "center", gap: 16, padding: 24, backgroundColor: "#020713" }}>
+      <Text accessibilityRole="header" style={{ color: "#fff", fontSize: 20 }}>{SHOP_RESTRICTED}</Text>
+      <Link href="/(tabs)/discover" style={{ color: "#8be9ff" }}>Explore Discover</Link>
+      {owner && <Link href="/(tabs)/purchases" style={{ color: "#8be9ff" }}>View your purchases</Link>}
+    </View>
+  );
+}
+
+function EligibleShop() {
   const { coins, setCoins } = useCoins();
   const { tokens, setThemeById, themeId } = useTheme();
   const { cursorId, setCursorById } = useCursor();
@@ -2932,8 +2960,6 @@ export default function Shop() {
         {
           productId,
           planId: plan?.id,
-          accountToken:
-            supabaseUserId,
         }
       );
 
@@ -3361,7 +3387,7 @@ export default function Shop() {
     return byCat;
   }, []);
 
-  function buyWithCoins(
+  async function buyWithCoins(
     it: any,
     meta?: { size?: string; dailyDeal?: boolean }
   ) {
@@ -3379,6 +3405,12 @@ export default function Shop() {
       return;
     }
 
+    try {
+      await verifyShopSession(supabase.auth, supabaseUserId);
+    } catch {
+      alertMerch("Shop unavailable", SHOP_RESTRICTED);
+      return;
+    }
     const basePrice = it.priceCoins ?? 0;
     const price =
       meta?.dailyDeal === true && dailyDeal?.itemId === it?.id

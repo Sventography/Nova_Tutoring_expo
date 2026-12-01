@@ -6,6 +6,16 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
+function loadProfileIdentity() {
+  const source = fs.readFileSync(path.join(process.env.NOVA_TEST_ROOT || path.resolve(__dirname, '..'), 'app/_lib/profileIdentity.ts'), 'utf8');
+  const code = ts.transpileModule(source, {compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
+  }}).outputText;
+  const exported = {};
+  vm.runInNewContext(code, {exports: exported, URL, URLSearchParams, decodeURIComponent, encodeURIComponent, require});
+  return exported;
+}
+
 function pending() {
   let resolve;
   const promise = new Promise(done => { resolve = done; });
@@ -20,8 +30,7 @@ async function main() {
   const cleanupKey = owner => '@nova/deleted-account/v1/' + owner;
   const cleanedOwners = [];
   const initial = pending();
-  let usernameResult = {data: 'ok'};
-  let signupData, loginData, listener, value, cursor, dirty;
+  let loginData, listener, value, cursor, dirty;
   const react = {
     createContext: () => ({Provider: 'Provider'}),
     useRef(value) { const i = cursor++; return hooks[i] ||= {current: value}; },
@@ -52,15 +61,16 @@ async function main() {
       if (result.data?.session) listener('TOKEN_REFRESHED', result.data.session);
       return result;
     },
-    async signUp() { return {data: signupData}; },
+    async signUp() { assert.fail('Paused registration must not call Auth'); },
     async signInWithPassword() { return {data: loginData}; },
     async signOut() { listener('SIGNED_OUT', null); return {}; },
   };
   const db = {
-    auth, async rpc() { return usernameResult; },
+    auth, async rpc() { assert.fail('Paused registration must not check usernames'); },
     from() {
       let id, updating = false;
       return {
+        async insert(row) { seeds.push(row); return {error: null}; },
         async upsert(row, opts) { assert.equal(opts.ignoreDuplicates, true); seeds.push(row); return {}; },
         select() { return this; }, eq(_field, owner) { id = owner; return this; },
         update() { updating = true; return this; },
@@ -94,6 +104,7 @@ async function main() {
       assert.equal(options.headers.Authorization, 'Bearer test-A');
       return deleteResponse;
     }, console: {log() {}, warn() {}},
+    URL, URLSearchParams, decodeURIComponent, encodeURIComponent,
     setTimeout(fn, delay) { if (!delay) queueMicrotask(fn); return 1; }, clearTimeout() {},
     require(name) {
       if (name === 'react') return react;
@@ -105,9 +116,11 @@ async function main() {
         resumeDeletedAccountCleanup: async () => {},
         cleanDeletedAccount: async id => { cleanedOwners.push(id); },
       };
+      if (name === '../../features/privacy/eligibility') return {REGISTRATION_PAUSED: 'New account registration is paused.'};
       if (name === '../../features/storage/withStorageLock') return locks;
       if (name === '../_lib/guestWallet') return {GUEST_META_KEY: '@nova/coins:guest:v4:meta:v2'};
       if (name === '../lib/supabase') return {supabase: db};
+      if (name === '../_lib/profileIdentity') return loadProfileIdentity();
       if (['expo-constants', '../_lib/passwordRecovery', '../_lib/journalStorage', '../utils/argState'].includes(name)) return {};
       throw new Error('Unexpected import ' + name);
     },
@@ -181,22 +194,14 @@ async function main() {
   refreshes[0].resolve({data: {session: session('A'), user: session('A').user}}); await settle();
   assert.equal(reads.length, beforeRefresh + 1, 'The SDK refresh notification hydrates exactly once');
   finish(reads.at(-1), 'LongSavedUsername'); await settle();
-  assert.equal(value.user.avatarUrl, null, 'Server-cleared photo replaces the local cached photo');
-  assert.equal(JSON.parse(storage.get('user.profile.v1')).avatarUrl, null);
+  assert.equal(value.user.avatarUrl, 'https://example.test/synthetic.jpg', 'A response without an avatar field does not erase a saved photo');
+  assert.equal(JSON.parse(storage.get('user.profile.v1')).avatarUrl, 'https://example.test/synthetic.jpg');
   await value.signOut(); await settle();
   foreground('active'); await settle();
   assert.equal(refreshes.length, 1, 'Foregrounding as a guest never requests a session refresh');
-  usernameResult = {status: 503, error: {message: 'Gateway response'}};
-  await assert.rejects(value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture'), /account service is temporarily unavailable/);
-  usernameResult = {data: 'ok'};
+  await assert.rejects(value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture'), /registration is paused/);
   loginData = {user: {id: 'A'}, session: null};
   await assert.rejects(value.loginWithEmailPassword('A@example.test', 'fixture'), /could not start your session/);
-  signupData = {user: null, session: null};
-  await assert.rejects(value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture'), /could not confirm the registration/);
-  signupData = {user: {id: 'id', identities: []}, session: null};
-  await assert.rejects(value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture'), /already in use/);
-  signupData = {user: {id: 'id', identities: [{id: 'identity'}]}, session: null};
-  assert.equal((await value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture')).needsEmailConfirmation, true);
   signIn('A'); await settle(); finish(reads.at(-1), 'AccountA'); await settle();
   loginData = {user: session('A').user, session: session('A')};
   for (const body of ['<html>upstream unavailable</html>', '{"ok":true}', '{"ok":true,"deleted":false}']) {
@@ -219,6 +224,6 @@ async function main() {
   assert.equal(value.supabaseUserId, 'B', 'another owner’s erasure is ignored');
   storageEvent({key: cleanupKey('B'), newValue: '1'}); await settle();
   assert.equal(value.supabaseUserId, null, 'a confirmed erasure signs this owner out in other tabs');
-  console.log('PASS: profile bootstrap, delayed cross-account hydration, sign-out, incomplete responses and signup confirmation');
+  console.log('PASS: profile bootstrap, delayed cross-account hydration, sign-out, incomplete responses and closed public registration');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

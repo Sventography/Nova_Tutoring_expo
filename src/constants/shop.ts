@@ -28,7 +28,7 @@ export const shopItems: ShopItem[] = [
     type: "coins",
     rarity: "common",
     price: 499,
-    image: require("../assets/shop/coins_1000.png"),
+    image: require("../../app/assets/shop/coins_1000.png"),
   },
   {
     id: "coins_5000",
@@ -36,7 +36,7 @@ export const shopItems: ShopItem[] = [
     type: "coins",
     rarity: "rare",
     price: 1999,
-    image: require("../assets/shop/coins_5000.png"),
+    image: require("../../app/assets/shop/coins_5000.png"),
   },
   {
     id: "hoodie_nova",
@@ -44,7 +44,7 @@ export const shopItems: ShopItem[] = [
     type: "clothing",
     rarity: "rare",
     price: 5999,
-    image: require("../assets/shop/hoodie.png"),
+    image: require("../../app/assets/shop/hoodie.png"),
   },
   {
     id: "pajamas_nova",
@@ -52,7 +52,7 @@ export const shopItems: ShopItem[] = [
     type: "clothing",
     rarity: "epic",
     price: 7999,
-    image: require("../assets/shop/pajamas.png"),
+    image: require("../../app/assets/shop/pajamas.png"),
   },
   {
     id: "stationery_nova",
@@ -60,7 +60,7 @@ export const shopItems: ShopItem[] = [
     type: "stationery",
     rarity: "common",
     price: 2499,
-    image: require("../assets/shop/stationery.png"),
+    image: require("../../app/assets/shop/stationery.png"),
   },
   {
     id: "case_nova",
@@ -68,7 +68,7 @@ export const shopItems: ShopItem[] = [
     type: "case",
     rarity: "common",
     price: 2499,
-    image: require("../assets/shop/case.png"),
+    image: require("../../app/assets/shop/case.png"),
   },
   {
     id: "plushie_star",
@@ -76,7 +76,7 @@ export const shopItems: ShopItem[] = [
     type: "plush",
     rarity: "epic",
     price: 3999,
-    image: require("../assets/shop/plushie_star.png"),
+    image: require("../../app/assets/shop/plushie_star.png"),
   },
   {
     id: "plushie_bunny_black",
@@ -84,7 +84,7 @@ export const shopItems: ShopItem[] = [
     type: "plush",
     rarity: "epic",
     price: 3999,
-    image: require("../assets/shop/plushie_bunny_front.png"),
+    image: require("../../app/assets/shop/plushie_bunny_front.png"),
   },
   {
     id: "plushie_bunny_white",
@@ -92,7 +92,7 @@ export const shopItems: ShopItem[] = [
     type: "plush",
     rarity: "epic",
     price: 3999,
-    image: require("../assets/shop/plushie_bunny_front_white.png"),
+    image: require("../../app/assets/shop/plushie_bunny_front_white.png"),
   },
   {
     id: "plushie_nova_pajamas",
@@ -100,7 +100,7 @@ export const shopItems: ShopItem[] = [
     type: "plush",
     rarity: "epic",
     price: 3999,
-    image: require("../assets/shop/plushie_nova_pajamas_front.png"),
+    image: require("../../app/assets/shop/plushie_nova_pajamas_front.png"),
   },
   {
     id: "plushie_nova_purple",
@@ -108,7 +108,7 @@ export const shopItems: ShopItem[] = [
     type: "plush",
     rarity: "rare",
     price: 3999,
-    image: require("../assets/shop/nova_plushie_purple.png"),
+    image: require("../../app/assets/shop/nova_plushie_purple.png"),
   },
   {
     id: "plushie_nova_devil",
@@ -116,9 +116,9 @@ export const shopItems: ShopItem[] = [
     type: "plush",
     rarity: "legendary",
     price: 3999,
-    image: require("../assets/shop/nova_plushie_devil.png"),
+    image: require("../../app/assets/shop/nova_plushie_devil.png"),
     limit: 500,
   },
 ];
 
-export const SHOP_ITEMS = shopItems as const;
+export const SHOP_ITEMS = shopItems;

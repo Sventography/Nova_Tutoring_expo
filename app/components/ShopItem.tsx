@@ -1,16 +1,17 @@
 import React from "react";
 import { View, Text, Image, StyleSheet, Pressable } from "react-native";
 import GlowCard from "@/components/GlowCard";
+import { IMAGES } from "@/constants/shopImages";
 import type { TShopItem } from "@/constants/shopData";
 
 export default function ShopItem({ item, onPress }: { item: TShopItem; onPress?: () => void }) {
   return (
     <Pressable onPress={onPress} style={{ flex: 1 }}>
       <GlowCard style={styles.card}>
-        <Image source={item.image} style={styles.img} resizeMode="contain" />
-        <Text style={styles.name}>{item.displayName}</Text>
+        <Image source={IMAGES[item.imageKey]} style={styles.img} resizeMode="contain" />
+        <Text style={styles.name}>{item.name}</Text>
         <Text style={styles.price}>
-          {item.priceCoins ? `${item.priceCoins.toLocaleString()} coins` : `$${item.usd?.toFixed(2)}`}
+          {item.coins ? `${item.coins.toLocaleString()} coins` : `$${(item.price / 100).toFixed(2)}`}
         </Text>
       </GlowCard>
     </Pressable>

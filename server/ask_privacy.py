@@ -4,6 +4,8 @@ from uuid import UUID
 import requests
 from flask import g, jsonify, request
 
+from account_eligibility import permits_feature
+
 DISCLOSURE = "ask-openai-v1"
 
 
@@ -32,8 +34,7 @@ class AskPrivacy:
 
     @staticmethod
     def eligible(user):
-        metadata = user.get("app_metadata")
-        return isinstance(metadata, dict) and metadata.get("nova_ai_eligible") is True
+        return permits_feature(user, "nova_ai_eligible")
 
     def memory_revision(self, owner):
         response = requests.get(self.table_url, headers=self.headers(), params={

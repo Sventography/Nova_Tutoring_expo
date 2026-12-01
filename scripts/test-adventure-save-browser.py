@@ -239,18 +239,14 @@ def owner_switch(browser, origin):
                 page.goto(origin + path, wait_until="domcontentloaded")
             dismiss(page)
 
-        def sign_in(index, signup):
-            visit("/sign-in")
-            if signup:
-                page.get_by_placeholder("NovaUser").fill("qa" + str(index))
-                email = page.get_by_placeholder("you@example.com")
-            else:
-                page.get_by_text("Log In", exact=True).first.click()
-                email = page.get_by_label("Login email")
-            email.fill(auth_module.EMAILS[index])
-            for field in page.get_by_placeholder("••••••••").all():
-                field.fill(auth_module.PASSWORD)
-            page.get_by_text("Create Account" if signup else "Log In", exact=True).last.click()
+        def sign_in(index):
+            email = auth_module.EMAILS[index]
+            if email not in auth.users:
+                auth.add_user(email, 'qa' + str(index))
+            visit("/sign-in?mode=login")
+            page.get_by_label("Login email").fill(email)
+            page.get_by_placeholder("••••••••").last.fill(auth_module.PASSWORD)
+            page.get_by_text("Log In", exact=True).last.click()
             page.wait_for_function("location.pathname !== '/sign-in'")
 
         def sign_out():
@@ -258,7 +254,7 @@ def owner_switch(browser, origin):
             page.get_by_text("Sign Out", exact=True).first.click()
             page.wait_for_function("location.pathname !== '/account'")
 
-        sign_in(0, True)
+        sign_in(0)
         visit("/discover")
         panel = open_adventure(page)
         page.evaluate("__journeyQA.holdWrites = true")
@@ -282,7 +278,7 @@ def owner_switch(browser, origin):
         assert stored_a["completed"] == ["silent-film"]
         assert page.evaluate("__journeyQA.read('@nova/discover/journey.v1/guest')") is None
 
-        sign_in(1, True)
+        sign_in(1)
         visit("/discover")
         panel = open_adventure(page)
         page.evaluate("__journeyQA.writeFailures = 1")
@@ -294,7 +290,7 @@ def owner_switch(browser, origin):
         assert owner_b_key.endswith(auth.users[auth_module.EMAILS[1]]["id"])
         assert page.evaluate("key => __journeyQA.read(key)", owner_b_key) is None
         sign_out()
-        sign_in(0, False)
+        sign_in(0)
         visit("/discover")
         panel = open_adventure(page)
         finish_adventure(panel)

@@ -39,6 +39,14 @@ export default ({ config }) => {
     process.env.EXPO_PUBLIC_BACKEND_URL ||
     "https://nove-tutoring-backend.onrender.com";
 
+  const apiOrigin = new URL(backendUrl);
+  const localHttp = apiOrigin.protocol === "http:" &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(apiOrigin.hostname);
+  if ((!localHttp && apiOrigin.protocol !== "https:") || apiOrigin.username || apiOrigin.password ||
+      apiOrigin.search || apiOrigin.hash) {
+    throw new Error("The Nova backend requires HTTPS or a local loopback HTTP address without embedded credentials.");
+  }
+
   return {
     ...config,
 
@@ -46,7 +54,7 @@ export default ({ config }) => {
     slug: "Nova_Tutoring_expo_3",
     scheme: "nova",
 
-    version: "1.6.0",
+    version: "2.0.0",
     orientation: "portrait",
     icon: "./app/assets/favicon.png",
     userInterfaceStyle: "dark",
@@ -63,7 +71,7 @@ export default ({ config }) => {
       ...(config.ios || {}),
       supportsTablet: true,
       bundleIdentifier: "com.sventography.novatutoring.ios",
-      buildNumber: "103",
+      buildNumber: "104",
     },
 
     android: {

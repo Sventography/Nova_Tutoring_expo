@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { View, TextInput } from "react-native";
-import { NeonButton, NeonSub, NeonText } from "@/components/ui";
+import { NeonButton, NeonSub, NeonText } from "./ui";
 type Props={ defaultTopic?:string };
 export default function CustomCardBuilder({ defaultTopic="My Cards" }:Props){
   const [q,setQ]=useState(""); const [a,setA]=useState("");

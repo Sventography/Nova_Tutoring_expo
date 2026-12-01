@@ -13,5 +13,5 @@ export function emitCompanion(reaction: CompanionReaction) {
 
 export function onCompanion(listener: Listener) {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => { listeners.delete(listener); };
 }

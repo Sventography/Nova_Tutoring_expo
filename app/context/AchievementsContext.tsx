@@ -1383,10 +1383,7 @@ export function AchievementsProvider({
 
     let cancelled = false;
 
-    void supabase
-      .rpc(
-        "nova_pending_achievement_eligibility"
-      )
+    void Promise.resolve(supabase.rpc("nova_pending_achievement_eligibility"))
       .then(({ data, error }) => {
         if (cancelled) return;
 

@@ -9,12 +9,12 @@ export function useCoins() {
     let mounted = true;
     (async () => {
       const w = await getWallet();
-      if (mounted) setCoins(w.coins);
+      if (mounted) setCoins(w);
     })();
 
     const update = async () => {
       const w = await getWallet();
-      setCoins(w.coins);
+      if (mounted) setCoins(w);
     };
 
     const events = ["NT_WALLET_CHANGED", "wallet:changed", "wallet_changed"];

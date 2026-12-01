@@ -87,10 +87,10 @@ export function useServerQuizAchievementAttempt(
 
   const rpcWithRetry = useCallback(
     async (
-      fn: () => Promise<{ data: any; error: any }>,
+      fn: () => PromiseLike<{ data: unknown; error: unknown }>,
       label: string
     ) => {
-      let lastError: any = null;
+      let lastError: unknown = null;
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const { data, error } = await fn();

@@ -14,7 +14,8 @@ async function check() {
     // Match the observed staging starting point without reading any user data.
     await db.exec(`
       create role anon; create role authenticated; create role service_role bypassrls;
-      create schema auth; create table auth.users(id uuid primary key);
+      create schema auth; create table auth.users(id uuid primary key, raw_app_meta_data jsonb,
+        raw_user_meta_data jsonb, is_anonymous boolean default false);
       create function auth.jwt() returns jsonb language sql stable as $$
         select nullif(current_setting('request.jwt.claims', true), '')::jsonb
       $$;
@@ -29,7 +30,8 @@ async function check() {
     ).sort();
     for (const file of files) await db.exec(fs.readFileSync(path.join(migrations, file), 'utf8'));
     for (const id of [owner, peer]) {
-      await db.query('insert into auth.users(id) values($1)', [id]);
+      await db.query('insert into auth.users(id,raw_app_meta_data) values($1,$2)',
+        [id, {nova_registration_eligible: true}]);
       await db.query('insert into profiles(id) values($1)', [id]);
       await db.query('insert into transactions(user_id) values($1)', [id]);
       await db.query("insert into nova_ai_consents(user_id,disclosure_version) values($1,'fixture')", [id]);

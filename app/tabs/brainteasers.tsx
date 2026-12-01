@@ -199,7 +199,7 @@ export default function BrainteasersTab() {
             <Text style={S.qText}>{cur?.q}</Text>
 
             <TextInput
-              ref={(r)=> (inputRef.current = r)}
+              ref={inputRef}
               style={S.input}
               value={answer}
               onChangeText={setAnswer}

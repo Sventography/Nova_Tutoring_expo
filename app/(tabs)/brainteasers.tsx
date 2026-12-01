@@ -746,7 +746,7 @@ export default function BrainteasersTab() {
             </Text>
             <Text style={[S.qText, { color: tokens.text }]}>{cur?.q}</Text>
             <TextInput
-              ref={(r) => (inputRef.current = r)}
+              ref={inputRef}
               style={[
                 S.input,
                 {

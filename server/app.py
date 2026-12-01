@@ -99,14 +99,18 @@ Base.metadata.create_all(engine)
 # -----------------------------------------------------------------------------
 # Auth utils
 # -----------------------------------------------------------------------------
-SECRET_KEY = os.getenv("SECRET_KEY", "dev-secret-change-me")
+SECRET_KEY = os.getenv("SECRET_KEY")
+if SECRET_KEY == "dev-secret-change-me":
+    SECRET_KEY = None
 ADMIN_KEY = os.getenv("ADMIN_KEY", "")
-serializer = URLSafeTimedSerializer(SECRET_KEY)
+serializer = URLSafeTimedSerializer(SECRET_KEY) if SECRET_KEY else None
 
 def make_token(user_id: int) -> str:
     return serializer.dumps({"uid": user_id}, salt="access")
 
 def verify_token(token: str, max_age: int = 60 * 60 * 24 * 7) -> int | None:
+    if not serializer:
+        return None
     try:
         data = serializer.loads(token, salt="access", max_age=max_age)
         return int(data.get("uid"))
@@ -154,30 +158,12 @@ def __which_app():
 # -----------------------------------------------------------------------------
 @app.post("/auth/register")
 def register():
-    body = request.get_json(silent=True) or {}
-    email = (body.get("email") or "").strip().lower()
-    name = (body.get("name") or "").strip()
-    pw = body.get("password") or ""
-    cpw = body.get("confirm") or ""
-
-    if not valid_email(email):
-        return bad("invalid email")
-    if len(pw) < 8:
-        return bad("password must be at least 8 characters")
-    if pw != cpw:
-        return bad("passwords do not match")
-
-    with Session() as s:
-        if s.scalar(select(User).where(User.email == email)):
-            return bad("email already registered")
-        u = User(email=email, name=name, password_hash=bcrypt.hash(pw))
-        s.add(u)
-        s.commit()
-        token = make_token(u.id)
-        return ok({"token": token, "user": {"id": u.id, "email": u.email, "name": u.name}})
+    return bad("Use the current Nova account service.", 410)
 
 @app.post("/auth/login")
 def login():
+    if not serializer:
+        return bad("Account service unavailable.", 503)
     body = request.get_json(silent=True) or {}
     email = (body.get("email") or "").strip().lower()
     pw = body.get("password") or ""
@@ -191,6 +177,8 @@ def login():
 
 @app.post("/auth/request-reset")
 def request_reset():
+    if not serializer:
+        return bad("Account service unavailable.", 503)
     body = request.get_json(silent=True) or {}
     email = (body.get("email") or "").strip().lower()
     if not valid_email(email):
@@ -223,6 +211,8 @@ def request_reset():
 
 @app.post("/auth/reset")
 def reset_pw():
+    if not serializer:
+        return bad("Account service unavailable.", 503)
     body = request.get_json(silent=True) or {}
     token = body.get("token") or ""
     pw = body.get("password") or ""

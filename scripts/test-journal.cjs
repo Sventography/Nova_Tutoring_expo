@@ -112,6 +112,13 @@ const args=load(path.join(root,'app/utils/argState.ts'));
 // Relaunch the JavaScript runtime with the same device storage and server.
 function restartJournal() {
   cache.clear();
+  // Node 24's global LockManager outlives the simulated runtime. A real page
+  // teardown releases its Web Lock; isolate the restarted module from that
+  // abandoned lock while keeping module-level serialization under test.
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  if (descriptor?.configurable && globalThis.navigator?.locks) {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+  }
   return load(path.join(root, 'app/_lib/journalStorage.ts'));
 }
 

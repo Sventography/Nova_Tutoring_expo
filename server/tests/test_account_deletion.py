@@ -1,3 +1,6 @@
+import base64
+import json
+import time
 import contextlib
 import importlib.util
 import io
@@ -28,6 +31,7 @@ class AccountDeletionTests(unittest.TestCase):
   def setUp(self):
     self.client = backend.app.test_client()
     self.verified_id = self.owner
+    self.bearer = self.fixture_token()
     self.avatar_error = None
     self.erase_result = self.response(200, True)
     self.avatar_names = {f"{self.owner}/avatar.{ext}" for ext in ("jpg", "png", "webp")}
@@ -37,6 +41,12 @@ class AccountDeletionTests(unittest.TestCase):
     self.addCleanup(patch.stopall)
     patch.multiple(backend, SUPABASE_URL=self.host, SUPABASE_SERVICE_ROLE_KEY=self.secret).start()
     patch.object(requests.Session, "request", side_effect=self.dispatch).start()
+
+  def fixture_token(self, **fields):
+    now = int(time.time())
+    claims = {"sub": self.owner, "iat": now, "amr": [{"method": "password", "timestamp": now}], **fields}
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return "fixture." + payload + ".fixture"
 
   @staticmethod
   def response(status, data):
@@ -48,7 +58,7 @@ class AccountDeletionTests(unittest.TestCase):
     self.steps.append(endpoint)
     if endpoint == "/auth/v1/user":
       self.assertEqual(method.lower(), "get")
-      self.assertEqual(options["headers"]["Authorization"], "Bearer fixture-caller")
+      self.assertEqual(options["headers"]["Authorization"], f"Bearer {self.bearer}")
       return self.response(200, {"id": self.verified_id})
     self.assertEqual(options["headers"]["Authorization"], f"Bearer {self.secret}")
     if endpoint == "/rest/v1/rpc/nova_erase_account_data":
@@ -71,7 +81,7 @@ class AccountDeletionTests(unittest.TestCase):
 
   def delete(self, **extra):
     return self.client.post("/api/account/delete", json={"confirmation": "DELETE_MY_ACCOUNT", **extra},
-                            headers={"Authorization": "Bearer fixture-caller"})
+                            headers={"Authorization": f"Bearer {self.bearer}"})
 
   def test_delete_all_owner_avatar_formats_before_data_and_login(self):
     response = self.delete(user_id=self.other, avatar=f"{self.other}/avatar.jpg")
@@ -88,6 +98,20 @@ class AccountDeletionTests(unittest.TestCase):
     self.assertEqual(self.steps, ["/auth/v1/user"])
     self.assertEqual(self.delete(confirmation="").status_code, 400)
     self.assertEqual(self.steps, ["/auth/v1/user"])
+
+  def test_recent_password_proof_required_even_for_a_freshly_issued_token(self):
+    now = int(time.time())
+    for claims in [
+      {"amr": []}, {"amr": None}, {"amr": [{"method": "recovery", "timestamp": now}]},
+      {"amr": [{"method": "password", "timestamp": now - 3600}]},
+      {"amr": [{"method": "password", "timestamp": now + 3600}]},
+      {"amr": [{"method": "password", "timestamp": True}]}, {"sub": self.other},
+    ]:
+      with self.subTest(claims=claims):
+        self.steps.clear()
+        self.bearer = self.fixture_token(**claims)
+        self.assertEqual(self.delete().status_code, 403)
+        self.assertEqual(self.steps, ["/auth/v1/user"])
 
   def test_partial_storage_failure_preserves_login_and_can_retry(self):
     self.objects.remove(f"{self.owner}/avatar.png")

@@ -33,6 +33,7 @@ export type ShopImageKey =
   | "plushie_bunny_front"
   | "plushie_nova_pajamas_back"
   | "plushie_nova_pajamas_front"
+  | "plushie_star"
   | "plushie_star_back"
   | "plushie_star_front"
   | "star_theme"

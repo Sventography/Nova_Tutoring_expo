@@ -18,7 +18,7 @@ export default function RelaxBreathing() {
   const [remaining, setRemaining] = useState<number>(dur.inhale);
   const [running, setRunning] = useState(false);
 
-  const timer = useRef<NodeJS.Timeout | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setDur(PRESETS[mode]);

@@ -15,7 +15,7 @@ function Card({ it, onEquip, onBuy }: { it: EquipItem; onEquip: (id: string, kin
   return (
     <View style={{ width: 140, borderRadius: 16, borderWidth: 1, borderColor: it.equipped ? "#5cfcc8" : "rgba(0,229,255,0.5)", backgroundColor: "rgba(0,229,255,0.08)", padding: 10, marginRight: 12 }}>
       <View style={{ height: 80, borderRadius: 12, overflow: "hidden", backgroundColor: "rgba(0,0,0,0.25)", alignItems: "center", justifyContent: "center" }}>
-        {it.thumb ? <Image source={it.thumb} style={{ width: "100%", height: "100%" }} resizeMode="cover" /> : <Ionicons name={it.kind === "theme" ? "color-palette" : "cursor-default"} size={28} color="#00e5ff" />}
+        {it.thumb ? <Image source={it.thumb} style={{ width: "100%", height: "100%" }} resizeMode="cover" /> : <Ionicons name={it.kind === "theme" ? "color-palette" : "navigate"} size={28} color="#00e5ff" />}
         {!it.owned && <Ionicons name="lock-closed" size={18} color="#8aa7af" style={{ position: "absolute", top: 8, right: 8 }} />}
       </View>
       <Text numberOfLines={1} style={{ color: "#e6f7ff", fontSize: 14, fontWeight: "700", marginTop: 8 }}>{it.name}</Text>

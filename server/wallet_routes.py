@@ -11,6 +11,8 @@ from uuid import UUID
 import requests
 from flask import jsonify, request
 
+from account_eligibility import permits_feature
+
 # Deliberate defense in depth until a reviewed production cutover.
 STAGING_URL = "https://gouhhltupxaycuysdtrw.supabase.co"
 MAX_BODY = 2048
@@ -114,7 +116,7 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
         reply.headers["Cache-Control"] = "no-store, private"
         return reply, code
 
-    def run(flag, allowed_keys, required_keys, operation, params, sanitize):
+    def run(flag, allowed_keys, required_keys, operation, params, sanitize, required_claim=None):
         # Even an accidentally enabled production flag cannot activate these routes.
         if ((supabase_url or "").rstrip("/") != STAGING_URL or
                 os.getenv(flag, "").strip().lower() != "true"):
@@ -123,6 +125,19 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
             return response({"status": "invalid"}, 400)
         if request.content_length is not None and request.content_length > MAX_BODY:
             return response({"status": "invalid"}, 413)
+        try:
+            token = extract_bearer_token()
+            user = verify_access_token(token) if token else None
+            if not isinstance(user, dict) or user.get("is_anonymous") is True:
+                return response({"status": "unauthorized"}, 401)
+            try:
+                account = uuid_string(user.get("id"))
+            except (ValueError, TypeError):
+                return response({"status": "unauthorized"}, 401)
+            if required_claim and not permits_feature(user, required_claim):
+                return response({"status": "ineligible"}, 403)
+        except (requests.RequestException, RuntimeError, ValueError, TypeError):
+            return response({"status": "unavailable"}, 503)
         try:
             raw = request.stream.read(MAX_BODY + 1)
             if len(raw) > MAX_BODY:
@@ -134,14 +149,6 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
         except (ValueError, TypeError, KeyError):
             return response({"status": "invalid"}, 400)
         try:
-            token = extract_bearer_token()
-            user = verify_access_token(token) if token else None
-            if not isinstance(user, dict) or user.get("is_anonymous") is True:
-                return response({"status": "unauthorized"}, 401)
-            try:
-                account = uuid_string(user.get("id"))
-            except (ValueError, TypeError):
-                return response({"status": "unauthorized"}, 401)
             headers = headers_for_service({"Content-Type": "application/json"})
             if not headers:
                 return response({"status": "unavailable"}, 503)
@@ -196,4 +203,5 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
     @app.post("/api/wallet/purchase")
     def verified_wallet_purchase():
         keys = {"item_id"}
-        return run("NOVA_VERIFIED_COIN_SHOP_ENABLED", keys, keys, "nova_wallet_buy", buy_params, buy_public)
+        return run("NOVA_VERIFIED_COIN_SHOP_ENABLED", keys, keys, "nova_wallet_buy", buy_params, buy_public,
+                   required_claim="nova_shop_eligible")

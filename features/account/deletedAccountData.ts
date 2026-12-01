@@ -43,6 +43,7 @@ async function clearOwnerData(owner: string) {
   const streak = discoveryStreakKey(owner);
   const exact = new Set([
     profileKey(owner), collectionKey(true, owner, owner),
+    "@nova/purchases/" + owner, "@nova/themeId.user." + owner, "@nova/cursor.equipped.v1.user." + owner,
     "@nova/merchStartUntil.v1:" + owner,
     "@nova/ask/pending-clear/" + encodeURIComponent(owner),
     "@nova/ask/pending-withdrawal/" + encodeURIComponent(owner),

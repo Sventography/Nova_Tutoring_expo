@@ -28,7 +28,7 @@ type Item = {
 
 export default function ToastHost() {
   const [items, setItems] = React.useState<Item[]>([]);
-  const timers = React.useRef<Map<number, NodeJS.Timeout>>(
+  const timers = React.useRef<Map<number, ReturnType<typeof setTimeout>>>(
     new Map()
   ).current;
   const counterRef = React.useRef(1);

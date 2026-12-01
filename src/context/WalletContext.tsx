@@ -35,7 +35,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = async () => {
     setCoinsState(await getCoins());
-    setOwnedState(await getOwned());
+    setOwnedState(new Set(await getOwned()));
     setEquippedState(await getEquipped());
   };
 

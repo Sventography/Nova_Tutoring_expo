@@ -1,17 +1,19 @@
 import React from "react";
 import { View, Image, Text } from "react-native";
 import { useUser } from "../context/UserContext";
-import { useAskStats } from "../state/AskStatsContext";
+import { useCoins } from "../app/context/CoinsContext";
+import { useAskStats } from "../app/state/AskStatsContext";
 
 export default function HeaderUserPills() {
-  const { username, avatarUri, coins } = useUser();
-  const { asked } = useAskStats();
+  const { username, avatarUri } = useUser();
+  const { coins } = useCoins();
+  const { totalAsks: asked } = useAskStats();
 
   return (
     <View pointerEvents="box-none" style={{ position: "absolute", top: 10, left: 12, right: 12, zIndex: 50, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Image
-          source={avatarUri ? { uri: avatarUri } : require("../assets/shop/nova_bunny_front.png")}
+          source={avatarUri ? { uri: avatarUri } : require("../app/assets/shop/avatar_nova.png")}
           style={{ width: 34, height: 34, borderRadius: 17, borderWidth: 1, borderColor: "#00e5ff" }}
         />
         <Text style={{ color: "#baf8ff", fontWeight: "800" }}>{username || "Guest"}</Text>

@@ -1,6 +1,7 @@
 import React, { useMemo, useEffect } from "react";
 import { Dimensions, StyleSheet, Image } from "react-native";
 import Animated, {
+  type SharedValue,
   useSharedValue,
   withRepeat,
   withTiming,
@@ -17,7 +18,7 @@ const COIN_ICON = require("../assets/coin.png");
 
 type Coin = { key: string; left: number; size: number; speed: number; delay: number };
 
-function CoinView({ c, clock }: { c: Coin; clock: Animated.SharedValue<number> }) {
+function CoinView({ c, clock }: { c: Coin; clock: SharedValue<number> }) {
   const style = useAnimatedStyle(() => {
     const progress = ((clock.value * c.speed + c.delay) % 1 + 1) % 1;
     const ty = -c.size - height + progress * (height * 1.6 + c.size);
