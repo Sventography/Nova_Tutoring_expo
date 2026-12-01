@@ -64,6 +64,12 @@ export function useAskPrivacy(session: Session | null) {
   }, [owner, token, eligible, key]);
 
   useEffect(() => {
+    // Older guest trials stored this opaque ID on first opening Ask. This release
+    // never reads or uploads it. Retry local removal on the next app launch.
+    void AsyncStorage.removeItem("@nova/guest-ai-installation-id.v1").catch(() => {});
+  }, []);
+
+  useEffect(() => {
     blocked.current = true;
     busy.current = false;
     setChoice({ owner, granted: false, busy: false, message: "" });

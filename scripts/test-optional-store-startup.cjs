@@ -80,14 +80,17 @@ function requireMapped(modules) {
 
 async function privacyChoices() {
   const values = new Map(), methods = [];
-  let session = null, granted = false, offline = false;
+  let session = null, granted = false, offline = false, failIdRemoval = true;
   function device() {
     const r = renderer();
     const {useAskPrivacy} = load('app/_lib/askPrivacy.ts', requireMapped({
       react:r.hooks, '../utils/ask':{BACKEND_URL:'https://example.invalid'},
       '@react-native-async-storage/async-storage':{default:{
         getItem:async key => values.get(key), setItem:async (key, value) => values.set(key, value),
-        removeItem:async key => values.delete(key),
+        removeItem:async key => {
+          if (key === guestId && failIdRemoval) throw Error('device storage unavailable');
+          values.delete(key);
+        },
       }},
     }), {fetch:async (url, options) => {
       assert.ok(url.endsWith('/api/ask/consent'));
@@ -99,8 +102,18 @@ async function privacyChoices() {
     }});
     return {render:() => r.render(() => useAskPrivacy(session)), dispose:r.dispose};
   }
+  const guestId = '@nova/guest-ai-installation-id.v1';
+  const survivorKeys = ['@nova/journal/v1/guest', '@nova/journal/v1/guest/draft',
+    '@nova/coins:guest:v4', '@nova/guest-ai-installation-id.v1-other'];
+  for (const key of [guestId, ...survivorKeys]) values.set(key, 'synthetic');
   let app = device();
   assert.equal((await app.render()).granted, false);
+  assert.equal(values.has(guestId), true, 'storage failure cannot crash local learning');
+  failIdRemoval = false;
+  app.dispose(); app = device();
+  assert.equal((await app.render()).granted, false);
+  assert.equal(values.has(guestId), false, 'removal retries on the next launch');
+  for (const key of survivorKeys) assert.equal(values.get(key), 'synthetic');
   session = {access_token:'fixture', user:{id:'fixture',user_metadata:{nova_ai_eligible:true}}};
   assert.equal((await app.render()).eligible, false);
   assert.deepEqual(methods, []);
@@ -117,12 +130,12 @@ async function privacyChoices() {
   assert.equal(await choice.authorize(), false, 'even the old render is paused after withdrawal');
   choice = await app.render();
   assert.equal(choice.granted, false);
-  assert.equal(values.size, 1, 'withdrawal survives restart');
+  assert.equal(values.size, survivorKeys.length + 1, 'withdrawal survives restart');
   app.dispose(); app = device();
   offline = false;
   assert.equal((await app.render()).granted, false);
   assert.equal(methods.at(-1), 'DELETE');
-  assert.equal(values.size, 0);
+  assert.equal(values.size, survivorKeys.length);
   assert.equal(granted, false);
   app.dispose();
 }
