@@ -1,0 +1,116 @@
+"""Exercise the release Flask routes using synthetic Auth, database and OpenAI responses."""
+import importlib.util
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+from ask_privacy import DISCLOSURE
+
+spec = importlib.util.spec_from_file_location("nova_tutoring_api", Path(__file__).parents[1] / "server.py")
+api = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(api)
+
+
+class AskPrivacyTests(unittest.TestCase):
+    def setUp(self):
+        stack = self.enterContext(ExitStack())
+        self.client = api.app.test_client()
+        self.account = {"id": "owner-a", "app_metadata": {"nova_ai_eligible": True}}
+        self.verify = stack.enter_context(patch.object(api.ask_privacy, "verify_user", return_value=self.account))
+        self.db = stack.enter_context(patch("ask_privacy.requests"))
+        self.db.RequestException = OSError
+        stack.enter_context(patch("requests.sessions.Session.request", side_effect=AssertionError("external I/O")))
+        self.rows = {}
+        def read(url, headers, params, timeout):
+            owner = params["user_id"].removeprefix("eq.")
+            return Mock(**{"json.return_value": [{"disclosure_version": self.rows[owner]}] if owner in self.rows else []})
+        def put(url, params, headers, json, timeout):
+            self.rows[json["user_id"]] = json["disclosure_version"]
+            return Mock()
+        def remove(url, headers, params, timeout):
+            self.rows.pop(params["user_id"].removeprefix("eq."), None)
+            return Mock()
+        self.db.get.side_effect = read
+        self.db.post.side_effect = put
+        self.db.delete.side_effect = remove
+        self.provider = stack.enter_context(patch.object(api, "openai_client"))
+        completion = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Fixture answer."))], usage=None)
+        self.provider.chat.completions.create.return_value = completion
+        self.plan = stack.enter_context(patch.object(api, "resolve_ai_entitlement", return_value={"plan_id": "free", "question_limit": 5}))
+        stack.enter_context(patch.object(api, "fetch_profile_ask_settings", return_value=(0, "free", api.ASK_PERSONALITY_FREE)))
+        self.reserve = stack.enter_context(patch.object(api, "reserve_ai_question", return_value={"allowed": True, "request_id": "fixture"}))
+        stack.enter_context(patch.object(api, "finalize_ai_question", return_value={"finalized": True, "questions_used": 1}))
+        self.release = stack.enter_context(patch.object(api, "release_ai_question"))
+        self.guest = stack.enter_context(patch.object(api, "_guest_ai_key_hash_from_request"))
+        self.auth = {"Authorization": "Bearer fixture", "X-Nova-AI-Disclosure": DISCLOSURE}
+        self.body = {"question": "Synthetic study question", "history": [], "archive_client_managed": True}
+
+    def test_unknown_guest_anonymous_and_untrusted_metadata_never_reach_data_or_provider(self):
+        for path in ("/ask", "/api/ask"):
+            self.assertEqual(self.client.post(path, json=self.body).status_code, 401)
+            for user in [
+                {"id": "learner", "user_metadata": {"nova_ai_eligible": True}},
+                {"id": "learner", "app_metadata": {"nova_ai_eligible": "true"}},
+                {"id": "learner", "is_anonymous": True, "app_metadata": {"nova_ai_eligible": True}},
+            ]:
+                self.verify.return_value = user
+                self.assertIn(self.client.post(path, headers=self.auth, json=self.body).status_code, (401, 403))
+        self.assertEqual(self.client.get("/api/ask/guest-usage").status_code, 403)
+        self.guest.assert_not_called()
+        self.db.get.assert_not_called()
+        self.plan.assert_not_called()
+        self.provider.chat.completions.create.assert_not_called()
+
+    def test_versioned_scoped_grant_withdrawal_and_both_aliases(self):
+        url = "/api/ask/consent"
+        self.rows["other"] = DISCLOSURE
+        self.assertFalse(self.client.get(url, headers=self.auth).json["granted"])
+        self.assertEqual(self.client.post("/ask", headers=self.auth, json=self.body).status_code, 403)
+        self.plan.assert_not_called()
+        for payload in ({"disclosure_version": "old", "allow": True}, {"disclosure_version": DISCLOSURE, "allow": False}):
+            self.assertEqual(self.client.put(url, headers=self.auth, json=payload).status_code, 400)
+        self.assertTrue(self.client.put(url, headers=self.auth, json={"disclosure_version": DISCLOSURE, "allow": True}).json["granted"])
+        self.assertEqual(self.client.post("/ask", headers={"Authorization":"Bearer fixture"}, json=self.body).status_code, 403)
+        self.assertEqual(self.client.post("/ask", headers=self.auth, json={**self.body, "attachments":["fixture"]}).status_code, 400)
+        for path in ("/ask", "/api/ask"):
+            response = self.client.post(path, headers=self.auth, json=self.body)
+            self.assertEqual(response.status_code, 200, response.json)
+            self.assertEqual(response.json["answer"], "Fixture answer.")
+        self.assertEqual(self.provider.chat.completions.create.call_count, 2)
+        self.account["app_metadata"] = {}
+        self.assertFalse(self.client.delete(url, headers=self.auth).json["granted"])
+        self.assertEqual(self.rows, {"other": DISCLOSURE})
+        self.account["app_metadata"] = {"nova_ai_eligible": True}
+        self.assertEqual(self.client.post("/api/ask", headers=self.auth, json=self.body).status_code, 403)
+        self.assertEqual(self.provider.chat.completions.create.call_count, 2)
+
+    def test_withdrawal_during_request_releases_quota_and_stops_compaction(self):
+        self.rows["owner-a"] = DISCLOSURE
+        def reserved(**kwargs):
+            self.rows.clear()
+            return {"allowed": True, "request_id": "fixture"}
+        self.reserve.side_effect = reserved
+        self.assertEqual(self.client.post("/api/ask", headers=self.auth, json=self.body).status_code, 403)
+        self.release.assert_called_once()
+        self.provider.chat.completions.create.assert_not_called()
+        with api.app.test_request_context("/api/ask", headers=self.auth):
+            plan = {"older_messages":[{"role":"user", "content":"synthetic history"}]}
+            with self.assertRaises(api._AiPermissionChanged):
+                api.rebuild_memory_summary("owner-a", 10, plan)
+            self.provider.chat.completions.create.assert_not_called()
+        self.rows["owner-a"] = DISCLOSURE
+        def revoked_after_transfer(**kwargs):
+            self.rows.clear()
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="summary"))])
+        self.provider.chat.completions.create.side_effect = revoked_after_transfer
+        with api.app.test_request_context("/api/ask", headers=self.auth), patch.object(api, "upsert_memory_summary") as persist:
+            with self.assertRaises(api._AiPermissionChanged):
+                api.rebuild_memory_summary("owner-a", 10, plan)
+            persist.assert_not_called()
+
+    def test_unavailable_consent_store_stays_closed(self):
+        self.db.get.side_effect = OSError("synthetic unavailable")
+        self.assertEqual(self.client.post("/api/ask", headers=self.auth, json=self.body).status_code, 503)
+        self.plan.assert_not_called()
+        self.provider.chat.completions.create.assert_not_called()

@@ -37,6 +37,7 @@ from apple_subscriptions import (
   apple_subscription_configuration_status,
   register_apple_subscription_routes,
 )
+from ask_privacy import AskPrivacy
 from archive_completion import register_archive_routes
 from wallet_routes import register_wallet_routes
 from collector_redemption import register_collector_routes
@@ -646,6 +647,12 @@ def _verify_supabase_access_token(access_token: str):
     return None
 
   return user if isinstance(user, dict) else None
+
+
+ask_privacy = AskPrivacy(_extract_bearer_token, _verify_supabase_access_token,
+                        supabase_rest_url("nova_ai_consents"), supabase_headers)
+app.add_url_rule("/api/ask/consent", view_func=ask_privacy.preference,
+                 methods=["GET", "PUT", "DELETE"])
 
 
 register_archive_routes(
@@ -2112,6 +2119,7 @@ def rebuild_memory_summary(
     },
   ]
 
+  _require_current_ai_permission(user_id)
   completion = (
     openai_client
     .chat.completions.create(
@@ -2139,6 +2147,7 @@ def rebuild_memory_summary(
     :ASK_MEMORY_SUMMARY_MAX_CHARS
   ]
 
+  _require_current_ai_permission(user_id)
   upsert_memory_summary(
     user_id,
     summary=summary,
@@ -3150,22 +3159,40 @@ def _nova_archive_response(
 # Ask core (OpenAI + Supabase-backed memory via HTTP)
 # -------------------------------------------------
 
+class _AiPermissionChanged(Exception):
+  pass
+
+
+def _require_current_ai_permission(user_id):
+  if ask_privacy.permitted_account()[0] != user_id:
+    raise _AiPermissionChanged()
+
+
 def _ask_logic():
+  user_id, failure = ask_privacy.permitted_account()
+  if failure:
+    return failure
   if not openai_client:
     return jsonify(
       ok=False,
       error="OpenAI not configured on server",
     ), 500
 
-  body = request.get_json(silent=True) or {}
-
-  question = (
-    body.get("question")
-    or body.get("prompt")
-    or body.get("q")
-    or ""
-  )
-  question = str(question).strip()
+  body = request.get_json(silent=True)
+  allowed_fields = {"question", "prompt", "q", "history", "personality", "archive_client_managed"}
+  if not isinstance(body, dict) or set(body) - allowed_fields:
+    return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 400
+  question = body.get("question") or body.get("prompt") or body.get("q") or ""
+  if not isinstance(question, str):
+    return jsonify(ok=False, error="Ask accepts text questions only."), 400
+  question = question.strip()
+  history = body.get("history", [])
+  if not isinstance(history, list) or any(
+    not isinstance(item, dict) or set(item) - {"role", "content"} or
+    item.get("role") not in ("user", "assistant") or not isinstance(item.get("content"), str)
+    for item in history
+  ):
+    return jsonify(ok=False, error="Invalid tutoring history."), 400
 
   if not question:
     return jsonify(
@@ -3173,7 +3200,6 @@ def _ask_logic():
       error="missing question",
     ), 400
 
-  history = body.get("history") or []
   requested_personality = body.get("personality")
 
   print(
@@ -3185,81 +3211,15 @@ def _ask_logic():
         if isinstance(history, list)
         else 0
       ),
-      "requested_personality": requested_personality,
+      "has_requested_personality": bool(requested_personality),
       "has_authorization": bool(
         request.headers.get("Authorization")
       ),
     },
   )
 
-  # Resolve identity only from a verified Supabase bearer token.
-  # A caller cannot unlock another account by changing body.user_id.
-  user_id = None
-  access_token = _extract_bearer_token()
-
-  if request.headers.get("Authorization") and not access_token:
-    return jsonify(
-      ok=False,
-      error="A valid signed-in session is required.",
-    ), 401
-
-  if access_token:
-    try:
-      verified_user = _verify_supabase_access_token(
-        access_token
-      )
-    except Exception as error:
-      print(
-        "[ask] token verification exception:",
-        repr(error),
-      )
-      return jsonify(
-        ok=False,
-        error="Nova could not verify the signed-in account.",
-      ), 503
-
-    user_id = norm((verified_user or {}).get("id"))
-
-    if not user_id:
-      return jsonify(
-        ok=False,
-        error="The signed-in account could not be verified.",
-      ), 401
-
-  body_user_id = norm(body.get("user_id"))
-
-  if body_user_id and body_user_id != user_id:
-    print(
-      "[ask] ignored unverified body user_id:",
-      body_user_id,
-    )
-
+  # Only registered accounts with current permission reach the metered path.
   guest_key_hash = None
-
-  if not user_id:
-    try:
-      guest_key_hash = (
-        _guest_ai_key_hash_from_request()
-      )
-    except ValueError as error:
-      return jsonify(
-        ok=False,
-        code="GUEST_ID_REQUIRED",
-        error=str(error),
-      ), 400
-    except Exception as error:
-      print(
-        "[ask] guest quota identity failed:",
-        repr(error),
-      )
-      return jsonify(
-        ok=False,
-        code="AI_USAGE_UNAVAILABLE",
-        error=(
-          "Nova could not check the guest AI allowance. "
-          "Please try again in a moment."
-        ),
-      ), 503
 
   memory_limit = ASK_FREE_MEMORY_LIMIT
   memory_tier = "free"
@@ -3613,10 +3573,10 @@ def _ask_logic():
       ), 429
 
   try:
-    nova_archive_reply = {} if body.get("archive_client_managed") is True else _nova_archive_response(
-      question,
-      history,
-    )
+    nova_archive_reply = {}
+    if body.get("archive_client_managed") is not True:
+      _require_current_ai_permission(user_id)
+      nova_archive_reply = _nova_archive_response(question, history)
 
     nova_intrusion = bool(
       nova_archive_reply.get("nova_intrusion")
@@ -3632,6 +3592,7 @@ def _ask_logic():
         or ""
       ).strip()
     else:
+      _require_current_ai_permission(user_id)
       completion = openai_client.chat.completions.create(
         model=OPENAI_MODEL,
         messages=messages,
@@ -3798,7 +3759,7 @@ def _ask_logic():
           ),
         ), 503
 
-    if user_id and memory_limit > 0:
+    if user_id and memory_limit > 0 and ask_privacy.permitted_account()[0] == user_id:
       insert_memory_messages(
         user_id,
         question,
@@ -3968,6 +3929,9 @@ def _ask_logic():
           repr(release_error),
         )
 
+    if isinstance(error, _AiPermissionChanged):
+      return ask_privacy.denied(403, "AI_CONSENT_REQUIRED")
+
     # Never expose provider messages, API links,
     # keys, quota details, or raw JSON to users.
     return jsonify(
@@ -3996,51 +3960,7 @@ def checkout_start_api():
 
 @app.get("/api/ask/guest-usage")
 def ask_guest_usage():
-  try:
-    guest_key_hash = (
-      _guest_ai_key_hash_from_request()
-    )
-
-    usage = get_guest_ai_usage(
-      supabase_url=SUPABASE_URL,
-      service_role_key=SUPABASE_SERVICE_ROLE_KEY,
-      guest_key_hash=guest_key_hash,
-    )
-
-    return jsonify(
-      ok=True,
-      ai_plan_id="guest",
-      ai_question_limit=GUEST_AI_QUESTION_LIMIT,
-      ai_questions_used=usage[
-        "questions_used"
-      ],
-      ai_questions_reserved=usage[
-        "questions_reserved"
-      ],
-      ai_questions_remaining=usage[
-        "questions_remaining"
-      ],
-      ai_period_end=None,
-    )
-  except ValueError as error:
-    return jsonify(
-      ok=False,
-      code="GUEST_ID_REQUIRED",
-      error=str(error),
-    ), 400
-  except Exception as error:
-    print(
-      "[ask] guest usage lookup failed:",
-      repr(error),
-    )
-    return jsonify(
-      ok=False,
-      code="AI_USAGE_UNAVAILABLE",
-      error=(
-        "Nova could not check the guest AI allowance. "
-        "Please try again in a moment."
-      ),
-    ), 503
+  return ask_privacy.denied(403, "AI_ACCOUNT_REQUIRED")
 
 
 @app.post("/ask")

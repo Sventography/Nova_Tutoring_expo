@@ -29,6 +29,7 @@ import { AppState } from "react-native";
 import { supabase } from "../lib/supabase";
 import { refreshNovaAiSubscriptionOnServer } from "../_lib/aiSubscriptionIap";
 import { useUser } from "./UserContext";
+import { useAskPrivacy } from "../_lib/askPrivacy";
 
 import {
   AI_PLAN_LIST,
@@ -108,6 +109,7 @@ export type AiPlanContextValue = {
   error: string | null;
 
   isGuest: boolean;
+  privacy: ReturnType<typeof useAskPrivacy>;
 
   planId: AiPlanId;
   plan: AiPlanDefinition;
@@ -335,6 +337,9 @@ export function AiPlanProvider({
       ? userContext.supabaseUserId
       : null;
 
+  const privacy = useAskPrivacy(userReady ? userContext.session : null);
+  const canUseAi = privacy.granted;
+
   const [ready, setReady] =
     useState(false);
 
@@ -402,7 +407,7 @@ export function AiPlanProvider({
   const requestVersionRef =
     useRef(0);
 
-  const session = useMemo(() => ({ userReady, supabaseUserId }), [userReady, supabaseUserId]);
+  const session = useMemo(() => ({ userReady, supabaseUserId, canUseAi }), [userReady, supabaseUserId, canUseAi]);
   const currentSession = useRef<typeof session | null>(session);
   const [stateSession, setStateSession] = useState(session);
 
@@ -452,8 +457,8 @@ export function AiPlanProvider({
       setError(null);
 
       try {
-        if (!supabaseUserId) {
-          // All guest plan information ships with the app.
+        if (!supabaseUserId || !session.canUseAi) {
+          // Local learners can use the catalog shipped with the app.
           return;
         }
 
@@ -1107,8 +1112,8 @@ export function AiPlanProvider({
         loading,
         error,
 
-        isGuest:
-          !supabaseUserId,
+        isGuest: !supabaseUserId,
+        privacy,
 
         planId,
         plan,
@@ -1141,6 +1146,7 @@ export function AiPlanProvider({
         loading,
         error,
         supabaseUserId,
+        privacy,
         planId,
         plan,
         plans,

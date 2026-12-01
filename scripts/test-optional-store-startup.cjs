@@ -80,6 +80,7 @@ function requireMapped(modules) {
 
 async function plans() {
   const rendererState = renderer();
+  let permission = false;
   let owner = null, nextCatalog = null, reconciliations = 0;
   const reads = [];
   const plans = load('app/_lib/aiPlans.ts', requireMapped({}));
@@ -98,6 +99,7 @@ async function plans() {
     react: rendererState.hooks, 'react/jsx-runtime': runtime,
     'react-native': {AppState: {addEventListener: () => ({remove() {}})}},
     '../lib/supabase': {supabase: db}, '../_lib/aiPlans': plans,
+    '../_lib/askPrivacy': {useAskPrivacy: () => ({granted: permission})},
     './UserContext': {useUser: () => ({supabaseUserId: owner, ready: true})},
     '../_lib/aiSubscriptionIap': {refreshNovaAiSubscriptionOnServer: () => {reconciliations++;}},
   }));
@@ -105,6 +107,9 @@ async function plans() {
   assert.equal((await render()).subscriptionStatus, 'guest');
   assert.deepEqual(reads, [], 'guest startup must not contact the AI catalog or subscription service');
   owner = 'synthetic-A';
+  await render();
+  assert.deepEqual(reads, [], 'an account without AI permission cannot read quota or plans');
+  permission = true;
   const a = await render();
   assert.equal(a.planId, 'plus');
   assert.equal(a.questionsUsed, 7);
