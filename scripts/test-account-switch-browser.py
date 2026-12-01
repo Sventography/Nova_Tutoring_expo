@@ -36,6 +36,8 @@ class LocalAuth:
         self.journal_writes = 0
         self.journal_cursors = {}
         self.journal_replays = 0
+        self.journal_conflicts = 0
+        self.sibling_note = None
         self.lose_next_write_reply = False
         self.held_save = None
         self.held_confirmation = False
@@ -108,13 +110,23 @@ class LocalAuth:
             assert req.method == 'POST' and change['p_owner'] == uid
             device = (uid, change['p_client'])
             sequence = change['p_sequence']
+            mutation = change['p_mutation']
+            assert uuid.UUID(mutation).version == 4
             key = (uid, change['p_id'])
-            last = self.journal_cursors.get(device, 0)
             op = change['p_op']
+            if self.sibling_note is not None and op == 'save':
+                # A copy of the same installation already occupied this sequence.
+                self.journal_cursors[device] = (sequence, str(uuid.uuid4()))
+                self.notes[key] = {**change['p_note'], **self.sibling_note, 'id': key[1], 'user_id': uid}
+                self.sibling_note = None
+            last, nonce = self.journal_cursors.get(device, (0, None))
             if op == 'confirm':
                 assert change['p_note'] is None and sequence <= last
                 return respond({'status': 'replayed', 'present': key in self.notes})
             if sequence <= last:
+                if sequence != last or mutation != nonce:
+                    self.journal_conflicts += 1
+                    return respond({'status': 'conflict', 'present': key in self.notes})
                 self.journal_replays += 1
                 return respond({'status': 'replayed', 'present': key in self.notes})
             if op == 'save':
@@ -122,7 +134,7 @@ class LocalAuth:
             else:
                 assert op == 'delete' and change['p_note'] is None
                 self.notes.pop(key, None)
-            self.journal_cursors[device] = sequence
+            self.journal_cursors[device] = (sequence, mutation)
             self.journal_writes += 1
             if self.lose_next_write_reply:
                 self.lose_next_write_reply = False
@@ -283,6 +295,35 @@ def verify():
             page.reload()
             text(title).wait_for()
 
+        def resolve_restored_copy():
+            visit('/journal')
+            page.get_by_role('button', name='New note', exact=True).click()
+            title, sibling_title = 'Restored private draft', 'Version saved by another installation'
+            body, sibling_body = 'Retain my original wording.', 'Keep this separately edited text.'
+            page.get_by_label('Note title').fill(title)
+            page.get_by_label('Note body').fill(body)
+            before = fixture.journal_writes
+            fixture.sibling_note = {'title': sibling_title, 'body': sibling_body}
+            page.get_by_role('button', name='Save note', exact=True).click()
+            review = text('Local changes to review')
+            review.wait_for()
+            assert fixture.journal_conflicts == 1 and fixture.journal_writes == before
+            page.reload(wait_until='domcontentloaded')
+            review.wait_for()
+            text(sibling_body).wait_for()
+            page.get_by_role('button', name='Save as a separate note', exact=True).click()
+            review.wait_for(state='hidden')
+            text(body).wait_for()
+            page.reload(wait_until='domcontentloaded')
+            text(sibling_body).wait_for()
+            text(body).wait_for()
+            assert fixture.journal_writes == before + 1
+            account_id = fixture.users[EMAILS[1]]['id']
+            matching = [row for (owner, _), row in fixture.notes.items()
+                        if owner == account_id and row['body'] in (body, sibling_body)]
+            assert len({row['id'] for row in matching}) == 2
+            assert sorted(row['body'] for row in matching) == sorted([body, sibling_body])
+
         def check_notes(expected, hidden):
             visit('/journal')
             page.get_by_role('button', name='New note', exact=True).wait_for()
@@ -318,6 +359,7 @@ def verify():
         check_notes(None, a)
         save_note(b, peer_action='edit')
         save_note('Removed on another device', peer_action='delete')
+        resolve_restored_copy()
         logout()
         authenticate(0, False)
         check_notes(a, b)
@@ -335,4 +377,4 @@ def verify():
 
 if __name__ == '__main__':
     verify()
-    print('PASS two fixture registrations, sign-in, guest/account isolation, interrupted Journal read, reload without duplicate upload, and study cards')
+    print('PASS two registrations, guest/account isolation, interrupted confirmation, lost replies across peer edits and deletes, restored draft copied separately, and private study cards')
