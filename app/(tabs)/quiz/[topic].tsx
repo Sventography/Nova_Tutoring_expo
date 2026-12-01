@@ -22,7 +22,6 @@ import {
   recordFocusCorrect,
   recordFocusMistake,
 } from "../../_lib/focusPractice";
-import { safeLogQuiz } from "../../utils/quiz-history-bridge"; // ✅ bridge logger
 import { quizFinished } from "../../utils/achievements-bridge"; // ✅ achievements bridge
 import { useAchievements } from "../../context/AchievementsContext"; // ✅ achievements context
 import { useCoins } from "../../context/CoinsContext";
@@ -97,6 +96,12 @@ function QuizShell({
 
 
 export default function TopicQuiz() {
+  const { ready, session } = useUser();
+  if (!ready) return null;
+  const owner = session?.user.id ?? null;
+  return <TopicQuizBody key={owner ?? "guest"} owner={owner} />;
+}
+function TopicQuizBody({ owner }: { owner: string | null }) {
   const { id = "", title = "" } =
     useLocalSearchParams<{ id?: string; title?: string }>();
   const router = useRouter();
@@ -419,7 +424,7 @@ export default function TopicQuiz() {
       void recordFocusCorrect({
         topicId: String(id || headerTitle),
         question: current.question,
-      }).catch((error) => {
+      }, owner).catch((error) => {
         console.warn("[FocusPractice] correct-answer sync failed", error);
       });
     } else {
@@ -430,7 +435,7 @@ export default function TopicQuiz() {
         correctAnswer: current.answer,
         chosenAnswer: chosen,
         choices: current.choices,
-      }).catch((error) => {
+      }, owner).catch((error) => {
         console.warn("[FocusPractice] mistake sync failed", error);
       });
     }
@@ -684,47 +689,21 @@ export default function TopicQuiz() {
     const durationSecRaw = quizTotalTime - totalLeft;
     const durationSec = durationSecRaw < 0 ? 0 : durationSecRaw;
 
-    void safeLogQuiz({
-      topicId,
-      title: headerTitle,
-      total,
-      correct,
-      percent: pct,
-    }).catch(() => {});
-
     void addQuizHistory({
       topicId,
       title: headerTitle,
       total,
       correct,
       percent: pct,
-    }).catch(() => {});
+    }, owner).catch(() => showToast("Quiz history could not be saved on this device."));
 
     if (serverBackedQuizAchievements) {
       void finishServerQuizAchievementAttempt()
         .then((result) => {
           if (!result.completed) {
-            console.log(
-              "[QuizAchievements] incomplete attempt; no quiz achievements counted",
-              {
-                answered:
-                  result.answeredCount,
-                correct:
-                  result.correctCount,
-              }
-            );
             return;
           }
 
-          console.log(
-            "[QuizAchievements] server finish",
-            {
-              scorePct: result.scorePct,
-              correct: result.correctCount,
-              achievements:
-                result.achievementIds,
-            }
-          );
 
           if (
             result.achievementIds.length > 0 &&
@@ -838,13 +817,6 @@ if (studyXpEligibleRef.current) {
               percent: pct,
             }
           ).catch(() => {});
-        } else if (__DEV__) {
-          // eslint-disable-next-line no-console
-          console.log("[Island] No XP from quiz (totalXp=0)", {
-            pct,
-            correct,
-            total,
-          });
         }
       } else {
         setLastXp(0);
@@ -875,13 +847,6 @@ if (studyXpEligibleRef.current) {
           });
 
           certificateCreated = true;
-
-          console.log(
-            "[Quiz] Local certificate created once for this attempt",
-            headerTitle,
-            pct,
-            name
-          );
         } catch (error) {
           certificateCreatedRef.current =
             false;

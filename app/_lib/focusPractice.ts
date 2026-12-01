@@ -1,31 +1,7 @@
 // app/_lib/focusPractice.ts
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { supabase } from "../lib/supabase";
+import { readLearningHistory, withLearningHistory } from "./learningHistoryStore";
 
-const LEGACY_KEY = "@nova/focusPractice.v1";
-
-async function getScopedFocusPracticeKey(): Promise<string> {
-  try {
-    const { data } = await supabase.auth.getSession();
-    const userId = data.session?.user?.id;
-    return userId ? `${LEGACY_KEY}:${userId}` : `${LEGACY_KEY}:guest`;
-  } catch {
-    return `${LEGACY_KEY}:guest`;
-  }
-}
-
-async function readFocusPracticeRaw(): Promise<string | null> {
-  const key = await getScopedFocusPracticeKey();
-  const scoped = await AsyncStorage.getItem(key);
-  if (scoped !== null) return scoped;
-  const legacy = await AsyncStorage.getItem(LEGACY_KEY);
-  if (legacy !== null) {
-    await AsyncStorage.setItem(key, legacy);
-    await AsyncStorage.removeItem(LEGACY_KEY);
-    return legacy;
-  }
-  return null;
-}
 const MAX_ITEMS = 500;
 
 export type FocusPracticeMistake = {
@@ -105,23 +81,16 @@ function normalize(raw: any): FocusPracticeMistake | null {
   };
 }
 
-export async function getFocusMistakes(): Promise<FocusPracticeMistake[]> {
-  try {
-    const raw = await readFocusPracticeRaw();
-    const parsed = raw ? JSON.parse(raw) : [];
-
-    if (!Array.isArray(parsed)) return [];
-
-    return parsed
-      .map(normalize)
-      .filter(Boolean) as FocusPracticeMistake[];
-  } catch (error) {
-    console.warn("[FocusPractice] load failed", error);
-    return [];
-  }
+async function readMistakes(key: string): Promise<FocusPracticeMistake[]> {
+  return (await readLearningHistory(key)).map(normalize)
+    .filter((item): item is FocusPracticeMistake => item !== null);
 }
 
-async function saveFocusMistakes(items: FocusPracticeMistake[]) {
+export function getFocusMistakes(owner?: string | null): Promise<FocusPracticeMistake[]> {
+  return withLearningHistory("focusPractice", owner, readMistakes);
+}
+
+async function saveFocusMistakes(key: string, items: FocusPracticeMistake[]) {
   const sorted = [...items]
     .sort((a, b) =>
       a.lastMissedAt < b.lastMissedAt
@@ -132,12 +101,11 @@ async function saveFocusMistakes(items: FocusPracticeMistake[]) {
     )
     .slice(0, MAX_ITEMS);
 
-  const key = await getScopedFocusPracticeKey();
   await AsyncStorage.setItem(key, JSON.stringify(sorted));
 }
 
 export async function recordFocusMistake(
-  params: RecordMistakeParams
+  params: RecordMistakeParams, owner?: string | null
 ): Promise<void> {
   const topicId = clean(params.topicId);
   const topicTitle = clean(params.topicTitle) || topicId;
@@ -149,46 +117,48 @@ export async function recordFocusMistake(
 
   const id = mistakeId(topicId, question);
   const now = new Date().toISOString();
-  const items = await getFocusMistakes();
-  const existingIndex = items.findIndex((item) => item.id === id);
+  await withLearningHistory("focusPractice", owner, async key => {
+    const items = await readMistakes(key);
+    const existingIndex = items.findIndex((item) => item.id === id);
 
-  if (existingIndex >= 0) {
-    const existing = items[existingIndex];
+    if (existingIndex >= 0) {
+      const existing = items[existingIndex];
 
-    items[existingIndex] = {
-      ...existing,
-      topicTitle,
-      correctAnswer,
-      lastChosenAnswer: chosenAnswer,
-      choices: Array.isArray(params.choices)
-        ? params.choices.map(clean).filter(Boolean)
-        : existing.choices,
-      missCount: existing.missCount + 1,
-      lastMissedAt: now,
-    };
-  } else {
-    items.unshift({
-      id,
-      topicId,
-      topicTitle,
-      question,
-      correctAnswer,
-      lastChosenAnswer: chosenAnswer,
-      choices: Array.isArray(params.choices)
-        ? params.choices.map(clean).filter(Boolean)
-        : [],
-      missCount: 1,
-      correctAfterMissCount: 0,
-      firstMissedAt: now,
-      lastMissedAt: now,
-    });
-  }
+      items[existingIndex] = {
+        ...existing,
+        topicTitle,
+        correctAnswer,
+        lastChosenAnswer: chosenAnswer,
+        choices: Array.isArray(params.choices)
+          ? params.choices.map(clean).filter(Boolean)
+          : existing.choices,
+        missCount: existing.missCount + 1,
+        lastMissedAt: now,
+      };
+    } else {
+      items.unshift({
+        id,
+        topicId,
+        topicTitle,
+        question,
+        correctAnswer,
+        lastChosenAnswer: chosenAnswer,
+        choices: Array.isArray(params.choices)
+          ? params.choices.map(clean).filter(Boolean)
+          : [],
+        missCount: 1,
+        correctAfterMissCount: 0,
+        firstMissedAt: now,
+        lastMissedAt: now,
+      });
+    }
 
-  await saveFocusMistakes(items);
+    await saveFocusMistakes(key, items);
+  });
 }
 
 export async function recordFocusCorrect(
-  params: RecordCorrectParams
+  params: RecordCorrectParams, owner?: string | null
 ): Promise<void> {
   const topicId = clean(params.topicId);
   const question = clean(params.question);
@@ -196,22 +166,23 @@ export async function recordFocusCorrect(
   if (!topicId || !question) return;
 
   const id = mistakeId(topicId, question);
-  const items = await getFocusMistakes();
-  const index = items.findIndex((item) => item.id === id);
+  await withLearningHistory("focusPractice", owner, async key => {
+    const items = await readMistakes(key);
+    const index = items.findIndex((item) => item.id === id);
 
-  if (index < 0) return;
+    if (index < 0) return;
 
-  const existing = items[index];
-  items[index] = {
-    ...existing,
-    correctAfterMissCount: existing.correctAfterMissCount + 1,
-    lastCorrectAt: new Date().toISOString(),
-  };
+    const existing = items[index];
+    items[index] = {
+      ...existing,
+      correctAfterMissCount: existing.correctAfterMissCount + 1,
+      lastCorrectAt: new Date().toISOString(),
+    };
 
-  await saveFocusMistakes(items);
+    await saveFocusMistakes(key, items);
+  });
 }
 
-export async function clearFocusMistakes(): Promise<void> {
-  const key = await getScopedFocusPracticeKey();
-  await AsyncStorage.removeItem(key);
+export function clearFocusMistakes(owner?: string | null): Promise<void> {
+  return withLearningHistory("focusPractice", owner, key => AsyncStorage.removeItem(key));
 }

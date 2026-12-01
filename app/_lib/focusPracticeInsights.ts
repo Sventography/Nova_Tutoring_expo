@@ -62,10 +62,10 @@ function levelFor(score: number): "high" | "medium" | "low" {
   return "low";
 }
 
-export async function getFocusTopicInsights(): Promise<FocusTopicInsight[]> {
+export async function getFocusTopicInsights(owner?: string | null): Promise<FocusTopicInsight[]> {
   const [history, mistakes] = await Promise.all([
-    getQuizHistory(),
-    getFocusMistakes(),
+    getQuizHistory(owner),
+    getFocusMistakes(owner),
   ]);
 
   const topicIds = new Set<string>();
@@ -168,9 +168,9 @@ export async function getFocusTopicInsights(): Promise<FocusTopicInsight[]> {
 }
 
 export async function getFocusMistakesForTopic(
-  topicId: string
+  topicId: string, owner?: string | null
 ): Promise<FocusPracticeMistake[]> {
-  const all = await getFocusMistakes();
+  const all = await getFocusMistakes(owner);
 
   return all
     .filter((item) => String(item.topicId) === String(topicId))
