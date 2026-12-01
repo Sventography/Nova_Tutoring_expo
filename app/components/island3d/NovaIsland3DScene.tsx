@@ -80,6 +80,8 @@ export type Island3DDiscovery = {
 };
 
 type Props = {
+  lanternQuestLit?: boolean;
+  onOpenLanternQuest?: () => void;
   reduceResidentMotion?: boolean;
   focusedDistrict?:Interest|null;
   onDistrictPress?:(id:Interest)=>void;
@@ -14132,6 +14134,8 @@ function IslandWorld({
 export default function NovaIsland3DScene({
   reduceResidentMotion=false,focusedDistrict=null,onDistrictPress, districtIds=[], visitingShore=false,residentMotion=false,construction=false,
   level,
+  lanternQuestLit,
+  onOpenLanternQuest,
   height = 450,
   learningPulseToken = 0,
   dailyQuestReady = false,
@@ -15223,6 +15227,32 @@ const selectLegendary =
         }}
       >
         {sceneActive && <IslandFrameDriver />}
+        {lanternQuestLit !== undefined && (
+          <group position={[2.9, 0.52, 2.1]} onClick={(event) => {
+            event.stopPropagation();
+            onOpenLanternQuest?.();
+          }}>
+            <ScreenSpaceTapTarget pixels={48} y={0.5} minWorld={0.45} maxWorld={1.4} />
+            <mesh position={[0, 0.17, 0]}>
+              <cylinderGeometry args={[0.15, 0.24, 0.34, 8]} />
+              <meshStandardMaterial color="#546887" />
+            </mesh>
+            <mesh position={[0, 0.49, 0]}>
+              <octahedronGeometry args={[0.25]} />
+              <meshStandardMaterial color={lanternQuestLit ? "#67e8f9" : "#667b90"} emissive={lanternQuestLit ? "#18bddd" : "#000000"} emissiveIntensity={0.65} />
+            </mesh>
+            {lanternQuestLit && [0.4, 0.82, 1.24].map((step, index) => (
+              <mesh key={step} position={[-step, 0, step * 0.36]}>
+                <cylinderGeometry args={[0.12, 0.16, 0.08, 6]} />
+                <meshBasicMaterial color={index === 2 ? "#fde68a" : "#67e8f9"} />
+              </mesh>
+            ))}
+            {lanternQuestLit && <mesh position={[-1.24, 0.22, 0.4464]}>
+              <octahedronGeometry args={[0.14]} />
+              <meshBasicMaterial color="#fde68a" />
+            </mesh>}
+          </group>
+        )}
         {districtIds.length>0 && <ShoreClearance revision={[level,builderPlacements,decorationPlacements,placedKeepsakes,districtIds,legendaryCompanionIds,builderEditing]} onResult={setShoreClear}><DistrictShore ids={districtIds} level={level} activity={visitingShore&&residentMotion} celebrate={visitingShore&&construction} onExplore={visitingShore?onDistrictPress:undefined}/></ShoreClearance>}
         <IslandWorld
           reduceResidentMotion={reduceResidentMotion}
