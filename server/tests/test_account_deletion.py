@@ -77,7 +77,8 @@ class AccountDeletionTests(unittest.TestCase):
     self.assertEqual(response.get_json(), {"ok": True, "deleted": True})
     self.assertEqual(self.objects, self.unrelated)
     self.assertEqual(self.steps, [
-      "/auth/v1/user", "/storage/v1/object/avatars", "/rest/v1/ask_messages",
+      "/auth/v1/user", "/storage/v1/object/avatars", "/rest/v1/nova_ai_consents",
+      "/rest/v1/ai_memory_summaries", "/rest/v1/ask_messages",
       "/rest/v1/transactions", "/rest/v1/username_change_history",
       "/rest/v1/profiles", f"/auth/v1/admin/users/{self.owner}",
     ])
