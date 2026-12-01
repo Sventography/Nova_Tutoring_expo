@@ -1,5 +1,6 @@
 {
   "framework": null,
+  "git": {"deploymentEnabled": {"repair/deployed-web-router": false}},
   "buildCommand": "npx expo export -p web",
   "outputDirectory": "dist",
   "cleanUrls": true
