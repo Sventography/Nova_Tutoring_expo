@@ -44,6 +44,7 @@ import { useIslandDecorations } from "../context/IslandDecorationContext";
 import IslandBuilderPanel from "../components/island3d/IslandBuilderPanel";
 import IslandBuilderSceneControls from "../components/island3d/IslandBuilderSceneControls";
 import IslandEventPanel from "../components/island3d/IslandEventPanel";
+import LunisLanternQuest, { useLunisLantern } from "../components/island3d/LunisLanternQuest";
 import NovaGuideOverlay from "../components/NovaGuideOverlay";
 import { useCompanion } from "../context/CompanionContext";
 import { useUser } from "../context/UserContext";
@@ -855,6 +856,8 @@ export default function IslandScreen() {
 }
 function IslandScreenBody({ owner }: { owner: string | null }) {
   const { width } = useWindowDimensions();
+  const lanternQuest = useLunisLantern(owner);
+  const [showLanternQuest, setShowLanternQuest] = useState(false);
   const router = useRouter();
   const dailyQuests =
     useDailyQuests();
@@ -2055,9 +2058,26 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           </Pressable>
         ) : null}
 
+        {lanternQuest.ready && !islandBuilder.isEditing && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setShowLanternQuest(true)}
+            style={{ padding: 12, minHeight: 48, marginBottom: 10, backgroundColor: "#12283d", borderRadius: 12 }}
+          >
+            <Text style={{ color: "#67e8f9", fontWeight: "800" }}>
+              {lanternQuest.lit ? "Follow the lantern trail" : "See what Lunis found"}
+            </Text>
+            <Text style={{ color: "#e2e8f0", marginTop: 3 }}>
+              {lanternQuest.lit ? "A little star waits at the end of the path." : "A sleeping lantern. A strange blue-green mark."}
+            </Text>
+          </Pressable>
+        )}
+        {showLanternQuest && <LunisLanternQuest {...lanternQuest} onClose={() => setShowLanternQuest(false)} />}
         <View style={styles.sceneCard}>
           <IslandSceneBoundary onError={() => setSceneInteracting(false)}>
           <NovaIsland3DScene
+            lanternQuestLit={lanternQuest.ready && !islandBuilder.isEditing ? lanternQuest.lit : undefined}
+            onOpenLanternQuest={() => setShowLanternQuest(true)}
             onDistrictPress={setFocusedDistrict}
             focusedDistrict={focused}
             districtIds={shore.ids}
