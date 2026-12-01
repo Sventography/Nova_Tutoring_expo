@@ -1,0 +1,137 @@
+"""Test signed-in AI consent on a regular-mode local web export.
+
+Use the local public fixture key, the staging host used by test-account-switch-browser,
+EXPO_PUBLIC_BACKEND_URL=https://nova-fixture.invalid and QA_EXPORT. All HTTP calls
+outside the static export are intercepted. This exercises the UI and SDK only.
+"""
+import os
+import runpy
+import uuid
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+from browser_export import exported_site
+
+accounts = runpy.run_path(str(Path(__file__).with_name("test-account-switch-browser.py")))
+disclosure = "ask-openai-v1"
+
+
+def exercise(browser, origin):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
+    auth = accounts["LocalAuth"](origin)
+    user = {
+        "id": str(uuid.uuid4()), "aud": "authenticated", "role": "authenticated",
+        "email": accounts["EMAILS"][0], "user_metadata": {"username": "qa-eligible"},
+        "app_metadata": {"provider": "email", "providers": ["email"], "nova_ai_eligible": True},
+    }
+    auth.users[user["email"]] = user
+    granted = False
+    mutations = []
+    questions = []
+
+    def intercept(route):
+        nonlocal granted
+        request = route.request
+        url = urlsplit(request.url)
+        if url.hostname != "nova-fixture.invalid":
+            return auth.route(route)
+
+        def reply(data, status=200):
+            return route.fulfill(status=status, json=data, headers={
+                "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Headers": "*",
+                "Access-Control-Allow-Methods": "GET,PUT,POST,DELETE,OPTIONS",
+            })
+
+        if request.method == "OPTIONS":
+            return reply({})
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if auth.sessions.get(token, {}).get("id") != user["id"]:
+            return reply({"message": "Sign in"}, 401)
+        if url.path == "/api/ask/consent":
+            if request.method == "PUT":
+                assert request.post_data_json == {"disclosure_version": disclosure, "allow": True}
+                granted = True
+                mutations.append("allow")
+            elif request.method == "DELETE":
+                granted = False
+                mutations.append("withdraw")
+            elif request.method != "GET":
+                return reply({}, 405)
+            return reply({"ok": True, "disclosure_version": disclosure, "granted": granted})
+        if url.path == "/api/ask" and request.method == "POST":
+            assert granted and request.headers.get("x-nova-ai-disclosure") == disclosure
+            questions.append(request.post_data_json["question"])
+            return reply({"answer": "Synthetic classroom answer.", "coins_awarded": 0})
+        if url.path == "/api/ask/memory" and request.method == "DELETE":
+            mutations.append("erase")
+            return reply({"cleared": True})
+        return reply({}, 404)
+
+    context.route("**/*", intercept)
+    context.route_web_socket("**/*", lambda socket: socket.close())
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    later = page.get_by_text("Maybe Later", exact=True)
+    page.add_locator_handler(later, lambda: later.click())
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    try:
+        page.goto(origin + "/sign-in?mode=login")
+        page.get_by_label("Login email").fill(user["email"])
+        page.get_by_placeholder("••••••••").last.fill(accounts["PASSWORD"])
+        page.get_by_text("Log In", exact=True).last.click()
+        page.wait_for_function("location.pathname !== '/sign-in'")
+        page.goto(origin + "/ask")
+        field = page.locator("textarea,input:not([type=hidden])").filter(visible=True).last
+        question = "How do astronomers estimate orbital distance?"
+        denied = page.get_by_text("Online tutoring requires an eligible account and current AI permission.", exact=False).last
+        field.fill(question)
+        button("Send message").click()
+        expect(denied).to_be_visible()
+        expect(field).to_have_value(question)
+        assert questions == []
+
+        button("AI privacy").click()
+        expect(page.get_by_text("Optional online tutoring sends your question", exact=False)).to_be_visible()
+        button("Allow sharing with OpenAI").click()
+        expect(page.get_by_text("Online tutoring is on.", exact=True)).to_be_visible()
+        button("Close AI privacy").click()
+        field.fill(question)
+        button("Send message").click()
+        expect(page.get_by_text("Synthetic classroom answer.", exact=True)).to_be_visible()
+
+        page.reload()
+        expect(page.get_by_text("Online tutoring is on.", exact=True)).to_be_visible()
+        button("AI privacy").click()
+        button("Withdraw AI permission").click()
+        expect(page.get_by_text("Study locally with Discover, practice tools and story clues.", exact=True)).to_be_visible()
+        button("Close AI privacy").click()
+        field.fill(question)
+        button("Send message").click()
+        expect(denied).to_be_visible()
+        assert questions == [question]
+        assert mutations == ["allow", "withdraw"]
+
+        button("AI privacy").click()
+        button("Clear tutoring history and memory").click()
+        assert "erase" not in mutations
+        button("Confirm deletion of tutoring history and memory").click()
+        expect(page.get_by_text("Tutoring history and saved memory cleared.", exact=False)).to_be_visible()
+        assert mutations == ["allow", "withdraw", "erase"]
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+if __name__ == "__main__":
+    with exported_site() as origin, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ["QA_CHROMIUM"])
+        try:
+            exercise(browser, origin)
+        finally:
+            browser.close()
+    print("PASS signed-in local fixture consent, one authorized request, withdrawal and confirmed erasure")
