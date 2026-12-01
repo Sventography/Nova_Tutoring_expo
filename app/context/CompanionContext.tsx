@@ -332,24 +332,24 @@ function statusFromState(
   const entry =
     (id && normalized.companions[id]) ||
     emptyDailyEntry();
+  const earned = dailyFriendshipPoints(entry);
+  const remaining = DAILY_FRIENDSHIP_POINT_CAP - earned;
+  const available = (kind: CompanionInteractionKind) => Math.min(
+    Math.max(0, DAILY_CAPS[kind] - entry[kind]),
+    Math.ceil(remaining / FRIENDSHIP_POINTS_PER_ACTION[kind])
+  );
 
   return {
     date: normalized.date,
     tapsUsed: entry.tap,
     petsUsed: entry.pet,
     activitiesUsed: entry.activity,
-    tapsRemaining: Math.max(
-      0,
-      DAILY_CAPS.tap - entry.tap
-    ),
-    petsRemaining: Math.max(
-      0,
-      DAILY_CAPS.pet - entry.pet
-    ),
-    activitiesRemaining: Math.max(
-      0,
-      DAILY_CAPS.activity - entry.activity
-    ),
+    tapsRemaining: available("tap"),
+    petsRemaining: available("pet"),
+    activitiesRemaining: available("activity"),
+    friendshipPointsEarned: earned,
+    friendshipPointsRemaining: remaining,
+    friendshipPointCap: DAILY_FRIENDSHIP_POINT_CAP,
   };
 }
 

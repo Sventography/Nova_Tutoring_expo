@@ -1363,12 +1363,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
               ),
           };
         })
-        .filter(
-          (
-            item
-          ): item is FriendshipSummary =>
-            !!item
-        )
+        .filter(item => item !== null)
         .sort(
           (a, b) =>
             b.level - a.level ||
