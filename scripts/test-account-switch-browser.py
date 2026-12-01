@@ -11,7 +11,7 @@ import json
 import os
 import time
 import uuid
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import Error, sync_playwright
 from browser_export import exported_site
@@ -31,6 +31,9 @@ class LocalAuth:
         self.origin = origin
         self.users = {}
         self.sessions = {}
+        self.notes = {}
+        self.journal_writes = 0
+        self.journal_reads = 'visible'
 
     def session(self, user):
         now = int(time.time())
@@ -90,6 +93,28 @@ class LocalAuth:
             name = user['user_metadata']['username']
             profile = {'id': user['id'], 'username': name, 'display_name': name, 'coins': 0}
             return respond(profile if 'object+' in req.headers.get('accept', '') else [profile])
+        if url.path == '/rest/v1/journal_notes':
+            if not user:
+                return respond({'message': 'Sign in'}, 401)
+            uid = user['id']
+            if req.method == 'POST':
+                row = req.post_data_json
+                assert row['user_id'] == uid
+                self.notes[uid, row['id']] = row
+                self.journal_writes += 1
+                return respond(None, 201)
+            query = parse_qs(url.query)
+            assert query.get('user_id') == ['eq.' + uid]
+            if req.method == 'GET':
+                if self.journal_reads == 'hold' and self.journal_writes:
+                    # Reload will terminate this in-flight confirmation read.
+                    return
+                rows = [row for (owner, _), row in self.notes.items() if owner == uid]
+                return respond(rows if self.journal_reads == 'visible' else [])
+            if req.method == 'DELETE':
+                note_id = query['id'][0].removeprefix('eq.')
+                self.notes.pop((uid, note_id), None)
+                return respond(None)
         if req.method == 'GET' and url.path.startswith('/rest/v1/'):
             return respond([])
         return respond({'message': 'fixture operation unavailable'}, 403)
@@ -164,13 +189,30 @@ def verify():
             text('Sign Out').click()
             page.wait_for_function("location.pathname !== '/account'")
 
-        def save_note(title):
+        def save_note(title, interrupt=False):
             visit('/journal')
             page.get_by_role('button', name='New note', exact=True).click()
             page.get_by_label('Note title').fill(title)
             page.get_by_label('Note body').fill('Synthetic private note.')
-            page.get_by_role('button', name='Save note', exact=True).click()
-            text(title).wait_for()
+            save = page.get_by_role('button', name='Save note', exact=True)
+            if interrupt:
+                fixture.journal_reads = 'hold'
+                with page.expect_request(lambda r: '/rest/v1/journal_notes?' in r.url and
+                                         r.method == 'GET' and fixture.journal_writes == 1):
+                    save.click()
+                fixture.journal_reads = 'hidden'
+                page.reload(wait_until='domcontentloaded')
+                text('Saved notes are available on this device. Account sync will retry.').wait_for()
+                text(title).wait_for()
+                fixture.journal_reads = 'visible'
+                with page.expect_response(lambda r: '/rest/v1/journal_notes?' in r.url and
+                                          r.request.method == 'GET' and r.ok):
+                    page.get_by_role('button', name='Sync', exact=True).click()
+                text('Saved notes are available on this device. Account sync will retry.').wait_for(state='hidden')
+                assert fixture.journal_writes == 1, 'confirmed upload was replayed after reload'
+            else:
+                save.click()
+                text(title).wait_for()
             page.reload()
             text(title).wait_for()
 
@@ -186,8 +228,12 @@ def verify():
         page.get_by_placeholder('NovaUser').wait_for()
         assert page.evaluate('window.retiredWalletAccess') == [], 'Startup accessed a legacy or foreign wallet'
         assert page.evaluate("localStorage.getItem('@nova/coins:guest:v4')") == '37'
+        guest_note = 'Guest-only study note'
+        save_note(guest_note)
+        assert not fixture.notes, 'guest note reached the server fixture'
         authenticate(0, True)
-        save_note(a)
+        check_notes(None, guest_note)
+        save_note(a, interrupt=True)
         visit('/collections')
         page.get_by_placeholder('Front (question/prompt)').fill(card)
         page.get_by_placeholder('Back (answer)').fill('Synthetic answer.')
@@ -221,4 +267,4 @@ def verify():
 
 if __name__ == '__main__':
     verify()
-    print('PASS two mock registrations, login, account switching, private notes and study cards')
+    print('PASS two fixture registrations, sign-in, guest/account isolation, interrupted Journal read, reload without duplicate upload, and study cards')
