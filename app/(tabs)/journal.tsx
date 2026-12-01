@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useFonts } from "expo-font";
 import * as Print from "expo-print";
@@ -29,6 +29,13 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const [guestImportAvailable, setGuestImportAvailable] = useState(false);
   const [importing, setImporting] = useState(false);
   const [copyText, setCopyText] = useState<string | null>(null);
@@ -134,7 +141,11 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       const next = { ...edited, title: draft.title.trim() || "Untitled note", updatedAt: new Date().toISOString() };
       const r = await saveJournalNote(owner, next, { expected });
       await writeJournalDraft(owner, null);
-      if (active.current) { setDraft(null); showResultRef.current(r); }
+      if (active.current) {
+        if (Platform.OS !== "web") Keyboard.dismiss();
+        setDraft(null);
+        showResultRef.current(r);
+      }
       if (owner) void refreshCloud();
     } catch { if (active.current) setStatus("Could not save your note. Your editor remains open."); }
     finally { if (active.current) setSaving(false); }
@@ -227,7 +238,19 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   const visible = matchingNotes(notes, query);
   const ink = "#9f2539";
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" style={{ backgroundColor: tokens.card }} contentContainerStyle={s.page}>
+    <View style={{ flex: 1, backgroundColor: tokens.card }}>
+      {Platform.OS !== "web" && (draft || keyboardVisible) ? (
+        <View style={[s.keyboardBar, { borderBottomColor: tokens.border }]}>
+          {action("Hide keyboard", () => Keyboard.dismiss())}
+        </View>
+      ) : null}
+    <ScrollView
+      automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+      keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
+      keyboardShouldPersistTaps="handled"
+      style={{ flex: 1, backgroundColor: tokens.card }}
+      contentContainerStyle={s.page}
+    >
       <Text accessibilityRole="header" style={[s.title, { color: tokens.text }]}>My Journal</Text>
       <Text style={{ color: tokens.text, opacity: .8 }}>A place for study notes, questions and ideas.</Text>
       <Text style={{ color: tokens.text, opacity: .7 }}>{owner ? "Private to your account. Saved notes sync when connected." : "Guest notes stay on this device."}</Text>
@@ -264,6 +287,9 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         <TextInput accessibilityLabel="Note subject" placeholder="Subject (optional)" placeholderTextColor={tokens.text} value={draft.subject} onChangeText={subject => patch({ subject })} maxLength={80} style={[s.input, palette]} editable={!saving} />
         <TextInput accessibilityLabel="Note body" placeholder="Write or paste your notes…" placeholderTextColor={tokens.text} value={draft.body} onChangeText={body => patch({ body })} multiline maxLength={60000} textAlignVertical="top" style={[s.input, palette, { minHeight: 180 }]} editable={!saving} />
         <View style={s.actions}>
+          {action(saving ? "Saving…" : "Save note", () => void save(), saving || (!draft.title.trim() && !draft.body.trim()))}
+        </View>
+        <View style={s.actions}>
           {action("Paste", () => void Clipboard.getStringAsync().then(value => {
             if (!active.current) return;
             if (!value) {
@@ -286,7 +312,6 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         </View>
         <Text style={{ color: tokens.text, opacity: .7 }}>Draft is saved on this device as you type.</Text>
         <View style={s.actions}>
-          {action(saving ? "Saving…" : "Save note", () => void save(), saving || (!draft.title.trim() && !draft.body.trim()))}
           {action("Discard draft", () => change(null), saving)}
         </View>
         {tools({ title: draft.title || "Untitled note", body: draft.body })}
@@ -315,11 +340,13 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         </View>)}
       </View> : null}
     </ScrollView>
+    </View>
   );
 }
 const s = StyleSheet.create({
   page: { width: "100%", maxWidth: 820, alignSelf: "center", padding: 18, paddingBottom: 44, gap: 12 },
   title: { fontSize: 29, fontWeight: "700" }, heading: { fontSize: 20, fontWeight: "700" },
+  keyboardBar: { alignItems: "flex-end", paddingHorizontal: 18, paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth },
   body: { fontSize: 16, lineHeight: 24 }, actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   button: { minHeight: 44, borderWidth: 1, borderRadius: 9, justifyContent: "center", paddingHorizontal: 12, paddingVertical: 7 },
   card: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },

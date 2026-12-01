@@ -3,7 +3,8 @@
   "git": {
     "deploymentEnabled": {
       "repair/integrated-release-recovery": false,
-      "repair/optional-services-local-learning": false
+      "repair/optional-services-local-learning": false,
+      "fix/journal-ios-keyboard": false
     }
   },
   "outputDirectory": "dist",
