@@ -1,0 +1,32 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+const root = path.resolve(__dirname, '..');
+const source = fs.readFileSync(path.join(root, 'app/_lib/journalFormatting.ts'), 'utf8');
+const exportsObject = {};
+vm.runInNewContext(ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}}).outputText, {exports: exportsObject});
+const { appendJournalBlock, editJournalBlock, journalBlocks, journalHasText, toggleJournalCheck } = exportsObject;
+const start = 'Plan for today\nSecond paragraph\n## Study\n☐ First\n☐ Second';
+const checked = toggleJournalCheck(start, 4);
+assert.equal(checked, 'Plan for today\nSecond paragraph\n## Study\n☐ First\n☑ Second');
+assert.equal(toggleJournalCheck(checked, 4), start);
+assert.equal(toggleJournalCheck(start, 2), start);
+assert.deepEqual(Array.from(journalBlocks(checked), b=>[b.kind,b.text,b.checked]), [
+  ['paragraph','Plan for today\nSecond paragraph',false], ['heading','Study',false], ['check','First',false], ['check','Second',true],
+]);
+assert.equal(editJournalBlock(checked, journalBlocks(checked)[3], 'Another\nline'), 'Plan for today\nSecond paragraph\n## Study\n☐ First\n☑ Another line');
+assert.equal(appendJournalBlock('', 'heading').body, '## ');
+assert.equal(appendJournalBlock(checked, 'paragraph').line, 5);
+assert.equal(appendJournalBlock('two\nlines', 'paragraph').line, 0);
+assert.equal(appendJournalBlock('a'.repeat(60000), 'check'), null);
+assert.equal(journalHasText('## \n☐ \n• '), false);
+assert.equal(journalHasText('## Review'), true);
+const entry = fs.readFileSync(path.join(root, 'app/(tabs)/journal.tsx'), 'utf8');
+const ui = fs.readFileSync(path.join(root, 'app/components/JournalBodyBlocks.tsx'), 'utf8');
+assert.match(ui, /accessibilityRole="checkbox"/);
+assert.match(ui, /heading: \{ fontSize: 20, lineHeight: 28, fontWeight: "700" \}/);
+assert.match(entry, /saveJournalNote\(owner, \{ \.\.\.note, body, updatedAt: new Date\(\)\.toISOString\(\) \}, \{ expected: note \}\)/);
+console.log('Journal headings, checklist round trips, text editing and save wiring passed.');

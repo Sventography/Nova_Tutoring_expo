@@ -60,3 +60,8 @@ assert.equal(copy.subject.length,80);
 assert.equal(m.buildJournalCopy('discovery','film-cut','Title','Body').id,copy.id);
 assert.equal(m.buildJournalCopy('discovery','y','   ','body').title,'Untitled note');
 console.log('PASS: recovered-note gates, late heading, unique records, account keys, search, pinning, HTML escaping.');
+
+const formatted = m.noteHtml({title:'Study plan',body:'## Read <chapter>\n☑ First item\n☐ Second item'});
+assert.match(formatted, /<h2>Read &lt;chapter&gt;<\/h2>/);
+assert.ok(formatted.includes('☑ First item') && formatted.includes('☐ Second item'));
+assert.ok(!formatted.includes('## Read'));

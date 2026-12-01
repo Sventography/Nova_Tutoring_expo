@@ -13,7 +13,6 @@ from uuid import UUID
 import requests
 from flask import Response, jsonify, request
 
-from account_eligibility import permits_feature
 
 
 FLAT_SHIPPING_CENTS = 695
@@ -959,10 +958,6 @@ def register_merch_checkout_routes(
         user, auth_error = _authenticated_user()
         if auth_error:
             return auth_error
-
-        if not permits_feature(user, "nova_shop_eligible"):
-            return jsonify(ok=False, code="SHOP_INELIGIBLE",
-                           error="Checkout is unavailable for this account."), 403
 
         customer_email = str(
             (user or {}).get("email") or ""

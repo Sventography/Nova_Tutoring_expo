@@ -2,6 +2,8 @@ import type { ArchiveFlags, ArgDiscoveryState } from "../utils/argState";
 import { ARG_ACT1_FINALE_REPLY } from "../utils/argState";
 import { GARDEN_NOTE, TELESCOPE, RABBIT_LABEL, FOCUS_MARGIN, NORA_NOTEBOOK, CONTACT_SHEET, RELAY_TRANSCRIPT, LANTERN_SOURCE, SESSION_REVEAL, PENCIL_TRACE, LANTERN_TRACE, CURSOR_CLUE_LINES } from "./archiveArtifacts";
 
+import { journalBlocks } from "./journalFormatting";
+
 export type JournalNote = {
   id: string; title: string; subject: string; body: string; pinned: boolean;
   createdAt: string; updatedAt: string;
@@ -61,8 +63,14 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] || ch));
 }
 export function noteHtml(note: Pick<JournalNote, "title" | "body">): string {
-  return '<!doctype html><html><head><meta charset="UTF-8"><style>body{font:16px system-ui,sans-serif;color:#222;margin:42px}h1{font-size:25px}article{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}</style></head><body><h1>' +
-    escapeHtml(note.title) + '</h1><article>' + escapeHtml(note.body) + '</article></body></html>';
+  const body = journalBlocks(note.body).map(block => {
+    const text = escapeHtml(block.text);
+    return block.kind === "heading" ? '<h2>' + text + '</h2>' : '<div>' +
+      (block.kind === "check" ? (block.checked ? "☑ " : "☐ ") : block.kind === "bullet" ? "• " : "") +
+      (text || '<br>') + '</div>';
+  }).join("");
+  return '<!doctype html><html><head><meta charset="UTF-8"><style>body{font:16px system-ui,sans-serif;color:#222;margin:42px}h1{font-size:25px}h2{font-size:20px;margin:.4em 0}article{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}</style></head><body><h1>' +
+    escapeHtml(note.title) + '</h1><article>' + body + '</article></body></html>';
 }
 
 export function makeJournalNote(title = "", body = "", subject = ""): JournalNote {
