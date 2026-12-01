@@ -41,12 +41,14 @@ async function run() {
 
   const routes = [];
   const app = {use(middleware) { routes.push(middleware); }, post(url,fn) {routes.push({url, fn});}, get() {}, listen() {}};
+  let parserInstalled = false;
   const parser = () => {};
-  const express = Object.assign(() => app, {json: () => parser});
+  const express = Object.assign(() => app, {json: () => {parserInstalled = true; return parser;}});
   load('server/server/index.ts', {express: {default: express}, cors: {default: () => () => {}},
     dotenv: {default: {config() {}}}, stripe: {default: function Stripe() {}}});
   const ask = routes.find(route => route.url === '/api/ask');
-  assert.ok(routes.indexOf(ask) < routes.indexOf(parser));
+  assert.ok(ask, 'Legacy Express service keeps the Ask route retired');
+  assert.equal(parserInstalled, false, 'Retired route service never installs a request body parser');
   const response = {status(code) {this.code = code; return this;}, json() {return this;}};
   ask.fn(unread,response);
   assert.equal(response.code,410);

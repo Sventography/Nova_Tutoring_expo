@@ -6,6 +6,16 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
+function loadProfileIdentity() {
+  const source = fs.readFileSync(path.join(process.env.NOVA_TEST_ROOT || path.resolve(__dirname, '..'), 'app/_lib/profileIdentity.ts'), 'utf8');
+  const code = ts.transpileModule(source, {compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
+  }}).outputText;
+  const exported = {};
+  vm.runInNewContext(code, {exports: exported, URL, URLSearchParams, decodeURIComponent, encodeURIComponent, require});
+  return exported;
+}
+
 function pending() {
   let resolve;
   const promise = new Promise(done => { resolve = done; });
@@ -60,6 +70,7 @@ async function main() {
     from() {
       let id, updating = false;
       return {
+        async insert(row) { seeds.push(row); return {error: null}; },
         async upsert(row, opts) { assert.equal(opts.ignoreDuplicates, true); seeds.push(row); return {}; },
         select() { return this; }, eq(_field, owner) { id = owner; return this; },
         update() { updating = true; return this; },
@@ -93,6 +104,7 @@ async function main() {
       assert.equal(options.headers.Authorization, 'Bearer test-A');
       return deleteResponse;
     }, console: {log() {}, warn() {}},
+    URL, URLSearchParams, decodeURIComponent, encodeURIComponent,
     setTimeout(fn, delay) { if (!delay) queueMicrotask(fn); return 1; }, clearTimeout() {},
     require(name) {
       if (name === 'react') return react;
@@ -108,6 +120,7 @@ async function main() {
       if (name === '../../features/storage/withStorageLock') return locks;
       if (name === '../_lib/guestWallet') return {GUEST_META_KEY: '@nova/coins:guest:v4:meta:v2'};
       if (name === '../lib/supabase') return {supabase: db};
+      if (name === '../_lib/profileIdentity') return loadProfileIdentity();
       if (['expo-constants', '../_lib/passwordRecovery', '../_lib/journalStorage', '../utils/argState'].includes(name)) return {};
       throw new Error('Unexpected import ' + name);
     },
@@ -181,8 +194,8 @@ async function main() {
   refreshes[0].resolve({data: {session: session('A'), user: session('A').user}}); await settle();
   assert.equal(reads.length, beforeRefresh + 1, 'The SDK refresh notification hydrates exactly once');
   finish(reads.at(-1), 'LongSavedUsername'); await settle();
-  assert.equal(value.user.avatarUrl, null, 'Server-cleared photo replaces the local cached photo');
-  assert.equal(JSON.parse(storage.get('user.profile.v1')).avatarUrl, null);
+  assert.equal(value.user.avatarUrl, 'https://example.test/synthetic.jpg', 'A response without an avatar field does not erase a saved photo');
+  assert.equal(JSON.parse(storage.get('user.profile.v1')).avatarUrl, 'https://example.test/synthetic.jpg');
   await value.signOut(); await settle();
   foreground('active'); await settle();
   assert.equal(refreshes.length, 1, 'Foregrounding as a guest never requests a session refresh');

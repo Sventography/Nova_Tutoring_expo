@@ -20,6 +20,15 @@ import { cleanDeletedAccount, deletedAccountCleanupKey, resumeDeletedAccountClea
 import { supabase } from "../lib/supabase";
 import { REGISTRATION_PAUSED } from "../../features/privacy/eligibility";
 import { passwordRecoveryRedirect } from "../_lib/passwordRecovery";
+import {
+  avatarRepair,
+  canonicalAvatarWrite,
+  isSafeAvatarKey,
+  preferSavedAvatar,
+  preferSavedUsername,
+  usernameForNewAccount,
+  usernameRepair,
+} from "../_lib/profileIdentity";
 
 type LocalUserProfile = {
   id: string;
@@ -36,6 +45,7 @@ type LocalUserProfile = {
   avatarUri?: string | null;
   photoURL?: string | null;
   imageUrl?: string | null;
+  avatarKey?: string | null;
 
   askPersonality?: string | null;
   askMemoryTier?: string | null;
@@ -187,6 +197,11 @@ const BACKEND_BASE_URL = (
 
 const AVATAR_BUCKET = "avatars";
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+const SIGNED_AVATAR_SECONDS = 60 * 60 * 24 * 7;
+const PROFILE_COLUMNS =
+  "id, username, username_changed_at, contact_email, avatar_url, avatar_key, ask_personality, ask_memory_tier, ask_memory_limit";
+const PROFILE_COLUMNS_WITHOUT_AVATAR_KEY =
+  "id, username, username_changed_at, contact_email, avatar_url, ask_personality, ask_memory_tier, ask_memory_limit";
 
 type ParsedAvatarDataUri = {
   mimeType: "image/jpeg" | "image/png" | "image/webp";
@@ -297,10 +312,12 @@ function decodeBase64ToArrayBuffer(base64Value: string): ArrayBuffer {
 async function uploadAvatarToSupabase(
   userId: string,
   dataUri: string
-): Promise<string> {
+): Promise<{ key: string; publicUrl: string }> {
   const parsed = parseAvatarDataUri(dataUri);
   const fileBody = decodeBase64ToArrayBuffer(parsed.base64);
-  const objectPath = `${userId}/avatar.${parsed.extension}`;
+  // A new object name keeps the previous photo available until this one is saved,
+  // and the stored key does not depend on a cache-busting query string.
+  const objectPath = `${userId}/avatar-${Date.now()}.${parsed.extension}`;
 
   const { error: uploadError } = await supabase.storage
     .from(AVATAR_BUCKET)
@@ -348,13 +365,81 @@ async function uploadAvatarToSupabase(
     );
   }
 
-  const separator = publicUrl.includes("?") ? "&" : "?";
-  return `${publicUrl}${separator}v=${Date.now()}`;
+  return { key: objectPath, publicUrl };
 }
 
-function normalizeUsername(raw: string | null | undefined): string {
-  const base = (raw ?? "").trim() || "Student";
-  return base.slice(0, 8);
+function missingAvatarKey(error: any): boolean {
+  return /avatar_key/i.test(String(error?.message || error || ""));
+}
+
+const identityRepairs = new Set<string>();
+
+async function selectProfileRow(userId: string): Promise<{ data: any; error: any }> {
+  const first = await supabase
+    .from("profiles")
+    .select(PROFILE_COLUMNS)
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (!first.error || !missingAvatarKey(first.error)) return first;
+
+  return supabase
+    .from("profiles")
+    .select(PROFILE_COLUMNS_WITHOUT_AVATAR_KEY)
+    .eq("id", userId)
+    .maybeSingle();
+}
+
+async function writeProfileRow(
+  userId: string,
+  row: Record<string, any>
+): Promise<{ data: any; error: any }> {
+  const first = await supabase
+    .from("profiles")
+    .update(row)
+    .eq("id", userId)
+    .select("id")
+    .maybeSingle();
+
+  if (!first.error || !row.avatar_key || !missingAvatarKey(first.error)) {
+    return first;
+  }
+
+  const { avatar_key: _omitted, ...withoutKey } = row;
+  return supabase
+    .from("profiles")
+    .update(withoutKey)
+    .eq("id", userId)
+    .select("id")
+    .maybeSingle();
+}
+
+async function displayAvatarUrl(
+  key: string | null,
+  durableUrl: string | null
+): Promise<string | null> {
+  if (key) {
+    try {
+      const signed = await supabase.storage
+        .from(AVATAR_BUCKET)
+        .createSignedUrl(key, SIGNED_AVATAR_SECONDS);
+
+      const signedUrl = String(signed.data?.signedUrl || "").trim();
+      if (signedUrl) return signedUrl;
+    } catch {
+      // A private bucket without a signed URL can still fall back to the public URL.
+    }
+
+    try {
+      const pub = supabase.storage.from(AVATAR_BUCKET).getPublicUrl(key);
+      const publicUrl = String(pub.data?.publicUrl || "").trim();
+      if (publicUrl) return publicUrl;
+    } catch {
+      // Keep the durable URL already stored on the profile.
+    }
+  }
+
+  return durableUrl;
 }
 
 function usernameStatusError(status: string): Error {
@@ -578,32 +663,34 @@ async function seedProfileIfNeeded(
   email: string | null
 ) {
   try {
-    const row = {
+    /*
+     * INSERT, not UPSERT.
+     *
+     * Upsert with a seed payload rewrites an existing profile when the
+     * conflict resolution is "merge", and the seed payload carries the
+     * placeholder username and an empty photo. A duplicate primary key must
+     * fail the insert and leave the saved row untouched. The photo column is
+     * omitted so a new row does not explicitly store an empty avatar.
+     */
+    const row: Record<string, string> = {
       id: userId,
-      username,
-      contact_email: email,
-      avatar_url: null,
+      username: usernameForNewAccount(username),
       ask_personality: "encouraging",
-      // Protected entitlement defaults are supplied by the database.
       updated_at: new Date().toISOString(),
     };
 
-    /*
-     * Seed is CREATE-ONLY.
-     *
-     * Never let startup/profile hydration overwrite an existing profile with
-     * seed defaults such as avatar_url=null or ask_memory_limit=0. If another
-     * auth/profile path already created this user's row, ON CONFLICT must do
-     * nothing.
-     */
-    const { error } = await supabase.from("profiles").upsert(row, {
-      onConflict: "id",
-      ignoreDuplicates: true,
-    });
+    if (email) row.contact_email = email;
 
-    if (error) {
-      console.warn("[UserContext] seedProfileIfNeeded error:", error);
-    }
+    const { error } = await supabase.from("profiles").insert(row);
+
+    if (!error) return;
+
+    const code = String((error as any)?.code || "");
+    const message = String((error as any)?.message || error).toLowerCase();
+
+    if (code === "23505" || message.includes("duplicate key")) return;
+
+    console.warn("[UserContext] seedProfileIfNeeded error:", error);
   } catch (e) {
     console.warn("[UserContext] seedProfileIfNeeded threw:", e);
   }
@@ -660,14 +747,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       const authEmail = authUser?.email ?? null;
 
-      const readProfile = () => supabase
-        .from("profiles")
-        .select(
-          "id, username, username_changed_at, contact_email, avatar_url, ask_personality, ask_memory_tier, ask_memory_limit"
-        )
-        .eq("id", userId)
-        .maybeSingle();
-      let { data: row, error } = await readProfile();
+      let { data: row, error } = await selectProfileRow(userId);
 
       if (version !== ownerVersion.current) return;
       if (error) {
@@ -678,19 +758,55 @@ export function UserProvider({ children }: { children: ReactNode }) {
       if (!row) {
         await seedProfileIfNeeded(
           userId,
-          normalizeUsername(metaUsername),
+          metaUsername,
           authEmail
         );
+        // A concurrent creator may already have saved identity fields.
+        const reread = await selectProfileRow(userId);
         if (version !== ownerVersion.current) return;
-        // A concurrent creator may already have saved a name and photo.
-        // Only the owner-scoped read can establish which profile was created.
-        const reread = await readProfile();
-        if (reread.error || !reread.data) return;
+        if (reread.error) {
+          console.warn("[UserContext] hydrate profile reread error:", reread.error);
+          return;
+        }
+        if (!reread.data) return;
         row = reread.data;
       }
 
+      let local: LocalUserProfile | null = null;
+      if (profileRef.current?.id === userId) {
+        local = profileRef.current;
+      } else {
+        try {
+          const stored = await AsyncStorage.getItem(PROFILE_KEY);
+          const parsed = stored ? JSON.parse(stored) : null;
+          if (parsed?.id === userId) local = parsed;
+        } catch {
+          local = null;
+        }
+      }
+
       if (version !== ownerVersion.current) return;
-      const savedUsername = row.username?.trim() || normalizeUsername(metaUsername);
+      const savedUsername = preferSavedUsername(
+        row?.username,
+        local?.username ?? local?.name ?? local?.displayName,
+        metaUsername
+      );
+      const savedAvatar = preferSavedAvatar({
+        serverUrl: row?.avatar_url,
+        serverKey: row?.avatar_key,
+        localUrl:
+          local?.avatarUrl ??
+          local?.avatarUri ??
+          local?.avatar ??
+          local?.photoURL ??
+          local?.imageUrl,
+        localKey: local?.avatarKey,
+      });
+      const avatarShown = await displayAvatarUrl(
+        savedAvatar.key,
+        savedAvatar.durableUrl
+      );
+      if (version !== ownerVersion.current) return;
 
       let askMemoryLimit: number | null = null;
 
@@ -711,16 +827,42 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
         contactEmail: authEmail ?? row?.contact_email ?? null,
 
-        avatar: row?.avatar_url ?? null,
-        avatarUrl: row?.avatar_url ?? null,
-        avatarUri: row?.avatar_url ?? null,
-        photoURL: row?.avatar_url ?? null,
-        imageUrl: row?.avatar_url ?? null,
+        avatar: avatarShown,
+        avatarUrl: avatarShown,
+        avatarUri: avatarShown,
+        photoURL: avatarShown,
+        imageUrl: avatarShown,
+        avatarKey: savedAvatar.key,
 
         askPersonality: normalizeAskPersonality(row?.ask_personality),
         askMemoryTier: row?.ask_memory_tier ?? "free",
         askMemoryLimit,
       };
+
+      if (row) {
+        const repair: Record<string, string> = {};
+        const repairedUsername = usernameRepair(row.username, savedUsername);
+        if (repairedUsername) repair.username = repairedUsername;
+
+        const repairedAvatar = avatarRepair(
+          { url: row.avatar_url, key: row.avatar_key },
+          savedAvatar
+        );
+        if (repairedAvatar?.avatar_key && isSafeAvatarKey(userId, repairedAvatar.avatar_key)) {
+          repair.avatar_key = repairedAvatar.avatar_key;
+        }
+        if (repairedAvatar?.avatar_url) repair.avatar_url = repairedAvatar.avatar_url;
+
+        const repairSignature = `${userId}:${JSON.stringify(repair)}`;
+        if (Object.keys(repair).length && !identityRepairs.has(repairSignature)) {
+          identityRepairs.add(repairSignature);
+          repair.updated_at = new Date().toISOString();
+          const { error: repairError } = await writeProfileRow(userId, repair);
+          if (repairError) {
+            console.warn("[UserContext] identity repair error:", repairError);
+          }
+        }
+      }
 
       if (
         row &&
@@ -967,11 +1109,83 @@ export function UserProvider({ children }: { children: ReactNode }) {
         id: supabaseUserId || "local",
       };
 
+    const hasOwn = (
+      key: keyof LocalUserProfile
+    ): boolean =>
+      Object.prototype.hasOwnProperty.call(
+        patch,
+        key
+      );
+
+    const avatarFields = [
+      "avatar",
+      "avatarUrl",
+      "avatarUri",
+      "photoURL",
+      "imageUrl",
+    ] as const;
+    const hasAvatarPatch = avatarFields.some((key) => hasOwn(key));
+    let avatarCandidate: string | null | undefined;
+    if (hasOwn("avatar")) avatarCandidate = patch.avatar;
+    else if (hasOwn("avatarUrl")) avatarCandidate = patch.avatarUrl;
+    else if (hasOwn("avatarUri")) avatarCandidate = patch.avatarUri;
+    else if (hasOwn("photoURL")) avatarCandidate = patch.photoURL;
+    else if (hasOwn("imageUrl")) avatarCandidate = patch.imageUrl;
+
+    const canonicalAvatar = hasAvatarPatch
+      ? canonicalAvatarWrite(
+          typeof avatarCandidate === "string" ? avatarCandidate : null
+        )
+      : null;
+    const candidateKey = isSafeAvatarKey(supabaseUserId, patch.avatarKey)
+      ? String(patch.avatarKey).trim()
+      : isSafeAvatarKey(supabaseUserId, canonicalAvatar?.avatar_key)
+        ? canonicalAvatar?.avatar_key ?? null
+        : null;
+    const patchedKey = candidateKey;
+    const ownedAvatar =
+      canonicalAvatar?.avatar_key && !candidateKey
+        ? null
+        : canonicalAvatar;
+    const displayPhoto =
+      typeof avatarCandidate === "string" &&
+      /^https:\/\//i.test(avatarCandidate.trim())
+        ? avatarCandidate.trim()
+        : ownedAvatar?.avatar_url ?? null;
+
+    /*
+     * Username changes belong to change_username(). A generic profile patch
+     * must not copy a blank or placeholder name over the saved one.
+     * An empty, local, or expiring photo must not replace the saved photo.
+     */
     const next: LocalUserProfile = {
       ...previous,
       ...patch,
       id: supabaseUserId ?? "local",
+      username: previous.username,
+      name: previous.name,
+      displayName: previous.displayName,
+      usernameChangedAt: previous.usernameChangedAt,
     };
+
+    if (hasAvatarPatch || hasOwn("avatarKey")) {
+      if (!ownedAvatar && !patchedKey) {
+        next.avatar = previous.avatar;
+        next.avatarUrl = previous.avatarUrl;
+        next.avatarUri = previous.avatarUri;
+        next.photoURL = previous.photoURL;
+        next.imageUrl = previous.imageUrl;
+        next.avatarKey = previous.avatarKey;
+      } else {
+        const shown = displayPhoto ?? previous.avatarUrl ?? previous.avatar ?? null;
+        next.avatar = shown;
+        next.avatarUrl = shown;
+        next.avatarUri = shown;
+        next.photoURL = shown;
+        next.imageUrl = shown;
+        next.avatarKey = patchedKey ?? previous.avatarKey ?? null;
+      }
+    }
 
     // Optimistic local update.
     setProfileSnapshot(next);
@@ -982,14 +1196,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const hasOwn = (
-      key: keyof LocalUserProfile
-    ): boolean =>
-      Object.prototype.hasOwnProperty.call(
-        patch,
-        key
-      );
-
     const row: any = {
       updated_at: new Date().toISOString(),
     };
@@ -998,49 +1204,16 @@ export function UserProvider({ children }: { children: ReactNode }) {
      * Identity fields remain intentionally excluded.
      * Username changes use change_username().
      * Login-email changes use Supabase Auth.
+     * Avatar writes accept only a durable https URL or this user's storage key.
+     * Null, file, blob, and data URIs are ignored so they cannot clear a photo.
      */
 
-    // --------------------------------------------------------
-    // Avatar
-    // --------------------------------------------------------
+    if (ownedAvatar?.avatar_url) {
+      row.avatar_url = ownedAvatar.avatar_url;
+    }
 
-    const hasAvatarPatch =
-      hasOwn("avatar") ||
-      hasOwn("avatarUrl") ||
-      hasOwn("avatarUri") ||
-      hasOwn("photoURL") ||
-      hasOwn("imageUrl");
-
-    if (hasAvatarPatch) {
-      let avatarCandidate:
-        | string
-        | null
-        | undefined;
-
-      if (hasOwn("avatar")) {
-        avatarCandidate =
-          patch.avatar;
-      } else if (hasOwn("avatarUrl")) {
-        avatarCandidate =
-          patch.avatarUrl;
-      } else if (hasOwn("avatarUri")) {
-        avatarCandidate =
-          patch.avatarUri;
-      } else if (hasOwn("photoURL")) {
-        avatarCandidate =
-          patch.photoURL;
-      } else if (hasOwn("imageUrl")) {
-        avatarCandidate =
-          patch.imageUrl;
-      }
-
-      if (
-        typeof avatarCandidate === "string" ||
-        avatarCandidate === null
-      ) {
-        row.avatar_url =
-          avatarCandidate;
-      }
+    if (patchedKey) {
+      row.avatar_key = patchedKey;
     }
 
     // --------------------------------------------------------
@@ -1083,9 +1256,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      const { data: saved, error } = await supabase
-        .from("profiles").update(row).eq("id", supabaseUserId)
-        .select("id").maybeSingle();
+      const { data: saved, error } = await writeProfileRow(
+        supabaseUserId,
+        row
+      );
 
       if (error || !saved?.id) {
         console.warn(
@@ -1161,6 +1335,18 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
     if (error) {
       throw toFriendlyAuthError(error);
+    }
+
+    const savedName = String((data as any)?.username || candidate);
+    try {
+      // Keep signup metadata aligned with the saved name so a later profile
+      // create cannot treat the original signup name as the current one.
+      await supabase.auth.updateUser({ data: { username: savedName } });
+    } catch (metadataError) {
+      console.warn(
+        "[UserContext] username metadata sync warning:",
+        metadataError
+      );
     }
 
     await hydrateProfileFromSupabase(
@@ -1303,33 +1489,60 @@ export function UserProvider({ children }: { children: ReactNode }) {
       );
     }
 
-    let persistentUri: string | null = null;
+    // An empty value must not delete the saved photo.
+    if (!uri) {
+      return (
+        profileRef.current?.avatarUri ??
+        profileRef.current?.avatarUrl ??
+        profileRef.current?.avatar ??
+        null
+      );
+    }
 
-    if (uri === null) {
-      persistentUri = null;
-    } else if (uri.startsWith("data:image/")) {
-      persistentUri = await uploadAvatarToSupabase(
+    let objectKey: string | null = null;
+    let durableUrl: string | null = null;
+
+    if (uri.startsWith("data:image/")) {
+      const uploaded = await uploadAvatarToSupabase(
         supabaseUserId,
         uri
       );
+      objectKey = uploaded.key;
+      durableUrl = uploaded.publicUrl;
     } else if (/^https?:\/\//i.test(uri)) {
-      // Compatibility path for an already-uploaded avatar URL.
-      persistentUri = uri;
+      const canonical = canonicalAvatarWrite(uri);
+      if (
+        canonical?.avatar_key &&
+        !isSafeAvatarKey(supabaseUserId, canonical.avatar_key)
+      ) {
+        throw new Error("That photo does not belong to this account.");
+      }
+      if (!canonical?.avatar_url && !canonical?.avatar_key) {
+        throw new Error(
+          "That photo link expires or is only stored on this device. Please choose the photo again."
+        );
+      }
+      objectKey = canonical?.avatar_key ?? null;
+      durableUrl = canonical?.avatar_url ?? null;
     } else {
       throw new Error(
         "That photo was only available temporarily. Please choose it again so Nova can upload it permanently."
       );
     }
 
+    const shown =
+      (await displayAvatarUrl(objectKey, durableUrl)) || durableUrl;
+
     await updateProfile({
-      avatar: persistentUri,
-      avatarUrl: persistentUri,
-      avatarUri: persistentUri,
-      photoURL: persistentUri,
-      imageUrl: persistentUri,
+      avatar: shown,
+      avatarUrl: shown,
+      avatarUri: shown,
+      photoURL: shown,
+      imageUrl: shown,
+      avatarKey: objectKey,
     });
 
-    return persistentUri;
+    return shown;
   };
 
   const setAskPersonality = async (
