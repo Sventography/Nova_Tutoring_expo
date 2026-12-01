@@ -73,6 +73,7 @@ def exercise(browser, origin):
         final_body = 'Second observation, still offline.'
         page.get_by_label('Note body').fill(final_body)
         button('Save note').click()
+        expect(page.get_by_label("Note body")).to_have_count(0)
         expect(page.get_by_text(final_body, exact=True)).to_be_visible()
         assert auth.notes == {} and auth.journal_writes == 0 and interrupted
         page.reload()
