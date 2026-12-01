@@ -105,6 +105,27 @@ def verify():
         context.route_web_socket('**/*', lambda ws: ws.close())
         context.add_init_script("localStorage.setItem('@nova/dailyGreeting.v1:guest', "
                                 "new Date().toLocaleDateString('sv-SE'));")
+        # A previous build could have left an unscoped mirror. On every boot,
+        # observe access to it and an unrelated, account-scoped coin cache.
+        context.add_init_script("""
+          if (!sessionStorage.getItem('seededFixture')) {
+            localStorage.setItem('@nova/coins:user:former-owner', '194');
+            localStorage.setItem('@nova/coins.v1', '73');
+            localStorage.setItem('@nova/coins:guest:v4', '37');
+            sessionStorage.setItem('seededFixture', '1');
+          }
+          window.retiredWalletAccess = [];
+          const observedKeys = ['@nova/coins.v1', '@nova/coins:user:former-owner'];
+          for (const method of ['getItem', 'setItem', 'removeItem']) {
+            const original = Storage.prototype[method];
+            Storage.prototype[method] = function(key, ...args) {
+              if (this === localStorage && observedKeys.includes(key)) {
+                window.retiredWalletAccess.push([method, key]);
+              }
+              return original.call(this, key, ...args);
+            };
+          }
+        """)
         page = context.new_page()
         page.set_default_timeout(10000)
 
@@ -159,6 +180,10 @@ def verify():
             assert not text(hidden).count()
 
         a, b, card = 'Isolated note A', 'Isolated note B', 'Isolated flashcard A'
+        visit('/sign-in')
+        page.get_by_placeholder('NovaUser').wait_for()
+        assert page.evaluate('window.retiredWalletAccess') == [], 'Startup accessed a legacy or foreign wallet'
+        assert page.evaluate("localStorage.getItem('@nova/coins:guest:v4')") == '37'
         authenticate(0, True)
         save_note(a)
         visit('/collections')
@@ -168,6 +193,12 @@ def verify():
         text(card).wait_for()
         logout()
         check_notes(None, a)
+        assert page.evaluate('window.retiredWalletAccess') == [], 'Guest restored a retired wallet'
+        # Existing explicit sign-out starts a fresh guest wallet; a stale mirror
+        # must not resurrect 73 or transfer the former account's cached 194.
+        assert page.evaluate("localStorage.getItem('@nova/coins:guest:v4')") in (None, '0')
+        assert page.evaluate("localStorage.getItem('@nova/coins.v1')") == '73'
+        assert page.evaluate("localStorage.getItem('@nova/coins:user:former-owner')") == '194'
         authenticate(1, True)
         check_notes(None, a)
         save_note(b)

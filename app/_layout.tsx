@@ -12,13 +12,8 @@ import AppProviders from "./AppProviders";
 import { AiPlanProvider } from "./context/AiPlanContext";
 import ThemeOverlay from "./components/ThemeOverlay";
 import { FxProvider } from "./context/FxProvider";
-import { coinsAutoBoot } from "./utils/coins-autoboot";
 
 export default function RootLayout() {
-  React.useEffect(() => {
-    coinsAutoBoot();
-  }, []);
-
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <AppProviders>
