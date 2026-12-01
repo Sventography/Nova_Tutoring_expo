@@ -9,6 +9,7 @@ import os
 import json  # used for raw payload pretty-print in owner emails
 import re    # used for simple coin-pack detection + helpers
 from datetime import datetime, timezone
+from uuid import UUID
 
 from flask import Flask, request, jsonify, Response
 from flask_cors import CORS
@@ -637,11 +638,6 @@ def _verify_supabase_access_token(access_token: str):
   )
 
   if response.status_code != 200:
-    print(
-      "[account-delete] token verification failed:",
-      response.status_code,
-      response.text[:1000],
-    )
     return None
 
   try:
@@ -700,6 +696,24 @@ register_merch_checkout_routes(
 )
 
 
+def _delete_account_avatars(user_id: str):
+  # UserContext writes these three exact object names. A format change can leave
+  # older versions in Storage even when the profile points to only the latest.
+  paths = [f"{user_id}/avatar.{ext}" for ext in ("jpg", "png", "webp")]
+  response = requests.delete(
+    f"{SUPABASE_URL}/storage/v1/object/avatars",
+    headers=supabase_headers({"Content-Type": "application/json"}),
+    json={"prefixes": paths},
+    timeout=15,
+  )
+  data = response.json()
+  # A project where the optional bucket was never created has no Nova avatars.
+  if response.status_code in (400, 404) and isinstance(data, dict) and data.get("code") == "NoSuchBucket":
+    return
+  if response.status_code != 200 or not isinstance(data, list):
+    raise RuntimeError("Avatar cleanup failed.")
+
+
 def _delete_public_rows(table: str, column: str, user_id: str):
   response = requests.delete(
     supabase_rest_url(table),
@@ -712,10 +726,7 @@ def _delete_public_rows(table: str, column: str, user_id: str):
   )
 
   if response.status_code not in (200, 204):
-    raise RuntimeError(
-      f"Could not delete {table}: "
-      f"{response.status_code} {response.text[:1000]}"
-    )
+    raise RuntimeError(f"Could not delete {table}.")
 
 
 def _delete_supabase_auth_user(user_id: str):
@@ -730,10 +741,7 @@ def _delete_supabase_auth_user(user_id: str):
   )
 
   if response.status_code not in (200, 204):
-    raise RuntimeError(
-      "Could not delete the Supabase Auth user: "
-      f"{response.status_code} {response.text[:1000]}"
-    )
+    raise RuntimeError("Could not delete the Supabase Auth user.")
 
 
 @app.post("/api/account/delete")
@@ -758,7 +766,7 @@ def delete_current_account():
 
   payload = request.get_json(silent=True) or {}
 
-  if payload.get("confirmation") != "DELETE_MY_ACCOUNT":
+  if not isinstance(payload, dict) or payload.get("confirmation") != "DELETE_MY_ACCOUNT":
     return jsonify({
       "ok": False,
       "error": "Permanent deletion was not explicitly confirmed.",
@@ -774,23 +782,27 @@ def delete_current_account():
 
   try:
     verified_user = _verify_supabase_access_token(access_token)
-  except Exception as error:
-    print("[account-delete] verification exception:", repr(error))
+  except Exception:
+    app.logger.warning("[account-delete] Auth verification unavailable")
     return jsonify({
       "ok": False,
       "error": "Nova could not verify the signed-in account.",
     }), 503
 
-  user_id = norm((verified_user or {}).get("id"))
-
-  if not user_id:
+  try:
+    user_id = str(UUID((verified_user or {})["id"]))
+  except (AttributeError, KeyError, TypeError, ValueError):
     return jsonify({
       "ok": False,
       "error": "The signed-in account could not be verified.",
     }), 401
 
+  stage = "avatar storage"
   try:
+    _delete_account_avatars(user_id)
+
     # These tables have user ids but no foreign-key cascade.
+    stage = "account data"
     _delete_public_rows("ask_messages", "user_id", user_id)
     _delete_public_rows("transactions", "user_id", user_id)
     _delete_public_rows(
@@ -803,23 +815,22 @@ def delete_current_account():
     _delete_public_rows("profiles", "id", user_id)
 
     # Finally remove the actual login from auth.users.
+    stage = "login"
     _delete_supabase_auth_user(user_id)
-
-    print("[account-delete] permanently deleted user:", user_id)
 
     return jsonify({
       "ok": True,
       "deleted": True,
     }), 200
 
-  except Exception as error:
-    print("[account-delete] deletion failed:", repr(error))
+  except Exception:
+    app.logger.warning("[account-delete] cleanup failed at %s", stage)
 
     return jsonify({
       "ok": False,
       "error": (
         "Nova could not finish deleting the account. "
-        "Please try again. No service-role credentials were exposed."
+        "Please try again."
       ),
     }), 500
 
