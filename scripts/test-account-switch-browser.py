@@ -34,6 +34,10 @@ class LocalAuth:
         self.notes = {}
         self.journal_requests = 0
         self.journal_writes = 0
+        self.journal_cursors = {}
+        self.journal_replays = 0
+        self.lose_next_write_reply = False
+        self.held_save = None
         self.held_confirmation = False
         self.journal_reads = 'visible'
 
@@ -95,17 +99,41 @@ class LocalAuth:
             name = user['user_metadata']['username']
             profile = {'id': user['id'], 'username': name, 'display_name': name, 'coins': 0}
             return respond(profile if 'object+' in req.headers.get('accept', '') else [profile])
+        if url.path == '/rest/v1/rpc/nova_apply_journal_mutation':
+            self.journal_requests += 1
+            if not user:
+                return respond({'message': 'Sign in'}, 401)
+            change = req.post_data_json
+            uid = user['id']
+            assert req.method == 'POST' and change['p_owner'] == uid
+            device = (uid, change['p_client'])
+            sequence = change['p_sequence']
+            key = (uid, change['p_id'])
+            last = self.journal_cursors.get(device, 0)
+            op = change['p_op']
+            if op == 'confirm':
+                assert change['p_note'] is None and sequence <= last
+                return respond({'status': 'replayed', 'present': key in self.notes})
+            if sequence <= last:
+                self.journal_replays += 1
+                return respond({'status': 'replayed', 'present': key in self.notes})
+            if op == 'save':
+                self.notes[key] = {**change['p_note'], 'id': key[1], 'user_id': uid}
+            else:
+                assert op == 'delete' and change['p_note'] is None
+                self.notes.pop(key, None)
+            self.journal_cursors[device] = sequence
+            self.journal_writes += 1
+            if self.lose_next_write_reply:
+                self.lose_next_write_reply = False
+                self.held_save = key
+                return  # Server committed. The browser will close before receiving its reply.
+            return respond({'status': 'applied', 'present': key in self.notes})
         if url.path == '/rest/v1/journal_notes':
             self.journal_requests += 1
             if not user:
                 return respond({'message': 'Sign in'}, 401)
             uid = user['id']
-            if req.method == 'POST':
-                row = req.post_data_json
-                assert row['user_id'] == uid
-                self.notes[uid, row['id']] = row
-                self.journal_writes += 1
-                return respond(None, 201)
             query = parse_qs(url.query)
             assert query.get('user_id') == ['eq.' + uid]
             if req.method == 'GET':
@@ -114,11 +142,13 @@ class LocalAuth:
                     self.held_confirmation = True
                     return
                 rows = [row for (owner, _), row in self.notes.items() if owner == uid]
+                if 'id' in query:
+                    target = query['id'][0].removeprefix('eq.')
+                    rows = [row for row in rows if row['id'] == target]
+                    if 'object+' in req.headers.get('accept', ''):
+                        return respond(rows[0] if rows else None)
                 return respond(rows if self.journal_reads == 'visible' else [])
-            if req.method == 'DELETE':
-                note_id = query['id'][0].removeprefix('eq.')
-                self.notes.pop((uid, note_id), None)
-                return respond(None)
+            return respond({'message': 'Journal writes must carry replay receipts'}, 405)
         if req.method == 'GET' and url.path.startswith('/rest/v1/'):
             return respond([])
         return respond({'message': 'fixture operation unavailable'}, 403)
@@ -160,6 +190,7 @@ def verify():
         """)
         page = context.new_page()
         page.set_default_timeout(10000)
+        page.expose_function('mutationCommitted', lambda: fixture.held_save is not None)
         dismiss_welcome = page.get_by_text('Maybe Later', exact=True)
         page.add_locator_handler(dismiss_welcome, lambda: dismiss_welcome.click())
 
@@ -196,7 +227,7 @@ def verify():
             text('Sign Out').click()
             page.wait_for_function("location.pathname !== '/account'")
 
-        def save_note(title, interrupt=False):
+        def save_note(title, interrupt=False, peer_action=None):
             visit('/journal')
             page.get_by_role('button', name='New note', exact=True).click()
             page.get_by_label('Note title').fill(title)
@@ -217,6 +248,33 @@ def verify():
                     page.get_by_role('button', name='Sync', exact=True).click()
                 text('Saved notes are available on this device. Account sync will retry.').wait_for(state='hidden')
                 assert fixture.journal_writes == 1, 'confirmed upload was replayed after reload'
+            elif peer_action:
+                before = fixture.journal_writes
+                before_replays = fixture.journal_replays
+                fixture.held_save = None
+                fixture.lose_next_write_reply = True
+                save.click()
+                page.wait_for_function('() => window.mutationCommitted()')
+                assert fixture.journal_writes == before + 1
+                # The other device writes to the same account after the lost response.
+                updated_body = 'Replacement from the second device'
+                if peer_action == 'edit':
+                    fixture.notes[fixture.held_save]['body'] = updated_body
+                else:
+                    assert peer_action == 'delete'
+                    del fixture.notes[fixture.held_save]
+                page.reload(wait_until='domcontentloaded')
+                page.wait_for_function("""owner => {
+                  const data = localStorage.getItem('@nova/journal/v1/user/' + owner);
+                  return data && JSON.parse(data).pending.length === 0;
+                }""", arg=fixture.held_save[0])
+                assert fixture.journal_writes == before + 1
+                assert fixture.journal_replays == before_replays + 1
+                if peer_action == 'delete':
+                    assert fixture.held_save not in fixture.notes
+                    text(title).wait_for(state='hidden')
+                    return
+                text(updated_body).wait_for()
             else:
                 save.click()
                 text(title).wait_for()
@@ -256,7 +314,8 @@ def verify():
         assert page.evaluate("localStorage.getItem('@nova/coins:user:former-owner')") == '194'
         authenticate(1, True)
         check_notes(None, a)
-        save_note(b)
+        save_note(b, peer_action='edit')
+        save_note('Removed on another device', peer_action='delete')
         logout()
         authenticate(0, False)
         check_notes(a, b)
