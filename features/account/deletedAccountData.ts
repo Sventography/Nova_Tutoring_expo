@@ -36,6 +36,7 @@ async function clearOwnerData(owner: string) {
   const exact = new Set([
     discoveryStorageKey(owner), discoveryOpenedKey(owner), discoveryStreakKey(owner),
     journeyKey(owner), profileKey(owner), collectionKey(true, owner, owner),
+    "@nova/merchStartUntil.v1:" + owner,
     "@nova/coins:user:" + owner, "@nova/coins:user:" + owner + ":meta:v2",
     "@island/state.v2:" + owner, "@island/daily_login_xp_date.v2:" + owner,
     "@nova/dailyGreeting.v1:" + owner, "@nova/islandGuide.v2:" + owner,
