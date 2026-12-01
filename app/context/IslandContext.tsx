@@ -366,6 +366,7 @@ export function IslandProvider({ children }: { children: ReactNode }) {
   const authoritative = usesAuthoritativeIslandProgress(SUPABASE_URL, userId);
   const ownerRef = useRef<string | null>(userId);
   const loadEpochRef = useRef(0);
+  const loadedEpochRef = useRef<number | null>(null);
   const ownerEpochRef = useRef(0);
 
   const [xp, setXp] = useState(0);
@@ -499,7 +500,7 @@ export function IslandProvider({ children }: { children: ReactNode }) {
     if (ownerRef.current !== userId) return;
     const epoch = ++loadEpochRef.current;
     const current = () => isCurrentIslandLoad(userId, epoch, ownerRef.current, loadEpochRef.current);
-    let verified = false;
+    let loaded = false;
     setLoading(true);
     setReady(false);
 
@@ -526,7 +527,7 @@ export function IslandProvider({ children }: { children: ReactNode }) {
         setLastGain(0);
         setLastGainReason("");
         setLastGainAt(null);
-        verified = true;
+        loaded = true;
         return;
       }
 
@@ -639,6 +640,7 @@ export function IslandProvider({ children }: { children: ReactNode }) {
 
       await persistLocal(snapshot, gain);
 
+      loaded = true;
       if (current() && shouldSyncLocalProgressToRemote) {
         await persistRemote(
           snapshot.xp,
@@ -650,7 +652,8 @@ export function IslandProvider({ children }: { children: ReactNode }) {
     } finally {
       if (current()) {
         setLoading(false);
-        setReady(!authoritative || verified);
+        loadedEpochRef.current = loaded ? epoch : null;
+        setReady(loaded);
       }
     }
   }, [
@@ -668,6 +671,9 @@ export function IslandProvider({ children }: { children: ReactNode }) {
     async (delta, reason, _meta) => {
       if (ownerRef.current !== userId) throw new Error("Island account changed");
       if (authoritative) throw new Error("Registered Island XP requires a verified server operation");
+      if (loadedEpochRef.current !== loadEpochRef.current) {
+        throw new Error("Load your saved Island progress before adding XP.");
+      }
       const amount = Math.floor(Number(delta));
       if (!Number.isFinite(amount) || amount <= 0) return;
 

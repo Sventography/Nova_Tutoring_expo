@@ -18,7 +18,7 @@ const STATE_PREFIX = "@nova/study-expedition:completed:v1:";
 export default function StudyExpeditionsScreen() {
   const router = useRouter();
   const { tokens } = useTheme();
-  const { addIslandXp } = useIsland();
+  const { addIslandXp, ready: islandReady, loading: islandLoading, refreshIsland } = useIsland();
   const { supabaseUserId } = useUser() as { supabaseUserId?: string | null };
   const [dateKey] = useState(localExpeditionDateKey);
   const expedition = useMemo(() => expeditionForDate(dateKey), [dateKey]);
@@ -95,6 +95,10 @@ export default function StudyExpeditionsScreen() {
     setSaving(true);
     setError(null);
     try {
+      if (!islandReady) {
+        await refreshIsland();
+        return;
+      }
       // Mark before the XP update to prevent repeated taps from farming the reward.
       // This is a small, local-only beta reward; cross-device grants need a
       // server-side idempotency key before the feature is promoted.
@@ -162,14 +166,14 @@ export default function StudyExpeditionsScreen() {
           <View style={[S.panel, { borderColor: tokens.accent, backgroundColor: tokens.card }]}>
             <Text style={[S.panelHeading, { color: tokens.text }]}>The path is clear!</Text>
             <Text style={[S.body, { color: tokens.cardText }]}>You solved all three challenges and got {firstTryCount} right on your first try. Mistakes are part of learning.</Text>
-            <Text style={[S.body, { color: tokens.cardText }]}>{reviewing ? "Review complete. You've already earned today's reward." : "Finish to save your progress and earn 5 Island XP once today."}</Text>
+            <Text style={[S.body, { color: tokens.cardText }]}>{reviewing ? "Review complete. You've already earned today's reward." : !islandReady ? "Your answers are ready. Load your Island progress before saving this reward." : "Finish to save your progress and earn 5 Island XP once today."}</Text>
             {reviewing ? (
               <Pressable style={[S.primary, { backgroundColor: tokens.accent }]} onPress={() => { setReviewing(false); setCompleted(true); }}>
                 <Text style={S.primaryText}>Return to expedition</Text>
               </Pressable>
             ) : (
-              <Pressable style={[S.primary, { backgroundColor: tokens.accent }]} onPress={() => { void complete(); }} disabled={saving}>
-                <Text style={S.primaryText}>{saving ? "Saving..." : "Complete expedition"}</Text>
+              <Pressable style={[S.primary, { backgroundColor: tokens.accent }]} onPress={() => { void complete(); }} disabled={saving || islandLoading}>
+                <Text style={S.primaryText}>{islandLoading ? "Loading Island progress…" : !islandReady ? "Retry Island progress" : saving ? "Saving..." : "Complete expedition"}</Text>
               </Pressable>
             )}
           </View>

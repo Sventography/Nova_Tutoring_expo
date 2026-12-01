@@ -1979,7 +1979,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           <View style={styles.progressHeader}>
             <View>
               <Text style={styles.stage}>
-                {ready ? islandStage : "Waking your island…"}
+                {ready ? islandStage : loading ? "Waking your island…" : "Progress unavailable. Tap Refresh island to retry."}
               </Text>
               <Text style={styles.level}>Island Level {islandLevel}</Text>
             </View>

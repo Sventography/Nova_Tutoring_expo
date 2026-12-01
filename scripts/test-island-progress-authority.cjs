@@ -26,7 +26,7 @@ for(const test of cases)test();
 const provider = fs.readFileSync(path.join(root,"app/context/IslandContext.tsx"),"utf8");
 const refresh = provider.slice(provider.indexOf("const refreshIsland ="),provider.indexOf("const addIslandXp ="));
 assert.ok(refresh.indexOf("if (authoritative)") < refresh.indexOf("AsyncStorage.getItem(storageKey(userId))"));
-assert.ok(refresh.includes("setReady(!authoritative || verified)"));
+assert.ok(refresh.includes("setReady(loaded)"));
 assert.ok(provider.includes('if (authoritative) throw new Error("Registered Island XP requires a verified server operation")'));
 assert.ok(provider.includes("if (!ready || authoritative || ownerRef.current !== userId)"));
 console.log("PASS: "+(cases.length+4)+" Island authority checks (offline)");
