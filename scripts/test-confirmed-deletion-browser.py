@@ -37,36 +37,47 @@ with exported_site() as site, sync_playwright() as pw:
         page=ctx.new_page()
         page.set_default_timeout(22000)
         label=lambda n:page.get_by_text(n,exact=True).last
-        page.goto(site+'/sign-in',wait_until='domcontentloaded')
-        page.get_by_placeholder('NovaUser').fill('qadelete')
-        page.get_by_placeholder('you@example.com').fill(accounts['EMAILS'][0])
-        for field in page.get_by_placeholder('••••••••').all():
-            field.fill(accounts['PASSWORD'])
+        page.goto(site+'/register',wait_until='domcontentloaded')
+        nickname = page.get_by_label('Username', exact=True)
+        expect(nickname).to_have_attribute('placeholder', 'Username or nickname')
+        page.get_by_placeholder('Email', exact=True).fill(accounts['EMAILS'][0])
+        page.get_by_placeholder('Password', exact=True).fill(accounts['PASSWORD'])
         label('Create Account').click()
-        page.wait_for_function("location.pathname !== '/sign-in'")
+        expect(label('Use a nickname for your Nova profile.')).to_be_visible()
+        assert fixture.users == {}
+        page.get_by_role('button', name='OK', exact=True).click()
+        nickname.fill('qadelete')
+        with page.expect_response(lambda r: '/auth/v1/signup' in r.url and r.ok):
+            label('Create Account').click()
+        expect(label('Your Nova Tutoring account is ready.')).to_be_visible()
         user=fixture.users[accounts['EMAILS'][0]]
+        assert user['user_metadata'] == {'username': 'qadelete'}
         # Keep the unrelated daily greeting from competing with the deletion modal.
         page.evaluate("(owner) => localStorage.setItem('@nova/dailyGreeting.v1:' + owner, new Date().toLocaleDateString('sv-SE'))", user['id'])
         page.goto(site+'/account',wait_until='domcontentloaded')
         expect(label('Sign Out')).to_be_visible()
-        data_key='@nova/quizHistory.v1:'+user['id']
-        timer='@nova/merchStartUntil.v1:'+user['id']
-        page.evaluate("""([history, timer]) => {
-            localStorage.setItem(history, '[{"title":"Deleted fixture"}]');
-            localStorage.setItem(timer, '9999999999999');
-            localStorage.setItem('@nova/quizHistory.v1:other-fixture-account','other-owner-bytes');
-            localStorage.setItem('@nova/quizHistory.v1:guest','guest-bytes');
-        }""",[data_key,timer])
+        prefixes = ['@nova/quizHistory.v1:', '@nova/merchStartUntil.v1:',
+                    '@nova/ask/pending-withdrawal/', '@nova/companion.active/',
+                    '@nova/active-companion/', '@nova/companion.friendship.v1/',
+                    '@nova/companion.friendship.daily.v1/']
+        page.evaluate("""([prefixes, owner]) => {
+            for (const prefix of prefixes) {
+                localStorage.setItem(prefix + owner, 'deleted-owner-bytes');
+                localStorage.setItem(prefix + 'other-fixture-account', 'other-owner-bytes');
+                localStorage.setItem(prefix + 'guest', 'guest-bytes');
+            }
+        }""", [prefixes, user['id']])
         label('Delete My Account Permanently').click()
         page.get_by_placeholder('Enter current password').fill(accounts['PASSWORD'])
         label('Delete Forever').click()
         page.wait_for_function("location.pathname !== '/account'")
         page.reload(wait_until='domcontentloaded')
         assert erased == [user['id']] and not fixture.users
-        assert page.evaluate('([k,t])=>[localStorage.getItem(k),localStorage.getItem(t)]',[data_key,timer]) == [None,None]
-        assert page.evaluate("localStorage.getItem('@nova/quizHistory.v1:other-fixture-account')")=='other-owner-bytes'
-        assert page.evaluate("localStorage.getItem('@nova/quizHistory.v1:guest')")=='guest-bytes'
+        for prefix in prefixes:
+            values = page.evaluate("""([prefix, owner]) => [owner, 'other-fixture-account', 'guest']
+                .map(id => localStorage.getItem(prefix + id))""", [prefix, user['id']])
+            assert values == [None, 'other-owner-bytes', 'guest-bytes'], (prefix, values)
         assert page.evaluate("localStorage.getItem('nova.supabase.auth.v3')") is None
-        print('PASS actual Account screen: create synthetic account, reauthenticate, perform one confirmed deletion, return/reload as guest, remove owner history/merch timer/session, preserve guest and second-owner bytes.')
+        print('PASS nickname-only registration, one reauthenticated deletion, guest reload, owner history, commerce, companion and withdrawal data erased, other-owner and guest data preserved.')
     finally:
         browser.close()
