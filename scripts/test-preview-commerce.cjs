@@ -31,14 +31,19 @@ async function run() {
   }
 
   for (const file of ['app/checkout/success.tsx', 'app/checkout/coin/index.tsx',
-    'app/(checkout)/coin.tsx', 'app/_payments.tsx', 'app/payments.tsx', 'app/_buy-coins.tsx',
-    'app/(payments)/checkout.tsx', 'app/(tabs)/shop_backup_2026-04-15.tsx', 'app/tabs/shop.tsx']) {
+    'app/(checkout)/coin.tsx', 'app/_payments.tsx', 'app/payments.tsx',
+    'app/(payments)/checkout.tsx']) {
     assert.match(fs.readFileSync(file, 'utf8'), /export default legacyCheckoutRoute\(\w+\)/, file);
   }
 
   const react = {createElement: (type, props) => ({type, props})};
   const {default: billing} = load('app/billing.tsx', {react, 'expo-router':{Redirect:'Redirect'}});
   assert.deepEqual(billing(), {type:'Redirect', props:{href:'/(tabs)/shop'}});
+
+  for (const file of ['app/_buy-coins.tsx', 'app/(tabs)/shop_backup_2026-04-15.tsx', 'app/tabs/shop.tsx']) {
+    const { default: retiredRoute } = load(file, {'./billing': billing, '../billing': billing});
+    assert.deepEqual(retiredRoute(), {type:'Redirect', props:{href:'/(tabs)/shop'}});
+  }
 
   // This legacy endpoint must stay closed even when deploy credentials are configured.
   const {default: handler} = load('api/order-email.ts', {});

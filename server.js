@@ -339,61 +339,11 @@ app.get("/checkout/cancel", (_req, res) =>
 /* -------------------------------------------------
  * Fulfillment helper (client polls after success)
  * ------------------------------------------------- */
-const OWNABLE = new Set([
-  "tee_nova_glow","hoodie_nova","beanie_nova","pajamas","pajama_bottoms","sweat_bottoms","hat",
-  "cursor_glow","cursor_orb","cursor_star_trail",
-  "theme_neon","theme_starry","theme_pink","theme_dark","theme_mint","theme_glitter",
-  "theme_black_gold","theme_crimson_dream","theme_emerald_wave","theme_neon_purple","theme_silver_frost",
-  "plushie_nova_pajamas","plushie_bunny_classic","plushie_bunny_white","plushie_star",
-  "plushie_bunny_book","plushie_devil","plushie_purple","bundle_neon"
-]);
-const COIN_PACKS = { pack_1k: 1000, pack_5k: 5000 };
-
-app.post("/api/fulfill", async (req, res) => {
-  try {
-    const { sku, tx, shipping } = req.body || {};
-    if (!sku) return res.status(400).json({ ok:false, error:"Missing sku" });
-
-    if (sku in COIN_PACKS) return res.json({ ok:true, type:"coins", coins:COIN_PACKS[sku], tx });
-    if (OWNABLE.has(sku))   return res.json({ ok:true, type:"ownable", sku, tx });
-
-    if (shipping) {
-      const owner = cfg.STORE_OWNER_EMAIL || cfg.SMTP_USER;
-      if (!owner) return res.status(500).json({ ok:false, error:"No recipient email configured" });
-
-      const body = `
-Tangible order (via /api/fulfill)
-SKU: ${sku}
-TX: ${tx || "-"}
-Ship To:
-  Name: ${shipping.fullName}
-  Email: ${shipping.email}
-  Phone: ${shipping.phone || "-"}
-  Addr1: ${shipping.line1}
-  Addr2: ${shipping.line2 || "-"}
-  City: ${shipping.city}
-  State: ${shipping.state}
-  ZIP: ${shipping.postalCode}
-  Country: ${shipping.country}
-Received: ${new Date().toISOString()}
-`.trim();
-
-      const t = await getTransport();
-      await t.sendMail({
-        from: cfg.SMTP_USER,
-        to: owner,
-        subject: `[Nova Tangible] ${sku} requested`,
-        text: body,
-        html: `<pre>${body.replace(/</g,"&lt;")}</pre>`
-      });
-      return res.json({ ok:true, type:"tangible", sku, tx });
-    }
-
-    return res.status(400).json({ ok:false, error:`Unknown SKU: ${sku}` });
-  } catch (e) {
-    console.error("fulfill error:", e);
-    res.status(500).json({ ok:false, error:"Server error" });
-  }
+app.post("/api/fulfill", (_req, res) => {
+  return res.status(410).json({
+    ok: false,
+    error: "This checkout cannot verify purchases. Keep your receipt for support.",
+  });
 });
 
 /* -------------------------------------------------

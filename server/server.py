@@ -4045,89 +4045,10 @@ def ask_api():
 # Fulfillment endpoint for Stripe redirects (/checkout/success)
 # -------------------------------------------------
 
-def _infer_coin_pack_from_sku(sku: str) -> int:
-  """
-  Very lightweight coin-pack detector:
-  - If sku looks like it has digits in it, we grab the first integer and return it as 'coins'.
-  - Example: 'coins_1000', 'coins:2500-pack' → 1000 / 2500
-  - If nothing is parsable, returns 0.
-  """
-  if not sku:
-    return 0
-  s = str(sku).lower()
-  if "coin" not in s:
-    return 0
-  nums = re.findall(r"\d+", s)
-  if not nums:
-    return 0
-  try:
-    return int(nums[0])
-  except Exception:
-    return 0
-
-
 @app.post("/api/fulfill")
 def api_fulfill():
-  """
-  Fulfillment endpoint called by the Expo /checkout/success screen.
-
-  Expected body (current client):
-    { "sku": "<sku>", "tx": "<stripe_session_id>" }
-
-  Response shape expected by the client:
-    - For coin packs:
-        { ok: true, type: "coins", sku, tx, coins: <int> }
-    - For ownable items (themes, cursors, plushies, etc.):
-        { ok: true, type: "ownable", sku, tx }
-
-  This endpoint does NOT manage entitlements directly. The front end
-  (PurchasesContext + grant()) is the source of truth for ownership.
-  """
-  body = request.get_json(silent=True) or {}
-  print("[fulfill] incoming body:", body)
-
-  sku = body.get("sku")
-  tx = body.get("tx") or body.get("session_id") or body.get("stripeSessionId")
-
-  if not sku:
-    return jsonify(ok=False, error="missing sku"), 400
-
-  hinted_type = (
-    body.get("type")
-    or body.get("kind")
-    or body.get("purchase_type")
-    or ""
-  ).strip().lower()
-
-  coins = 0
-  is_coin_pack = False
-
-  if hinted_type == "coins":
-    coins = int(body.get("coins") or 0)
-    if coins <= 0:
-      coins = _infer_coin_pack_from_sku(str(sku))
-    is_coin_pack = coins > 0
-  else:
-    coins = _infer_coin_pack_from_sku(str(sku))
-    is_coin_pack = coins > 0
-
-  if is_coin_pack and coins > 0:
-    print(f"[fulfill] treating sku={sku!r} as coin-pack with {coins} coins")
-    return jsonify(
-      ok=True,
-      type="coins",
-      sku=sku,
-      tx=tx,
-      coins=coins,
-    )
-
-  print(f"[fulfill] treating sku={sku!r} as ownable (non-coin) item")
-  return jsonify(
-    ok=True,
-    type="ownable",
-    sku=sku,
-    tx=tx,
-  )
+  # Legacy clients treated this response as proof of payment.
+  return jsonify(ok=False, error="This checkout cannot verify purchases. Keep your receipt for support."), 410
 
 # ---------------------- Coin order email + purchases endpoint --------------------------
 
