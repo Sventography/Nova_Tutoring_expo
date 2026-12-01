@@ -3115,9 +3115,17 @@ def _ask_logic():
       error="OpenAI not configured on server",
     ), 500
 
-  if request.content_length is None or request.content_length > 160_000:
+  if not request.is_json:
+    return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 415
+  if request.content_length is not None and request.content_length > 160_000:
     return jsonify(ok=False, error="Ask text is too long."), 413
-  body = request.get_json(silent=True)
+  raw = request.stream.read(160_001)
+  if len(raw) > 160_000:
+    return jsonify(ok=False, error="Ask text is too long."), 413
+  try:
+    body = json.loads(raw)
+  except (ValueError, UnicodeError, RecursionError):
+    return jsonify(ok=False, error="Invalid tutoring request."), 400
   allowed_fields = {"question", "prompt", "q", "history", "personality", "archive_client_managed"}
   if not isinstance(body, dict) or set(body) - allowed_fields:
     return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 400

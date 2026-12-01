@@ -1,5 +1,7 @@
 """Exercise the release Flask routes using synthetic Auth, database and OpenAI responses."""
 import importlib.util
+import os
+import sys
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +11,8 @@ from ask_privacy import DISCLOSURE
 
 spec = importlib.util.spec_from_file_location("nova_tutoring_api", Path(__file__).parents[1] / "server.py")
 api = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(api)
+with patch.dict(os.environ, clear=True), patch.dict(sys.modules, {"dotenv": None}):
+    spec.loader.exec_module(api)
 
 
 class AskPrivacyTests(unittest.TestCase):
