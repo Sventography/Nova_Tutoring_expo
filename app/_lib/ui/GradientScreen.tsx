@@ -6,7 +6,7 @@ type Variant = "dark" | "relax";
 type Props = { variant?: Variant; children: React.ReactNode; style?: ViewStyle };
 
 export function GradientScreen({ variant = "dark", children, style }: Props) {
-  const colors = variant === "dark" ? ["#0b1020", "#000000"] : ["#ffd6e7", "#ffffff"];
+  const colors: [string, string] = variant === "dark" ? ["#0b1020", "#000000"] : ["#ffd6e7", "#ffffff"];
   return (
     <LinearGradient colors={colors} start={{ x: 0.1, y: 0 }} end={{ x: 1, y: 1 }} style={[{ flex: 1 }, style]}>
       {children}

@@ -23,7 +23,7 @@ export async function setJSON(key: string, data: any): Promise<boolean> {
 }
 
 export async function keys(): Promise<string[]> {
-  try { return await AsyncStorage.getAllKeys(); } catch { return []; }
+  try { return [...await AsyncStorage.getAllKeys()]; } catch { return []; }
 }
 
 export default { get, set, del, getJSON, setJSON, keys };

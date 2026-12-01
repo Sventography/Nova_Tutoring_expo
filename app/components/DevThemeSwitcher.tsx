@@ -12,10 +12,10 @@ export default function DevThemeSwitcher() {
   const { setThemeById, tokens, themeId } = useTheme();
   return (
     <View style={{ flexDirection:"row", alignItems:"center", padding:8, margin:8, borderRadius:10, borderWidth:1, borderColor:tokens.border, backgroundColor:tokens.card }}>
-      <Text style={{ color: tokens.subtext, marginRight:8 }}>Theme: {themeId}</Text>
-      {btn(()=>setThemeById("theme:neon"), "Neon", tokens.tint)}
-      {btn(()=>setThemeById("theme:starry"), "Starry", tokens.tint)}
-      {btn(()=>setThemeById("theme:blackgold"), "Black&Gold", tokens.tint)}
+      <Text style={{ color: tokens.cardText, marginRight:8 }}>Theme: {themeId}</Text>
+      {btn(()=>setThemeById("theme:neon"), "Neon", tokens.accent)}
+      {btn(()=>setThemeById("theme:starry"), "Starry", tokens.accent)}
+      {btn(()=>setThemeById("theme:blackgold"), "Black&Gold", tokens.accent)}
     </View>
   );
 }

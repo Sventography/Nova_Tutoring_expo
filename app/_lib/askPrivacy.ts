@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Session } from "@supabase/supabase-js";
+import { isEligible } from "../../features/privacy/eligibility";
 import { BACKEND_URL } from "../utils/ask";
 
 export const ASK_DISCLOSURE = "ask-openai-v1";
@@ -48,8 +49,7 @@ export async function clearAskMemory(token: string, owner: string) {
 export function useAskPrivacy(session: Session | null) {
   const owner = session?.user.id;
   const token = session?.access_token;
-  const eligible = !!owner && !!token && !session?.user.is_anonymous &&
-    session?.user.app_metadata?.nova_ai_eligible === true && process.env.EXPO_PUBLIC_ISOLATED_PREVIEW !== "true";
+  const eligible = !!token && isEligible(session?.user, "ask") && process.env.EXPO_PUBLIC_ISOLATED_PREVIEW !== "true";
   const key = "@nova/ask/pending-withdrawal/" + encodeURIComponent(owner ?? "");
   const [choice, setChoice] = useState({ owner, granted: false, busy: false, message: "" });
   const generation = useRef(0);

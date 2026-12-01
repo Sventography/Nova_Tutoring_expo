@@ -15199,9 +15199,7 @@ const selectLegendary =
             );
           }
         }}
-        style={
-          StyleSheet.absoluteFill
-        }
+        style={StyleSheet.absoluteFillObject}
         dpr={
           Platform.OS === "web"
             ? [1, 1.25]
@@ -15345,9 +15343,7 @@ const selectLegendary =
 
       <View
         pointerEvents="box-none"
-        style={
-          StyleSheet.absoluteFill
-        }
+        style={StyleSheet.absoluteFillObject}
       >
         <View
           pointerEvents="none"

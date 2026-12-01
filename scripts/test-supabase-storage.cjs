@@ -69,6 +69,9 @@ async function testAccountTransport() {
       {EXPO_PUBLIC_SUPABASE_URL: origin},
       {EXPO_PUBLIC_SUPABASE_ANON_KEY: 'test-key'}, {},
       {...configured, EXPO_PUBLIC_SUPABASE_URL: 'bad-url'},
+      {...configured, EXPO_PUBLIC_SUPABASE_URL: 'http://auth.example.test'},
+      {...configured, EXPO_PUBLIC_SUPABASE_URL: 'https://fixture:pass@auth.example.test'},
+      {...configured, EXPO_PUBLIC_SUPABASE_URL: 'https://auth.example.test/?key=fixture'},
     ]) {
       const {exports, calls} = configure('ios', false, env, {sdk: realSdk, values, transport});
       const {supabase, isSupabaseConfigured} = exports;

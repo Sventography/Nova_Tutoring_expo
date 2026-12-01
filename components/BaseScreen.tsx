@@ -2,14 +2,14 @@ import React from "react";
 import { View } from "react-native";
 import GradientBg from "./GradientBg";
 import HeaderBar from "./HeaderBar";
-import DonateFab from "./DonateFab";
+import DonateFab from "./DonateFAB";
 
 type Props = {
   children: React.ReactNode;
   donate?: boolean;            // show donate fab? default true
   headerRight?: React.ReactNode;
   hideCoins?: boolean;         // hide coin pill
-  colors?: string[];           // gradient colors
+  colors?: React.ComponentProps<typeof GradientBg>["colors"];           // gradient colors
 };
 export default function BaseScreen({ children, donate=true, headerRight, hideCoins, colors }: Props) {
   return (

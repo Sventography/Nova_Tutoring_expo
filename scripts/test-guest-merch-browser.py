@@ -1,4 +1,4 @@
-"""Tap a real physical catalog item on an isolated preview. All external traffic is blocked."""
+"""Verify the guest Shop gate on a local export. All external traffic is blocked."""
 import os
 from urllib.parse import urlsplit
 from browser_export import exported_site
@@ -22,13 +22,10 @@ with exported_site() as site, sync_playwright() as automation:
         label = lambda name: page.get_by_text(name,exact=True).first
         page.add_locator_handler(label('Maybe Later'),lambda: label('Maybe Later').click())
         page.goto(site + '/shop', wait_until='domcontentloaded')
-        expect(label('Nova Plushie (Pajamas)')).to_be_visible()
-        label('$60').click()
-        expect(page.get_by_role('alert')).to_contain_text('Purchases unavailable in this preview')
-        assert not page.get_by_text('Shipping details',exact=True).count()
-        assert not any('/checkout' in path or '/api/merch' in path or 'coin-order' in path or path=='/api/order' for _,path in external_routes)
-        page.get_by_role('button',name='OK',exact=True).click()
-        expect(label('Nova Plushie (Pajamas)')).to_be_visible()
-        print('PASS guest tapped a $60 physical plushie, saw the preview purchase gate, dismissed it and stayed in Shop. No shipping form or order/checkout request.')
+        expect(label('The Shop is available only to eligible accounts.')).to_be_visible()
+        assert not page.get_by_text('Shipping details', exact=True).count()
+        assert not any('/checkout' in path or '/api/merch' in path or 'coin-order' in path or path == '/api/order'
+                       for _, path in external_routes)
+        print('PASS guest Shop gate shows no shipping form or order/checkout request.')
     finally:
         browser.close()

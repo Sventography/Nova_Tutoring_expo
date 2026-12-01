@@ -7,10 +7,13 @@ import json
 import secrets
 import time
 from typing import Any, Callable
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 import requests
 from flask import Response, jsonify, request
+
+from account_eligibility import permits_feature
 
 
 FLAT_SHIPPING_CENTS = 695
@@ -44,6 +47,7 @@ def register_merch_checkout_routes(
     resend_from_email: str,
     shop_owner_email: str,
     checkout_enabled: bool = False,
+    public_origin: str = "https://nove-tutoring-backend.onrender.com",
     extract_bearer_token: Callable[[], str | None],
     verify_access_token: Callable[[str], dict | None],
 ):
@@ -65,6 +69,12 @@ def register_merch_checkout_routes(
     resend_key = (resend_api_key or "").strip()
     resend_from = (resend_from_email or "").strip()
     owner_email = (shop_owner_email or "").strip()
+
+    origin = urlsplit(public_origin.rstrip("/"))
+    checkout_enabled = checkout_enabled and bool(
+        origin.scheme == "https" and origin.hostname and not origin.username
+        and not origin.password and not origin.path and not origin.query and not origin.fragment
+    )
 
     _CONFIG.update(
         registered=True,
@@ -204,7 +214,7 @@ def register_merch_checkout_routes(
             )
 
         user_id = str((user or {}).get("id") or "").strip()
-        if not user_id:
+        if not user_id or user.get("is_anonymous"):
             return None, (
                 jsonify(
                     ok=False,
@@ -228,14 +238,12 @@ def register_merch_checkout_routes(
 
         shipping = {
             "name": pick("name", "fullName", "recipient"),
-            "phone": pick("phone", "contactPhone", "phoneNumber"),
             "address1": pick("address1", "line1", "addressLine1"),
             "address2": pick("address2", "line2", "addressLine2"),
             "city": pick("city"),
             "state": pick("state", "region"),
             "postalCode": pick("postalCode", "zip", "zipCode"),
             "country": pick("country") or "US",
-            "notes": pick("notes", "instructions"),
         }
 
         required = ("name", "address1", "city", "state", "postalCode", "country")
@@ -952,6 +960,10 @@ def register_merch_checkout_routes(
         if auth_error:
             return auth_error
 
+        if not permits_feature(user, "nova_shop_eligible"):
+            return jsonify(ok=False, code="SHOP_INELIGIBLE",
+                           error="Checkout is unavailable for this account."), 403
+
         customer_email = str(
             (user or {}).get("email") or ""
         ).strip()
@@ -972,7 +984,9 @@ def register_merch_checkout_routes(
                 error="Physical checkout is temporarily unavailable.",
             ), 503
 
-        body = request.get_json(silent=True) or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(ok=False, error="Invalid checkout details."), 400
 
         forbidden_price_keys = {
             "amount",
@@ -1107,7 +1121,7 @@ def register_merch_checkout_routes(
                 error="Nova could not create a valid merchandise checkout.",
             ), 500
 
-        root = request.url_root.rstrip("/")
+        root = origin.geturl()
         success_url = (
             f"{root}/checkout/merch/success"
             "?session_id={CHECKOUT_SESSION_ID}"
@@ -1178,7 +1192,6 @@ def register_merch_checkout_routes(
                 client_reference_id=order_id,
                 metadata={
                     "nova_merch_order_id": order_id,
-                    "nova_user_id": user_id,
                     "nova_sku": sku,
                     "nova_reward_points_reserved": str(reward_points),
                     "nova_reward_discount_cents": str(discount_cents),
@@ -1258,11 +1271,18 @@ def register_merch_checkout_routes(
         if auth_error:
             return auth_error
 
-        order = _get_order(order_id)
+        try:
+            order = _get_order(str(UUID(order_id)))
+        except ValueError:
+            order = None
         if not order or str(order.get("user_id")) != str(user.get("id")):
             return jsonify(ok=False, error="Order not found."), 404
 
-        return jsonify(ok=True, order=order)
+        fields = ("id", "sku", "title_snapshot", "status", "created_at", "paid_at",
+                  "payment_total_cents", "currency", "size")
+        reply = jsonify(ok=True, order={key: order.get(key) for key in fields})
+        reply.headers["Cache-Control"] = "no-store, private"
+        return reply
 
     @app.post("/api/merch/checkout/cancel")
     def merch_checkout_cancel():

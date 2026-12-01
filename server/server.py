@@ -1,8 +1,11 @@
+import base64
+import binascii
 import os
 import json
 import re    # used for simple coin-pack detection + helpers
 from datetime import datetime, timezone
 from uuid import UUID
+from urllib.parse import urlsplit
 
 from flask import Flask, g, request, jsonify, Response
 from flask_cors import CORS
@@ -116,6 +119,13 @@ _raw_supabase_url = (
   or ""
 )
 SUPABASE_URL = _raw_supabase_url.strip().rstrip("/")
+if SUPABASE_URL:
+  supabase_origin = urlsplit(SUPABASE_URL)
+  local_http = supabase_origin.scheme == "http" and supabase_origin.hostname in ("localhost", "127.0.0.1", "::1")
+  if (not supabase_origin.hostname or supabase_origin.username or supabase_origin.password
+      or supabase_origin.path or supabase_origin.query or supabase_origin.fragment
+      or (supabase_origin.scheme != "https" and not local_http)):
+    raise RuntimeError("Nova requires an HTTPS Supabase origin or a local loopback fixture.")
 
 SUPABASE_SERVICE_ROLE_KEY = (
   os.getenv("SUPABASE_SERVICE_ROLE_KEY")
@@ -484,9 +494,33 @@ register_merch_checkout_routes(
   resend_from_email=RESEND_FROM_EMAIL,
   shop_owner_email=SHOP_OWNER_EMAIL,
   checkout_enabled=MERCH_CHECKOUT_ENABLED,
+  public_origin=os.getenv("MERCH_PUBLIC_ORIGIN") or os.getenv("RENDER_EXTERNAL_URL")
+    or "https://nove-tutoring-backend.onrender.com",
   extract_bearer_token=_extract_bearer_token,
   verify_access_token=_verify_supabase_access_token,
 )
+
+
+def _has_recent_password_verification(verified_token: str, user_id: str) -> bool:
+  # Supabase Auth has already verified this exact bearer at /auth/v1/user.
+  # Refreshing a session changes iat; only the password AMR records reauthentication.
+  try:
+    _, encoded, _ = verified_token.split(".")
+    payload = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
+    claims = json.loads(payload)
+  except (ValueError, UnicodeError, binascii.Error):
+    return False
+  if not isinstance(claims, dict) or claims.get("sub") != user_id:
+    return False
+  methods = claims.get("amr")
+  if not isinstance(methods, list):
+    return False
+  now = int(datetime.now(timezone.utc).timestamp())
+  return any(
+    isinstance(entry, dict) and entry.get("method") == "password"
+    and type(entry.get("timestamp")) is int and now - 300 <= entry["timestamp"] <= now + 30
+    for entry in methods
+  )
 
 
 def _delete_account_avatars(user_id: str):
@@ -585,6 +619,12 @@ def delete_current_account():
       "ok": False,
       "error": "The signed-in account could not be verified.",
     }), 401
+
+  if not _has_recent_password_verification(access_token, user_id):
+    return jsonify({
+      "ok": False,
+      "error": "Confirm your current password again before deleting your account.",
+    }), 403
 
   stage = "avatar storage"
   try:

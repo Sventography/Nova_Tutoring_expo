@@ -18,6 +18,7 @@ import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { cleanDeletedAccount, deletedAccountCleanupKey, resumeDeletedAccountCleanup } from "../../features/account/deletedAccountData";
 import { supabase } from "../lib/supabase";
+import { REGISTRATION_PAUSED } from "../../features/privacy/eligibility";
 import { passwordRecoveryRedirect } from "../_lib/passwordRecovery";
 
 type LocalUserProfile = {
@@ -1379,131 +1380,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const signUpWithEmailPassword = async (
-    username: string,
-    email: string,
-    password: string
-  ) => {
-    try {
-      const normalizedUsername = normalizeUsername(username);
-      const normalizedEmail = cleanEmail(email);
-
-      const usernameStatus = await checkUsername(normalizedUsername);
-
-      if (usernameStatus !== "ok") {
-        throw usernameStatusError(usernameStatus);
-      }
-
-      try {
-        await supabase.auth.signOut({ scope: "local" as any });
-      } catch {}
-
-      await clearSupabaseAuthStorage("before signUp");
-
-      selectSession(null);
-      setProfileSnapshot(null);
-
-      const { data, error } = await supabase.auth.signUp({
-        email: normalizedEmail,
-        password,
-        options: {
-          emailRedirectTo: AUTH_CONFIRMATION_PAGE_URL,
-          data: {
-            username: normalizedUsername,
-          },
-        },
-      });
-
-      if (error) {
-        throw error;
-      }
-
-      /*
-       * With email-confirmation enabled, Supabase may intentionally avoid
-       * returning an obvious duplicate-email error. In that case it can
-       * return a user object whose identities array is empty. Treat that as
-       * an existing account and do not send the user to the confirmation
-       * screen, because no new confirmation code was created.
-       */
-      const returnedIdentities = data.user?.identities;
-
-      if (
-        data.user &&
-        Array.isArray(returnedIdentities) &&
-        returnedIdentities.length === 0
-      ) {
-        const duplicateEmailError: any = new Error(
-          "This email is already in use."
-        );
-        duplicateEmailError.code = "EMAIL_ALREADY_REGISTERED";
-        throw duplicateEmailError;
-      }
-
-      const authUser = data.user ?? null;
-      const sess = data.session ?? null;
-      if (!authUser?.id || (sess && (!sess.access_token || sess.user?.id !== authUser.id))) {
-        throw new Error("Nova could not confirm the registration response. Try signing in before registering again.");
-      }
-      const needsEmailConfirmation = !sess;
-
-      selectSession(sess);
-      const version = ownerVersion.current;
-
-      if (sess?.access_token) {
-        await AsyncStorage.setItem(SUPABASE_JWT_KEY, sess.access_token);
-      } else {
-        await AsyncStorage.removeItem(SUPABASE_JWT_KEY);
-      }
-
-      if (version !== ownerVersion.current) throw new Error("The active account changed.");
-      if (authUser && sess) {
-        await seedProfileIfNeeded(
-          authUser.id,
-          normalizedUsername,
-          normalizedEmail
-        );
-
-        if (version !== ownerVersion.current) throw new Error("The active account changed.");
-        const next: LocalUserProfile = {
-          id: authUser.id,
-
-          username: normalizedUsername,
-          name: normalizedUsername,
-          displayName: normalizedUsername,
-          usernameChangedAt: null,
-
-          contactEmail: normalizedEmail,
-
-          avatar: null,
-          avatarUrl: null,
-          avatarUri: null,
-          photoURL: null,
-          imageUrl: null,
-
-          askPersonality: "encouraging",
-          askMemoryTier: "free",
-          askMemoryLimit: 0,
-        };
-
-        setProfileSnapshot(next);
-        await persistProfile(next);
-
-        await hydrateProfileFromSupabase(authUser.id, authUser);
-      } else {
-        setProfileSnapshot(null);
-        await persistProfile(null);
-      }
-
-      setReady(true);
-
-      return {
-        needsEmailConfirmation,
-        email: normalizedEmail,
-      };
-    } catch (e) {
-      setReady(true);
-      throw toFriendlyAuthError(e);
-    }
+  // All legacy registration aliases delegate here. Public enrollment stays
+  // closed until a trusted eligibility process is available.
+  const signUpWithEmailPassword = async (): Promise<never> => {
+    throw new Error(REGISTRATION_PAUSED);
   };
 
   const loginWithEmailPassword = async (email: string, password: string) => {

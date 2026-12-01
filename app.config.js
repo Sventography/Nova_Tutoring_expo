@@ -39,6 +39,14 @@ export default ({ config }) => {
     process.env.EXPO_PUBLIC_BACKEND_URL ||
     "https://nove-tutoring-backend.onrender.com";
 
+  const apiOrigin = new URL(backendUrl);
+  const localHttp = apiOrigin.protocol === "http:" &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(apiOrigin.hostname);
+  if ((!localHttp && apiOrigin.protocol !== "https:") || apiOrigin.username || apiOrigin.password ||
+      apiOrigin.search || apiOrigin.hash) {
+    throw new Error("The Nova backend requires HTTPS or a local loopback HTTP address without embedded credentials.");
+  }
+
   return {
     ...config,
 

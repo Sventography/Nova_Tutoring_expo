@@ -8,7 +8,7 @@ export default function GradientSurface({ children }: { children: React.ReactNod
   return (
     <View style={[styles.root, { backgroundColor: tokens.bg }]}>
       <LinearGradient
-        colors={[tokens.gradFrom, tokens.gradTo]}
+        colors={tokens.gradient}
         start={{ x: 0.0, y: 0.0 }}
         end={{ x: 1.0, y: 1.0 }}
         style={StyleSheet.absoluteFill}

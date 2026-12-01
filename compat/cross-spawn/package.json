@@ -1,0 +1,9 @@
+{
+  "name": "@nova/cross-spawn",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.cjs",
+  "dependencies": {
+    "cross-spawn-upstream": "npm:cross-spawn@8.0.0"
+  }
+}

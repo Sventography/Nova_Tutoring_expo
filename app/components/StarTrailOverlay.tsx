@@ -47,7 +47,7 @@ export default function StarTrailOverlay() {
   };
 
   return (
-    <View pointerEvents="box-none" style={S.wrap} pointerEvents="none">
+    <View pointerEvents="none" style={S.wrap}>
       {(Platform.OS !== "web") ? (
         <PanGestureHandler onGestureEvent={handleHandler as any} onHandlerStateChange={handleHandler as any} minDist={0}>
           <View pointerEvents="auto" style={S.capture} />

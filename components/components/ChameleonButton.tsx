@@ -12,7 +12,7 @@ export default function ChameleonButton({
     ["#ff0033", "#ff9900"],
     ["#ff9900", "#ffee00"],
     ["#ffee00", "#ff0033"],
-  ];
+  ] as const;
   const [i, setI] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setI((v) => (v + 1) % palettes.length), 900);

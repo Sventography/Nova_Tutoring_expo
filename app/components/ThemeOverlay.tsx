@@ -37,7 +37,7 @@ type DropConfig = {
 };
 
 type WavePalette = {
-  colors: string[];
+  colors: [string, string, ...string[]];
   opacity: number;
   duration: number;
 };

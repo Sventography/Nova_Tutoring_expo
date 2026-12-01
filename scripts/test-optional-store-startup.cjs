@@ -84,6 +84,7 @@ async function privacyChoices() {
   function device() {
     const r = renderer();
     const {useAskPrivacy} = load('app/_lib/askPrivacy.ts', requireMapped({
+      '../../features/privacy/eligibility': load('features/privacy/eligibility.ts', requireMapped({})),
       react:r.hooks, '../utils/ask':{BACKEND_URL:'https://example.invalid'},
       '@react-native-async-storage/async-storage':{default:{
         getItem:async key => values.get(key), setItem:async (key, value) => values.set(key, value),

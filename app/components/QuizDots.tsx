@@ -4,8 +4,8 @@ import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 
-import { getTopics, type TopicIndex, getCardsById } from "../_lib/flashcards";
-import { buildQuiz, type MCQ } from "../_lib/quiz";
+import { getTopics, type TopicMeta, getCardsById } from "../_lib/flashcards";
+import { buildQuiz, type QuizItem } from "../_lib/quiz";
 
 const QUIZ_LEN = 20;
 const QUIZ_SECONDS = 5 * 60;
@@ -13,7 +13,7 @@ const FEEDBACK_DELAY = 450;
 
 function useTimer(seconds: number, running: boolean, onDone: () => void) {
   const [remaining, setRemaining] = useState(seconds);
-  const ref = useRef<NodeJS.Timer | null>(null);
+  const ref = useRef<ReturnType<typeof setInterval> | null>(null);
   useEffect(() => {
     if (!running) return;
     ref.current && clearInterval(ref.current);
@@ -31,10 +31,10 @@ function useTimer(seconds: number, running: boolean, onDone: () => void) {
 }
 
 export default function QuizScreen() {
-  const topics = useMemo<TopicIndex[]>(() => getTopics(), []);
+  const topics = useMemo<TopicMeta[]>(() => getTopics(), []);
 
-  const [sel, setSel] = useState<TopicIndex | null>(null);
-  const [mc, setMc] = useState<MCQ[]>([]);
+  const [sel, setSel] = useState<TopicMeta | null>(null);
+  const [mc, setMc] = useState<QuizItem[]>([]);
   const [idx, setIdx] = useState(0);
   const [correct, setCorrect] = useState(0);
   const [started, setStarted] = useState(false);
@@ -60,14 +60,14 @@ export default function QuizScreen() {
   const progWidth = prog.interpolate({ inputRange: [0,1], outputRange: ["0%","100%"] });
 
   // ---- START QUIZ WHEN USER TAPS A TOPIC ----
-  const startForTopic = (t: TopicIndex) => {
+  const startForTopic = (t: TopicMeta) => {
     setSel(t);
     const raw = getCardsById(t.id);
     if (!raw || !raw.length) {
       Alert.alert("No cards", "This topic has no cards yet.");
       return;
     }
-    const built = buildQuiz(raw.map(c => ({ q: c.q, a: c.a, choices: c.choices })), QUIZ_LEN);
+    const built = buildQuiz(raw, QUIZ_LEN);
     setMc(built);
     setIdx(0);
     setCorrect(0);
@@ -99,7 +99,7 @@ export default function QuizScreen() {
     if (!current) return;
     setLocked(true);
     setSelectedIdx(choiceIndex);
-    if (choiceIndex === current.correctIndex) {
+    if (choiceIndex === current.choices.indexOf(current.answer)) {
       setCorrect(c => c + 1);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } else {
@@ -159,11 +159,11 @@ export default function QuizScreen() {
         {started && !finished && current && (
           <View style={S.card}>
             <Text style={S.qLabel}>Question {idx + 1} / {totalQ}</Text>
-            <Text style={S.qText}>{current.q}</Text>
+            <Text style={S.qText}>{current.question}</Text>
             <View style={S.choices}>
-              {current.options.map((opt, i) => {
+              {current.choices.map((opt, i) => {
                 const isSel = selectedIdx === i;
-                const isRight = i === current.correctIndex;
+                const isRight = i === current.choices.indexOf(current.answer);
                 const showGreen = isSel && isRight;
                 const showRed = isSel && !isRight;
                 return (

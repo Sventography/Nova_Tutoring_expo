@@ -1,4 +1,5 @@
 // app/_lib/api.ts
+import { REGISTRATION_PAUSED } from "../../features/privacy/eligibility";
 import { getApiBase, joinUrl } from "../_config/apiBase";
 
 export const API_BASE = getApiBase();
@@ -104,10 +105,8 @@ export async function checkTeaser(_teaser: string, _answer: string): Promise<nev
 }
 
 /* Auth */
-export async function register(email: string, username: string, password: string, confirm: string) {
-  const r = await apiPost("/api/auth/register", { email, username, password, confirm });
-  setAuthToken((r as any)?.token || null);
-  return r;
+export async function register(_email: string, _username: string, _password: string, _confirm: string): Promise<never> {
+  throw new Error(REGISTRATION_PAUSED);
 }
 
 export async function login(email: string, password: string) {
@@ -116,9 +115,13 @@ export async function login(email: string, password: string) {
   return r;
 }
 
-export const forgot = (email: string) => apiPost("/api/auth/forgot", { email });
-export const resetPassword = (token: string, password: string, confirm: string) =>
-  apiPost("/api/auth/reset", { token, password, confirm });
+export async function forgot(_email: string): Promise<never> {
+  throw new Error("Use Forgot Password on the Nova sign-in screen.");
+}
+
+export async function resetPassword(_token: string, _password: string, _confirm: string): Promise<never> {
+  throw new Error("Use the recovery link sent by Nova.");
+}
 
 export const me = () => apiGet("/api/me");
 export const updateMe = (patch: { username?: string; avatar_url?: string }) =>

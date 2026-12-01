@@ -1,4 +1,4 @@
-import { Flashcard } from "../types";
+import type { Flashcard } from "../../app/_types";
 
 export const CARDS_BY_TOPIC: Record<string, Flashcard[]> = {
   algebra: [

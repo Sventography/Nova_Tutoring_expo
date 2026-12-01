@@ -404,7 +404,7 @@ function UnlockedCard({ item, tokens }: { item: Item; tokens: any }) {
 
   const subj = subjectFromId(item.id);
 
-  const bgColors = tokens.isDark
+  const bgColors: [string, string] = tokens.isDark
     ? [tokens.card, "#050b18"]
     : [tokens.card, "#f1f7ff"];
 
@@ -487,7 +487,7 @@ function UnlockedCard({ item, tokens }: { item: Item; tokens: any }) {
 function LockedCard({ item, tokens }: { item: Item; tokens: any }) {
   const subj = subjectFromId(item.id);
 
-  const bgColors = tokens.isDark
+  const bgColors: [string, string] = tokens.isDark
     ? [tokens.card, "#050b18"]
     : [tokens.card, "#f1f7ff"];
 

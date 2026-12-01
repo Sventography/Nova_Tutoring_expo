@@ -22,7 +22,7 @@ export default function Toast() {
   useEffect(() => {
     const l: Listener = (i) => { q.push(i); if (!showing.current) run(); };
     listeners.add(l);
-    return () => listeners.delete(l);
+    return () => { listeners.delete(l); };
   }, []);
 
   const run = () => {

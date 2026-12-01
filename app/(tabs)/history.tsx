@@ -1010,7 +1010,7 @@ const styles = StyleSheet.create({
     color: WHITE,
     fontSize: 13,
     lineHeight: 18,
-    fontWeight: "850",
+    fontWeight: "800",
   },
   topicMeta: {
     color: MUTED,

@@ -1,7 +1,7 @@
 // app/components/TopicPicker.tsx
 import React from "react";
 import { View, Text, TouchableOpacity, Modal, ScrollView } from "react-native";
-import { useTopics } from "../state/TopicsContext";
+import { useTopics } from "../app/state/TopicsContext";
 
 type Props = { label?: string; compact?: boolean };
 

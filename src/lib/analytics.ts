@@ -57,15 +57,15 @@ export type LowStockRow = { id: string; title: string; stock: number };
 export async function getLowStockReport(threshold = 5): Promise<LowStockRow[]> {
   const managed = SHOP_ITEMS.filter(
     (i) =>
-      i.type === "physical" || (i.type === "digital" && (i as any).limited),
+      (i.type !== "theme" && i.type !== "coins") || i.limit !== undefined,
   );
   if (!managed.length) return [];
   const m = await listStock(managed.map((i) => i.id));
   const rows: LowStockRow[] = [];
   for (const it of managed) {
-    const s = Number.isFinite((m as any)[it.id])
-      ? (m as any)[it.id]
-      : (it as any).stock || 0;
+    const s = Number.isFinite(m[it.id])
+      ? m[it.id]
+      : it.limit ?? 0;
     if (s <= threshold) rows.push({ id: it.id, title: it.title, stock: s });
   }
   rows.sort((a, b) => a.stock - b.stock);

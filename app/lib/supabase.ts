@@ -38,7 +38,9 @@ function hasValidAccountUrl(value: string): boolean {
   if (!/^https?:\/\//i.test(value)) return false;
   try {
     const url = new URL(value);
-    return Boolean(url.hostname) && !url.username && !url.password;
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return (url.protocol === "https:" || (url.protocol === "http:" && loopback)) &&
+      !url.username && !url.password && !url.search && !url.hash;
   } catch {
     return false;
   }

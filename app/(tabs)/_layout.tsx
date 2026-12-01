@@ -21,6 +21,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Tabs, usePathname } from "expo-router";
+import { PlatformPressable } from "@react-navigation/elements";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -3518,7 +3519,7 @@ function InnerTabsLayout() {
         position: "relative",
         backgroundColor: "#06121a",
       }}
-      onTouchStartCapture={
+      onTouchStart={
         Platform.OS === "web"
           ? undefined
           : (e) => {
@@ -3529,7 +3530,7 @@ function InnerTabsLayout() {
               });
             }
       }
-      onTouchMoveCapture={
+      onTouchMove={
         Platform.OS === "web"
           ? undefined
           : (e) => {
@@ -3539,10 +3540,10 @@ function InnerTabsLayout() {
               });
             }
       }
-      onTouchEndCapture={
+      onTouchEnd={
         Platform.OS === "web" ? undefined : () => setDown(false)
       }
-      onTouchCancelCapture={
+      onTouchCancel={
         Platform.OS === "web" ? undefined : () => setDown(false)
       }
     >
@@ -3606,7 +3607,7 @@ function InnerTabsLayout() {
             letterSpacing: 0.5,
           },
           tabBarButton: (props) => (
-            <Pressable
+            <PlatformPressable
               {...props}
               onPress={(e) => {
                 if (Platform.OS !== "web") {
