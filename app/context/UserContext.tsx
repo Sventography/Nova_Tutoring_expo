@@ -1,3 +1,5 @@
+import { withStorageLock } from "../../features/storage/withStorageLock";
+import { GUEST_META_KEY } from "../_lib/guestWallet";
 // app/context/UserContext.tsx
 
 import React, {
@@ -1578,51 +1580,53 @@ export function UserProvider({ children }: { children: ReactNode }) {
      * and Supabase data remain untouched.
      */
     try {
-      await AsyncStorage.setItem(
-        GUEST_RESET_GUARD_KEY,
-        String(
-          Date.now() +
-            GUEST_RESET_GUARD_MS
-        )
-      );
+      await withStorageLock(GUEST_META_KEY, async () => {
+        await AsyncStorage.setItem(
+          GUEST_RESET_GUARD_KEY,
+          String(
+            Date.now() +
+              GUEST_RESET_GUARD_MS
+          )
+        );
 
-      await AsyncStorage.multiRemove([
-        /*
-         * Current + legacy anonymous coin wallets.
-         */
-        "@nova/coins:guest",
-        "@nova/coins:guest:meta:v2",
-        "@nova/coins:guest:v2",
-        "@nova/coins:guest:v2:meta:v2",
-        "@nova/coins:guest:v3",
-        "@nova/coins:guest:v3:meta:v2",
-        "@nova/coins:guest:v4",
-        "@nova/coins:guest:v4:meta:v2",
+        await AsyncStorage.multiRemove([
+          /*
+           * Current + legacy anonymous coin wallets.
+           */
+          "@nova/coins:guest",
+          "@nova/coins:guest:meta:v2",
+          "@nova/coins:guest:v2",
+          "@nova/coins:guest:v2:meta:v2",
+          "@nova/coins:guest:v3",
+          "@nova/coins:guest:v3:meta:v2",
+          "@nova/coins:guest:v4",
+          "@nova/coins:guest:v4:meta:v2",
 
-        /*
-         * Anonymous achievement progress.
-         * User-scoped keys such as .user.<uuid> are untouched.
-         */
-        "@achieve/unlocked.v1.guest",
-        "@achieve/quizCount.v1.guest",
-        "@achieve/askCount.v1.guest",
-        "@achieve/flashcardCount.v1.guest",
-        "@achieve/brainteaserCount.v1.guest",
-        "@achieve/relaxMinutes.v1.guest",
-        "@achieve/purchaseCount.v1.guest",
-        "@achieve/purchaseKeys.v1.guest",
-        "@nova/achievements.quizFlags.v1",
+          /*
+           * Anonymous achievement progress.
+           * User-scoped keys such as .user.<uuid> are untouched.
+           */
+          "@achieve/unlocked.v1.guest",
+          "@achieve/quizCount.v1.guest",
+          "@achieve/askCount.v1.guest",
+          "@achieve/flashcardCount.v1.guest",
+          "@achieve/brainteaserCount.v1.guest",
+          "@achieve/relaxMinutes.v1.guest",
+          "@achieve/purchaseCount.v1.guest",
+          "@achieve/purchaseKeys.v1.guest",
+          "@nova/achievements.quizFlags.v1",
 
-        "@nova/purchases/guest",
-        "@nova/purchases",
-        "@nova/purchases.v2",
-        "@nova/companion.active/guest",
-        "@nova/active-companion/guest",
-        "@nova/companion.friendship.v1/guest",
-        "@nova/companion.friendship.daily.v1/guest",
-        "@nova/themeId.guest",
-        "@nova/cursor.equipped.v1.guest",
-      ]);
+          "@nova/purchases/guest",
+          "@nova/purchases",
+          "@nova/purchases.v2",
+          "@nova/companion.active/guest",
+          "@nova/active-companion/guest",
+          "@nova/companion.friendship.v1/guest",
+          "@nova/companion.friendship.daily.v1/guest",
+          "@nova/themeId.guest",
+          "@nova/cursor.equipped.v1.guest",
+        ]);
+      });
     } catch (error) {
       console.warn(
         "[UserContext] guest profile cleanup warning:",

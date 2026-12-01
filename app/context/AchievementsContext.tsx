@@ -1040,6 +1040,7 @@ export function AchievementsProvider({
                 "[Achievements] guest addCoins failed",
                 e
               );
+              return;
             }
           }
 

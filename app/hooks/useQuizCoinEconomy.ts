@@ -1,6 +1,6 @@
 // app/hooks/useQuizCoinEconomy.ts
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { supabase } from "../lib/supabase";
@@ -14,19 +14,8 @@ import {
   QUIZ_TOPIC_DAILY_BASE_COIN_LIMIT,
 } from "../_lib/economy";
 
-const STORAGE_PREFIX = "@nova/quiz-coin-economy:v1:";
-
-type StoredQuizCoinEconomy = {
-  version: 1;
-  dateKey: string;
-  dailyBaseCoinsEarned: number;
-  dailyActualCoinsEarned: number;
-  topicBaseCoinsEarned: Record<string, number>;
-  topicActualCoinsEarned: Record<string, number>;
-  perfectBonusTopicIds: string[];
-  perfectBaseCoinsEarned: number;
-  perfectActualCoinsEarned: number;
-};
+import { awardGuestQuiz, readGuestQuiz, emptyState, localDateKey, normalizeToken,
+  safeNonNegativeInt, type StoredQuizCoinEconomy } from "../../features/quiz/guestQuizRewards";
 
 type RemoteQuizStatus = {
   day_key?: string;
@@ -49,7 +38,7 @@ type RemoteQuizAward = RemoteQuizStatus & {
 
 export type QuizCoinAwardResult = {
   awarded: boolean;
-  reason: "awarded" | "topic_limit" | "daily_limit";
+  reason: "awarded" | "topic_limit" | "daily_limit" | "duplicate";
   baseCoins: number;
   coinsAwarded: number;
   dailyActualCoinsEarned: number;
@@ -65,88 +54,6 @@ export type QuizPerfectBonusAwardResult = {
   coinsAwarded: number;
   topicId: string;
 };
-
-function localDateKey(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function normalizeToken(value: unknown): string {
-  return (
-    String(value ?? "")
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "unknown"
-  );
-}
-
-function safeNonNegativeInt(value: unknown): number {
-  const amount = Math.floor(Number(value) || 0);
-  return Number.isFinite(amount) ? Math.max(0, amount) : 0;
-}
-
-function emptyState(): StoredQuizCoinEconomy {
-  return {
-    version: 1,
-    dateKey: localDateKey(),
-    dailyBaseCoinsEarned: 0,
-    dailyActualCoinsEarned: 0,
-    topicBaseCoinsEarned: {},
-    topicActualCoinsEarned: {},
-    perfectBonusTopicIds: [],
-    perfectBaseCoinsEarned: 0,
-    perfectActualCoinsEarned: 0,
-  };
-}
-
-function parseStored(raw: string | null): StoredQuizCoinEconomy {
-  if (!raw) return emptyState();
-
-  try {
-    const parsed = JSON.parse(raw) as Partial<StoredQuizCoinEconomy>;
-
-    if (parsed.dateKey !== localDateKey()) {
-      return emptyState();
-    }
-
-    const topicBaseCoinsEarned: Record<string, number> = {};
-    const topicActualCoinsEarned: Record<string, number> = {};
-
-    for (const [key, value] of Object.entries(parsed.topicBaseCoinsEarned || {})) {
-      topicBaseCoinsEarned[normalizeToken(key)] = safeNonNegativeInt(value);
-    }
-
-    for (const [key, value] of Object.entries(parsed.topicActualCoinsEarned || {})) {
-      topicActualCoinsEarned[normalizeToken(key)] = safeNonNegativeInt(value);
-    }
-
-    const perfectBonusTopicIds = Array.isArray(parsed.perfectBonusTopicIds)
-      ? Array.from(
-          new Set(
-            parsed.perfectBonusTopicIds.map((value) => normalizeToken(value))
-          )
-        )
-      : [];
-
-    return {
-      version: 1,
-      dateKey: parsed.dateKey || localDateKey(),
-      dailyBaseCoinsEarned: safeNonNegativeInt(parsed.dailyBaseCoinsEarned),
-      dailyActualCoinsEarned: safeNonNegativeInt(parsed.dailyActualCoinsEarned),
-      topicBaseCoinsEarned,
-      topicActualCoinsEarned,
-      perfectBonusTopicIds,
-      perfectBaseCoinsEarned: safeNonNegativeInt(parsed.perfectBaseCoinsEarned),
-      perfectActualCoinsEarned: safeNonNegativeInt(parsed.perfectActualCoinsEarned),
-    };
-  } catch {
-    return emptyState();
-  }
-}
 
 function firstRpcRow<T>(data: unknown): T | null {
   if (Array.isArray(data)) {
@@ -184,8 +91,8 @@ function remoteStatusToSnapshot(
 }
 
 export function useQuizCoinEconomy(topicIdInput: string) {
-  const { supabaseUserId } = useUser() as any;
-  const { addCoins, refreshCoins } = useCoins();
+  const { supabaseUserId, session } = useUser() as any;
+  const { refreshCoins } = useCoins();
   const { calculateCoinReward } = useLegendaryCompanions();
 
   const topicId = normalizeToken(topicIdInput);
@@ -195,17 +102,24 @@ export function useQuizCoinEconomy(topicIdInput: string) {
     ? `user:${String(supabaseUserId).trim()}`
     : "guest";
 
-  const storageKey = useMemo(
-    () => `${STORAGE_PREFIX}${encodeURIComponent(ownerToken)}`,
-    [ownerToken]
-  );
+  const ownerRef = useRef<string | null>(ownerToken);
+  useLayoutEffect(() => {
+    ownerRef.current = ownerToken;
+    return () => { ownerRef.current = null; };
+  }, [ownerToken]);
 
-  const ownerRef = useRef(ownerToken);
-  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const eventSequenceRef = useRef(0);
-  const sessionTokenRef = useRef(
-    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-  );
+  const accessToken = session?.user?.id === supabaseUserId ? session?.access_token : undefined;
+  const claimRegistered = useCallback(async (topic: string, kind: string, eventKey: string) => {
+    if (!accessToken || ownerRef.current !== ownerToken) throw Error("Quiz session changed.");
+    const send = () => supabase.rpc("nova_claim_quiz_reward", {
+      p_topic_id: topic, p_kind: kind, p_event_key: eventKey,
+    }).setHeader("Authorization", "Bearer " + accessToken);
+    // Older database versions can return a uniqueness conflict when two identical
+    // claims race. Their transaction rolls back; the committed receipt is readable on retry.
+    let reply = await send();
+    if (reply.error?.code === "23505" && ownerRef.current === ownerToken) reply = await send();
+    return reply;
+  }, [accessToken, ownerToken]);
 
   const [ready, setReady] = useState(false);
   const [snapshot, setSnapshot] = useState<StoredQuizCoinEconomy>(emptyState());
@@ -234,22 +148,6 @@ export function useQuizCoinEconomy(topicIdInput: string) {
   const perfectBonusPreview = useMemo(
     () => calculateCoinReward(QUIZ_DAILY_PERFECT_BASE_BONUS, "standard"),
     [calculateCoinReward]
-  );
-
-  const nextEventKey = useCallback(
-    (kind: "correct" | "perfect", suffix?: string) => {
-      eventSequenceRef.current += 1;
-      return [
-        "quiz",
-        localDateKey(),
-        topicId,
-        sessionTokenRef.current,
-        kind,
-        suffix || "event",
-        eventSequenceRef.current,
-      ].join(":");
-    },
-    [topicId]
   );
 
   const loadRemoteStatus = useCallback(async () => {
@@ -299,14 +197,8 @@ export function useQuizCoinEconomy(topicIdInput: string) {
       };
     }
 
-    void AsyncStorage.getItem(storageKey)
-      .then((raw) => parseStored(raw))
-      .then(async (next) => {
-        if (next.dateKey !== localDateKey()) {
-          next = emptyState();
-          await AsyncStorage.setItem(storageKey, JSON.stringify(next));
-        }
-
+    void readGuestQuiz(AsyncStorage)
+      .then(next => {
         if (!cancelled && ownerRef.current === ownerToken) {
           setSnapshot(next);
           setReady(true);
@@ -324,39 +216,20 @@ export function useQuizCoinEconomy(topicIdInput: string) {
     return () => {
       cancelled = true;
     };
-  }, [isSignedIn, loadRemoteStatus, ownerToken, storageKey]);
-
-  const saveGuestSnapshot = useCallback(
-    async (next: StoredQuizCoinEconomy) => {
-      await AsyncStorage.setItem(storageKey, JSON.stringify(next));
-
-      if (ownerRef.current === ownerToken) {
-        setSnapshot(next);
-        setReady(true);
-      }
-    },
-    [ownerToken, storageKey]
-  );
+  }, [isSignedIn, loadRemoteStatus, ownerToken]);
 
   const awardCorrectAnswer = useCallback(
     async (input: {
       topicId?: string;
-      questionIndex?: number;
+      attemptId: string;
+      questionIndex: number;
       question?: string;
     }): Promise<QuizCoinAwardResult> => {
       const normalizedTopic = normalizeToken(input.topicId || topicId);
 
+      const eventKey = `quiz:${normalizedTopic}:${input.attemptId}:q${input.questionIndex}`;
       if (isSignedIn) {
-        const eventKey = nextEventKey(
-          "correct",
-          `q${safeNonNegativeInt(input.questionIndex)}`
-        );
-
-        const { data, error } = await supabase.rpc("nova_claim_quiz_reward", {
-          p_topic_id: normalizedTopic,
-          p_kind: "correct",
-          p_event_key: eventKey,
-        });
+        const { data, error } = await claimRegistered(normalizedTopic, "correct", eventKey);
 
         if (error) {
           console.warn("[QuizCoinEconomy] server correct award failed", error);
@@ -380,14 +253,14 @@ export function useQuizCoinEconomy(topicIdInput: string) {
 
         const rawReason = String(row.reason || "awarded");
         const reason: QuizCoinAwardResult["reason"] =
-          rawReason === "daily_limit"
+          rawReason === "duplicate" ? "duplicate" : rawReason === "daily_limit"
             ? "daily_limit"
             : rawReason === "topic_limit"
             ? "topic_limit"
             : "awarded";
 
         return {
-          awarded: !!row.awarded && safeNonNegativeInt(row.coins_awarded) > 0,
+          awarded: reason !== "duplicate" && !!row.awarded && safeNonNegativeInt(row.coins_awarded) > 0,
           reason,
           baseCoins: safeNonNegativeInt(row.base_coins),
           coinsAwarded: safeNonNegativeInt(row.coins_awarded),
@@ -400,151 +273,35 @@ export function useQuizCoinEconomy(topicIdInput: string) {
         };
       }
 
-      let resolveResult!: (value: QuizCoinAwardResult) => void;
-      let rejectResult!: (reason?: any) => void;
-
-      const resultPromise = new Promise<QuizCoinAwardResult>((resolve, reject) => {
-        resolveResult = resolve;
-        rejectResult = reject;
-      });
-
-      mutationQueueRef.current = mutationQueueRef.current
-        .then(async () => {
-          const raw = await AsyncStorage.getItem(storageKey);
-          const current = parseStored(raw);
-
-          const currentTopicBase = safeNonNegativeInt(
-            current.topicBaseCoinsEarned[normalizedTopic]
-          );
-          const currentTopicActual = safeNonNegativeInt(
-            current.topicActualCoinsEarned[normalizedTopic]
-          );
-
-          const dailyBaseRemaining = Math.max(
-            0,
-            QUIZ_DAILY_BASE_COIN_LIMIT - current.dailyBaseCoinsEarned
-          );
-          const topicBaseRemaining = Math.max(
-            0,
-            QUIZ_TOPIC_DAILY_BASE_COIN_LIMIT - currentTopicBase
-          );
-
-          if (dailyBaseRemaining <= 0 || topicBaseRemaining <= 0) {
-            const reason =
-              dailyBaseRemaining <= 0 ? "daily_limit" : "topic_limit";
-
-            if (ownerRef.current === ownerToken) {
-              setSnapshot(current);
-              setReady(true);
-            }
-
-            resolveResult({
-              awarded: false,
-              reason,
-              baseCoins: 0,
-              coinsAwarded: 0,
-              dailyActualCoinsEarned: current.dailyActualCoinsEarned,
-              dailyActualCoinLimit: effectiveDailyRegularLimit,
-              topicActualCoinsEarned: currentTopicActual,
-              topicActualCoinLimit: effectiveTopicRegularLimit,
-            });
-            return;
-          }
-
-          const baseCoins = Math.min(
-            QUIZ_CORRECT_BASE_COINS,
-            dailyBaseRemaining,
-            topicBaseRemaining
-          );
-
-          const reward = calculateCoinReward(baseCoins, "quiz_correct");
-
-          const next: StoredQuizCoinEconomy = {
-            ...current,
-            dateKey: localDateKey(),
-            dailyBaseCoinsEarned: current.dailyBaseCoinsEarned + baseCoins,
-            dailyActualCoinsEarned:
-              current.dailyActualCoinsEarned + reward.totalCoins,
-            topicBaseCoinsEarned: {
-              ...current.topicBaseCoinsEarned,
-              [normalizedTopic]: currentTopicBase + baseCoins,
-            },
-            topicActualCoinsEarned: {
-              ...current.topicActualCoinsEarned,
-              [normalizedTopic]: currentTopicActual + reward.totalCoins,
-            },
-          };
-
-          await saveGuestSnapshot(next);
-
-          try {
-            await addCoins(reward.totalCoins, "quiz_correct", {
-              topicId: normalizedTopic,
-              questionIndex: input.questionIndex,
-              question: input.question,
-              baseCoins: reward.baseCoins,
-              specialistBonus: reward.specialistBonus,
-              aetherwyrmBonus: reward.aetherwyrmBonus,
-              awardedCoins: reward.totalCoins,
-              appliedCompanions: reward.appliedCompanions,
-              dailyBaseCoinsEarned: next.dailyBaseCoinsEarned,
-              dailyBaseCoinLimit: QUIZ_DAILY_BASE_COIN_LIMIT,
-              topicBaseCoinsEarned: next.topicBaseCoinsEarned[normalizedTopic],
-              topicBaseCoinLimit: QUIZ_TOPIC_DAILY_BASE_COIN_LIMIT,
-            });
-          } catch (error) {
-            await saveGuestSnapshot(current);
-            throw error;
-          }
-
-          resolveResult({
-            awarded: true,
-            reason: "awarded",
-            baseCoins,
-            coinsAwarded: reward.totalCoins,
-            dailyActualCoinsEarned: next.dailyActualCoinsEarned,
-            dailyActualCoinLimit: effectiveDailyRegularLimit,
-            topicActualCoinsEarned: next.topicActualCoinsEarned[normalizedTopic],
-            topicActualCoinLimit: effectiveTopicRegularLimit,
-          });
-        })
-        .catch((error) => {
-          console.warn("[QuizCoinEconomy] guest correct-answer award failed", error);
-          rejectResult(error);
-        });
-
-      return resultPromise;
+      const { next, reason, baseCoins, coinsAwarded } = await awardGuestQuiz(
+        AsyncStorage, normalizedTopic, "correct", eventKey,
+        base => calculateCoinReward(base, "quiz_correct").totalCoins,
+        () => ownerRef.current === ownerToken,
+      );
+      if (ownerRef.current === ownerToken) { setSnapshot(next); await refreshCoins(); }
+      return {
+        awarded: reason === "awarded", reason, baseCoins, coinsAwarded,
+        dailyActualCoinsEarned: next.dailyActualCoinsEarned,
+        dailyActualCoinLimit: effectiveDailyRegularLimit,
+        topicActualCoinsEarned: next.topicActualCoinsEarned[normalizedTopic] ?? 0,
+        topicActualCoinLimit: effectiveTopicRegularLimit,
+      };
     },
-    [
-      addCoins,
-      calculateCoinReward,
-      effectiveDailyRegularLimit,
-      effectiveTopicRegularLimit,
-      isSignedIn,
-      nextEventKey,
-      ownerToken,
-      refreshCoins,
-      saveGuestSnapshot,
-      storageKey,
-      topicId,
-    ]
+    [calculateCoinReward, claimRegistered, effectiveDailyRegularLimit, effectiveTopicRegularLimit,
+      isSignedIn, ownerToken, refreshCoins, topicId]
   );
 
   const awardPerfectBonus = useCallback(
     async (input: {
       topicId?: string;
       title?: string;
+      attemptId: string;
     }): Promise<QuizPerfectBonusAwardResult> => {
       const normalizedTopic = normalizeToken(input.topicId || topicId);
 
+      const eventKey = `quiz:${normalizedTopic}:${input.attemptId}:perfect`;
       if (isSignedIn) {
-        const eventKey = nextEventKey("perfect", normalizedTopic);
-
-        const { data, error } = await supabase.rpc("nova_claim_quiz_reward", {
-          p_topic_id: normalizedTopic,
-          p_kind: "perfect",
-          p_event_key: eventKey,
-        });
+        const { data, error } = await claimRegistered(normalizedTopic, "perfect", eventKey);
 
         if (error) {
           console.warn("[QuizCoinEconomy] server perfect bonus failed", error);
@@ -568,9 +325,9 @@ export function useQuizCoinEconomy(topicIdInput: string) {
         }
 
         return {
-          awarded: !!row.awarded && coinsAwarded > 0,
+          awarded: row.reason !== "duplicate" && !!row.awarded && coinsAwarded > 0,
           alreadyClaimed:
-            String(row.reason || "") === "perfect_claimed" ||
+            row.reason === "duplicate" || row.reason === "perfect_claimed" ||
             (!row.awarded && !!row.perfect_claimed),
           baseCoins: safeNonNegativeInt(row.base_coins),
           coinsAwarded,
@@ -578,97 +335,15 @@ export function useQuizCoinEconomy(topicIdInput: string) {
         };
       }
 
-      let resolveResult!: (value: QuizPerfectBonusAwardResult) => void;
-      let rejectResult!: (reason?: any) => void;
-
-      const resultPromise = new Promise<QuizPerfectBonusAwardResult>(
-        (resolve, reject) => {
-          resolveResult = resolve;
-          rejectResult = reject;
-        }
+      const { next, reason, baseCoins, coinsAwarded } = await awardGuestQuiz(
+        AsyncStorage, normalizedTopic, "perfect", eventKey,
+        base => calculateCoinReward(base, "standard").totalCoins,
+        () => ownerRef.current === ownerToken,
       );
-
-      mutationQueueRef.current = mutationQueueRef.current
-        .then(async () => {
-          const raw = await AsyncStorage.getItem(storageKey);
-          const current = parseStored(raw);
-
-          if (current.perfectBonusTopicIds.includes(normalizedTopic)) {
-            if (ownerRef.current === ownerToken) {
-              setSnapshot(current);
-              setReady(true);
-            }
-
-            resolveResult({
-              awarded: false,
-              alreadyClaimed: true,
-              baseCoins: QUIZ_DAILY_PERFECT_BASE_BONUS,
-              coinsAwarded: 0,
-              topicId: normalizedTopic,
-            });
-            return;
-          }
-
-          const reward = calculateCoinReward(
-            QUIZ_DAILY_PERFECT_BASE_BONUS,
-            "standard"
-          );
-
-          const next: StoredQuizCoinEconomy = {
-            ...current,
-            perfectBonusTopicIds: Array.from(
-              new Set([...current.perfectBonusTopicIds, normalizedTopic])
-            ),
-            perfectBaseCoinsEarned:
-              current.perfectBaseCoinsEarned + QUIZ_DAILY_PERFECT_BASE_BONUS,
-            perfectActualCoinsEarned:
-              current.perfectActualCoinsEarned + reward.totalCoins,
-          };
-
-          await saveGuestSnapshot(next);
-
-          try {
-            await addCoins(reward.totalCoins, "quiz_daily_perfect_bonus", {
-              topicId: normalizedTopic,
-              title: input.title,
-              baseCoins: reward.baseCoins,
-              specialistBonus: reward.specialistBonus,
-              aetherwyrmBonus: reward.aetherwyrmBonus,
-              awardedCoins: reward.totalCoins,
-              appliedCompanions: reward.appliedCompanions,
-              oncePerTopicPerDay: true,
-            });
-          } catch (error) {
-            await saveGuestSnapshot(current);
-            throw error;
-          }
-
-          resolveResult({
-            awarded: true,
-            alreadyClaimed: false,
-            baseCoins: QUIZ_DAILY_PERFECT_BASE_BONUS,
-            coinsAwarded: reward.totalCoins,
-            topicId: normalizedTopic,
-          });
-        })
-        .catch((error) => {
-          console.warn("[QuizCoinEconomy] guest perfect bonus failed", error);
-          rejectResult(error);
-        });
-
-      return resultPromise;
-    },
-    [
-      addCoins,
-      calculateCoinReward,
-      isSignedIn,
-      nextEventKey,
-      ownerToken,
-      refreshCoins,
-      saveGuestSnapshot,
-      storageKey,
-      topicId,
-    ]
+      if (ownerRef.current === ownerToken) { setSnapshot(next); await refreshCoins(); }
+      return { awarded: reason === "awarded", alreadyClaimed: reason === "duplicate",
+        baseCoins, coinsAwarded, topicId: normalizedTopic };
+    }, [calculateCoinReward, claimRegistered, isSignedIn, ownerToken, refreshCoins, topicId]
   );
 
   const currentTopicActualCoinsEarned = safeNonNegativeInt(

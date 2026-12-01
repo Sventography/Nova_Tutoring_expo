@@ -12,7 +12,8 @@ import React, {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { useUser } from "./UserContext";
-import { GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, writeGuestWallet } from "../_lib/guestWallet";
+import { withStorageLock } from "../../features/storage/withStorageLock";
+import { GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, withGuestCredit, writeGuestWallet } from "../_lib/guestWallet";
 
 type CoinsContextValue = {
   coins: number;
@@ -147,48 +148,17 @@ export function CoinsProvider({
         if (error || !data?.id) throw error ?? new Error("Wallet profile not ready");
         return normalizeCoinValue(data.coins);
       }
-      if (!ownerId) {
-        /*
-         * Guest wallet v4 intentionally starts clean.
-         * Remove only historical guest keys that may contain data leaked
-         * from older builds. Signed-in user keys are never touched.
-         */
-        await AsyncStorage.multiRemove([
-          ...LEGACY_GUEST_COIN_KEYS,
-        ]);
-      }
-
-      const local =
-        await readGuestWallet(AsyncStorage);
-
-      if (!ownerId) {
-        const rawGuardUntil =
-          await AsyncStorage.getItem(
-            GUEST_RESET_GUARD_KEY
-          );
-
-        const guardUntil =
-          Number(rawGuardUntil || 0);
-
-        if (
-          Number.isFinite(guardUntil) &&
-          guardUntil > Date.now()
-        ) {
-          await writeGuestWallet(AsyncStorage, { value: 0, discovery: null });
-
+      return withStorageLock(GUEST_META_KEY, async () => {
+        await AsyncStorage.multiRemove([...LEGACY_GUEST_COIN_KEYS]);
+        const rawGuard = await AsyncStorage.getItem(GUEST_RESET_GUARD_KEY);
+        if (Number(rawGuard) > Date.now()) {
+          // Recover a sign-out interrupted after the guard but before the wallet removal.
+          await AsyncStorage.multiRemove([GUEST_COINS_KEY, GUEST_META_KEY]);
           return 0;
         }
-
-        if (rawGuardUntil) {
-          await AsyncStorage.removeItem(
-            GUEST_RESET_GUARD_KEY
-          );
-        }
-
-        return local.value;
-      }
-
-      return 0;
+        if (rawGuard) await AsyncStorage.removeItem(GUEST_RESET_GUARD_KEY);
+        return (await readGuestWallet(AsyncStorage)).value;
+      });
     };
 
   const refreshCoins = async (options?: { throwOnError?: boolean }) => {
@@ -266,6 +236,15 @@ export function CoinsProvider({
     userReady,
   ]);
 
+  useEffect(() => {
+    if (supabaseUserId || !userReady || typeof window === "undefined" || !window.addEventListener) return;
+    const updated = (event: StorageEvent) => {
+      if (event.key === GUEST_META_KEY || event.key === null) void refreshCoins();
+    };
+    window.addEventListener("storage", updated);
+    return () => window.removeEventListener("storage", updated);
+  }, [supabaseUserId, userReady]);
+
   const enqueueCoinMutation =
     async (
       calculateNext: (
@@ -286,7 +265,7 @@ export function CoinsProvider({
       if (ownerId) throw new Error("Registered wallet requires a verified server operation");
 
       const run =
-        mutationQueueRef.current.then(
+        mutationQueueRef.current.then(() => withStorageLock(GUEST_META_KEY,
           async () => {
             if (ownerRef.current !== ownerId) return;
             if (!ownerId) {
@@ -345,7 +324,12 @@ export function CoinsProvider({
             const delta =
               next - previous;
 
-            await writeGuestWallet(AsyncStorage, { ...wallet, value: next });
+            const updated = withGuestCredit(wallet, next, reason, meta?.achievementId);
+            if (updated === wallet) {
+              applyCoins(wallet.value);
+              return;
+            }
+            await writeGuestWallet(AsyncStorage, updated);
             if (ownerRef.current === ownerId) applyCoins(next);
 
             try {
@@ -365,7 +349,7 @@ export function CoinsProvider({
               // Tracking is best-effort.
             }
           }
-        );
+        ));
 
       mutationQueueRef.current =
         run.catch((error) => {
@@ -451,11 +435,11 @@ export function CoinsProvider({
       if (ownerRef.current !== null) return;
       applyCoins(0);
 
-      await AsyncStorage.multiRemove([
+      await withStorageLock(GUEST_META_KEY, () => AsyncStorage.multiRemove([
         GUEST_COINS_KEY,
         GUEST_META_KEY,
         ...LEGACY_GUEST_COIN_KEYS,
-      ]);
+      ]));
 
       if (ownerRef.current !== null) return;
       setLoading(false);
