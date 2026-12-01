@@ -85,6 +85,7 @@ export default ({ config }) => {
     platforms: ["ios", "android", "web"],
 
     plugins: [
+      "./plugins/withPrivateDatabaseBackup",
       "expo-asset",
       "expo-mail-composer",
       "expo-router",
