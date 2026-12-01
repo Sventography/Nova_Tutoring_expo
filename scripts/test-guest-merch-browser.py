@@ -27,7 +27,7 @@ with exported_site() as site, sync_playwright() as automation:
         expect(page.get_by_role('alert')).to_contain_text('Purchases unavailable in this preview')
         assert not page.get_by_text('Shipping details',exact=True).count()
         assert not any('/checkout' in path or '/api/merch' in path or 'coin-order' in path or path=='/api/order' for _,path in external_routes)
-        page.get_by_role('button',name='OK').click()
+        page.get_by_role('button',name='OK',exact=True).click()
         expect(label('Nova Plushie (Pajamas)')).to_be_visible()
         print('PASS guest tapped a $60 physical plushie, saw the preview purchase gate, dismissed it and stayed in Shop. No shipping form or order/checkout request.')
     finally:
