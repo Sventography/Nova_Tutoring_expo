@@ -20,11 +20,29 @@ export async function readAskPreference(token: string, method: Method) {
   return result.granted as boolean;
 }
 
-export async function clearAskMemory(token: string) {
-  const response = await fetch(origin + "/api/ask/memory", {
-    method: "DELETE", headers: { Authorization: "Bearer " + token },
-  });
+export async function clearAskMemory(token: string, owner: string) {
+  const key = "@nova/ask/pending-clear/" + encodeURIComponent(owner);
+  const url = origin + "/api/ask/memory";
+  const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+  let intent = await AsyncStorage.getItem(key);
+  if (!intent) {
+    const prepared = await fetch(url, { method: "POST", headers });
+    if (!prepared.ok) throw Error("Could not begin clearing tutoring history.");
+    const body = await prepared.json();
+    if (typeof body?.revision !== "string" || typeof body?.request_id !== "string") {
+      throw Error("Could not verify the deletion request.");
+    }
+    intent = JSON.stringify({ revision: body.revision, request_id: body.request_id });
+    // Checkpoint before deleting so a lost response or restart can only replay this clear.
+    await AsyncStorage.setItem(key, intent);
+  }
+  const response = await fetch(url, { method: "DELETE", headers, body: intent });
+  if (response.status === 409) {
+    if (await AsyncStorage.getItem(key) === intent) await AsyncStorage.removeItem(key);
+    throw Error("The history changed. Confirm a new deletion to clear the current history.");
+  }
   if (!response.ok || (await response.json()).cleared !== true) throw Error("Tutoring history could not be cleared.");
+  if (await AsyncStorage.getItem(key) === intent) await AsyncStorage.removeItem(key);
 }
 
 export function useAskPrivacy(session: Session | null) {

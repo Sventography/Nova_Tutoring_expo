@@ -182,6 +182,7 @@ type AskApiResponse = {
   answer?: string;
   error?: string;
   code?: string | null;
+  memory_saved?: boolean;
   coins_awarded?: number;
   ask_memory_tier?: string | null;
   ask_memory_limit?: number | null;
@@ -951,6 +952,7 @@ async function callAskApi(
       data: {
         answer: json.answer,
         error: json.error,
+        memory_saved: typeof json.memory_saved === "boolean" ? json.memory_saved : undefined,
         coins_awarded: json.coins_awarded,
         ask_memory_tier: json.ask_memory_tier ?? null,
         ask_memory_limit: (() => {
@@ -1912,6 +1914,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
           setError(apiRes.error || "Something went wrong.");
           setErrorCode(apiRes.data?.code ?? null);
+          if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE") {
+            setMessages(current => current.filter(message => message.id !== userMsg.id));
+            setInput(current => current || trimmed);
+          }
 
           if (
             apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED"
@@ -1923,6 +1929,9 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
           // All canonical ARG dialogue was resolved above the metered API.
           const answer = apiRes.data.answer;
+          if (apiRes.data.memory_saved === false) {
+            setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
+          }
           const isArgReply = false;
 
           const responsePersonality =
@@ -2387,10 +2396,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 </Pressable>}
                 {accountToken && <View style={{ gap: 6 }}>
                   <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
+                    if (!accountId) return;
                     if (eraseState !== "confirm") { setEraseState("confirm"); return; }
                     setEraseState("working");
                     try {
-                      await clearAskMemory(accountToken);
+                      await clearAskMemory(accountToken, accountId);
                       if (currentAccount.current !== accountId) return;
                       setMessages([]); setEraseState("done");
                     } catch { setEraseState("failed"); }

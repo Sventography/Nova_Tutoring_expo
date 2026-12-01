@@ -438,7 +438,7 @@ app.add_url_rule("/api/ask/consent", view_func=ask_privacy.preference,
                  methods=["GET", "PUT", "DELETE"])
 
 
-app.add_url_rule("/api/ask/memory", view_func=ask_privacy.clear_memory, methods=["DELETE"])
+app.add_url_rule("/api/ask/memory", view_func=ask_privacy.clear_memory, methods=["POST", "DELETE"])
 
 
 register_archive_routes(
@@ -899,11 +899,11 @@ def fetch_profile_ask_settings(
 
 def fetch_memory_messages(user_id: str, memory_limit: int):
   """
-  Returns list of { role, content } messages for this user_id.
+  Return chronological rows, or None when the read cannot be confirmed.
   """
   if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and user_id and memory_limit > 0):
     print("[ask] fetch_memory_messages skipped (missing config or memory_limit <= 0)")
-    return []
+    return None
 
   url = supabase_rest_url("ask_messages")
   params = {
@@ -918,12 +918,12 @@ def fetch_memory_messages(user_id: str, memory_limit: int):
     resp = requests.get(url, headers=headers, params=params, timeout=10)
     if resp.status_code >= 400:
       print("[ask] memory fetch error:", resp.status_code)
-      return []
+      return None
 
     rows = resp.json()
 
     if not isinstance(rows, list):
-      return []
+      return None
 
     # The query selects the newest rows. Reverse them so the model receives
     # the conversation in chronological order.
@@ -932,7 +932,7 @@ def fetch_memory_messages(user_id: str, memory_limit: int):
     return rows
   except Exception as e:
     print("[ask] memory fetch exception:", type(e).__name__)
-    return []
+    return None
 
 
 
@@ -1525,33 +1525,25 @@ def rebuild_memory_summary(
   }
 
 
-def insert_memory_messages(user_id: str, question: str, answer: str):
-  """
-  Inserts the latest user + assistant messages.
-  """
-  if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and user_id):
-    print("[ask] insert_memory_messages skipped (missing config or user_id)")
-    return
-
-  try:
-    response = requests.post(supabase_rest_url("rpc/nova_store_ask_turn"), headers=supabase_headers(),
-      json={"p_owner": user_id, "p_revision": g.ask_memory_revision,
-            "p_question": question, "p_answer": answer}, timeout=10)
-    response.raise_for_status()
-  except requests.RequestException as error:
-    print("[ask] memory write failed:", type(error).__name__)
-
-
-def trim_memory_non_pinned(user_id: str, memory_limit: int):
-  """Trim this account's oldest unpinned messages without fetching IDs or content."""
-  if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and user_id and memory_limit > 0):
-    return
-  try:
-    response = requests.post(supabase_rest_url("rpc/nova_trim_ask_memory"), headers=supabase_headers(),
-      json={"p_owner": user_id, "p_revision": g.ask_memory_revision, "p_limit": memory_limit}, timeout=10)
-    response.raise_for_status()
-  except requests.RequestException as error:
-    print("[ask] memory trim failed:", type(error).__name__)
+def save_memory_turn(user_id, request_id, question, answer, memory_limit):
+  # Reuse the finalized quota request ID on a transport retry. Only the
+  # database operation is retried. The answer and its quota charge already exist.
+  payload = {"p_owner": user_id, "p_revision": g.ask_memory_revision, "p_request": request_id,
+             "p_started_at": datetime.now(timezone.utc).isoformat(),
+             "p_question": question, "p_answer": answer, "p_limit": memory_limit}
+  for attempt in range(2):
+    try:
+      response = requests.post(supabase_rest_url("rpc/nova_save_ask_turn"),
+                               headers=supabase_headers(), json=payload, timeout=5)
+      if attempt == 0 and response.status_code >= 500:
+        continue
+      response.raise_for_status()
+      return response.json() is True
+    except (requests.ConnectionError, requests.Timeout):
+      continue
+    except (requests.RequestException, ValueError):
+      break
+  return False
 
 
 # -------------------------------------------------
@@ -2497,6 +2489,9 @@ def _ask_logic():
         user_id,
         memory_limit,
       )
+      if memory_messages is None:
+        return jsonify(ok=False, code="AI_MEMORY_UNAVAILABLE",
+          error="Nova could not load your tutoring history. Please try again."), 503
   else:
     # Guests receive the free style and current-device history only.
     personality_code = ASK_PERSONALITY_FREE
@@ -2943,21 +2938,10 @@ def _ask_logic():
           ),
         ), 503
 
-    if user_id and memory_limit > 0 and ask_privacy.permitted_account()[0] == user_id:
-      insert_memory_messages(
-        user_id,
-        question,
-        answer,
-      )
-      trim_memory_non_pinned(
-        user_id,
-        memory_limit,
-      )
-    else:
-      print(
-        "[ask] skipping memory insert/trim "
-        "(guest or unavailable profile)"
-      )
+    memory_saved = None
+    if user_id and memory_limit > 0:
+      memory_saved = (ask_privacy.permitted_account()[0] == user_id and
+                      save_memory_turn(user_id, quota_request_id, question, answer, memory_limit))
 
     return jsonify(
       ok=True,
@@ -2974,6 +2958,7 @@ def _ask_logic():
       memory_limit=memory_limit,
       ask_memory_tier=memory_tier,
       ask_memory_limit=memory_limit,
+      memory_saved=memory_saved,
 
       ai_plan_id=(
         entitlement.get("plan_id")

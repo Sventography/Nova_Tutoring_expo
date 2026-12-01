@@ -42,7 +42,7 @@ class AskPrivacyTests(unittest.TestCase):
         self.provider = stack.enter_context(patch.object(api, "openai_client"))
         completion = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Fixture answer."))], usage=None)
         self.provider.chat.completions.create.return_value = completion
-        self.plan = stack.enter_context(patch.object(api, "resolve_ai_entitlement", return_value={"plan_id": "free", "question_limit": 5}))
+        self.plan = stack.enter_context(patch.object(api, "resolve_ai_entitlement", return_value={"plan_id": "free", "question_limit": 5, "memory_message_limit": 0}))
         stack.enter_context(patch.object(api, "fetch_profile_ask_settings", return_value=(0, "free", api.ASK_PERSONALITY_FREE)))
         self.reserve = stack.enter_context(patch.object(api, "reserve_ai_question", return_value={"allowed": True, "request_id": "fixture"}))
         stack.enter_context(patch.object(api, "finalize_ai_question", return_value={"finalized": True, "questions_used": 1}))
@@ -116,20 +116,24 @@ class AskPrivacyTests(unittest.TestCase):
                 api.rebuild_memory_summary("owner-a", 10, plan)
             persist.assert_not_called()
 
-    def test_trim_uses_verified_owner_and_revision_without_loading_history(self):
+    def test_atomic_write_and_trim_share_verified_owner_revision_and_receipt(self):
         self.rows["owner-a"] = DISCLOSURE
         with api.app.test_request_context("/api/ask", headers=self.auth), ExitStack() as mocks:
             mocks.enter_context(patch.object(api, "SUPABASE_URL", "https://fixture.invalid"))
             mocks.enter_context(patch.object(api, "SUPABASE_SERVICE_ROLE_KEY", "fixture"))
             post = mocks.enter_context(patch.object(api.requests, "post"))
+            lost = api.requests.Timeout("reply lost")
+            post.side_effect = [lost, Mock(status_code=200, **{"json.return_value": True})]
             owner, _ = api.ask_privacy.permitted_account()
-            api.trim_memory_non_pinned(owner, 3)
-            post.assert_called_once_with(
-                "https://fixture.invalid/rest/v1/rpc/nova_trim_ask_memory",
-                headers=api.supabase_headers(),
-                json={"p_owner": "owner-a", "p_revision": self.revision, "p_limit": 3},
-                timeout=10,
-            )
+            self.assertTrue(api.save_memory_turn(owner, "quota-receipt", "question", "answer", 3))
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(*post.call_args_list)
+            args, kwargs = post.call_args
+            self.assertEqual(args, ("https://fixture.invalid/rest/v1/rpc/nova_save_ask_turn",))
+            self.assertEqual(kwargs["headers"], api.supabase_headers())
+            self.assertEqual({k: v for k, v in kwargs["json"].items() if k != "p_started_at"},
+                {"p_owner": owner, "p_revision": self.revision, "p_request": "quota-receipt",
+                 "p_question": "question", "p_answer": "answer", "p_limit": 3})
 
     def test_clear_uses_verified_identity_and_invalidates_inflight_request(self):
         self.rows["owner-a"] = DISCLOSURE

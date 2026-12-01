@@ -1,4 +1,6 @@
 """Eligibility and explicit permission for the optional OpenAI tutoring service."""
+from uuid import UUID
+
 import requests
 from flask import g, jsonify, request
 
@@ -69,11 +71,29 @@ class AskPrivacy:
         user, failure = self.account()
         if failure:
             return failure
+        rpc = self.table_url.rsplit("/", 1)[0] + "/rpc/"
+        payload = {"p_owner": user["id"]}
+        method = "nova_clear_ask_memory"  # Earlier clients sent an empty DELETE.
+        if request.method == "POST":
+            method = "nova_begin_ask_clear"
+        elif request.is_json:
+            intent = request.get_json(silent=True)
+            try:
+                payload.update(p_revision=str(UUID(intent["revision"])), p_request=str(UUID(intent["request_id"])))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                return jsonify(ok=False, code="INVALID_CLEAR_INTENT"), 400
+            method = "nova_finish_ask_clear"
         try:
-            response = requests.post(self.table_url.rsplit("/", 1)[0] + "/rpc/nova_clear_ask_memory",
-                                     headers=self.headers(), json={"p_owner": user["id"]}, timeout=10)
+            response = requests.post(rpc + method, headers=self.headers(), json=payload, timeout=10)
             response.raise_for_status()
-        except (requests.RequestException, ValueError):
+            if method == "nova_begin_ask_clear":
+                intent = response.json()
+                result = jsonify(revision=str(UUID(intent["revision"])), request_id=str(UUID(intent["request_id"])))
+                result.headers["Cache-Control"] = "no-store"
+                return result
+            if method == "nova_finish_ask_clear" and response.json() is not True:
+                return jsonify(ok=False, code="CLEAR_INTENT_CHANGED"), 409
+        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
             return self.denied(503, "AI_PRIVACY_UNAVAILABLE")
         return jsonify(ok=True, cleared=True)
 

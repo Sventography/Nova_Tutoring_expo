@@ -29,6 +29,7 @@ def exercise(browser, origin):
     granted = False
     mutations = []
     questions = []
+    clear_intent = {"revision": str(uuid.uuid4()), "request_id": str(uuid.uuid4())}
 
     def intercept(route):
         nonlocal granted
@@ -63,7 +64,10 @@ def exercise(browser, origin):
             assert granted and request.headers.get("x-nova-ai-disclosure") == disclosure
             questions.append(request.post_data_json["question"])
             return reply({"answer": "Synthetic classroom answer.", "coins_awarded": 0})
+        if url.path == "/api/ask/memory" and request.method == "POST":
+            return reply(clear_intent)
         if url.path == "/api/ask/memory" and request.method == "DELETE":
+            assert request.post_data_json == clear_intent
             mutations.append("erase")
             return reply({"cleared": True})
         return reply({}, 404)

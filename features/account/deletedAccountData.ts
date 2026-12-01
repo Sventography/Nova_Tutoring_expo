@@ -40,6 +40,7 @@ async function clearOwnerData(owner: string) {
   const exact = new Set([
     profileKey(owner), collectionKey(true, owner, owner),
     "@nova/merchStartUntil.v1:" + owner,
+    "@nova/ask/pending-clear/" + encodeURIComponent(owner),
     "@nova/ask/pending-withdrawal/" + encodeURIComponent(owner),
     ...["@nova/companion.active/", "@nova/active-companion/", "@nova/companion.friendship.v1/",
       "@nova/companion.friendship.daily.v1/"].map(prefix => prefix + owner),
