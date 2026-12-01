@@ -16,7 +16,7 @@ import Constants from "expo-constants";
 import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { cleanDeletedAccount, resumeDeletedAccountCleanup } from "../../features/account/deletedAccountData";
+import { cleanDeletedAccount, deletedAccountCleanupKey, resumeDeletedAccountCleanup } from "../../features/account/deletedAccountData";
 import { supabase } from "../lib/supabase";
 import { passwordRecoveryRedirect } from "../_lib/passwordRecovery";
 
@@ -815,6 +815,19 @@ export function UserProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       clearTimeout(failSafe);
     };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    function onStorage(event: StorageEvent) {
+      const owner = activeSession.current?.user.id;
+      if (!owner || event.key !== deletedAccountCleanupKey(owner) || event.newValue !== "1") return;
+      // The other tab already verified permanent deletion with the backend.
+      // Drop this tab's cached login before it can recreate erased records.
+      selectSession(null);
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   useEffect(() => {

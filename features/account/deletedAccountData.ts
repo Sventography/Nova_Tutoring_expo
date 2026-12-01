@@ -12,6 +12,10 @@ import { withStorageLock } from "../storage/withStorageLock";
 const accountSessionKey = "nova.supabase.auth.v3";
 const cleanupPrefix = "@nova/deleted-account/v1/";
 
+export function deletedAccountCleanupKey(owner: string) {
+  return cleanupPrefix + encodeURIComponent(owner);
+}
+
 function storedIdentity(raw: string | null) {
   try { return raw ? JSON.parse(raw) : null; } catch { return null; }
 }
@@ -67,7 +71,7 @@ async function clearOwnerData(owner: string) {
 
 export async function cleanDeletedAccount(owner: string) {
   if (!owner || owner === "guest" || owner === "local") throw Error("Missing deleted account identity.");
-  const marker = cleanupPrefix + encodeURIComponent(owner);
+  const marker = deletedAccountCleanupKey(owner);
   // A confirmed server deletion can no longer be retried with its old login.
   // Retain a local cleanup receipt across a storage failure or app restart.
   try {

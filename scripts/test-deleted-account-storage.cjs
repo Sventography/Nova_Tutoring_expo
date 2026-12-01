@@ -39,7 +39,7 @@ function exampleKeys(id) {
     '@nova/spaced-review:v1:' + id + ':science', '@nova/study-expedition:completed:v1:' + id + ':2026-12-01',
     '@achieve/unlocked.v1.user.' + id, '@nova/streak.meta.user.' + id + '.v1',
     '@nova/quizHistory.v1:' + id, '@nova/focusPractice.v1:' + id,
-    '@nova/merchStartUntil.v1:' + id, '@nova/ask/pending-withdrawal/' + id,
+    '@nova/merchStartUntil.v1:' + id, '@nova/ask/pending-clear/' + id, '@nova/ask/pending-withdrawal/' + id,
     '@nova/companion.active/' + id, '@nova/active-companion/' + id,
     '@nova/companion.friendship.v1/' + id, '@nova/companion.friendship.daily.v1/' + id,
     '@nova/coins:user:' + id, '@nova/coins:user:' + id + ':meta:v2',

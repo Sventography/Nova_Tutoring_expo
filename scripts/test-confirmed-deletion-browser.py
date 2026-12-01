@@ -67,6 +67,16 @@ with exported_site() as site, sync_playwright() as pw:
                 localStorage.setItem(prefix + 'guest', 'guest-bytes');
             }
         }""", [prefixes, user['id']])
+        peer = ctx.new_page()
+        later = peer.get_by_text('Maybe Later', exact=True)
+        peer.add_locator_handler(later, lambda: later.click())
+        peer.goto(site+'/discover', wait_until='domcontentloaded')
+        save = peer.get_by_role('button', name='Save to my discoveries', exact=True)
+        owner_journey = '@nova/discover/journey.v1/account/' + user['id']
+        expect(save).to_be_enabled()
+        save.press('Enter')
+        peer.wait_for_function("key => JSON.parse(localStorage.getItem(key))?.saved.length === 1", arg=owner_journey)
+
         label('Delete My Account Permanently').click()
         page.get_by_placeholder('Enter current password').fill(accounts['PASSWORD'])
         label('Delete Forever').click()
@@ -78,6 +88,12 @@ with exported_site() as site, sync_playwright() as pw:
                 .map(id => localStorage.getItem(prefix + id))""", [prefix, user['id']])
             assert values == [None, 'other-owner-bytes', 'guest-bytes'], (prefix, values)
         assert page.evaluate("localStorage.getItem('nova.supabase.auth.v3')") is None
-        print('PASS nickname-only registration, one reauthenticated deletion, guest reload, owner history, commerce, companion and withdrawal data erased, other-owner and guest data preserved.')
+        # Keep the second tab mounted throughout deletion. Its next save must
+        # belong to the guest rather than recreating the former owner's record.
+        expect(save).to_be_enabled()
+        save.press('Enter')
+        peer.wait_for_function("() => JSON.parse(localStorage.getItem('@nova/discover/journey.v1/guest'))?.saved.length === 1")
+        assert peer.evaluate("key => localStorage.getItem(key)", owner_journey) is None
+        print('PASS nickname-only registration, one reauthenticated deletion, guest reload, owner history, commerce, companion and withdrawal data erased, other-owner and guest data preserved, open Discover tab saves only as guest.')
     finally:
         browser.close()
