@@ -16,7 +16,8 @@ async function main() {
   const storage = new Map([['user.profile.v1', JSON.stringify({id: 'A', username: 'Cached A'})]]);
   const reads = [], updates = [], effects = [], hooks = [];
   const seeds = [], refreshes = [];
-  let foreground, deleteResponse;
+  let foreground, deleteResponse, storageEvent;
+  const cleanupKey = owner => '@nova/deleted-account/v1/' + owner;
   const cleanedOwners = [];
   const initial = pending();
   let usernameResult = {data: 'ok'};
@@ -77,8 +78,17 @@ async function main() {
     jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
   }}).outputText;
   const exported = {};
+  const locks = {};
+  const lockSource = fs.readFileSync(path.join(root, 'features/storage/withStorageLock.ts'), 'utf8');
+  vm.runInNewContext(ts.transpileModule(lockSource, {compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
+  }}).outputText, {exports: locks});
   vm.runInNewContext(code, {
     exports: exported, process: {env: {}},
+    window: {
+      addEventListener(event, fn) { if (event === 'storage') storageEvent = fn; },
+      removeEventListener() {},
+    },
     fetch: async (url, options) => {
       assert.match(url, /\/api\/account\/delete$/);
       assert.equal(options.headers.Authorization, 'Bearer test-A');
@@ -91,9 +101,12 @@ async function main() {
       if (name === 'react-native') return {AppState: {addEventListener: (_event, fn) => { foreground = fn; return {remove() {}}; }}, Platform: {OS: 'web'}};
       if (name === '@react-native-async-storage/async-storage') return {default: disk};
       if (name === '../../features/account/deletedAccountData') return {
+        deletedAccountCleanupKey: cleanupKey,
         resumeDeletedAccountCleanup: async () => {},
         cleanDeletedAccount: async id => { cleanedOwners.push(id); },
       };
+      if (name === '../../features/storage/withStorageLock') return locks;
+      if (name === '../_lib/guestWallet') return {GUEST_META_KEY: '@nova/coins:guest:v4:meta:v2'};
       if (name === '../lib/supabase') return {supabase: db};
       if (['expo-constants', '../_lib/passwordRecovery', '../_lib/journalStorage', '../utils/argState'].includes(name)) return {};
       throw new Error('Unexpected import ' + name);
@@ -202,6 +215,10 @@ async function main() {
   assert.equal(value.supabaseUserId, 'B', 'an older deletion response must not log B out');
   assert.equal(JSON.parse(storage.get('user.profile.v1')).id, 'B');
   assert.deepEqual(cleanedOwners, ['A']);
+  storageEvent({key: cleanupKey('A'), newValue: '1'}); await settle();
+  assert.equal(value.supabaseUserId, 'B', 'another owner’s erasure is ignored');
+  storageEvent({key: cleanupKey('B'), newValue: '1'}); await settle();
+  assert.equal(value.supabaseUserId, null, 'a confirmed erasure signs this owner out in other tabs');
   console.log('PASS: profile bootstrap, delayed cross-account hydration, sign-out, incomplete responses and signup confirmation');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
