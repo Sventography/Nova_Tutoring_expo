@@ -1,15 +1,14 @@
-export const DISCOVERY_STREAK_COINS = 5;
+import { GUEST_META_KEY } from "./guestWallet";
 
 const DATE_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 export type DiscoveryStreakState = {
   count: number;
   lastDate: string | null;
-  coinsAwarded: number;
 };
 
 export function emptyDiscoveryStreak(): DiscoveryStreakState {
-  return { count: 0, lastDate: null, coinsAwarded: 0 };
+  return { count: 0, lastDate: null };
 }
 
 export function discoveryStreakKey(owner: string | null): string {
@@ -29,27 +28,6 @@ export function localDateKey(date = new Date()): string {
   ].join("-");
 }
 
-/** The registered wallet uses the server's America/New_York reward day. */
-export function discoveryDayKey(owner: string | null, date = new Date()): string {
-  if (!owner) return localDateKey(date);
-  const fields = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(date);
-  const part = (type: string) => fields.find(field => field.type === type)!.value;
-  return [part("year"), part("month"), part("day")].join("-");
-}
-
-export function confirmedDiscoveryStreak(data: unknown): DiscoveryStreakState {
-  const row = Array.isArray(data) ? data[0] : data;
-  if (!row || !Number.isSafeInteger(row.streak_count) || row.streak_count < 1 ||
-      typeof row.last_local_date !== "string" || !DATE_KEY.test(row.last_local_date) ||
-      typeof row.awarded !== "boolean" || row.coins_awarded !== (row.awarded ? DISCOVERY_STREAK_COINS : 0)) {
-    throw Error("No confirmed Discovery reward.");
-  }
-  // A duplicate is the receipt for a previously applied award, including a lost reply.
-  return { count: row.streak_count, lastDate: row.last_local_date, coinsAwarded: DISCOVERY_STREAK_COINS };
-}
-
 export function shiftLocalDate(dateKey: string, days: number): string {
   const match = DATE_KEY.exec(dateKey);
   if (!match || !Number.isInteger(days)) throw new Error("Invalid date");
@@ -61,13 +39,11 @@ export function normalizeDiscoveryStreak(value: unknown): DiscoveryStreakState {
   if (!value || typeof value !== "object") return emptyDiscoveryStreak();
   const raw = value as Partial<DiscoveryStreakState>;
   const count = Math.floor(Number(raw.count));
-  const coins = Math.floor(Number(raw.coinsAwarded));
   const lastDate = typeof raw.lastDate === "string" && DATE_KEY.test(raw.lastDate) ? raw.lastDate : null;
   const safeCount = Number.isFinite(count) && count > 0 && lastDate ? count : 0;
   return {
     count: safeCount,
     lastDate: safeCount > 0 ? lastDate : null,
-    coinsAwarded: safeCount > 0 && Number.isFinite(coins) && coins > 0 ? coins : 0,
   };
 }
 
@@ -86,26 +62,85 @@ export function visibleDiscoveryStreak(state: DiscoveryStreakState, today: strin
 
 export type StreakAdvance = {
   state: DiscoveryStreakState;
-  awarded: boolean;
   changed: boolean;
 };
 
 /**
- * One claim per local date. Yesterday continues the count; any older date
- * starts again at 1. Repeating today does not award coins again.
+ * The first visit on a local date advances the count. A missed day resets it.
  */
 export function advanceDiscoveryStreak(state: DiscoveryStreakState, today: string): StreakAdvance {
   if (!DATE_KEY.test(today)) throw new Error("Invalid date");
   const current = normalizeDiscoveryStreak(state);
   if (current.lastDate && current.lastDate >= today) {
-    return { state: current, awarded: false, changed: false };
+    return { state: current, changed: false };
   }
   const count = current.lastDate === shiftLocalDate(today, -1) ? current.count + 1 : 1;
   return {
-    state: { count, lastDate: today, coinsAwarded: DISCOVERY_STREAK_COINS },
-    awarded: true,
+    state: { count, lastDate: today },
     changed: true,
   };
+}
+
+type Storage = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+};
+type Progress = { opened: string[]; streak: DiscoveryStreakState };
+
+async function readProgress(storage: Storage, owner: string | null, allowed: ReadonlySet<string>): Promise<Progress> {
+  const [streakRaw, openedRaw] = await Promise.all([
+    storage.getItem(discoveryStreakKey(owner)), storage.getItem(discoveryOpenedKey(owner)),
+  ]);
+  const stored = streakRaw ? JSON.parse(streakRaw) : null;
+  let streak = normalizeDiscoveryStreak(stored);
+  if (owner === null && (!stored || (typeof stored === "object" && "coinsAwarded" in stored))) {
+    // One earlier guest format stored the streak in a receipt. Read only its date and count.
+    const historical = await storage.getItem(GUEST_META_KEY);
+    if (historical) {
+      let receipt;
+      try { receipt = JSON.parse(historical); } catch { /* Pre-version wallets had no receipt. */ }
+      const prior = normalizeDiscoveryStreak(receipt?.walletVersion === 1 ? receipt.discovery : null);
+      if (prior.lastDate && (!streak.lastDate || prior.lastDate >= streak.lastDate)) streak = prior;
+    }
+  }
+  return { streak, opened: normalizeOpened(openedRaw ? JSON.parse(openedRaw) : null, allowed) };
+}
+
+const visits = new Map<string, Promise<Progress>>();
+function inVisitOrder(key: string, action: () => Promise<Progress>): Promise<Progress> {
+  const locks = (globalThis.navigator as {
+    locks?: { request<T>(name: string, task: () => Promise<T>): Promise<T> };
+  } | undefined)?.locks;
+  if (locks) return locks.request(key, action);
+  const task = Promise.resolve(visits.get(key)).catch(() => undefined).then(action);
+  visits.set(key, task);
+  const done = () => { if (visits.get(key) === task) visits.delete(key); };
+  void task.then(done, done);
+  return task;
+}
+
+export function readDiscoveryProgress(storage: Storage, owner: string | null, allowed: ReadonlySet<string>) {
+  return inVisitOrder(discoveryStreakKey(owner), () => readProgress(storage, owner, allowed));
+}
+
+export function recordDiscoveryOpen(
+  storage: Storage, owner: string | null, id: string, allowed: ReadonlySet<string>,
+  date: string, isCurrent: () => boolean,
+): Promise<Progress> {
+  const key = discoveryStreakKey(owner);
+  return inVisitOrder(key, async () => {
+    if (!allowed.has(id)) throw Error("Unknown discovery.");
+    if (!isCurrent()) throw Error("Discovery session changed.");
+    const { streak, opened } = await readProgress(storage, owner, allowed);
+    const next = advanceDiscoveryStreak(streak, date);
+    if (!isCurrent()) throw Error("Discovery session changed.");
+    if (next.changed) await storage.setItem(key, JSON.stringify(next.state));
+    if (opened.includes(id)) return { streak: next.state, opened };
+    const nextOpened = [...opened, id];
+    if (!isCurrent()) throw Error("Discovery session changed.");
+    await storage.setItem(discoveryOpenedKey(owner), JSON.stringify(nextOpened));
+    return { streak: next.state, opened: nextOpened };
+  });
 }
 
 export function surpriseDiscovery<T extends { id: string }>(

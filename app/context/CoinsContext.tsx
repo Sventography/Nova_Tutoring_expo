@@ -12,8 +12,7 @@ import React, {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { useUser } from "./UserContext";
-import { GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, writeGuestWallet, claimGuestDiscovery } from "../_lib/guestWallet";
-import type { DiscoveryStreakState } from "../_lib/discoveryEngagement";
+import { GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, writeGuestWallet } from "../_lib/guestWallet";
 
 type CoinsContextValue = {
   coins: number;
@@ -36,7 +35,6 @@ type CoinsContextValue = {
     meta?: Record<string, any>
   ) => Promise<void>;
 
-  claimDiscoveryDay: (date: string) => Promise<DiscoveryStreakState>;
   refreshCoins: (options?: { throwOnError?: boolean }) => Promise<void>;
   resetGuestCoins: () => Promise<void>;
 };
@@ -430,20 +428,6 @@ export function CoinsProvider({
       );
     };
 
-  const claimDiscoveryDay = (date: string): Promise<DiscoveryStreakState> => {
-    const run = mutationQueueRef.current.then(async () => {
-      const active = () => !supabaseUserId && ownerRef.current === null && userReady;
-      const guard = Number(await AsyncStorage.getItem(GUEST_RESET_GUARD_KEY));
-      if (!active() || guard > Date.now()) throw Error("Guest wallet is not ready.");
-      const next = await claimGuestDiscovery(AsyncStorage, date, active);
-      if (!active()) throw Error("Guest session changed.");
-      applyCoins(next.value);
-      return next.discovery;
-    });
-    mutationQueueRef.current = run.then(() => {}, () => {});
-    return run;
-  };
-
   const resetGuestCoins =
     async (): Promise<void> => {
       /*
@@ -490,7 +474,6 @@ export function CoinsProvider({
     ready,
     setCoins,
     addCoins,
-    claimDiscoveryDay,
     refreshCoins,
     resetGuestCoins,
   };

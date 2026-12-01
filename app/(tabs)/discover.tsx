@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -19,21 +19,15 @@ import { discoveryNote } from "../_lib/discoveryReflection";
 import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import { useTheme, type Tokens } from "../context/ThemeContext";
 import { useUser } from "../context/UserContext";
-import { useCoins } from "../context/CoinsContext";
-import { supabase } from "../lib/supabase";
 import {
-  confirmedDiscoveryStreak,
-  discoveryDayKey,
-  discoveryOpenedKey,
-  discoveryStreakKey,
+  localDateKey,
+  readDiscoveryProgress,
+  recordDiscoveryOpen,
   emptyDiscoveryStreak,
-  normalizeDiscoveryStreak,
-  normalizeOpened,
   surpriseDiscovery,
   visibleDiscoveryStreak,
   type DiscoveryStreakState,
 } from "../_lib/discoveryEngagement";
-import { guestDiscoveryStreak, readGuestWallet } from "../_lib/guestWallet";
 import { updateStoredJourney } from "../../features/discover/journeyStorage";
 import LearningAdventure from "../components/LearningAdventure";
 import DiscoveryPractice from "../components/DiscoveryPractice";
@@ -90,20 +84,10 @@ function interestLabel(interest: Interest) {
   return INTERESTS.find(([id]) => id === interest)?.[1] ?? interest;
 }
 
-function readStoredJson(raw: string | null): unknown {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
 function streakText(state: DiscoveryStreakState, today: string): string {
   const count = visibleDiscoveryStreak(state, today);
   if (count <= 0) return "Start a streak";
-  const bonus = state.lastDate === today && state.coinsAwarded > 0 ? ` · +${state.coinsAwarded} today` : "";
-  return `${count}-day streak${bonus}`;
+  return `${count}-day streak`;
 }
 
 function groupSections(items: readonly Discovery[], interests: readonly Interest[]): CatalogSection[] {
@@ -139,7 +123,6 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   }>();
   const arrival = useRef(false);
   const { tokens } = useTheme();
-  const { claimDiscoveryDay, refreshCoins } = useCoins();
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
   const listRef = useRef<ScrollView>(null);
@@ -169,13 +152,11 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const [subject, setSubject] = useState<Interest | "all">("all");
   const [streak, setStreak] = useState<DiscoveryStreakState>(emptyDiscoveryStreak);
   const [opened, setOpened] = useState<string[]>([]);
-  const [today, setToday] = useState(() => discoveryDayKey(owner));
-  const [claimFailed, setClaimFailed] = useState(false);
+  const [today, setToday] = useState(() => localDateKey());
+  const [retryVisit, setRetryVisit] = useState<string | null>(null);
   const openedRef = useRef<string[]>([]);
-  const claimQueue = useRef(Promise.resolve());
+  const mounted = useRef(false);
   const key = discoveryStorageKey(owner);
-  const streakStorageKey = discoveryStreakKey(owner);
-  const openedStorageKey = discoveryOpenedKey(owner);
   const catalogIds = useMemo(() => new Set(DISCOVERIES.map((item) => item.id)), []);
 
   useEffect(() => {
@@ -250,36 +231,36 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     });
   }, [journeyReady, personalKey]);
 
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
   useEffect(() => {
     let live = true;
-    Promise.all([
-      owner ? AsyncStorage.getItem(streakStorageKey).then(raw => normalizeDiscoveryStreak(readStoredJson(raw))) :
-        readGuestWallet(AsyncStorage).then(wallet => guestDiscoveryStreak(AsyncStorage, wallet)),
-      AsyncStorage.getItem(openedStorageKey),
-    ]).then(([nextStreak, openedRaw]) => {
+    readDiscoveryProgress(AsyncStorage, owner, catalogIds).then(({ streak, opened }) => {
       if (!live) return;
-      const nextOpened = normalizeOpened(readStoredJson(openedRaw), catalogIds);
-      openedRef.current = nextOpened;
-      setStreak(nextStreak);
-      setOpened(nextOpened);
+      openedRef.current = opened;
+      setStreak(streak);
+      setOpened(opened);
     }).catch(() => {});
     return () => { live = false; };
-  }, [owner, streakStorageKey, openedStorageKey, catalogIds]);
+  }, [owner, catalogIds]);
 
   useFocusEffect(useCallback(() => {
     setDay(localDay());
-    setToday(discoveryDayKey(owner));
-  }, [owner]));
+    setToday(localDateKey());
+  }, []));
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") {
         setDay(localDay());
-        setToday(discoveryDayKey(owner));
+        setToday(localDateKey());
       }
     });
     return () => sub.remove();
-  }, [owner]);
+  }, []);
 
   const save = useCallback(async () => {
     if (saving || !interestsReady) return;
@@ -339,32 +320,18 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     }
   }, [districtAdventure, districtLesson]);
 
-  const claimEngagement = useCallback((discoveryId?: string) => {
-    const task = claimQueue.current.then(async () => {
-      const date = discoveryDayKey(owner);
-      setToday(date);
-      if (discoveryId && catalogIds.has(discoveryId)) {
-        const stored = normalizeOpened(readStoredJson(await AsyncStorage.getItem(openedStorageKey)), catalogIds);
-        const nextOpened = [...new Set([...stored, discoveryId])];
-        await AsyncStorage.setItem(openedStorageKey, JSON.stringify(nextOpened));
-        openedRef.current = nextOpened;
-        setOpened(nextOpened);
-      }
-      if (owner) {
-        const { data, error } = await supabase.rpc("nova_claim_discovery_streak", { p_expected_owner: owner });
-        if (error) throw error;
-        const next = confirmedDiscoveryStreak(data);
-        // Refresh on replay too: an earlier grant could have committed before its response was lost.
-        await refreshCoins({ throwOnError: true });
-        await AsyncStorage.setItem(streakStorageKey, JSON.stringify(next));
-        setStreak(next);
-      } else {
-        setStreak(await claimDiscoveryDay(date));
-      }
-      setClaimFailed(false);
-    }).catch(() => setClaimFailed(true));
-    claimQueue.current = task;
-  }, [catalogIds, claimDiscoveryDay, openedStorageKey, owner, refreshCoins, streakStorageKey]);
+  const recordVisit = useCallback((id: string) => {
+    const date = localDateKey();
+    setToday(date);
+    void recordDiscoveryOpen(AsyncStorage, owner, id, catalogIds, date, () => mounted.current)
+      .then(({ streak, opened }) => {
+        if (!mounted.current) return;
+        openedRef.current = opened;
+        setOpened(opened);
+        setStreak(streak);
+        setRetryVisit(null);
+      }).catch(() => { if (mounted.current) setRetryVisit(id); });
+  }, [catalogIds, owner]);
 
   const lastDistrictVisit = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -372,16 +339,16 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     if (districtLesson !== lastDistrictVisit.current && catalogIds.has(districtLesson) &&
         Object.values(districts).some(d => d.lessons.includes(districtLesson))) {
       lastDistrictVisit.current = districtLesson;
-      claimEngagement(districtLesson);
+      recordVisit(districtLesson);
     }
-  }, [catalogIds, claimEngagement, districtLesson]);
+  }, [catalogIds, recordVisit, districtLesson]);
 
   const openDiscovery = useCallback((discovery: Discovery) => {
     scrollLesson.current = true;
     setChosen(discovery);
     setExpanded(true);
-    claimEngagement(discovery.id);
-  }, [claimEngagement]);
+    recordVisit(discovery.id);
+  }, [recordVisit]);
 
   const surprise = useCallback(() => {
     const seen = new Set([...openedRef.current, ...opened, ...journey.saved]);
@@ -426,8 +393,8 @@ function DiscoverBody({ owner }: { owner: string | null }) {
             <Text style={[s.body, muted]}>Explore something unexpected, follow your interests, or get straight to your schoolwork.</Text>
             <View style={s.streakRow}>
               <View style={[s.streakPill, { borderColor: tokens.border, backgroundColor: tokens.card, flex: 1 }]}>
-                {claimFailed && <Pressable accessibilityRole="button" onPress={() => claimEngagement()}>
-                  <Text style={{ color: tokens.accent }}>Retry daily bonus</Text>
+                {retryVisit && <Pressable accessibilityRole="button" onPress={() => recordVisit(retryVisit)}>
+                  <Text style={{ color: tokens.accent }}>Retry saving streak</Text>
                 </Pressable>}
                 <Text accessibilityLabel={streakText(streak, today)} style={[s.streakLabel, ink]}>{streakText(streak, today)}</Text>
               </View>
@@ -496,7 +463,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                       }
                       scrollLesson.current = true;
                       setExpanded(true);
-                      claimEngagement(current.id);
+                      recordVisit(current.id);
                     }}
                   />
                   <ActionButton
@@ -551,7 +518,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                 scrollLesson.current = true;
                 setExpanded(true);
                 scrollTo("featured");
-                claimEngagement(daily.id);
+                recordVisit(daily.id);
               }} />
               {detour && <FilterChip title="A Little Further Afield" selected={false} tokens={tokens} onPress={() => scrollTo("detour")} />}
               <FilterChip title="Learning adventures" selected={false} tokens={tokens} onPress={() => scrollTo("adventure")} />
