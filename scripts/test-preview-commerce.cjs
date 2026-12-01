@@ -30,18 +30,16 @@ async function run() {
     else assert.equal(route, legacy);
   }
 
-  for (const file of ['app/checkout/success.tsx', 'app/checkout/coin/index.tsx',
-    'app/(checkout)/coin.tsx', 'app/_payments.tsx', 'app/payments.tsx',
-    'app/(payments)/checkout.tsx']) {
-    assert.match(fs.readFileSync(file, 'utf8'), /export default legacyCheckoutRoute\(\w+\)/, file);
-  }
+  assert.match(fs.readFileSync('app/checkout/success.tsx', 'utf8'), /export default legacyCheckoutRoute\(SuccessPage\)/);
 
   const react = {createElement: (type, props) => ({type, props})};
   const {default: billing} = load('app/billing.tsx', {react, 'expo-router':{Redirect:'Redirect'}});
   assert.deepEqual(billing(), {type:'Redirect', props:{href:'/(tabs)/shop'}});
 
-  for (const file of ['app/_buy-coins.tsx', 'app/(tabs)/shop_backup_2026-04-15.tsx', 'app/tabs/shop.tsx']) {
-    const { default: retiredRoute } = load(file, {'./billing': billing, '../billing': billing});
+  for (const file of ['app/_buy-coins.tsx', 'app/(tabs)/shop_backup_2026-04-15.tsx', 'app/tabs/shop.tsx',
+    'app/checkout/coin/index.tsx', 'app/(checkout)/coin.tsx', 'app/_payments.tsx',
+    'app/payments.tsx', 'app/(payments)/checkout.tsx']) {
+    const { default: retiredRoute } = load(file, {'./billing': billing, '../billing': billing, '../../billing': billing});
     assert.deepEqual(retiredRoute(), {type:'Redirect', props:{href:'/(tabs)/shop'}});
   }
 

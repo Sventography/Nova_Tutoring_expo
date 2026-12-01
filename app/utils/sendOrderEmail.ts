@@ -23,7 +23,6 @@ function pickBase(): string {
 
 export async function sendOrderEmail(payload: OrderEmailPayload) {
   const url = `${pickBase()}/api/order-email`;
-  console.log("[sendOrderEmail] POST", url, payload);
 
   const res = await fetch(url, {
     method: "POST",
@@ -34,8 +33,7 @@ export async function sendOrderEmail(payload: OrderEmailPayload) {
   const txt = await res.text().catch(() => "");
   let json: any = null;
   try { json = JSON.parse(txt); } catch {}
-  console.log("[sendOrderEmail] status", res.status, "body:", txt || "(empty)");
 
-  if (!res.ok) throw new Error(`order-email failed ${res.status}: ${txt}`);
+  if (!res.ok) throw new Error(`order-email failed ${res.status}`);
   return json ?? { ok: true };
 }
