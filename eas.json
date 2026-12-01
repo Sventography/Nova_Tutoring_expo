@@ -1,6 +1,7 @@
 {
   "cli": {
-    "version": ">= 7.0.0"
+    "version": ">= 7.0.0",
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
@@ -25,6 +26,13 @@
         "EXPO_PUBLIC_COLLECTOR_STAGING_MODE": "false",
         "EXPO_PUBLIC_COLLECTOR_STAGING_WEB_PREVIEW": "false",
         "EXPO_PUBLIC_NORAS_LANTERN_PREVIEW": "false"
+      }
+    }
+  },
+  "submit": {
+    "testflight": {
+      "ios": {
+        "ascAppId": "6758673903"
       }
     }
   }
