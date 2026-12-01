@@ -1,31 +1,26 @@
-import os, json, stripe
-from flask import Blueprint, request, jsonify
+import os
+
+from flask import Blueprint, jsonify, request
+
+try:
+    import stripe
+except ImportError:
+    stripe = None
 
 bp = Blueprint("webhooks", __name__)
-WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET")
+
 
 @bp.post("/stripe/webhook")
 def stripe_webhook():
-    payload = request.get_data(as_text=True)
-    sig_header = request.headers.get("Stripe-Signature", "")
-    event = None
+    secret = (os.environ.get("STRIPE_WEBHOOK_SECRET") or "").strip()
+    if not secret or stripe is None:
+        return jsonify(error="Webhook verification is unavailable."), 503
+    signature = request.headers.get("Stripe-Signature")
+    if not signature:
+        return jsonify(error="Invalid webhook."), 400
     try:
-        if WEBHOOK_SECRET:
-            event = stripe.Webhook.construct_event(payload, sig_header, WEBHOOK_SECRET)
-        else:
-            event = json.loads(payload)
-    except Exception as e:
-        return jsonify({"error": str(e)}), 400
-
-    et = event.get("type")
-    data = event.get("data", {}).get("object", {})
-    if et == "payment_intent.succeeded":
-        push_event("payment_intent.succeeded", {"id": data.get("id")})
-    elif et == "payment_intent.payment_failed":
-        push_event("payment_intent.payment_failed", {"id": data.get("id"), "error": data.get("last_payment_error", {})})
-    elif et == "charge.succeeded":
-        push_event("charge.succeeded", {"id": data.get("id")})
-    else:
-        push_event("event", {"type": et})
-
-    return jsonify({"received": True})
+        stripe.Webhook.construct_event(request.get_data(cache=False), signature, secret)
+    except Exception:  # Verification/parsing errors can include the supplied payload.
+        return jsonify(error="Invalid webhook."), 400
+    # Formerly a diagnostic feed. Never publish payment identifiers or details.
+    return jsonify(received=True)

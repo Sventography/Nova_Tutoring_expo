@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import os, re, json, time, uuid, sys
+import os, re, json, time, sys
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any
 
 from dotenv import load_dotenv, find_dotenv
-from flask import Flask, request, jsonify, make_response
+from flask import Flask, request, jsonify
 from flask_cors import CORS
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from passlib.hash import bcrypt
@@ -77,7 +76,7 @@ except Exception as e:
 # -----------------------------------------------------------------------------
 # Mailer (single source of truth)
 # -----------------------------------------------------------------------------
-from mailer import send_email, send_admin_and_buyer
+from mailer import send_email
 
 # -----------------------------------------------------------------------------
 # DB (users)
@@ -138,12 +137,6 @@ def bad(msg, code=400, **kw):
     base = {"ok": False, "error": msg}
     base.update(kw)
     return jsonify(base), code
-
-def _corsify(resp):
-    resp.headers["Access-Control-Allow-Origin"] = "*"
-    resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS, GET"
-    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Admin-Key"
-    return resp
 
 # -----------------------------------------------------------------------------
 # Debug: identify which app is running / which blueprints loaded
@@ -283,208 +276,17 @@ def health():
     return ok({"status": "ok", "ts": int(time.time() * 1000)})
 
 # -----------------------------------------------------------------------------
-# In-memory store for coins + orders (swap to real DB later)
+# Historical admin reads remain available; this service no longer accepts new orders.
 # -----------------------------------------------------------------------------
-STATE: Dict[str, Any] = {
-    "balances": {},
-    "reservations": {},
-    "orders": [],
-}
-RESERVATION_TTL_SEC = 15 * 60
+STATE = {"orders": []}
 
-def user_key() -> str:
-    uid = get_uid_from_header()
-    return str(uid) if uid is not None else "default_user"
 
-def get_balance(uid: str) -> int:
-    return int(STATE["balances"].setdefault(uid, 500_000))
+@app.post("/orders/coin/start")
+@app.post("/orders/coin/confirm")
+@app.post("/api/order-email")
+def retired_order():
+    return jsonify(ok=False, error="Use the current Nova Shop for orders."), 410
 
-def set_balance(uid: str, n: int) -> None:
-    STATE["balances"][uid] = int(max(0, n))
-
-def now_ms() -> int:
-    return int(time.time() * 1000)
-
-def mint_reservation_id() -> str:
-    return f"rsv_{uuid.uuid4().hex[:10]}"
-
-def _log_order_jsonl(order: dict):
-    try:
-        path = THIS_DIR / "orders.log"
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(order, ensure_ascii=False) + "\n")
-    except Exception as e:
-        print("[orders.log] write error:", e)
-
-def _format_order_email(order: dict) -> tuple[str, str]:
-    title = order.get("title") or order.get("sku") or "Order"
-    created = order.get("createdAt")
-    when = ""
-    try:
-        when = datetime.fromtimestamp(int(created) / 1000).isoformat() if created else ""
-    except Exception:
-        when = str(created or "")
-
-    sh = order.get("shipping") or {}
-    lines = []
-    lines.append(f"Order ID: {order.get('id')}")
-    lines.append(f"Status: {order.get('status')}")
-    lines.append(f"Created: {when}")
-    lines.append("")
-    lines.append(f"Item: {title}")
-    lines.append(f"SKU: {order.get('sku')}")
-    if order.get("priceCoins") is not None:
-        lines.append(f"Price (coins): {order.get('priceCoins')}")
-    lines.append("")
-    lines.append("Ship To:")
-    lines.append(f"  {sh.get('name','')}")
-    lines.append(f"  {sh.get('address1','')}")
-    if sh.get("address2"):
-        lines.append(f"  {sh.get('address2')}")
-    lines.append(f"  {sh.get('city','')}, {sh.get('state','')} {sh.get('zip','')}")
-    lines.append(f"  {sh.get('country','US')}")
-    if sh.get("size"):
-        lines.append(f"  Size: {sh.get('size')}")
-    lines.append("")
-    lines.append(f"Buyer email: {sh.get('email','')}")
-    if sh.get("phone"):
-        lines.append(f"Buyer phone: {sh.get('phone')}")
-    subj = f"NEW ORDER — {title} — {order.get('id')}"
-    return subj, "\n".join(lines)
-
-# -----------------------------------------------------------------------------
-# Coin checkout: start
-# -----------------------------------------------------------------------------
-@app.route("/orders/coin/start", methods=["POST", "OPTIONS"])
-def orders_coin_start():
-    if request.method == "OPTIONS":
-        return _corsify(make_response(("", 200)))
-
-    body = request.get_json(silent=True) or {}
-    item_id = str(body.get("itemId") or "").strip()
-    title = str(body.get("title") or "").strip()
-    price_coins = int(body.get("priceCoins") or 0)
-    meta = body.get("meta") or {}
-
-    if not item_id or not title or price_coins <= 0:
-        return _corsify(make_response(bad("Invalid request")))
-
-    uid = user_key()
-    rsv_id = mint_reservation_id()
-    STATE["reservations"][rsv_id] = {
-        "id": rsv_id,
-        "userId": uid,
-        "itemId": item_id,
-        "title": title,
-        "priceCoins": price_coins,
-        "meta": dict(meta) if isinstance(meta, dict) else {},
-        "status": "pending",
-        "createdAt": now_ms(),
-    }
-
-    return _corsify(ok({"reservationId": rsv_id}))
-
-# -----------------------------------------------------------------------------
-# Coin checkout: confirm + EMAILS
-# -----------------------------------------------------------------------------
-@app.route("/orders/coin/confirm", methods=["POST", "OPTIONS"])
-def orders_coin_confirm():
-    if request.method == "OPTIONS":
-        return _corsify(make_response(("", 200)))
-
-    body = request.get_json(silent=True) or {}
-    reservation_id = str(body.get("reservationId") or "").strip()
-    shipping = body.get("shipping") or {}
-
-    if not reservation_id:
-        return _corsify(make_response(bad("Missing reservationId")))
-
-    rsv = STATE["reservations"].get(reservation_id)
-    if not rsv:
-        return _corsify(make_response(bad("Invalid or expired reservation", 404)))
-
-    if (now_ms() - int(rsv["createdAt"])) > (RESERVATION_TTL_SEC * 1000):
-        rsv["status"] = "expired"
-        return _corsify(make_response(bad("Reservation expired", 410)))
-
-    if rsv["status"] != "pending":
-        return _corsify(make_response(bad(f"Reservation is {rsv['status']}")))
-
-    required = ["email", "name", "address1", "city", "state", "zip"]
-    missing = [k for k in required if not str(shipping.get(k) or "").strip()]
-    if missing:
-        return _corsify(make_response(bad(f"Missing fields: {', '.join(missing)}")))
-
-    buyer_email = (shipping.get("email") or "").strip()
-    if not valid_email(buyer_email):
-        return _corsify(make_response(bad("Invalid email")))
-
-    size = (shipping.get("size") or rsv.get("meta", {}).get("size") or None)
-    if size is not None:
-        size = str(size).upper().strip()
-
-    uid = rsv["userId"]
-    price = int(rsv["priceCoins"])
-    prev_bal = get_balance(uid)
-    if prev_bal < price:
-        return _corsify(make_response(bad("Insufficient balance", 402)))
-
-    new_bal = prev_bal - price
-    set_balance(uid, new_bal)
-
-    rsv["status"] = "confirmed"
-    order_id = f"ord_{uuid.uuid4().hex[:10]}"
-    order = {
-        "id": order_id,
-        "userId": uid,
-        "sku": rsv["itemId"],
-        "title": rsv["title"],
-        "status": "paid",
-        "createdAt": now_ms(),
-        "priceCoins": price,
-        "shipping": {
-            "email": buyer_email,
-            "name": shipping.get("name"),
-            "phone": shipping.get("phone"),
-            "address1": shipping.get("address1"),
-            "address2": shipping.get("address2"),
-            "city": shipping.get("city"),
-            "state": shipping.get("state"),
-            "zip": shipping.get("zip"),
-            "country": shipping.get("country") or "US",
-            "size": size,
-        },
-        "meta": rsv.get("meta") or {},
-        "reservationId": reservation_id,
-    }
-
-    STATE["orders"].insert(0, order)
-    _log_order_jsonl(order)
-
-    # EMAIL admin + buyer
-    admin_subj, admin_body = _format_order_email(order)
-    buyer_subj = f"We received your order — {order_id}"
-    buyer_body = (
-        "Thanks! We received your order.\n\n"
-        + admin_body
-        + "\n\n— Nova Tutoring"
-    )
-
-    email_res = {}
-    try:
-        email_res = send_admin_and_buyer(
-            buyer_email=buyer_email,
-            admin_subject=admin_subj,
-            admin_body=admin_body,
-            buyer_subject=buyer_subj,
-            buyer_body=buyer_body,
-        )
-        print("[coin-order] email:", email_res)
-    except Exception as e:
-        print("[coin-order] email error:", e)
-        email_res = {"sentAdmin": False, "sentBuyer": False}
-
-    return _corsify(ok({"order": order, "balance": new_bal, **email_res}))
 
 # -----------------------------------------------------------------------------
 # Admin routes (simple)
@@ -528,78 +330,6 @@ def admin_orders_log():
     end = offset + limit
     return ok({"orders": items[offset:end], "total": len(items), "offset": offset, "limit": limit})
 
-# -----------------------------------------------------------------------------
-# API parity: /api/order-email (manual trigger; keeps working)
-# -----------------------------------------------------------------------------
-@app.route("/api/order-email", methods=["POST", "OPTIONS"])
-def api_order_email():
-    if request.method == "OPTIONS":
-        return _corsify(make_response(("", 200)))
-
-    b = request.get_json(silent=True) or {}
-    order_id = (b.get("id") or b.get("orderId") or f"ord_{uuid.uuid4().hex[:10]}").strip()
-    title = (b.get("title") or b.get("itemTitle") or b.get("sku") or "Order").strip()
-
-    shipping = {
-        "email": (b.get("email") or b.get("buyerEmail") or "").strip(),
-        "name": (b.get("name") or b.get("buyerName") or "").strip(),
-        "phone": (b.get("phone") or "").strip(),
-        "address1": (b.get("address1") or "").strip(),
-        "address2": (b.get("address2") or "").strip(),
-        "city": (b.get("city") or "").strip(),
-        "state": (b.get("state") or "").strip(),
-        "zip": (b.get("postalCode") or b.get("zip") or "").strip(),
-        "country": (b.get("country") or "US").strip(),
-        "size": (b.get("size") or None),
-    }
-
-    buyer_email = shipping.get("email") or ""
-    if buyer_email and not valid_email(buyer_email):
-        return _corsify(make_response(bad("Invalid email", 400)))
-
-    order = {
-        "id": order_id,
-        "sku": (b.get("sku") or b.get("itemId") or "").strip(),
-        "title": title,
-        "status": (b.get("status") or "paid").strip(),
-        "createdAt": int(b.get("createdAt") or now_ms()),
-        "priceCoins": int(b.get("coinsPrice") or b.get("priceCoins") or 0),
-        "shipping": shipping,
-        "meta": {
-            "category": (b.get("category") or "").strip(),
-            "imageUrl": (b.get("imageUrl") or "").strip(),
-            "notes": (b.get("notes") or "").strip(),
-        },
-    }
-
-    _log_order_jsonl(order)
-
-    admin_subj, admin_body = _format_order_email(order)
-    buyer_subj = f"We received your order — {order_id}"
-    buyer_body = (
-        "Thanks! We received your order.\n\n"
-        + admin_body
-        + "\n\n— Nova Tutoring"
-    )
-
-    email_res = {}
-    try:
-        email_res = send_admin_and_buyer(
-            buyer_email=buyer_email or None,
-            admin_subject=admin_subj,
-            admin_body=admin_body,
-            buyer_subject=buyer_subj,
-            buyer_body=buyer_body,
-        )
-    except Exception as e:
-        print("[api/order-email] email error:", e)
-        email_res = {"sentAdmin": False, "sentBuyer": False}
-
-    return _corsify(ok({"orderId": order_id, **email_res}))
-
-# -----------------------------------------------------------------------------
-# Main
-# -----------------------------------------------------------------------------
 if __name__ == "__main__":
     print("DB:", DB_PATH.resolve())
     print("SECRET_KEY present:", bool(SECRET_KEY))

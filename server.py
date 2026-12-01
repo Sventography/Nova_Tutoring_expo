@@ -262,18 +262,7 @@ def api_shop_list():
 
 @app.post("/api/order")
 def api_order():
-    data = request.get_json(silent=True) or {}
-    item_id = (data.get("item_id") or "").strip()
-    payment_mode = (data.get("payment_mode") or "coins").strip()
-    # In real app: validate, store, email, create Stripe session, etc.
-    if not item_id:
-        return jerr("Missing item_id", 400)
-    if payment_mode not in ("coins", "cash"):
-        return jerr("payment_mode must be 'coins' or 'cash'", 400)
-    result = {"ok": True}
-    if payment_mode == "cash":
-        result["payment_url"] = None  # Fill in with Stripe session URL if integrated
-    return jsonify(result)
+    return jsonify(ok=False, error="Use the current Nova Shop for orders."), 410
 
 
 # --------------------------- Achievements passthrough ---------------------------
