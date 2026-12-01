@@ -2,7 +2,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { clipJournalText, journalStorageKey, journalDraftKey, type JournalScope, type JournalNote } from "./journalModel";
 
-type Pending = { id: string; op: "save"; note: JournalNote } | { id: string; op: "delete" };
+// Older v1 queues have no awaitingRead flag and still need to be sent.
+type Pending = { id: string; awaitingRead?: true } & (
+  | { op: "save"; note: JournalNote }
+  | { op: "delete" }
+);
 type Store = { notes: JournalNote[]; pending: Pending[] };
 export type JournalResult = { notes: JournalNote[]; pending: number; syncFailed: boolean; revision: number };
 const queues = new Map<string, Promise<unknown>>();
@@ -61,50 +65,77 @@ function fromRow(row: any): JournalNote {
   return { id: row.id, title: row.title, subject: row.subject, body: row.body, pinned: row.pinned,
     createdAt: row.created_at, updatedAt: row.updated_at };
 }
+async function requireJournalOwner(owner: string) {
+  const { data, error } = await supabase.auth.getSession();
+  if (error || data.session?.user.id !== owner) throw Error("Journal session changed.");
+}
+const noteColumns = "id,title,subject,body,pinned,created_at,updated_at";
+function sameNote(a: JournalNote, b: JournalNote) {
+  return a.id === b.id && a.title === b.title && a.subject === b.subject &&
+    a.body === b.body && a.pinned === b.pinned &&
+    Date.parse(a.createdAt) === Date.parse(b.createdAt) && Date.parse(a.updatedAt) === Date.parse(b.updatedAt);
+}
+async function readConfirms(owner: string, change: Pending, listed: JournalNote | undefined) {
+  if (!listed) return change.op === "delete";
+  if (change.op === "save" && sameNote(change.note, listed)) return true;
+
+  // A conflicting list entry may be stale or may be another device's later write.
+  // Verify that row independently. Device edit timestamps cannot order server writes.
+  const { data, error } = await supabase.from("journal_notes").select(noteColumns)
+    .eq("user_id", owner).eq("id", change.id).maybeSingle();
+  if (error) throw error;
+  return data !== null && sameNote(fromRow(data), listed);
+}
+async function reconcile(owner: string, store: Store, remote: Map<string, JournalNote>): Promise<Store> {
+  const pending: Pending[] = [];
+  for (const change of store.pending) {
+    if (!(await readConfirms(owner, change, remote.get(change.id)))) pending.push(change);
+  }
+  if (!pending.length) return { notes: [...remote.values()], pending };
+
+  // A stale/filtered read can still supply edits and additions for other rows.
+  // Keep omitted cached notes until a complete, confirmed read can reconcile deletions.
+  // Absence on that same suspect read cannot retire a pending delete either.
+  pending.push(...store.pending.filter(change => change.op === "delete" && !remote.has(change.id)));
+  const notes = new Map(store.notes.map(note => [note.id, note]));
+  for (const [id, note] of remote) notes.set(id, note);
+  for (const change of pending) {
+    if (change.op === "save") notes.set(change.id, change.note);
+    else notes.delete(change.id);
+  }
+  return { notes: [...notes.values()], pending };
+}
 async function sync(owner: JournalScope, store: Store): Promise<JournalResult> {
   if (!owner) return result(store);
-  const pushed: JournalNote[] = [];
   try {
-    const { data, error } = await supabase.auth.getSession();
-    if (error || data.session?.user.id !== owner) return finish(owner, store, true);
-    // Each acknowledged operation is removed from durable storage before the next one.
-    // Retrying after a connection failure is safe because ids are stable and deletes are idempotent.
-    while (store.pending.length) {
-      const change = store.pending[0];
+    await requireJournalOwner(owner);
+    for (const change of store.pending) {
+      if (change.awaitingRead) continue;
       const response = change.op === "save"
         ? await supabase.from("journal_notes").upsert(toRow(owner, change.note), { onConflict: "user_id,id" })
         : await supabase.from("journal_notes").delete().eq("user_id", owner).eq("id", change.id);
       if (response.error) throw response.error;
-      if (change.op === "save") pushed.push(change.note);
-      const next = { ...store, pending: store.pending.slice(1) };
+      // A delete can appear to succeed against zero rows after an account switch.
+      if (change.op === "delete") await requireJournalOwner(owner);
+      const delivered: Pending = { ...change, awaitingRead: true };
+      const next = { ...store, pending: store.pending.map(p => p.id === change.id ? delivered : p) };
       await write(owner, next);
       store = next;
     }
-    const remote: JournalNote[] = [];
+    const remote = new Map<string, JournalNote>();
     for (let start = 0; ; start += 200) {
       const { data: rows, error: fetchError } = await supabase.from("journal_notes")
-        .select("id,title,subject,body,pinned,created_at,updated_at")
+        .select(noteColumns)
         .eq("user_id", owner).order("id").range(start, start + 199);
       if (fetchError) throw fetchError;
-      remote.push(...(rows ?? []).map(fromRow));
-      if (!rows || rows.length < 200) break;
+      if (!Array.isArray(rows)) throw Error("Journal read returned no page.");
+      for (const row of rows) remote.set(row.id, fromRow(row));
+      if (rows.length < 200) break;
     }
-    const remoteIds = new Set(remote.map(note => note.id));
-    // A save is only acknowledged once the follow-up read returns it. An empty or
-    // filtered read must not erase the local copy or any notes already on the device.
-    const missing = pushed.filter(note => !remoteIds.has(note.id));
-    if (missing.length) {
-      const localIds = new Set(store.notes.map(note => note.id));
-      const next = {
-        notes: [...store.notes, ...remote.filter(note => !localIds.has(note.id))],
-        pending: missing.map(note => ({ id: note.id, op: "save" as const, note })),
-      };
-      await write(owner, next);
-      return finish(owner, next, true);
-    }
-    const next = { notes: remote, pending: [] };
+    const next = await reconcile(owner, store, remote);
+    await requireJournalOwner(owner);
     await write(owner, next);
-    return finish(owner, next);
+    return finish(owner, next, next.pending.length > 0);
   } catch {
     // Local edits remain durable; never replace them with an empty list on a network error.
     return finish(owner, store, true);
