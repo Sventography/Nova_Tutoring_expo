@@ -82,6 +82,9 @@
     "vercel": "^50.1.6"
   },
   "overrides": {
-    "react-native-worklets": "0.5.1"
+    "react-native-worklets": "0.5.1",
+    "proxy-addr": "2.0.8",
+    "shell-quote": "1.11.0",
+    "tar": "7.5.21"
   }
 }
