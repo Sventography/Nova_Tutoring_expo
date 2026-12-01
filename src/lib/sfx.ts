@@ -1,4 +1,4 @@
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import { Audio } from "expo-av";
 import * as Haptics from "expo-haptics";
 import { getSoundsEnabled, getHapticsEnabled } from "./admin";

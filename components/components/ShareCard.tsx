@@ -3,7 +3,7 @@ import React, { useRef } from "react";
 import { View, Text, StyleSheet, Pressable } from "react-native";
 import ViewShot from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 
 export type SharePayload = {
   title: string;

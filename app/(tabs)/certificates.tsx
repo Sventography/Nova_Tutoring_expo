@@ -233,7 +233,7 @@ export default function CertificatesScreen() {
     }
     try {
       const Print = await import("expo-print");
-      const FileSystem = await import("expo-file-system");
+      const FileSystem = await import("expo-file-system/legacy");
       const b64 = await FileSystem.readAsStringAsync(fileUri, {
         encoding: FileSystem.EncodingType.Base64,
       });

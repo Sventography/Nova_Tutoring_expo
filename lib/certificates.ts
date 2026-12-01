@@ -1,5 +1,5 @@
 import ViewShot, { captureRef } from 'react-native-view-shot';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
 /** Capture a View as an image and return the URI (tmpfile). */
