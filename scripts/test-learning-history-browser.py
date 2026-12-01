@@ -1,4 +1,5 @@
 """Verify a guest quiz attempt, History, Focus Practice and scoped deletion on an isolated export."""
+import json
 import os
 import runpy
 from pathlib import Path
@@ -15,6 +16,9 @@ def exercise(browser, origin):
     context.route("**/*", fixture.route)
     context.route_web_socket("**/*", lambda ws: ws.close())
     page = context.new_page()
+    label = lambda value: page.get_by_text(value, exact=True).first
+    dismiss = label("Maybe Later")
+    page.add_locator_handler(dismiss, lambda: dismiss.click())
     try:
         page.goto(origin + "/history")
         page.evaluate("""() => {
@@ -32,8 +36,21 @@ def exercise(browser, origin):
         expect(page.get_by_text("Nothing to focus on yet", exact=True)).to_be_visible()
         page.goto(origin + "/quiz")
         page.get_by_text("Abstract Algebra (Intro)", exact=True).first.click()
-        page.get_by_text("Finish", exact=True).click()
+        expect(label("Question 1 / 20")).to_be_visible()
+        cards = json.loads((Path(__file__).resolve().parents[1] /
+                           "app/data/flashcards/abstract_algebra_intro.json").read_text())["cards"]
+        choices = set(page.locator("body").inner_text().splitlines())
+        current = next(card for card in cards if card["q"] in choices)
+        wrong = next(card["a"] for card in cards if card["a"] in choices and card["a"] != current["a"])
+        label(wrong).click()
+        label("Continue").click()
+        label("Finish").click()
         page.wait_for_function("JSON.parse(localStorage.getItem('@nova/quizHistory.v1:guest') || '[]').length > 0")
+        page.goto(origin + "/focus-practice")
+        label("Practice This Topic").click()
+        expect(label(current["q"])).to_be_visible()
+        label(current["a"]).click()
+        page.wait_for_function("JSON.parse(localStorage.getItem('@nova/focusPractice.v1:guest'))[0].correctAfterMissCount === 1")
         page.goto(origin + "/history")
         page.get_by_text("Recent", exact=True).click()
         expect(page.get_by_text("Abstract Algebra (Intro)", exact=True)).to_be_visible()
