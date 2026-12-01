@@ -2,7 +2,8 @@
   "buildCommand": "node scripts/export-vercel.cjs",
   "git": {
     "deploymentEnabled": {
-      "repair/integrated-release-recovery": false
+      "repair/integrated-release-recovery": false,
+      "repair/optional-services-local-learning": false
     }
   },
   "outputDirectory": "dist",

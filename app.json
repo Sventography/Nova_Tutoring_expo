@@ -63,7 +63,6 @@
     },
     "extra": {
       "EXPO_PUBLIC_BACKEND_URL": "https://nove-tutoring-backend.onrender.com",
-      "EXPO_PUBLIC_OPENAI_API_KEY": "dummy-key",
       "backendBase": "https://nove-tutoring-backend.onrender.com",
       "eas": {
         "projectId": "34a00115-306a-4cb6-b58b-97e26409a781"

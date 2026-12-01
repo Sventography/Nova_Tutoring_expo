@@ -138,9 +138,6 @@ export default ({ config }) => {
         process.env.EXPO_PUBLIC_DISCORD_INVITE_URL ||
         "https://discord.gg/dPKqhhz93Z",
 
-      EXPO_PUBLIC_OPENAI_API_KEY:
-        process.env.EXPO_PUBLIC_OPENAI_API_KEY || "dummy-key",
-
       eas: {
         projectId: "34a00115-306a-4cb6-b58b-97e26409a781",
       },

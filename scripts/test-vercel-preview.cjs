@@ -42,10 +42,11 @@ const production = {
   EXPO_PUBLIC_SUPABASE_URL: "https://owlbqyiqsyfcrpqqfacp.supabase.co",
   EXPO_PUBLIC_SUPABASE_ANON_KEY: "sb_publishable_owl_test",
 };
-assert.equal(previewEnvironment(production).EXPO_PUBLIC_ISOLATED_PREVIEW, "true");
-assert.equal(
-  previewEnvironment({...production, EXPO_PUBLIC_SUPABASE_ANON_KEY: jwt("anon", "owlbqyiqsyfcrpqqfacp")}).EXPO_PUBLIC_BACKEND_URL,
-  "https://nova-backend-disabled.invalid"
+// A matching public client key still connects a preview to customer data.
+assert.throws(() => previewEnvironment(production), /isolated staging/);
+assert.throws(
+  () => previewEnvironment({...production, EXPO_PUBLIC_SUPABASE_ANON_KEY: jwt("anon", "owlbqyiqsyfcrpqqfacp")}),
+  /isolated staging/
 );
 assert.equal(
   previewEnvironment({...stage, EXPO_PUBLIC_SUPABASE_ANON_KEY: jwt("anon", "gouhhltupxaycuysdtrw")}).EXPO_PUBLIC_ISOLATED_PREVIEW,
