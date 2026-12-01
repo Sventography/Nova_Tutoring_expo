@@ -27,8 +27,6 @@ import * as Haptics from "expo-haptics";
 
 import { useUser } from "./context/UserContext";
 import { useIsland } from "./context/IslandContext";
-import { useCoins } from "./context/CoinsContext";
-import { useAchievements } from "./context/AchievementsContext";
 import { useStreak } from "./context/StreakContext";
 
 const TUTORIAL_KEY =
@@ -235,14 +233,6 @@ export default function HomeScreen() {
     loaded: streakLoaded,
     markToday,
   } = useStreak();
-
-  const {
-    resetGuestCoins,
-  } = useCoins();
-
-  const {
-    resetGuestAchievements,
-  } = useAchievements();
 
   const pulseAnim = useRef(
     new Animated.Value(1)
@@ -470,22 +460,6 @@ export default function HomeScreen() {
     async () => {
       await hapticTap();
 
-      /*
-       * A user who explicitly chooses Continue as Guest starts with
-       * fresh ephemeral game progress every time.
-       *
-       * This resets ONLY guest coins + achievements.
-       *
-       * The anonymous Nova AI installation ID is intentionally
-       * preserved so the 2-question guest Ask trial cannot reset.
-       */
-      if (!isLoggedIn) {
-        await Promise.all([
-          resetGuestCoins(),
-          resetGuestAchievements(),
-        ]);
-      }
-
       (router as any).push(
         "/discover"
       );
@@ -534,7 +508,6 @@ export default function HomeScreen() {
 
   if (
     !userReady ||
-    !islandReady ||
     startupDestination.type ===
       "checking"
   ) {
