@@ -10,6 +10,10 @@
   "cleanUrls": true,
   "rewrites": [
     {
+      "source": "/topics/:topic((?!customize$|index$)[a-zA-Z0-9_-]+)",
+      "destination": "/topics/[id]"
+    },
+    {
       "source": "/assets/app/assets/sounds/calm.0ea90398626c592828837561f3a12f9c.mp3",
       "destination": "/assets/assets/sounds/calm.0ea90398626c592828837561f3a12f9c.mp3"
     },
