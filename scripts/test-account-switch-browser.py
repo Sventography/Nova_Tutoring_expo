@@ -128,6 +128,8 @@ def verify():
         """)
         page = context.new_page()
         page.set_default_timeout(10000)
+        dismiss_welcome = page.get_by_text('Maybe Later', exact=True)
+        page.add_locator_handler(dismiss_welcome, lambda: dismiss_welcome.click())
 
         def text(label):
             return page.get_by_text(label, exact=True).first

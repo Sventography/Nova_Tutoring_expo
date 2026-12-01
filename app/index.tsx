@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Animated,
   Easing,
@@ -238,6 +239,23 @@ export default function HomeScreen() {
     new Animated.Value(1)
   ).current;
 
+  const [reduceMotion, setReduceMotion] = useState(true);
+
+  useEffect(() => {
+    let waitingForInitialValue = true;
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
+      waitingForInitialValue = false;
+      setReduceMotion(value);
+    });
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((value) => { if (waitingForInitialValue) setReduceMotion(value); })
+      .catch(() => {});
+    return () => {
+      waitingForInitialValue = false;
+      subscription?.remove();
+    };
+  }, []);
+
   const [
     startupDestination,
     setStartupDestination,
@@ -410,6 +428,10 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
+    if (reduceMotion) {
+      pulseAnim.setValue(1);
+      return;
+    }
     const animation =
       Animated.loop(
         Animated.sequence([
@@ -439,7 +461,7 @@ export default function HomeScreen() {
     return () => {
       animation.stop();
     };
-  }, [pulseAnim]);
+  }, [pulseAnim, reduceMotion]);
 
   const hapticTap =
     async () => {
@@ -517,7 +539,7 @@ export default function HomeScreen() {
           styles.loadingContainer
         }
       >
-        <SplashShimmer />
+        {!reduceMotion && <SplashShimmer />}
 
         <View
           style={
@@ -585,7 +607,7 @@ export default function HomeScreen() {
     <View
       style={styles.container}
     >
-      <SplashShimmer />
+      {!reduceMotion && <SplashShimmer />}
 
       {dailyLoginReward && isLoggedIn ? (
         <View
