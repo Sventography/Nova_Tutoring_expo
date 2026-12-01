@@ -21,7 +21,6 @@ import { useRouter } from "expo-router";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { useUser } from "../context/UserContext";
 import { useTheme } from "../context/ThemeContext";
-import { useStreak } from "../context/StreakContext";
 import { showToast } from "../utils/toast";
 import { DISCORD_INVITE_URL, REDDIT_PROFILE_URL } from "../constants/community";
 
@@ -37,7 +36,6 @@ export default function AccountScreen() {
   } = useUser() as any;
 
   const { tokens } = useTheme();
-  const { resetStreak } = useStreak();
   const router = useRouter();
 
   const [avatarLocal, setAvatarLocal] = useState<string | null>(null);
@@ -265,21 +263,12 @@ export default function AccountScreen() {
     setDeletingAccount(true);
 
     try {
-      await deleteAccount(deletePassword);
-
-      try {
-        await Promise.resolve(resetStreak?.());
-      } catch (error) {
-        console.warn(
-          "[Account] local streak reset after deletion warning:",
-          error
-        );
-      }
+      const result = await deleteAccount(deletePassword);
 
       setAvatarLocal(null);
       setDeletePassword("");
       setShowDeleteModal(false);
-      showToast("Account permanently deleted");
+      showToast(result?.cleanupPending ? "Account deleted. Reopen Nova to retry clearing this device." : "Account permanently deleted");
       (router as any).replace("/");
     } catch (error: any) {
       alert(

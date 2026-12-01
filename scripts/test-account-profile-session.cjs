@@ -16,7 +16,8 @@ async function main() {
   const storage = new Map([['user.profile.v1', JSON.stringify({id: 'A', username: 'Cached A'})]]);
   const reads = [], updates = [], effects = [], hooks = [];
   const seeds = [], refreshes = [];
-  let foreground;
+  let foreground, deleteResponse;
+  const cleanedOwners = [];
   const initial = pending();
   let usernameResult = {data: 'ok'};
   let signupData, loginData, listener, value, cursor, dirty;
@@ -77,13 +78,22 @@ async function main() {
   }}).outputText;
   const exported = {};
   vm.runInNewContext(code, {
-    exports: exported, process: {env: {}}, console: {log() {}, warn() {}},
+    exports: exported, process: {env: {}},
+    fetch: async (url, options) => {
+      assert.match(url, /\/api\/account\/delete$/);
+      assert.equal(options.headers.Authorization, 'Bearer test-A');
+      return deleteResponse;
+    }, console: {log() {}, warn() {}},
     setTimeout(fn, delay) { if (!delay) queueMicrotask(fn); return 1; }, clearTimeout() {},
     require(name) {
       if (name === 'react') return react;
       if (name === 'react/jsx-runtime') return {jsx: (_type, props) => props};
       if (name === 'react-native') return {AppState: {addEventListener: (_event, fn) => { foreground = fn; return {remove() {}}; }}, Platform: {OS: 'web'}};
       if (name === '@react-native-async-storage/async-storage') return {default: disk};
+      if (name === '../../features/account/deletedAccountData') return {
+        resumeDeletedAccountCleanup: async () => {},
+        cleanDeletedAccount: async id => { cleanedOwners.push(id); },
+      };
       if (name === '../lib/supabase') return {supabase: db};
       if (['expo-constants', '../_lib/passwordRecovery', '../_lib/journalStorage', '../utils/argState'].includes(name)) return {};
       throw new Error('Unexpected import ' + name);
@@ -174,6 +184,24 @@ async function main() {
   await assert.rejects(value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture'), /already in use/);
   signupData = {user: {id: 'id', identities: [{id: 'identity'}]}, session: null};
   assert.equal((await value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture')).needsEmailConfirmation, true);
+  signIn('A'); await settle(); finish(reads.at(-1), 'AccountA'); await settle();
+  loginData = {user: session('A').user, session: session('A')};
+  for (const body of ['<html>upstream unavailable</html>', '{"ok":true}', '{"ok":true,"deleted":false}']) {
+    deleteResponse = {ok: true, text: async () => body};
+    await assert.rejects(value.deleteAccount('fixture'), /could not confirm/);
+    assert.equal(value.supabaseUserId, 'A');
+    assert.deepEqual(cleanedOwners, [], 'ambiguous responses never erase device data');
+  }
+  const response = pending();
+  deleteResponse = {ok: true, text: () => response.promise};
+  const deletingA = value.deleteAccount('fixture');
+  await settle(); signIn('B'); await settle(); finish(reads.at(-1), 'AccountB'); await settle();
+  response.resolve('{"ok":true,"deleted":true}');
+  assert.equal((await deletingA).cleanupPending, false);
+  await settle();
+  assert.equal(value.supabaseUserId, 'B', 'an older deletion response must not log B out');
+  assert.equal(JSON.parse(storage.get('user.profile.v1')).id, 'B');
+  assert.deepEqual(cleanedOwners, ['A']);
   console.log('PASS: profile bootstrap, delayed cross-account hydration, sign-out, incomplete responses and signup confirmation');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

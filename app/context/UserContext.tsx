@@ -14,8 +14,7 @@ import Constants from "expo-constants";
 import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { clearJournalOwner } from "../_lib/journalStorage";
-import { clearArgOwner } from "../utils/argState";
+import { cleanDeletedAccount, resumeDeletedAccountCleanup } from "../../features/account/deletedAccountData";
 import { supabase } from "../lib/supabase";
 import { passwordRecoveryRedirect } from "../_lib/passwordRecovery";
 
@@ -148,7 +147,7 @@ type UserContextValue = {
 
   signOut: () => Promise<void>;
 
-  deleteAccount: (currentPassword: string) => Promise<void>;
+  deleteAccount: (currentPassword: string) => Promise<{ cleanupPending: boolean }>;
 };
 
 const UserContext = createContext<UserContextValue | null>(null);
@@ -751,6 +750,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    void resumeDeletedAccountCleanup().catch(() => { /* Retry on the next launch. */ });
 
     const failSafe = setTimeout(() => {
       if (!cancelled) {
@@ -1722,9 +1722,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
       );
     }
 
-    const accessToken =
-      verificationData.session?.access_token ||
-      currentSession.access_token;
+    const accessToken = verificationData.session?.access_token;
+    if (!accessToken || verificationData.session?.user.id !== currentUser.id ||
+        activeSession.current?.user.id !== currentUser.id) {
+      throw new Error("Your session changed. Sign in again before deleting your account.");
+    }
 
     let response: Response;
 
@@ -1759,37 +1761,28 @@ export function UserProvider({ children }: { children: ReactNode }) {
       payload = null;
     }
 
-    if (!response.ok) {
+    if (!response.ok || payload?.ok !== true || payload?.deleted !== true) {
       throw new Error(
-        payload?.error ||
-          payload?.message ||
-          rawBody ||
-          "Nova could not permanently delete this account."
+        (typeof payload?.error === "string" && payload.error) ||
+          "Nova could not confirm permanent account deletion. Please check your connection and retry."
       );
     }
 
-    /*
-     * The server has removed the Auth user and linked database data.
-     * Clear all local identity state without waiting for another remote call.
-     */
-    selectSession(null);
-    setProfileSnapshot(null);
-    setReady(true);
-
-    await Promise.allSettled([
-      clearSupabaseAuthStorage("permanent account deletion"),
-      clearJournalOwner(currentUser.id),
-      clearArgOwner(currentUser.id),
-      AsyncStorage.multiRemove([
-        "@nova/journal/v1/user/" + encodeURIComponent(currentUser.id),
-        "@nova/journal/v1/user/" + encodeURIComponent(currentUser.id) + "/draft",
-      ]),
-      persistProfile(null),
-      AsyncStorage.removeItem(
-        "nova.auth.pending-confirmation-email.v1"
-      ),
-      AsyncStorage.removeItem(PENDING_EMAIL_CHANGE_KEY),
-    ]);
+    // A response to A's deletion must not sign B out if the user switched
+    // accounts while the request was in flight.
+    const cleanup: Promise<unknown>[] = [cleanDeletedAccount(currentUser.id)];
+    if (activeSession.current?.user.id === currentUser.id) {
+      selectSession(null);
+      setProfileSnapshot(null);
+      setReady(true);
+      cleanup.push(
+        clearSupabaseAuthStorage("permanent account deletion"), persistProfile(null),
+        AsyncStorage.removeItem("nova.auth.pending-confirmation-email.v1"),
+        AsyncStorage.removeItem(PENDING_EMAIL_CHANGE_KEY)
+      );
+    }
+    const outcomes = await Promise.allSettled(cleanup);
+    return { cleanupPending: outcomes.some(outcome => outcome.status === "rejected") };
   };
 
   const flatUsername =
