@@ -12,6 +12,8 @@ import React, {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { useUser } from "./UserContext";
+import { GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, writeGuestWallet, claimGuestDiscovery } from "../_lib/guestWallet";
+import type { DiscoveryStreakState } from "../_lib/discoveryEngagement";
 
 type CoinsContextValue = {
   coins: number;
@@ -34,28 +36,15 @@ type CoinsContextValue = {
     meta?: Record<string, any>
   ) => Promise<void>;
 
-  refreshCoins: () => Promise<void>;
+  claimDiscoveryDay: (date: string) => Promise<DiscoveryStreakState>;
+  refreshCoins: (options?: { throwOnError?: boolean }) => Promise<void>;
   resetGuestCoins: () => Promise<void>;
-};
-
-type LocalCoinSnapshot = {
-  exists: boolean;
-  hasMetadata: boolean;
-  value: number;
-  updatedAt: number;
-  dirty: boolean;
 };
 
 const CoinsContext =
   createContext<
     CoinsContextValue | undefined
   >(undefined);
-
-const GUEST_COINS_KEY =
-  "@nova/coins:guest:v4";
-
-const USER_COINS_PREFIX =
-  "@nova/coins:user:";
 
 const LEGACY_GUEST_COIN_KEYS = [
   "@nova/coins:guest",
@@ -67,30 +56,11 @@ const LEGACY_GUEST_COIN_KEYS = [
 ] as const;
 
 
-const COIN_META_SUFFIX =
-  ":meta:v2";
-
 const GUEST_RESET_GUARD_KEY =
   "@nova/guest.reset.guard.v2";
 
 const GUEST_RESET_GUARD_MS =
   8000;
-
-function getUserCoinsKey(
-  userId: string | null
-): string {
-  if (!userId) return GUEST_COINS_KEY;
-
-  return `${USER_COINS_PREFIX}${userId}`;
-}
-
-function getCoinMetaKey(
-  userId: string | null
-): string {
-  return `${getUserCoinsKey(
-    userId
-  )}${COIN_META_SUFFIX}`;
-}
 
 function parseCoinValue(
   raw: unknown,
@@ -129,87 +99,6 @@ function normalizeCoinValue(
   return Math.trunc(value);
 }
 
-async function readLocalCoins(
-  userId: string | null
-): Promise<LocalCoinSnapshot> {
-  const valueKey =
-    getUserCoinsKey(userId);
-
-  const metaKey =
-    getCoinMetaKey(userId);
-
-  const [rawValue, rawMeta] =
-    await Promise.all([
-      AsyncStorage.getItem(valueKey),
-      AsyncStorage.getItem(metaKey),
-    ]);
-
-  let updatedAt = 0;
-  let dirty = false;
-  let hasMetadata = false;
-
-  if (rawMeta) {
-    try {
-      const parsed =
-        JSON.parse(rawMeta);
-
-      if (
-        parsed &&
-        typeof parsed === "object"
-      ) {
-        hasMetadata = true;
-        updatedAt =
-          parseCoinValue(
-            parsed.updatedAt,
-            0
-          );
-
-        dirty =
-          parsed.dirty === true;
-      }
-    } catch {
-      // Treat malformed metadata as a legacy cache.
-    }
-  }
-
-  return {
-    exists: rawValue !== null,
-    hasMetadata,
-    value: normalizeCoinValue(
-      rawValue
-    ),
-    updatedAt,
-    dirty,
-  };
-}
-
-async function writeLocalCoins(
-  userId: string | null,
-  value: number,
-  dirty: boolean
-): Promise<void> {
-  const normalized =
-    normalizeCoinValue(value);
-
-  const updatedAt = Date.now();
-
-  await AsyncStorage.multiSet([
-    [
-      getUserCoinsKey(userId),
-      String(normalized),
-    ],
-    [
-      getCoinMetaKey(userId),
-      JSON.stringify({
-        value: normalized,
-        updatedAt,
-        dirty:
-          userId !== null && dirty,
-      }),
-    ],
-  ]);
-}
-
 export function CoinsProvider({
   children,
 }: {
@@ -231,9 +120,6 @@ export function CoinsProvider({
   const [ready, setReady] =
     useState<boolean>(false);
 
-  const coinsRef =
-    useRef<number>(0);
-
   /**
    * Every mutation is serialized. This prevents two rewards or a reward
    * plus a purchase from calculating from the same stale balance.
@@ -249,7 +135,6 @@ export function CoinsProvider({
     const normalized =
       normalizeCoinValue(value);
 
-    coinsRef.current = normalized;
     setCoinsState(normalized);
   };
 
@@ -276,9 +161,7 @@ export function CoinsProvider({
       }
 
       const local =
-        await readLocalCoins(
-          ownerId
-        );
+        await readGuestWallet(AsyncStorage);
 
       if (!ownerId) {
         const rawGuardUntil =
@@ -293,11 +176,7 @@ export function CoinsProvider({
           Number.isFinite(guardUntil) &&
           guardUntil > Date.now()
         ) {
-          await writeLocalCoins(
-            null,
-            0,
-            false
-          );
+          await writeGuestWallet(AsyncStorage, { value: 0, discovery: null });
 
           return 0;
         }
@@ -314,7 +193,7 @@ export function CoinsProvider({
       return 0;
     };
 
-  const refreshCoins = async () => {
+  const refreshCoins = async (options?: { throwOnError?: boolean }) => {
     if (!userReady) return;
     const ownerId = supabaseUserId ?? null;
     if (ownerRef.current !== ownerId) return;
@@ -329,6 +208,7 @@ export function CoinsProvider({
     } catch (error) {
       if (current()) { applyCoins(0); setReady(false); }
       console.warn("[CoinsContext] refresh error:", error);
+      if (options?.throwOnError) throw error;
     } finally { if (current()) setLoading(false); }
   };
 
@@ -428,11 +308,7 @@ export function CoinsProvider({
                 guardUntil > Date.now()
               ) {
                 applyCoins(0);
-                await writeLocalCoins(
-                  null,
-                  0,
-                  false
-                );
+                await writeGuestWallet(AsyncStorage, { value: 0, discovery: null });
 
                 if (__DEV__) {
                   console.log(
@@ -446,8 +322,9 @@ export function CoinsProvider({
             }
 
             if (ownerRef.current !== ownerId) return;
-            const previous =
-              coinsRef.current;
+            const wallet = await readGuestWallet(AsyncStorage);
+            if (ownerRef.current !== ownerId) return;
+            const previous = wallet.value;
 
             const calculated =
               calculateNext(previous);
@@ -470,9 +347,8 @@ export function CoinsProvider({
             const delta =
               next - previous;
 
-            applyCoins(next);
-
-            await writeLocalCoins(null, next, false);
+            await writeGuestWallet(AsyncStorage, { ...wallet, value: next });
+            if (ownerRef.current === ownerId) applyCoins(next);
 
             try {
               (
@@ -554,6 +430,20 @@ export function CoinsProvider({
       );
     };
 
+  const claimDiscoveryDay = (date: string): Promise<DiscoveryStreakState> => {
+    const run = mutationQueueRef.current.then(async () => {
+      const active = () => !supabaseUserId && ownerRef.current === null && userReady;
+      const guard = Number(await AsyncStorage.getItem(GUEST_RESET_GUARD_KEY));
+      if (!active() || guard > Date.now()) throw Error("Guest wallet is not ready.");
+      const next = await claimGuestDiscovery(AsyncStorage, date, active);
+      if (!active()) throw Error("Guest session changed.");
+      applyCoins(next.value);
+      return next.discovery;
+    });
+    mutationQueueRef.current = run.then(() => {}, () => {});
+    return run;
+  };
+
   const resetGuestCoins =
     async (): Promise<void> => {
       /*
@@ -579,7 +469,7 @@ export function CoinsProvider({
 
       await AsyncStorage.multiRemove([
         GUEST_COINS_KEY,
-        getCoinMetaKey(null),
+        GUEST_META_KEY,
         ...LEGACY_GUEST_COIN_KEYS,
       ]);
 
@@ -600,6 +490,7 @@ export function CoinsProvider({
     ready,
     setCoins,
     addCoins,
+    claimDiscoveryDay,
     refreshCoins,
     resetGuestCoins,
   };

@@ -16,6 +16,8 @@ const {
   DISCOVERY_STREAK_COINS,
   advanceDiscoveryStreak,
   emptyDiscoveryStreak,
+  confirmedDiscoveryStreak,
+  discoveryDayKey,
   localDateKey,
   normalizeDiscoveryStreak,
   shiftLocalDate,
@@ -71,4 +73,50 @@ assert.equal(surpriseDiscovery(catalog, new Set(["a", "b", "c"]), () => 1).id, "
 assert.equal(surpriseDiscovery([], new Set(), () => 0), undefined);
 assert.deepEqual(catalog.map((item) => item.id), ["a", "b", "c"]);
 
-console.log("Discovery streak checks passed");
+assert.equal(advanceDiscoveryStreak(next.state, today).awarded, false, "device clock rollback");
+assert.equal(discoveryDayKey("owner", new Date("2026-06-29T03:59:00Z")), "2026-06-28");
+assert.equal(discoveryDayKey("owner", new Date("2026-12-01T04:59:00Z")), "2026-11-30");
+assert.deepEqual(confirmedDiscoveryStreak([{streak_count: 1, last_local_date: today, awarded: false, coins_awarded: 0}]), first.state);
+assert.throws(() => confirmedDiscoveryStreak([]), /confirmed/);
+
+async function checkGuestWallet() {
+  const source = fs.readFileSync(path.join(__dirname, "../app/_lib/guestWallet.ts"), "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+  }});
+  const wallet = {};
+  new Function("exports", "require", compiled.outputText)(wallet, name => {
+    assert.equal(name, "./discoveryEngagement");
+    return mod.exports;
+  });
+  const {GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, claimGuestDiscovery, writeGuestWallet} = wallet;
+  const values = new Map([[GUEST_COINS_KEY, "37"]]);
+  let failKey = GUEST_META_KEY;
+  const device = {
+    getItem: async key => values.get(key) ?? null,
+    setItem: async (key, value) => {
+      if (key === failKey) throw Error("Interrupted device write");
+      values.set(key, value);
+    },
+  };
+  const claim = () => claimGuestDiscovery(device, today, () => true);
+  await assert.rejects(claim, /Interrupted/);
+  assert.deepEqual(await readGuestWallet(device), { value: 37, discovery: null });
+  failKey = GUEST_COINS_KEY;
+  assert.equal((await claim()).value, 42);
+  assert.equal(values.get(GUEST_COINS_KEY), "37", "stale compatibility mirror");
+  assert.deepEqual(await readGuestWallet(device), { value: 42, discovery: first.state });
+  failKey = null;
+  assert.equal((await claim()).value, 42, "replay cannot duplicate the committed daily award");
+  assert.equal(values.get(GUEST_COINS_KEY), "42", "retry repairs the old client's balance mirror");
+  await writeGuestWallet(device, {...await readGuestWallet(device), value: 39});
+  assert.equal((await claim()).value, 39, "ordinary wallet writes retain the reward receipt");
+  await assert.rejects(claimGuestDiscovery(device, "2026-11-30", () => false), /session changed/);
+  assert.equal((await readGuestWallet(device)).value, 39);
+  // A day already credited in v1 becomes a wallet receipt without granting twice.
+  values.delete(GUEST_META_KEY);
+  values.set(mod.exports.discoveryStreakKey(null), JSON.stringify(first.state));
+  assert.equal((await claim()).value, 39);
+}
+checkGuestWallet().then(() => console.log("PASS Discover streak, server receipts and atomic guest reward recovery."))
+  .catch(error => { console.error(error); process.exitCode = 1; });

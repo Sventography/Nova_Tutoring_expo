@@ -29,6 +29,27 @@ export function localDateKey(date = new Date()): string {
   ].join("-");
 }
 
+/** The registered wallet uses the server's America/New_York reward day. */
+export function discoveryDayKey(owner: string | null, date = new Date()): string {
+  if (!owner) return localDateKey(date);
+  const fields = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(date);
+  const part = (type: string) => fields.find(field => field.type === type)!.value;
+  return [part("year"), part("month"), part("day")].join("-");
+}
+
+export function confirmedDiscoveryStreak(data: unknown): DiscoveryStreakState {
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || !Number.isSafeInteger(row.streak_count) || row.streak_count < 1 ||
+      typeof row.last_local_date !== "string" || !DATE_KEY.test(row.last_local_date) ||
+      typeof row.awarded !== "boolean" || row.coins_awarded !== (row.awarded ? DISCOVERY_STREAK_COINS : 0)) {
+    throw Error("No confirmed Discovery reward.");
+  }
+  // A duplicate is the receipt for a previously applied award, including a lost reply.
+  return { count: row.streak_count, lastDate: row.last_local_date, coinsAwarded: DISCOVERY_STREAK_COINS };
+}
+
 export function shiftLocalDate(dateKey: string, days: number): string {
   const match = DATE_KEY.exec(dateKey);
   if (!match || !Number.isInteger(days)) throw new Error("Invalid date");
@@ -76,7 +97,7 @@ export type StreakAdvance = {
 export function advanceDiscoveryStreak(state: DiscoveryStreakState, today: string): StreakAdvance {
   if (!DATE_KEY.test(today)) throw new Error("Invalid date");
   const current = normalizeDiscoveryStreak(state);
-  if (current.lastDate === today) {
+  if (current.lastDate && current.lastDate >= today) {
     return { state: current, awarded: false, changed: false };
   }
   const count = current.lastDate === shiftLocalDate(today, -1) ? current.count + 1 : 1;

@@ -46,9 +46,34 @@ def check(browser, origin, width, touch):
         page.reload()
         expect(page.get_by_text("100 discoveries found", exact=True)).to_be_visible()
         assert page.evaluate("(key) => localStorage.getItem(key)", WALLET) == "37"
+        # Interrupt the first commit of the guest reward, then use the visible retry.
+        page.evaluate("""() => {
+            const original = Storage.prototype.setItem;
+            Storage.prototype.setItem = function(key, value) {
+                if (key === '@nova/coins:guest:v4:meta:v2') {
+                    Storage.prototype.setItem = original;
+                    throw new Error('fixture storage interruption');
+                }
+                return original.call(this, key, value);
+            };
+        }""")
+        surprise = page.get_by_text("Surprise me", exact=True)
+        surprise.click()
+        retry = page.get_by_text("Retry daily bonus", exact=True)
+        expect(retry).to_be_visible()
+        assert page.evaluate("(key) => localStorage.getItem(key)", WALLET) == "37"
+        retry.click()
+        badge = page.get_by_text("1-day streak · +5 today", exact=True)
+        expect(badge).to_be_visible()
+        page.reload()
+        expect(badge).to_be_visible()
+        surprise.click()
+        expect(badge).to_be_visible()
+        assert page.evaluate("(key) => localStorage.getItem(key)", WALLET) == "42"
+        assert not [url for url in external_requests if "discovery_streak" in url], external_requests
         assert "/rest/v1/ai_plans" not in external_requests, external_requests
         assert not errors, errors
-        print(f"PASS {width}px: returning guest kept 37 Nova Coins after reload; zero AI plan lookups")
+        print(f"PASS {width}px: returning guest retained 37 Nova Coins and retried a 5-coin award once across reload")
     finally:
         context.close()
 
