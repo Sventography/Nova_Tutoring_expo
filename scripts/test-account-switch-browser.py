@@ -32,7 +32,9 @@ class LocalAuth:
         self.users = {}
         self.sessions = {}
         self.notes = {}
+        self.journal_requests = 0
         self.journal_writes = 0
+        self.held_confirmation = False
         self.journal_reads = 'visible'
 
     def session(self, user):
@@ -94,6 +96,7 @@ class LocalAuth:
             profile = {'id': user['id'], 'username': name, 'display_name': name, 'coins': 0}
             return respond(profile if 'object+' in req.headers.get('accept', '') else [profile])
         if url.path == '/rest/v1/journal_notes':
+            self.journal_requests += 1
             if not user:
                 return respond({'message': 'Sign in'}, 401)
             uid = user['id']
@@ -106,8 +109,9 @@ class LocalAuth:
             query = parse_qs(url.query)
             assert query.get('user_id') == ['eq.' + uid]
             if req.method == 'GET':
-                if self.journal_reads == 'hold' and self.journal_writes:
+                if self.journal_reads == 'hold' and self.journal_writes and not self.held_confirmation:
                     # Reload will terminate this in-flight confirmation read.
+                    self.held_confirmation = True
                     return
                 rows = [row for (owner, _), row in self.notes.items() if owner == uid]
                 return respond(rows if self.journal_reads == 'visible' else [])
@@ -122,8 +126,11 @@ class LocalAuth:
 
 def verify():
     with exported_site() as origin, sync_playwright() as playwright:
-        br = playwright.chromium.launch(executable_path=os.environ.get('QA_CHROMIUM'),
-                                       args=['--no-sandbox'])
+        if os.environ.get('QA_BROWSER') == 'webkit':
+            br = playwright.webkit.launch(executable_path=playwright.webkit.executable_path)
+        else:
+            br = playwright.chromium.launch(executable_path=os.environ.get('QA_CHROMIUM'),
+                                           args=['--no-sandbox'])
         context = br.new_context(service_workers='block')
         fixture = LocalAuth(origin)
         context.route('**/*', fixture.route)
@@ -200,9 +207,9 @@ def verify():
                 with page.expect_request(lambda r: '/rest/v1/journal_notes?' in r.url and
                                          r.method == 'GET' and fixture.journal_writes == 1):
                     save.click()
-                fixture.journal_reads = 'hidden'
                 page.reload(wait_until='domcontentloaded')
                 text('Saved notes are available on this device. Account sync will retry.').wait_for()
+                assert fixture.held_confirmation
                 text(title).wait_for()
                 fixture.journal_reads = 'visible'
                 with page.expect_response(lambda r: '/rest/v1/journal_notes?' in r.url and
@@ -230,7 +237,7 @@ def verify():
         assert page.evaluate("localStorage.getItem('@nova/coins:guest:v4')") == '37'
         guest_note = 'Guest-only study note'
         save_note(guest_note)
-        assert not fixture.notes, 'guest note reached the server fixture'
+        assert fixture.journal_requests == 0, 'guest Journal contacted the server fixture'
         authenticate(0, True)
         check_notes(None, guest_note)
         save_note(a, interrupt=True)
