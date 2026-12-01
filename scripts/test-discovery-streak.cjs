@@ -1,122 +1,105 @@
-// Run with node scripts/test-discovery-streak.cjs
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const ts = require("typescript");
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
 
-const source = fs.readFileSync(path.join(__dirname, "../app/_lib/discoveryEngagement.ts"), "utf8");
-const { outputText, diagnostics } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  reportDiagnostics: true,
-});
-assert.equal(diagnostics.filter((item) => item.category === ts.DiagnosticCategory.Error).length, 0);
-const mod = { exports: {} };
-new Function("module", "exports", outputText)(mod, mod.exports);
-const {
-  DISCOVERY_STREAK_COINS,
-  advanceDiscoveryStreak,
-  emptyDiscoveryStreak,
-  confirmedDiscoveryStreak,
-  discoveryDayKey,
-  localDateKey,
-  normalizeDiscoveryStreak,
-  shiftLocalDate,
-  surpriseDiscovery,
-  visibleDiscoveryStreak,
-} = mod.exports;
-
-const today = "2026-11-29";
-assert.equal(localDateKey(new Date(2026, 10, 29, 0, 30)), "2026-11-29");
-assert.equal(localDateKey(new Date(2026, 0, 1, 0, 5)), "2026-01-01");
-assert.equal(shiftLocalDate("2026-03-01", -1), "2026-02-28");
-assert.equal(shiftLocalDate("2024-03-01", -1), "2024-02-29");
-assert.equal(shiftLocalDate(today, -1), "2026-11-28");
-
-const first = advanceDiscoveryStreak(emptyDiscoveryStreak(), today);
-assert.equal(first.awarded, true);
-assert.equal(first.changed, true);
-assert.deepEqual(first.state, { count: 1, lastDate: today, coinsAwarded: DISCOVERY_STREAK_COINS });
-
-const repeat = advanceDiscoveryStreak(first.state, today);
-assert.equal(repeat.awarded, false);
-assert.equal(repeat.changed, false);
-assert.equal(repeat.state.count, 1);
-assert.equal(repeat.state.coinsAwarded, DISCOVERY_STREAK_COINS);
-
-const next = advanceDiscoveryStreak(first.state, "2026-11-30");
-assert.equal(next.state.count, 2);
-assert.equal(next.awarded, true);
-assert.equal(next.state.coinsAwarded, DISCOVERY_STREAK_COINS);
-
-const missed = advanceDiscoveryStreak(first.state, "2026-12-01");
-assert.equal(missed.state.count, 1);
-assert.equal(missed.state.lastDate, "2026-12-01");
-
-assert.equal(visibleDiscoveryStreak(first.state, today), 1);
-assert.equal(visibleDiscoveryStreak(first.state, "2026-11-30"), 1);
-assert.equal(visibleDiscoveryStreak(first.state, "2026-12-01"), 0);
-assert.equal(visibleDiscoveryStreak(emptyDiscoveryStreak(), today), 0);
-
-assert.deepEqual(normalizeDiscoveryStreak({ count: 4.8, lastDate: "2026-11-29", coinsAwarded: 5 }), {
-  count: 4,
-  lastDate: "2026-11-29",
-  coinsAwarded: 5,
-});
-assert.deepEqual(normalizeDiscoveryStreak({ count: -2, lastDate: "nope" }), emptyDiscoveryStreak());
-assert.throws(() => advanceDiscoveryStreak(emptyDiscoveryStreak(), "11/29/2026"));
-
-const catalog = [{ id: "a" }, { id: "b" }, { id: "c" }];
-assert.equal(surpriseDiscovery(catalog, new Set(["a"]), () => 0).id, "b");
-assert.equal(surpriseDiscovery(catalog, new Set(["a", "b"]), () => 0.99).id, "c");
-assert.equal(surpriseDiscovery(catalog, new Set(["a", "b", "c"]), () => 0).id, "a");
-assert.equal(surpriseDiscovery(catalog, new Set(["a", "b", "c"]), () => 1).id, "c");
-assert.equal(surpriseDiscovery([], new Set(), () => 0), undefined);
-assert.deepEqual(catalog.map((item) => item.id), ["a", "b", "c"]);
-
-assert.equal(advanceDiscoveryStreak(next.state, today).awarded, false, "device clock rollback");
-assert.equal(discoveryDayKey("owner", new Date("2026-06-29T03:59:00Z")), "2026-06-28");
-assert.equal(discoveryDayKey("owner", new Date("2026-12-01T04:59:00Z")), "2026-11-30");
-assert.deepEqual(confirmedDiscoveryStreak([{streak_count: 1, last_local_date: today, awarded: false, coins_awarded: 0}]), first.state);
-assert.throws(() => confirmedDiscoveryStreak([]), /confirmed/);
-
-async function checkGuestWallet() {
-  const source = fs.readFileSync(path.join(__dirname, "../app/_lib/guestWallet.ts"), "utf8");
-  const compiled = ts.transpileModule(source, { compilerOptions: {
+function load(name, imports) {
+  const source = fs.readFileSync(path.join(__dirname, '../app/_lib', name + '.ts'), 'utf8');
+  const compiled = ts.transpileModule(source, {compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
-  }});
-  const wallet = {};
-  new Function("exports", "require", compiled.outputText)(wallet, name => {
-    assert.equal(name, "./discoveryEngagement");
-    return mod.exports;
-  });
-  const {GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, claimGuestDiscovery, writeGuestWallet} = wallet;
-  const values = new Map([[GUEST_COINS_KEY, "37"]]);
-  let failKey = GUEST_META_KEY;
-  const device = {
-    getItem: async key => values.get(key) ?? null,
-    setItem: async (key, value) => {
-      if (key === failKey) throw Error("Interrupted device write");
+  }, reportDiagnostics: true});
+  assert.equal(compiled.diagnostics.filter(item => item.category === ts.DiagnosticCategory.Error).length, 0);
+  const loaded = {exports: {}};
+  new Function('require', 'module', 'exports', compiled.outputText)(dependency => {
+    assert.ok(Object.hasOwn(imports, dependency), 'Unexpected dependency: ' + dependency);
+    return imports[dependency];
+  }, loaded, loaded.exports);
+  return loaded.exports;
+}
+
+const wallet = load('guestWallet', {});
+const {
+  advanceDiscoveryStreak, discoveryOpenedKey, discoveryStreakKey, emptyDiscoveryStreak,
+  localDateKey, normalizeDiscoveryStreak, readDiscoveryProgress, recordDiscoveryOpen,
+  shiftLocalDate, surpriseDiscovery, visibleDiscoveryStreak,
+} = load('discoveryEngagement', { './guestWallet': wallet });
+const today = '2026-11-29';
+const allowed = new Set(['a', 'b', 'c']);
+const a = 'fixture-A', b = 'fixture-B';
+const catalog = [...allowed].map(id => ({id}));
+const initial = {count: 1, lastDate: today};
+
+function checkCalendar() {
+  assert.equal(localDateKey(new Date(2026, 0, 1, 0, 5)), '2026-01-01');
+  assert.equal(shiftLocalDate('2026-03-01', -1), '2026-02-28');
+  assert.equal(shiftLocalDate('2024-03-01', -1), '2024-02-29');
+  assert.deepEqual(advanceDiscoveryStreak(emptyDiscoveryStreak(), today), {changed: true, state: initial});
+  assert.deepEqual(advanceDiscoveryStreak(initial, today), {changed: false, state: initial});
+  const next = advanceDiscoveryStreak(initial, '2026-11-30').state;
+  assert.deepEqual(next, {count: 2, lastDate: '2026-11-30'});
+  assert.deepEqual(advanceDiscoveryStreak(next, today), {changed: false, state: next});
+  assert.equal(advanceDiscoveryStreak(initial, '2026-12-01').state.count, 1);
+  assert.equal(visibleDiscoveryStreak(initial, '2026-11-30'), 1);
+  assert.equal(visibleDiscoveryStreak(initial, '2026-12-01'), 0);
+  assert.deepEqual(normalizeDiscoveryStreak({count: 4.8, lastDate: today, coinsAwarded: 5}), {count: 4, lastDate: today});
+  assert.deepEqual(normalizeDiscoveryStreak({count: -2, lastDate: 'nope'}), emptyDiscoveryStreak());
+  assert.throws(() => advanceDiscoveryStreak(initial, '11/29/2026'));
+  assert.equal(surpriseDiscovery(catalog, new Set(['a']), () => 0).id, 'b');
+  assert.equal(surpriseDiscovery(catalog, allowed, () => 1).id, 'c');
+  assert.equal(surpriseDiscovery([], allowed, () => 0), undefined);
+}
+
+async function checkStorage() {
+  const receipt = {walletVersion: 1, value: 42, discovery: {count: 3, lastDate: '2026-11-28', coinsAwarded: 5}};
+  const values = new Map([
+    [wallet.GUEST_COINS_KEY, '37'],
+    [wallet.GUEST_META_KEY, JSON.stringify(receipt)],
+    ['@nova/coins:user:' + a, '93'],
+    ['@nova/coins:user:' + b, '11'],
+  ]);
+  const originals = new Map(values);
+  const allowedWrites = new Set([null, a, b].flatMap(owner => [discoveryOpenedKey(owner), discoveryStreakKey(owner)]));
+  const reads = [];
+  let interrupt;
+  const storage = {
+    async getItem(key) { reads.push(key); return values.get(key) ?? null; },
+    async setItem(key, value) {
+      assert.ok(allowedWrites.has(key), 'Discover attempted to write outside progress: ' + key);
+      if (key === interrupt) { interrupt = undefined; throw Error('interrupted local write'); }
       values.set(key, value);
     },
   };
-  const claim = () => claimGuestDiscovery(device, today, () => true);
-  await assert.rejects(claim, /Interrupted/);
-  assert.deepEqual(await readGuestWallet(device), { value: 37, discovery: null });
-  failKey = GUEST_COINS_KEY;
-  assert.equal((await claim()).value, 42);
-  assert.equal(values.get(GUEST_COINS_KEY), "37", "stale compatibility mirror");
-  assert.deepEqual(await readGuestWallet(device), { value: 42, discovery: first.state });
-  failKey = null;
-  assert.equal((await claim()).value, 42, "replay cannot duplicate the committed daily award");
-  assert.equal(values.get(GUEST_COINS_KEY), "42", "retry repairs the old client's balance mirror");
-  await writeGuestWallet(device, {...await readGuestWallet(device), value: 39});
-  assert.equal((await claim()).value, 39, "ordinary wallet writes retain the reward receipt");
-  await assert.rejects(claimGuestDiscovery(device, "2026-11-30", () => false), /session changed/);
-  assert.equal((await readGuestWallet(device)).value, 39);
-  // A day already credited in v1 becomes a wallet receipt without granting twice.
-  values.delete(GUEST_META_KEY);
-  values.set(mod.exports.discoveryStreakKey(null), JSON.stringify(first.state));
-  assert.equal((await claim()).value, 39);
+  const read = owner => readDiscoveryProgress(storage, owner, allowed);
+  const open = (owner, id, day = today) => recordDiscoveryOpen(storage, owner, id, allowed, day, () => true);
+
+  assert.deepEqual((await read(null)).streak, {count: 3, lastDate: '2026-11-28'}, 'recover an old guest streak without correcting or erasing the wallet');
+  assert.deepEqual((await open(null, 'a')).streak, {count: 4, lastDate: today});
+  await open(null, 'b');
+  assert.deepEqual(await read(null), {streak: {count: 4, lastDate: today}, opened: ['a', 'b']});
+  reads.length = 0;
+  assert.deepEqual(await read(a), {streak: emptyDiscoveryStreak(), opened: []});
+  interrupt = discoveryStreakKey(a);
+  await assert.rejects(open(a, 'c'), /interrupted/);
+  await open(a, 'c');
+  assert.deepEqual(await read(a), {streak: initial, opened: ['c']}, 'retry after interrupted write records one lesson and day');
+  assert.deepEqual((await open(a, 'a', '2026-11-30')).streak, {count: 2, lastDate: '2026-11-30'});
+  assert.deepEqual((await read(b)), {streak: emptyDiscoveryStreak(), opened: []});
+  // The streak was already committed when saving the opened-ID list fails.
+  interrupt = discoveryOpenedKey(b);
+  await assert.rejects(open(b, 'b'), /interrupted/);
+  await Promise.all([open(b, 'b'), open(b, 'c'), open(b, 'b')]);
+  assert.deepEqual(await read(b), {streak: initial, opened: ['b', 'c']});
+  const before = new Map(values);
+  await assert.rejects(open(b, 'unknown'), /Unknown discovery/);
+  await assert.rejects(recordDiscoveryOpen(storage, b, 'a', allowed, today, () => false), /session changed/);
+  assert.deepEqual(values, before, 'invalid opens and queued requests from a former owner leave storage untouched');
+  assert.ok(reads.every(key => key === discoveryOpenedKey(a) || key === discoveryStreakKey(a) ||
+    key === discoveryOpenedKey(b) || key === discoveryStreakKey(b)), 'signed learners must not read guest data or wallets');
+  for (const [key, value] of originals) assert.equal(values.get(key), value, 'preserve ' + key);
+  assert.deepEqual(await read(null), {streak: {count: 4, lastDate: today}, opened: ['a', 'b']});
 }
-checkGuestWallet().then(() => console.log("PASS Discover streak, server receipts and atomic guest reward recovery."))
+
+checkCalendar();
+checkStorage().then(() => console.log('PASS device-local dates, Surprise, isolated owner streaks, interrupted-write retry and untouched wallets.'))
   .catch(error => { console.error(error); process.exitCode = 1; });

@@ -233,6 +233,38 @@ def verify():
             visit('/account')
             text('Sign Out').wait_for()
 
+        def check_discover(index, open_lesson):
+            uid = fixture.users[EMAILS[index]]['id']
+            key = '@nova/discover/streak.v1/account/' + uid
+            visit('/discover')
+            text('100 discoveries found').wait_for()
+            if open_lesson:
+                text('Start a streak').wait_for()
+                observed = []
+                def observe(req):
+                    url = urlsplit(req.url)
+                    if url.hostname != urlsplit(origin).hostname:
+                        observed.append((req.method, url.path, req.post_data or ''))
+                page.on('request', observe)
+                try:
+                    # Snapshot only after auth/profile startup. These two lesson opens are local.
+                    wallet = '''() => Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('@nova/coins')))'''
+                    original = page.evaluate(wallet)
+                    for _ in range(2):
+                        text('Surprise me').click()
+                        text('1-day streak').wait_for()
+                    page.wait_for_function('(key) => JSON.parse(localStorage.getItem(key) || "null")?.length === 2',
+                                           arg='@nova/discover/opened.v1/account/' + uid)
+                    assert page.evaluate(wallet) == original
+                    assert not [path for method, path, body in observed if
+                                any(word in path for word in ('discovery', 'lesson', 'reward', 'wallet')) or
+                                (method in ('POST', 'PATCH', 'PUT') and '"coins"' in body)], observed
+                finally:
+                    page.remove_listener('request', observe)
+            else:
+                text('1-day streak').wait_for()
+            assert page.evaluate('(key) => JSON.parse(localStorage.getItem(key)).count', arg=key) == 1
+
         def logout():
             visit('/account')
             text('Sign Out').click()
@@ -340,6 +372,7 @@ def verify():
         save_note(guest_note)
         assert fixture.journal_requests == 0, 'guest Journal contacted the server fixture'
         authenticate(0, True)
+        check_discover(0, True)
         check_notes(None, guest_note)
         save_note(a, interrupt=True)
         visit('/collections')
@@ -356,12 +389,14 @@ def verify():
         assert page.evaluate("localStorage.getItem('@nova/coins.v1')") == '73'
         assert page.evaluate("localStorage.getItem('@nova/coins:user:former-owner')") == '194'
         authenticate(1, True)
+        check_discover(1, True)
         check_notes(None, a)
         save_note(b, peer_action='edit')
         save_note('Removed on another device', peer_action='delete')
         resolve_restored_copy()
         logout()
         authenticate(0, False)
+        check_discover(0, False)
         check_notes(a, b)
         visit('/collections')
         text(card).wait_for()

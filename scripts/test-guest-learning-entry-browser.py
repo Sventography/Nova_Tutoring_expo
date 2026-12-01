@@ -46,12 +46,15 @@ def check(browser, origin, width, touch):
         page.reload()
         expect(page.get_by_text("100 discoveries found", exact=True)).to_be_visible()
         assert page.evaluate("(key) => localStorage.getItem(key)", WALLET) == "37"
-        # Interrupt the first commit of the guest reward, then use the visible retry.
+        # Interrupt only the guest learning record. A lesson must never touch the wallet.
         page.evaluate("""() => {
+            window.discoverWalletWrites = [];
+            let interrupted = false;
             const original = Storage.prototype.setItem;
             Storage.prototype.setItem = function(key, value) {
-                if (key === '@nova/coins:guest:v4:meta:v2') {
-                    Storage.prototype.setItem = original;
+                if (key.startsWith('@nova/coins')) window.discoverWalletWrites.push(key);
+                if (!interrupted && key === '@nova/discover/streak.v1/guest') {
+                    interrupted = true;
                     throw new Error('fixture storage interruption');
                 }
                 return original.call(this, key, value);
@@ -59,21 +62,24 @@ def check(browser, origin, width, touch):
         }""")
         surprise = page.get_by_text("Surprise me", exact=True)
         surprise.click()
-        retry = page.get_by_text("Retry daily bonus", exact=True)
+        retry = page.get_by_text("Retry saving streak", exact=True)
         expect(retry).to_be_visible()
         assert page.evaluate("(key) => localStorage.getItem(key)", WALLET) == "37"
         retry.click()
-        badge = page.get_by_text("1-day streak · +5 today", exact=True)
+        badge = page.get_by_text("1-day streak", exact=True)
         expect(badge).to_be_visible()
+        assert page.evaluate("window.discoverWalletWrites") == []
         page.reload()
         expect(badge).to_be_visible()
         surprise.click()
         expect(badge).to_be_visible()
-        assert page.evaluate("(key) => localStorage.getItem(key)", WALLET) == "42"
-        assert not [url for url in external_requests if "discovery_streak" in url], external_requests
+        page.wait_for_function("""() => JSON.parse(localStorage.getItem('@nova/discover/opened.v1/guest') || '[]').length === 2""")
+        assert page.evaluate("(key) => localStorage.getItem(key)", WALLET) == "37"
+        assert not [url for url in external_requests if any(part in url for part in
+                    ("discovery", "lesson", "/rpc/nova_claim_quiz_reward", "economy_reward_events"))], external_requests
         assert "/rest/v1/ai_plans" not in external_requests, external_requests
         assert not errors, errors
-        print(f"PASS {width}px: returning guest retained 37 Nova Coins and retried a 5-coin award once across reload")
+        print(f"PASS {width}px: returning guest kept 37 Nova Coins across failed local streak write, retry, reload and Surprise")
     finally:
         context.close()
 
