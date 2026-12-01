@@ -9,7 +9,6 @@ from dotenv import load_dotenv, find_dotenv
 from flask import Flask, request, jsonify, make_response
 from flask_cors import CORS
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from openai import OpenAI
 from passlib.hash import bcrypt
 from sqlalchemy import Column, Integer, String, DateTime, create_engine, select
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -270,44 +269,11 @@ def me():
         return ok({"user": {"id": u.id, "email": u.email, "name": u.name}})
 
 # -----------------------------------------------------------------------------
-# OpenAI passthrough
+# Retired tutoring entrypoint
 # -----------------------------------------------------------------------------
-client = None
-api_key = os.getenv("OPENAI_API_KEY")
-if api_key:
-    try:
-        client = OpenAI(api_key=api_key)
-    except Exception:
-        client = None
-
-def llm_answer(prompt: str) -> str | None:
-    if not client:
-        return None
-    try:
-        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-        resp = client.chat.completions.create(
-            model=model,
-            temperature=0.6,
-            messages=[
-                {"role": "system", "content": "You are Nova — a sharp, sassy tutor with playful flair. Be concise and clear."},
-                {"role": "user", "content": prompt},
-            ],
-            max_tokens=400,
-        )
-        return (resp.choices[0].message.content or "").strip()
-    except Exception as e:
-        return f"Nova hiccup: {e}"
-
 @app.post("/ask")
 def ask():
-    data = request.get_json(silent=True) or {}
-    q = (data.get("question") or "").strip()
-    if not q:
-        return bad("empty question")
-    ans = llm_answer(q)
-    if not ans:
-        ans = f"Sassy Nova here. You asked: “{q}”. No OpenAI key loaded."
-    return ok({"answer": ans})
+    return jsonify(error="Open Ask Nova in the app."), 410
 
 # -----------------------------------------------------------------------------
 # Health
@@ -636,7 +602,6 @@ def api_order_email():
 # -----------------------------------------------------------------------------
 if __name__ == "__main__":
     print("DB:", DB_PATH.resolve())
-    print("OPENAI_API_KEY loaded:", bool(os.getenv("OPENAI_API_KEY")))
     print("SECRET_KEY present:", bool(SECRET_KEY))
 
     host = os.getenv("FLASK_RUN_HOST", "0.0.0.0")

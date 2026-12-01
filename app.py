@@ -1,7 +1,7 @@
 from flask import Flask, request, jsonify
 from werkzeug.utils import secure_filename
 from flask_cors import CORS
-import os, threading, base64, uuid
+import os, threading
 
 app = Flask(__name__)
 CORS(app)
@@ -53,38 +53,12 @@ def coins_add():
 
 @app.post("/ask")
 def ask():
-    data = request.get_json(silent=True) or {}
-    prompt = data.get("prompt","").strip()
-    if not prompt:
-        return jsonify({"answer":"Nova says: you forgot to ask me something!","latency_ms":0})
-    answer = f"Nova says: I hear you — '{prompt}'."
-    return jsonify({"answer":answer,"latency_ms":0})
+    return jsonify(error="Open Ask Nova in the app."), 410
 
-AUDIO_DIR = "uploads/audio"
-os.makedirs(AUDIO_DIR, exist_ok=True)
-AUDIO_ALLOWED = {"m4a","wav","mp3","webm","ogg"}
 
 @app.post("/voice/transcribe")
 def voice_transcribe():
-    f = request.files.get("audio") or request.files.get("file")
-    if f:
-        ext = f.filename.rsplit(".",1)[-1].lower()
-        if ext not in AUDIO_ALLOWED:
-            return jsonify({"error":"bad_type"}), 400
-        name = secure_filename(f.filename) or f"{uuid.uuid4().hex}.{ext}"
-        path = os.path.join(AUDIO_DIR, name)
-        f.save(path)
-        return jsonify({"transcript":"(stub) voice received","path":path})
-    data = request.get_json(silent=True) or {}
-    b64 = data.get("audio_b64")
-    if b64:
-        raw = base64.b64decode(b64)
-        name = f"{uuid.uuid4().hex}.bin"
-        path = os.path.join(AUDIO_DIR, name)
-        with open(path, "wb") as out:
-            out.write(raw)
-        return jsonify({"transcript":"(stub) voice received","path":path})
-    return jsonify({"error":"no_audio"}), 400
+    return jsonify(error="Voice transcription is unavailable."), 410
 
 @app.get("/health")
 def health():

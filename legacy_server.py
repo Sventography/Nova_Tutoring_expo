@@ -33,8 +33,6 @@ def load_server_env():
 load_server_env()
 
 # --------------------------- Config ---------------------------
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
 
 # Supabase config (server-side only)
 SUPABASE_URL = (os.getenv("SUPABASE_URL", "") or "").rstrip("/")
@@ -52,25 +50,6 @@ APP_FRONTEND_URL = os.getenv("APP_FRONTEND_URL", "").strip()
 
 # CORS
 CORS_ALLOW_ORIGIN = os.getenv("CORS_ALLOW_ORIGIN", "*").strip() or "*"
-
-# --------------------------- OpenAI client (optional) ---------------------------
-_client = None
-
-
-def get_openai_client():
-    global _client
-    if _client is not None:
-        return _client
-    if not OPENAI_API_KEY:
-        return None
-    try:
-        # OpenAI >= 1.0 SDK
-        from openai import OpenAI
-
-        _client = OpenAI(api_key=OPENAI_API_KEY)
-        return _client
-    except Exception:
-        return None
 
 
 # --------------------------- App ---------------------------
@@ -134,7 +113,7 @@ def today_seed() -> int:
     return int(hashlib.sha256(d.encode()).hexdigest(), 16) % (2**31 - 1)
 
 
-# Small built-in pool if no OpenAI
+# Local puzzle pool
 SEED_TEASERS = [
     "What has keys but can’t open locks?",
     "I speak without a mouth and hear without ears. What am I?",
@@ -150,49 +129,7 @@ SEED_TEASERS = [
 
 
 def pick_five_teasers() -> List[str]:
-    rnd = random.Random(today_seed())
-    if get_openai_client():
-        # Try generating fresh ones with OpenAI (best-effort)
-        try:
-            client = get_openai_client()
-            prompt = (
-                "Generate 5 concise, kid-friendly brain teasers as a numbered list. "
-                "Each on one line, no answers, no explanations."
-            )
-            # Prefer responses API (new SDK). Fallback to chat if needed.
-            try:
-                resp = client.responses.create(
-                    model=OPENAI_MODEL,
-                    input=prompt,
-                )
-                text = (resp.output_text or "").strip()
-            except Exception:
-                chat = client.chat.completions.create(
-                    model=OPENAI_MODEL,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=0.7,
-                )
-                text = (chat.choices[0].message.content or "").strip()
-
-            lines = [l.strip("- ").strip() for l in text.splitlines() if l.strip()]
-            # Extract 5 lines that look like teasers (strip numbers if any)
-            teasers = []
-            for l in lines:
-                # naive "1. Riddle" stripping
-                if len(l) >= 2 and l[0].isdigit() and l[1] in {".", ")", ":"}:
-                    l = l.split(" ", 1)[-1].strip()
-                if len(l) > 8:
-                    teasers.append(l)
-                if len(teasers) == 5:
-                    break
-            if len(teasers) == 5:
-                return teasers
-        except Exception:
-            pass
-
-    # Fallback deterministic 5 from the seed pool
-    rnd.shuffle(SEED_TEASERS)
-    return SEED_TEASERS[:5]
+    return random.Random(today_seed()).sample(SEED_TEASERS, 5)
 
 
 # --------------------------- Supabase auth helpers ---------------------------
@@ -248,7 +185,7 @@ def health():
             "ok": True,
             "time": int(time.time()),
             "frontend": APP_FRONTEND_URL or None,
-            "has_openai": bool(get_openai_client()),
+            "has_openai": False,
             "port": PORT,
         }
     )
@@ -274,37 +211,7 @@ def api_auth_me():
 
 @app.post("/api/ask")
 def api_ask():
-    data = request.get_json(silent=True) or {}
-    q = (data.get("question") or "").strip()
-    if not q:
-        return jerr("Missing 'question'", 400)
-
-    client = get_openai_client()
-    if client:
-        try:
-            try:
-                resp = client.responses.create(
-                    model=OPENAI_MODEL,
-                    input=f"Answer concisely and helpfully:\n\n{q}",
-                )
-                answer = (resp.output_text or "").strip()
-            except Exception:
-                chat = client.chat.completions.create(
-                    model=OPENAI_MODEL,
-                    messages=[{"role": "user", "content": q}],
-                    temperature=0.5,
-                )
-                answer = (chat.choices[0].message.content or "").strip()
-            # Optional small reward
-            return jsonify({"answer": answer, "coins_awarded": 1})
-        except Exception as e:
-            return jerr(f"OpenAI error: {e}", 500)
-
-    # No key → offline fallback
-    fake = (
-        "I can’t reach the AI model right now, but here’s a tip: break the problem into smaller steps."
-    )
-    return jsonify({"answer": fake, "coins_awarded": 0})
+    return jsonify(error="Open Ask Nova in the app."), 410
 
 
 @app.get("/api/teasers/today")
@@ -324,65 +231,7 @@ def api_teasers_check():
     answer = (data.get("answer") or "").strip()
     if not teaser or not answer:
         return jerr("Missing 'teaser' and/or 'answer'", 400)
-
-    # First try a local quick judge for common classics
-    local = offline_teaser_check(teaser, answer)
-    if local.get("correct") is True:
-        return jsonify(local)
-
-    # If we have OpenAI, verify with a single-shot classification
-    client = get_openai_client()
-    if client:
-        try:
-            judge_prompt = (
-                "You are a strict grader. Decide if the user's answer correctly solves the riddle.\n"
-                "Reply strictly as JSON with fields: correct (true/false), feedback (short string).\n\n"
-                f"Riddle: {teaser}\n"
-                f"Answer: {answer}\n"
-            )
-            try:
-                resp = client.responses.create(
-                    model=OPENAI_MODEL, input=judge_prompt
-                )
-                txt = (resp.output_text or "").strip()
-            except Exception:
-                chat = client.chat.completions.create(
-                    model=OPENAI_MODEL,
-                    messages=[{"role": "user", "content": judge_prompt}],
-                    temperature=0.0,
-                )
-                txt = (chat.choices[0].message.content or "").strip()
-
-            parsed = None
-            try:
-                parsed = json.loads(txt)
-            except Exception:
-                # Try to pull JSON blob if wrapped
-                start = txt.find("{")
-                end = txt.rfind("}")
-                if start >= 0 and end > start:
-                    parsed = json.loads(txt[start : end + 1])
-
-            if isinstance(parsed, dict) and "correct" in parsed:
-                correct = bool(parsed.get("correct"))
-                feedback = str(
-                    parsed.get("feedback")
-                    or ("Correct!" if correct else "Incorrect.")
-                )
-                return jsonify(
-                    {
-                        "correct": correct,
-                        "feedback": feedback,
-                        "coins_awarded": 5 if correct else 0,
-                    }
-                )
-        except Exception:
-            pass
-
-    # Default: incorrect (unknown)
-    return jsonify(
-        {"correct": False, "feedback": "Try again!", "coins_awarded": 0}
-    )
+    return jsonify(offline_teaser_check(teaser, answer))
 
 
 # --------------------------- Simple shop stubs ---------------------------

@@ -1,11 +1,5 @@
-import os, json, datetime, hashlib, re
+import os, json, datetime, hashlib, random, re
 from flask import Blueprint, request, jsonify
-try:
-    from openai import OpenAI
-    _client = OpenAI(api_key=os.environ.get('OPENAI_API_KEY'))
-except Exception:
-    _client = None
-
 bp = Blueprint('brain_teasers', __name__)
 
 CACHE_DIR = os.path.join(os.path.dirname(__file__), 'cache')
@@ -17,32 +11,26 @@ def _norm(s: str) -> str:
 def _cache_path(date_str: str) -> str:
     return os.path.join(CACHE_DIR, f'brainteasers-{date_str}.json')
 
-def _seed(date_str: str) -> str:
-    salt = os.environ.get('BRAINTEASER_SALT', 'nova-salt')
-    return hashlib.sha256(f'{date_str}-{salt}'.encode()).hexdigest()[:16]
-
 def _generate(date_str: str):
-    if _client is None:
-        raise RuntimeError('OpenAI not available. Install openai and set OPENAI_API_KEY.')
-    seed = _seed(date_str)
-    prompt = (
-        f'Generate exactly 5 short brain teasers for {date_str}.\n'
-        'Return STRICT JSON: list of 5 objects with fields id, question, answer, category, difficulty (easy|medium|hard).\n'
-        'Ensure a single best answer. Diverse types (logic, word, math, pattern).\n'
-        f'Include seed {seed} inside id. No extra text, ONLY JSON.'
-    )
-    resp = _client.chat.completions.create(
-        model='gpt-4o-mini',
-        messages=[{'role':'user','content':prompt}],
-        temperature=0.6,
-    )
-    text = resp.choices[0].message.content.strip()
-    data = json.loads(text)
-    if not isinstance(data, list) or len(data) != 5:
-        raise ValueError('Model did not return 5 items.')
-    for t in data:
-        t['answer_norm'] = _norm(t.get('answer'))
-    return data
+    bank = [
+        {"id":"logic-a","question":"I speak without a mouth and hear without ears. What am I?","answer":"echo","category":"logic","difficulty":"easy"},
+        {"id":"math-b","question":"What is the next number in the sequence 1, 1, 2, 3, 5, ?","answer":"8","category":"math","difficulty":"easy"},
+        {"id":"word-c","question":"Which word becomes shorter when you add two letters to it?","answer":"short","category":"word","difficulty":"medium"},
+        {"id":"lateral-d","question":"A man pushes his car to a hotel and says he’s bankrupt. Why?","answer":"monopoly","category":"lateral","difficulty":"medium"},
+        {"id":"logic-e","question":"What has keys but can’t open locks?","answer":"piano","category":"logic","difficulty":"easy"},
+        {"id":"pattern-f","question":"What comes next: O T T F F S S ?","answer":"E","category":"pattern","difficulty":"hard"},
+        {"id":"math-g","question":"If two’s company and three’s a crowd, what are four and five?","answer":"nine","category":"word","difficulty":"easy"},
+        {"id":"logic-h","question":"The more of this there is, the less you see. What is it?","answer":"darkness","category":"logic","difficulty":"easy"},
+        {"id":"word-i","question":"What five-letter word in caps reads the same upside down?","answer":"SWIMS","category":"word","difficulty":"medium"},
+        {"id":"math-j","question":"A farmer has 17 sheep; all but 9 die. How many are left?","answer":"9","category":"math","difficulty":"easy"},
+    ]
+    seed = hashlib.sha256((date_str + os.environ.get("BRAINTEASER_SALT","nova-salt")).encode()).hexdigest()
+    rng = random.Random(int(seed[:8], 16))
+    picks = rng.sample(bank, 5)
+    for t in picks:
+        t["answer_norm"] = _norm(t["answer"])
+    return picks
+
 
 @bp.route('/api/brainteasers', methods=['GET'])
 def get_daily():
@@ -74,27 +62,6 @@ def verify():
         return jsonify({'ok': False, 'reason':'not_found'}), 404
     if _norm(uans) == t.get('answer_norm',''):
         return jsonify({'ok': True, 'match':'exact', 'correct_answer': t.get('answer')})
-    if _client is None:
-        return jsonify({'ok': False, 'reason':'no_semantic_check'}), 500
-    judge = (
-        f'Question: {t.get('question')}\n'
-        f'Canonical answer: {t.get('answer')}\n'
-        f'User answer: {uans}\n'
-        'Reply ONLY JSON: {"correct": true|false}'
-    )
-    resp = _client.chat.completions.create(
-        model='gpt-4o-mini',
-        messages=[{'role':'user','content':judge}],
-        temperature=0.0,
-    )
-    try:
-        verdict = bool(json.loads(resp.choices[0].message.content.strip()).get('correct', False))
-    except Exception:
-        verdict = False
-    return jsonify({
-        'ok': verdict,
-        'match': 'semantic' if verdict else 'none',
-        'correct_answer': t.get('answer') if verdict else None
-    })
+    return jsonify({'ok': False, 'match': 'none'})
 
 __all__ = ['bp']
