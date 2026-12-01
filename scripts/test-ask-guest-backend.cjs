@@ -43,7 +43,6 @@ async function check(env, expected) {
     },
   };
   let respond;
-  let onTimeout;
   function load(source) {
     const context = {
       exports: {},
@@ -51,8 +50,8 @@ async function check(env, expected) {
       require: name => imports[name] ?? {},
       console: { log() {}, warn() {} },
       AbortController,
-      setTimeout: callback => { onTimeout = callback; return 1; },
-      clearTimeout: () => { onTimeout = undefined; },
+      setTimeout,
+      clearTimeout,
       fetch: async (url, options) => {
         calls.push({ url, options });
         return respond(options);

@@ -48,14 +48,18 @@ function loadFromDisk(dateStr) {
         return j;
       }
     }
-  } catch {}
+  } catch {
+    // Fall back to the bundled local teasers on an unreadable cache.
+  }
   return null;
 }
 
 function saveToDisk(dateStr, items) {
   try {
     fs.writeFileSync(f(dateStr), JSON.stringify(items, null, 2));
-  } catch {}
+  } catch {
+    // Read-only hosting still serves the in-memory daily puzzles.
+  }
 }
 
 async function generateTeasersForDate(dateStr) {
