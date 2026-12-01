@@ -11,6 +11,8 @@ import { supabase } from "../lib/supabase";
 import { canImportGuestDiscoveries, importGuestDiscoveries, getArchiveFlags, getArgDiscoveryState } from "../utils/argState";
 import { makeJournalNote, matchingNotes, noteHtml, noteText, recoveredHeading, recoveredNotes, type JournalNote, type JournalScope, type RecoveredNote } from "../_lib/journalModel";
 import { deleteJournalNote, resolveJournalReview, loadJournalLocal, readJournalDraft, saveJournalNote, subscribeJournal, syncJournal, writeJournalDraft, type JournalResult, type JournalReview, type JournalDraft } from "../_lib/journalStorage";
+import { JournalBodyBlocks } from "../components/JournalBodyBlocks";
+import { appendJournalBlock, journalHasText, toggleJournalCheck, type JournalBlockKind } from "../_lib/journalFormatting";
 
 export default function JournalScreen() {
   const { ready, session } = useUser();
@@ -29,6 +31,9 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
+  const [focusBlock, setFocusBlock] = useState<{ line: number } | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const togglePending = useRef(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   useEffect(() => {
     if (Platform.OS === "web") return;
@@ -118,6 +123,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   }
   function change(next: JournalDraft | null) {
     editing.current = true;
+    if (next?.id !== draft?.id) setFocusBlock(null);
     setDraft(next);
     void writeJournalDraft(owner, next).catch(() => { if (active.current) setStatus("Draft could not be saved on this device."); });
   }
@@ -133,7 +139,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     } catch { if (active.current) setStatus("Could not sync; your local notes remain available."); }
   }
   async function save() {
-    if (!draft || saving || (!draft.body.trim() && !draft.title.trim())) return;
+    if (!draft || saving || (!journalHasText(draft.body) && !draft.title.trim())) return;
     setSaving(true);
     ++refreshVersion.current;
     try {
@@ -143,12 +149,37 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       await writeJournalDraft(owner, null);
       if (active.current) {
         if (Platform.OS !== "web") Keyboard.dismiss();
+        setFocusBlock(null);
         setDraft(null);
         showResultRef.current(r);
       }
       if (owner) void refreshCloud();
     } catch { if (active.current) setStatus("Could not save your note. Your editor remains open."); }
     finally { if (active.current) setSaving(false); }
+  }
+  function addBlock(kind: JournalBlockKind) {
+    if (!draft) return;
+    const next = appendJournalBlock(draft.body, kind);
+    if (!next) return;
+    if (next.body !== draft.body) patch({ body: next.body });
+    setFocusBlock({ line: next.line });
+  }
+  async function toggleSaved(note: JournalNote, line: number) {
+    if (draft || togglePending.current) return;
+    const body = toggleJournalCheck(note.body, line);
+    if (body === note.body) return;
+    togglePending.current = true;
+    setTogglingId(note.id);
+    ++refreshVersion.current;
+    try {
+      showResultRef.current(await saveJournalNote(owner, { ...note, body, updatedAt: new Date().toISOString() }, { expected: note }));
+      if (owner) void refreshCloud();
+    } catch {
+      if (active.current) setStatus("Could not update the checklist. Try again.");
+    } finally {
+      togglePending.current = false;
+      if (active.current) setTogglingId(null);
+    }
   }
   async function decide(review: JournalReview, decision: "copy" | "delete" | "dismiss") {
     try {
@@ -255,7 +286,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       <Text style={{ color: tokens.text, opacity: .8 }}>A place for study notes, questions and ideas.</Text>
       <Text style={{ color: tokens.text, opacity: .7 }}>{owner ? "Private to your account. Saved notes sync when connected." : "Guest notes stay on this device."}</Text>
       <View style={s.actions}>
-        {action("New note", () => change(makeJournalNote()), !!draft)}
+        {action("New note", () => change(makeJournalNote()), !!draft || togglingId !== null)}
         {owner ? action("Sync", () => void refreshCloud(), saving) : null}
         {owner && guestImportAvailable ? action(importing ? "Importing…" : "Import my guest discoveries", offerGuestImport, importing) : null}
       </View>
@@ -266,7 +297,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         {reviews.map(review => <View key={review.key} style={[s.card, palette]}>
           {review.op === "save" ? <>
             <Text style={{ color: tokens.text, fontWeight: "700" }}>{review.note.title}</Text>
-            <Text selectable style={{ color: tokens.text }}>{review.note.body}</Text>
+            <JournalBodyBlocks body={review.note.body} palette={palette} />
             {action("Save as a separate note", () => void decide(review, "copy"))}
             {action("Discard local change", () => confirmReview(review, "dismiss"))}
           </> : <>
@@ -285,9 +316,10 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         <Text accessibilityRole="header" style={[s.heading, { color: tokens.text }]}>Edit note</Text>
         <TextInput accessibilityLabel="Note title" placeholder="Title" placeholderTextColor={tokens.text} value={draft.title} onChangeText={title => patch({ title })} maxLength={160} style={[s.input, palette]} editable={!saving} />
         <TextInput accessibilityLabel="Note subject" placeholder="Subject (optional)" placeholderTextColor={tokens.text} value={draft.subject} onChangeText={subject => patch({ subject })} maxLength={80} style={[s.input, palette]} editable={!saving} />
-        <TextInput accessibilityLabel="Note body" placeholder="Write or paste your notes…" placeholderTextColor={tokens.text} value={draft.body} onChangeText={body => patch({ body })} multiline maxLength={60000} textAlignVertical="top" style={[s.input, palette, { minHeight: 180 }]} editable={!saving} />
+        <JournalBodyBlocks body={draft.body} palette={palette} onEdit={body => patch({ body })}
+          disabled={saving} focusRequest={focusBlock} />
         <View style={s.actions}>
-          {action(saving ? "Saving…" : "Save note", () => void save(), saving || (!draft.title.trim() && !draft.body.trim()))}
+          {action(saving ? "Saving…" : "Save note", () => void save(), saving || (!draft.title.trim() && !journalHasText(draft.body)))}
         </View>
         <View style={s.actions}>
           {action("Paste", () => void Clipboard.getStringAsync().then(value => {
@@ -305,9 +337,10 @@ function JournalBody({ owner }: { owner: JournalScope }) {
             });
             setStatus("Pasted into this draft. Save the note to keep it in your journal.");
           }).catch(() => { if (active.current) setStatus("Paste is unavailable. Use the system edit menu."); }), saving)}
-          {action("Heading", () => patch({ body: (draft.body + "\n## ").slice(0,60000) }), saving)}
-          {action("Checklist", () => patch({ body: (draft.body + "\n☐ ").slice(0,60000) }), saving)}
-          {action("Bullet", () => patch({ body: (draft.body + "\n• ").slice(0,60000) }), saving)}
+          {action("Heading", () => addBlock("heading"), saving)}
+          {action("Checklist", () => addBlock("check"), saving)}
+          {action("Bullet", () => addBlock("bullet"), saving)}
+          {action("Text", () => addBlock("paragraph"), saving)}
           {action(draft.pinned ? "Unpin" : "Pin", () => patch({ pinned: !draft.pinned }), saving)}
         </View>
         <Text style={{ color: tokens.text, opacity: .7 }}>Draft is saved on this device as you type.</Text>
@@ -322,10 +355,10 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       {visible.map(note => <View key={note.id} style={[s.card, palette]}>
         <Text style={[s.heading,{ color: tokens.text }]}>{note.pinned ? "★ " : ""}{note.title}</Text>
         <Text style={{ color: tokens.text, opacity: .65 }}>{[note.subject, new Date(note.updatedAt).toLocaleDateString()].filter(Boolean).join(" · ")}</Text>
-        <Text selectable style={[s.body, { color: tokens.text }]}>{note.body}</Text>
+        <JournalBodyBlocks body={note.body} palette={palette} onToggle={line => void toggleSaved(note, line)} disabled={!!draft || togglingId !== null} />
         <View style={s.actions}>
-          {action("Edit", () => change({ ...note, expected: note }), !!draft)}
-          {action("Delete", () => remove(note), !!draft)}
+          {action("Edit", () => change({ ...note, expected: note }), !!draft || togglingId !== null)}
+          {action("Delete", () => remove(note), !!draft || togglingId !== null)}
         </View>
         {tools(note)}
       </View>)}

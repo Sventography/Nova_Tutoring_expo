@@ -15,8 +15,7 @@ class MerchEligibilityTests(unittest.TestCase):
     def setUp(self):
         stack = self.enterContext(ExitStack())
         stack.enter_context(patch.dict(_CONFIG))
-        self.verify = Mock(return_value={"id": OWNER, "email": "owner@example.invalid",
-                                         "app_metadata": {"nova_shop_eligible": True}})
+        self.verify = Mock(return_value={"id": OWNER, "email": "owner@example.invalid"})
         self.stripe = Mock()
         self.post = stack.enter_context(patch("merch_checkout.requests.post"))
         self.get = stack.enter_context(patch("merch_checkout.requests.get"))
@@ -33,12 +32,9 @@ class MerchEligibilityTests(unittest.TestCase):
         self.client = app.test_client()
         self.route = "/api/merch/checkout/start"
 
-    def test_unknown_age_and_anonymous_accounts_never_pass_checkout_details(self):
-        for metadata in ({}, {"user_metadata": {"nova_shop_eligible": True}},
-                         {"app_metadata": {"nova_ai_eligible": True}},
-                         {"app_metadata": {"nova_shop_eligible": "true"}},
-                         {"app_metadata": {"nova_shop_eligible": True}, "is_anonymous": True}):
-            self.verify.return_value = {"id": OWNER, **metadata}
+    def test_anonymous_and_invalid_accounts_never_pass_checkout_details(self):
+        for user in (None, {}, {"id": OWNER, "is_anonymous": True}):
+            self.verify.return_value = user
             with patch.object(Request, "get_json", side_effect=AssertionError("parsed checkout details")):
                 response = self.client.post(self.route, json={"fixture": True})
             self.assertIn(response.status_code, (401, 403))
@@ -46,7 +42,7 @@ class MerchEligibilityTests(unittest.TestCase):
         self.get.assert_not_called()
         self.stripe.checkout.Session.create.assert_not_called()
 
-    def test_approved_account_uses_fixed_callbacks_and_minimal_metadata(self):
+    def test_ordinary_account_uses_fixed_callbacks_and_minimal_metadata(self):
         reserved = {"order_id": ORDER, "merchandise_cash_due_cents": 850}
         self.post.return_value = Mock(status_code=200, text="fixture", **{"json.return_value": reserved})
         self.get.return_value = Mock(status_code=200, **{"json.return_value": [{"shipping_amount_cents": 695}]})

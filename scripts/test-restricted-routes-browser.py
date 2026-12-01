@@ -16,7 +16,7 @@ def exercise(browser, origin):
     fixture = accounts["LocalAuth"](origin)
     email = accounts["EMAILS"][0]
     fixture.add_user(email, "qa-release", user_metadata={
-        "nova_ai_eligible": True, "nova_shop_eligible": True,
+        "nova_ai_eligible": True,
     })
     restricted_requests = []
 
@@ -45,11 +45,11 @@ def exercise(browser, origin):
         expect(page.get_by_text("Surprise me", exact=True)).to_be_visible()
         for attempt in range(2):
             page.goto(origin + "/shop", wait_until="domcontentloaded")
-            expect(page.get_by_text("The Shop is available only to eligible accounts.", exact=True)).to_be_visible()
-            expect(page.locator("input,textarea").filter(visible=True)).to_have_count(0)
+            expect(page.get_by_text("Shop", exact=True).filter(visible=True).first).to_be_visible()
+            expect(page.get_by_text("Shipping details", exact=True)).to_have_count(0)
             if attempt == 0:
                 page.reload(wait_until="domcontentloaded")
-                expect(page.get_by_text("The Shop is available only to eligible accounts.", exact=True)).to_be_visible()
+                expect(page.get_by_text("Shop", exact=True).filter(visible=True).first).to_be_visible()
                 page.goto(origin + "/sign-in?mode=login", wait_until="domcontentloaded")
                 page.get_by_label("Login email").fill(email)
                 page.get_by_placeholder("••••••••").last.fill(accounts["PASSWORD"])

@@ -11,7 +11,6 @@ from uuid import UUID
 import requests
 from flask import jsonify, request
 
-from account_eligibility import permits_feature
 
 # Deliberate defense in depth until a reviewed production cutover.
 STAGING_URL = "https://gouhhltupxaycuysdtrw.supabase.co"
@@ -116,7 +115,7 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
         reply.headers["Cache-Control"] = "no-store, private"
         return reply, code
 
-    def run(flag, allowed_keys, required_keys, operation, params, sanitize, required_claim=None):
+    def run(flag, allowed_keys, required_keys, operation, params, sanitize):
         # Even an accidentally enabled production flag cannot activate these routes.
         if ((supabase_url or "").rstrip("/") != STAGING_URL or
                 os.getenv(flag, "").strip().lower() != "true"):
@@ -134,8 +133,6 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
                 account = uuid_string(user.get("id"))
             except (ValueError, TypeError):
                 return response({"status": "unauthorized"}, 401)
-            if required_claim and not permits_feature(user, required_claim):
-                return response({"status": "ineligible"}, 403)
         except (requests.RequestException, RuntimeError, ValueError, TypeError):
             return response({"status": "unavailable"}, 503)
         try:
@@ -203,5 +200,4 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
     @app.post("/api/wallet/purchase")
     def verified_wallet_purchase():
         keys = {"item_id"}
-        return run("NOVA_VERIFIED_COIN_SHOP_ENABLED", keys, keys, "nova_wallet_buy", buy_params, buy_public,
-                   required_claim="nova_shop_eligible")
+        return run("NOVA_VERIFIED_COIN_SHOP_ENABLED", keys, keys, "nova_wallet_buy", buy_params, buy_public)

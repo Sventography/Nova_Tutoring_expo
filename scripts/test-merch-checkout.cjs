@@ -19,7 +19,7 @@ const hold = '@nova/merchStartUntil.v1:' + owner;
 
 function fixture({stage=false, origin=backend, store=new Map()}={}) {
   const calls = [], opened = [], responses = [];
-  let session = {user:{id:owner,app_metadata:{nova_shop_eligible:true}},access_token:'synthetic-token'}, authError = null, trustedUser;
+  let session = {user:{id:owner},access_token:'synthetic-token'}, authError = null, trustedUser;
   const eligibility = {};
   vm.runInNewContext(compile(text('features/privacy/eligibility.ts')), {exports: eligibility});
   const mods = {
@@ -65,14 +65,16 @@ async function main() {
   guest.setAuth(null, Error('offline'));
   await assert.rejects(guest.open(), /Sign in/);
   assert.equal(guest.calls.length,0);
-  const unknown = fixture();
-  unknown.setAuth({user:{id:owner,user_metadata:{nova_shop_eligible:true}},access_token:'fixture'}, null);
-  await assert.rejects(unknown.open(), /eligible/);
-  assert.equal(unknown.calls.length, 0);
-  const revoked = fixture();
-  revoked.setTrustedUser({id:owner, app_metadata:{}});
-  await assert.rejects(revoked.open(), /eligible/);
-  assert.equal(revoked.calls.length, 0);
+  const anonymous = fixture();
+  anonymous.setAuth({user:{id:owner,is_anonymous:true},access_token:'fixture'}, null);
+  await assert.rejects(anonymous.open(), /Sign in/);
+  assert.equal(anonymous.calls.length, 0);
+  for (const user of [{id:'synthetic-b'}, {id:owner,is_anonymous:true}]) {
+    const wrongAccount = fixture();
+    wrongAccount.setTrustedUser(user);
+    await assert.rejects(wrongAccount.open(), /verify/);
+    assert.equal(wrongAccount.calls.length, 0);
+  }
   const f = fixture();
   for (const config of [{ok:true, app_checkout_enabled:false, configured:ready},
                          {ok:true, app_checkout_enabled:true, configured:{...ready,notifications:false}}]) {

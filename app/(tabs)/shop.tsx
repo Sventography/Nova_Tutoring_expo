@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   View,
   Text,
   ScrollView,
@@ -24,8 +25,7 @@ import { RABBIT_LABEL, PENCIL_TRACE, LANTERN_TRACE } from "../_lib/archiveArtifa
 import { useCoins } from "../context/CoinsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useCursor } from "../context/CursorContext";
-import { Link } from "expo-router";
-import { isEligible, SHOP_RESTRICTED, verifyShopSession } from "../../features/privacy/eligibility";
+import { verifyShopSession } from "../../features/privacy/eligibility";
 import { useUser } from "../context/UserContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useDailyDeal } from "../context/DailyDealContext";
@@ -2092,31 +2092,11 @@ function CompanionEffectOverlay({
 /* --------------------------------- Screen -------------------------------- */
 export default function Shop() {
   const { session, ready } = useUser();
-  const owner = session?.user.id;
-  const eligible = ready && isEligible(session?.user, "shop");
-  const token = session?.access_token;
-  const [verifiedToken, setVerifiedToken] = useState<string>();
-  useEffect(() => {
-    let active = true;
-    setVerifiedToken(undefined);
-    if (eligible && owner && token) {
-      verifyShopSession(supabase.auth, owner).then(current => {
-        if (active && current.access_token === token) setVerifiedToken(token);
-      }).catch(() => {});
-    }
-    return () => { active = false; };
-  }, [eligible, owner, token]);
-  if (eligible && token && verifiedToken === token) return <EligibleShop key={owner} />;
-  return (
-    <View style={{ flex: 1, justifyContent: "center", gap: 16, padding: 24, backgroundColor: "#020713" }}>
-      <Text accessibilityRole="header" style={{ color: "#fff", fontSize: 20 }}>{SHOP_RESTRICTED}</Text>
-      <Link href="/(tabs)/discover" style={{ color: "#8be9ff" }}>Explore Discover</Link>
-      {owner && <Link href="/(tabs)/purchases" style={{ color: "#8be9ff" }}>View your purchases</Link>}
-    </View>
-  );
+  if (!ready) return <ActivityIndicator accessibilityLabel="Loading Shop" />;
+  return <ShopCatalog key={session?.user.id ?? "guest"} />;
 }
 
-function EligibleShop() {
+function ShopCatalog() {
   const { coins, setCoins } = useCoins();
   const { tokens, setThemeById, themeId } = useTheme();
   const { cursorId, setCursorById } = useCursor();
@@ -2129,7 +2109,7 @@ function EligibleShop() {
   } = useUser() as any;
   const isAuthenticated =
     !!supabaseUserId &&
-    !!session?.user?.id;
+    session?.user?.id === supabaseUserId && !session.user.is_anonymous;
 
   const { purchases, isOwned, grant } = usePurchases();
   const { deal: dailyDeal } = useDailyDeal();
@@ -2627,6 +2607,7 @@ function EligibleShop() {
 
     setRestoringIapPurchases(true);
     try {
+      await verifyShopSession(supabase.auth, supabaseUserId);
       const session = storeSession.current;
       const available = await isIapAvailable();
       const connected = available ? await session?.open() : false;
@@ -3408,7 +3389,7 @@ function EligibleShop() {
     try {
       await verifyShopSession(supabase.auth, supabaseUserId);
     } catch {
-      alertMerch("Shop unavailable", SHOP_RESTRICTED);
+      alertMerch("Sign in required", "Use your signed-in Nova account to spend Nova Coins.");
       return;
     }
     const basePrice = it.priceCoins ?? 0;
