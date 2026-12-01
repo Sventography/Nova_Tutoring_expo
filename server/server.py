@@ -507,19 +507,15 @@ def _delete_account_avatars(user_id: str):
     raise RuntimeError("Avatar cleanup failed.")
 
 
-def _delete_public_rows(table: str, column: str, user_id: str):
-  response = requests.delete(
-    supabase_rest_url(table),
-    headers=supabase_headers({
-      "Content-Type": "application/json",
-      "Prefer": "return=minimal",
-    }),
-    params={column: f"eq.{user_id}"},
+def _erase_account_data(owner: str):
+  response = requests.post(
+    supabase_rest_url("rpc/nova_erase_account_data"),
+    headers=supabase_headers({"Content-Type": "application/json"}),
+    json={"p_owner": owner},
     timeout=15,
   )
-
-  if response.status_code not in (200, 204):
-    raise RuntimeError(f"Could not delete {table}.")
+  if response.status_code != 200 or response.json() is not True:
+    raise RuntimeError("Could not confirm account data erasure.")
 
 
 def _delete_supabase_auth_user(user_id: str):
@@ -594,20 +590,8 @@ def delete_current_account():
   try:
     _delete_account_avatars(user_id)
 
-    # These tables have user ids but no foreign-key cascade.
     stage = "account data"
-    _delete_public_rows("nova_ai_consents", "user_id", user_id)
-    _delete_public_rows("ai_memory_summaries", "user_id", user_id)
-    _delete_public_rows("ask_messages", "user_id", user_id)
-    _delete_public_rows("transactions", "user_id", user_id)
-    _delete_public_rows(
-      "username_change_history",
-      "user_id",
-      user_id,
-    )
-
-    # Deleting the profile cascades achievements, purchases, and quiz_results.
-    _delete_public_rows("profiles", "id", user_id)
+    _erase_account_data(user_id)
 
     # Finally remove the actual login from auth.users.
     stage = "login"

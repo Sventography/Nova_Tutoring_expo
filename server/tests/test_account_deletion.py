@@ -29,6 +29,7 @@ class AccountDeletionTests(unittest.TestCase):
     self.client = backend.app.test_client()
     self.verified_id = self.owner
     self.avatar_error = None
+    self.erase_result = self.response(200, True)
     self.avatar_names = {f"{self.owner}/avatar.{ext}" for ext in ("jpg", "png", "webp")}
     self.unrelated = {f"{self.other}/avatar.jpg", f"{self.owner}/other.png"}
     self.objects = self.avatar_names | self.unrelated
@@ -49,8 +50,12 @@ class AccountDeletionTests(unittest.TestCase):
       self.assertEqual(method.lower(), "get")
       self.assertEqual(options["headers"]["Authorization"], "Bearer fixture-caller")
       return self.response(200, {"id": self.verified_id})
-    self.assertEqual(method.lower(), "delete")
     self.assertEqual(options["headers"]["Authorization"], f"Bearer {self.secret}")
+    if endpoint == "/rest/v1/rpc/nova_erase_account_data":
+      self.assertEqual(method.lower(), "post")
+      self.assertEqual(options["json"], {"p_owner": self.owner})
+      return self.erase_result
+    self.assertEqual(method.lower(), "delete")
     if endpoint == "/storage/v1/object/avatars":
       names = options["json"]["prefixes"]
       self.assertCountEqual(names, self.avatar_names)
@@ -61,10 +66,6 @@ class AccountDeletionTests(unittest.TestCase):
       removed = self.objects.intersection(names)
       self.objects.difference_update(names)
       return self.response(200, [{"name": name} for name in removed])
-    if endpoint.startswith("/rest/v1/"):
-      column = "id" if endpoint.endswith("/profiles") else "user_id"
-      self.assertEqual(options["params"], {column: f"eq.{self.owner}"})
-      return self.response(204, None)
     self.assertEqual(endpoint, f"/auth/v1/admin/users/{self.owner}")
     return self.response(200, {})
 
@@ -77,10 +78,8 @@ class AccountDeletionTests(unittest.TestCase):
     self.assertEqual(response.get_json(), {"ok": True, "deleted": True})
     self.assertEqual(self.objects, self.unrelated)
     self.assertEqual(self.steps, [
-      "/auth/v1/user", "/storage/v1/object/avatars", "/rest/v1/nova_ai_consents",
-      "/rest/v1/ai_memory_summaries", "/rest/v1/ask_messages",
-      "/rest/v1/transactions", "/rest/v1/username_change_history",
-      "/rest/v1/profiles", f"/auth/v1/admin/users/{self.owner}",
+      "/auth/v1/user", "/storage/v1/object/avatars", "/rest/v1/rpc/nova_erase_account_data",
+      f"/auth/v1/admin/users/{self.owner}",
     ])
 
   def test_invalid_authenticated_id_or_missing_confirmation_cannot_delete(self):
@@ -119,3 +118,14 @@ class AccountDeletionTests(unittest.TestCase):
         with self.assertLogs(backend.app.logger, level="WARNING"):
           self.assertFalse(self.delete().get_json()["ok"])
         self.assertEqual(self.steps, ["/auth/v1/user", "/storage/v1/object/avatars"])
+
+  def test_unconfirmed_database_erasure_preserves_login_for_retry(self):
+    for status, data in [(404, {}), (200, []), (200, False), (503, None)]:
+      with self.subTest(status=status, data=data):
+        self.erase_result = self.response(status, data)
+        self.steps.clear()
+        with self.assertLogs(backend.app.logger, level="WARNING"):
+          self.assertEqual(self.delete().status_code, 500)
+        self.assertEqual(self.steps[-1], "/rest/v1/rpc/nova_erase_account_data")
+    self.erase_result = self.response(200, True)
+    self.assertTrue(self.delete().get_json()["deleted"])
