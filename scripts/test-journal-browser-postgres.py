@@ -39,6 +39,7 @@ MIGRATIONS = [
     "20261125010000_private_journal_notes.sql",
     "20261201030000_journal_mutation_cursors.sql",
     "20261201031000_journal_mutation_identity.sql",
+    "20261201032000_journal_conditional_writes.sql",
 ]
 
 
@@ -132,10 +133,14 @@ class JournalAdapter(auth.LocalAuth):
             if url.path == MUTATION_PATH:
                 assert request.method == "POST"
                 payload = request.post_data_json
+                args = {**payload, "p_note": Jsonb(payload["p_note"]) if payload["p_note"] is not None else None}
+                expected_arg = ""
+                if "p_expected" in args:
+                    args["p_expected"] = Jsonb(args["p_expected"])
+                    expected_arg = ",%(p_expected)s"
                 result = db.execute("""select public.nova_apply_journal_mutation(
-                    %(p_owner)s,%(p_client)s,%(p_sequence)s,%(p_mutation)s,%(p_op)s,%(p_id)s,%(p_note)s) as result""",
-                    {**payload, "p_note": Jsonb(payload["p_note"]) if payload["p_note"] is not None else None}
-                ).fetchone()["result"]
+                    %(p_owner)s,%(p_client)s,%(p_sequence)s,%(p_mutation)s,%(p_op)s,%(p_id)s,%(p_note)s"""
+                    + expected_arg + ") as result", args).fetchone()["result"]
             else:
                 assert request.method == "GET"
                 query = parse_qs(url.query)
@@ -302,8 +307,35 @@ def run():
             assert (deleted_id, "confirm", "replayed", *attempts[0][3:]) in service.rpc_results
             assert observer.execute("select count(*) from journal_mutation_cursors").fetchone()[0] == 1
 
+        # A first edit that could not reach the DB must not overwrite another
+        # device's edit after the app closes and reconnects.
+        with browser() as page:
+            service.mode = "offline"
+            page.get_by_role("button", name="Edit", exact=True).click()
+            page.get_by_label("Note body").fill("Local offline edit")
+            page.get_by_role("button", name="Save note", exact=True).click()
+            page.wait_for_function("key => JSON.parse(localStorage.getItem(key))?.pending[0]?.mutation", arg=KEY)
+            assert body(OWNER, offline_id) == "Changed on second device"
+
+        with signed_sql(params, OWNER) as peer:
+            peer.execute("update journal_notes set body='Different edit during disconnection' where id=%s",
+                         (offline_id,))
+        service.mode = "visible"
+        with browser() as page:
+            expect(page.get_by_text("Local changes to review", exact=True)).to_be_visible()
+            expect(page.get_by_text("Local offline edit", exact=True)).to_be_visible()
+            expect(page.get_by_text("Different edit during disconnection", exact=True)).to_be_visible()
+            assert operations(OWNER, offline_id) == {"INSERT": 1, "UPDATE": 2}
+            assert body(OWNER, offline_id) == "Different edit during disconnection"
+            assert body(OTHER, offline_id) == "Other account text"
+            page.get_by_role("button", name="Save as a separate note", exact=True).click()
+            page.wait_for_function("key => JSON.parse(localStorage.getItem(key))?.pending.length === 0", arg=KEY)
+            assert observer.execute("select count(*) from journal_notes where user_id=%s and body='Local offline edit'",
+                                    (OWNER,)).fetchone()[0] == 1
+            assert body(OWNER, offline_id) == "Different edit during disconnection"
+
         print("PASS exported Chromium Journal and real PostgreSQL: offline save, held confirmation, "
-              "three cold restarts, peer edit and deletion, exact-nonce replay and RLS isolation.")
+              "cold restarts, peer edit and deletion, exact-nonce replay, stale edit review and RLS isolation.")
 
 
 if __name__ == "__main__":

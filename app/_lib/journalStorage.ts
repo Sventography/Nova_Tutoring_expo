@@ -4,7 +4,10 @@ import { supabase } from "../lib/supabase";
 import { clipJournalText, journalStorageKey, journalDraftKey, type JournalScope, type JournalNote } from "./journalModel";
 
 // Older v1 queues have no awaitingRead flag and still need to be sent.
-type Pending = { id: string; client?: string; sequence?: number; mutation?: string; awaitingRead?: true } & (
+export type JournalDraft = JournalNote & { expected?: JournalNote | null };
+type Attempt = { client: string; sequence: number; mutation: string; note: JournalNote | null };
+type Expected = { base: JournalNote | null; attempts?: Attempt[] };
+type Pending = { id: string; expected?: Expected; client?: string; sequence?: number; mutation?: string; awaitingRead?: true } & (
   | { op: "save"; note: JournalNote }
   | { op: "delete" }
 );
@@ -101,14 +104,20 @@ function newClientId() {
 async function journalRpc(owner: string, change: Pending, op: "save" | "delete" | "confirm") {
   if (!change.client || !change.sequence || !change.mutation) throw Error("Missing durable Journal mutation identity.");
   const { data, error } = await supabase.rpc("nova_apply_journal_mutation", {
+    ...(op !== "confirm" && change.expected ? { p_expected: {
+      base: change.expected.base ? notePayload(change.expected.base) : null,
+      attempts: change.expected.attempts?.map(attempt => ({
+        ...attempt, note: attempt.note ? notePayload(attempt.note) : null,
+      })) ?? [],
+    } } : {}),
     p_owner: owner, p_client: change.client, p_sequence: change.sequence, p_mutation: change.mutation, p_op: op,
     p_id: change.id, p_note: op === "save" && change.op === "save" ? notePayload(change.note) : null,
   });
   if (error) throw error;
-  if (!data || !["applied", "replayed", "conflict"].includes(data.status) || typeof data.present !== "boolean") {
+  if (!data || !["applied", "replayed", "conflict", "changed"].includes(data.status) || typeof data.present !== "boolean") {
     throw Error("Invalid Journal mutation receipt.");
   }
-  return data as { status: "applied" | "replayed" | "conflict"; present: boolean };
+  return data as { status: "applied" | "replayed" | "conflict" | "changed"; present: boolean };
 }
 async function readRemoteNote(owner: string, id: string): Promise<JournalNote | null> {
   const { data, error } = await supabase.from("journal_notes").select(noteColumns)
@@ -134,14 +143,14 @@ async function readConfirms(owner: string, change: Pending, listed: JournalNote 
   const current = await readRemoteNote(owner, change.id);
   return current !== null && sameNote(current, listed);
 }
-function keepForReview(store: Store, change: Pending): Store {
+function keepForReview(store: Store, change: Pending, rotate = true): Store {
   const key = change.mutation ?? newClientId();
   const review: JournalReview = change.op === "save"
     ? { key, id: change.id, op: "save", note: change.note }
     : { key, id: change.id, op: "delete" };
   return {
     ...store,
-    cursor: store.cursor?.client === change.client ? undefined : store.cursor,
+    cursor: rotate && store.cursor?.client === change.client ? undefined : store.cursor,
     pending: store.pending.filter(p => p.id !== change.id),
     notes: store.notes.filter(note => note.id !== change.id),
     reviews: [...(store.reviews ?? []), review],
@@ -203,7 +212,7 @@ async function sync(owner: JournalScope, store: Store): Promise<JournalResult> {
       }
       const receipt = await journalRpc(owner, change, change.op);
       const delivered: Pending = { ...change, awaitingRead: true };
-      const next = receipt.status === "conflict" ? keepForReview(store, change) :
+      const next = receipt.status === "conflict" || receipt.status === "changed" ? keepForReview(store, change, receipt.status === "conflict") :
         { ...store, pending: store.pending.map(p => p.id === change.id ? delivered : p) };
       await write(owner, next);
       store = next;
@@ -237,7 +246,27 @@ export function loadJournalLocal(owner: JournalScope): Promise<JournalResult> {
 export function syncJournal(owner: JournalScope): Promise<JournalResult> {
   return serial(journalStorageKey(owner), async () => sync(owner, await read(owner)));
 }
-export function saveJournalNote(owner: JournalScope, note: JournalNote, options?: { ifAbsent?: boolean }): Promise<JournalResult & { duplicate: boolean }> {
+function mutationBase(store: Store, id: string) {
+  const pending = store.pending.find(change => change.id === id);
+  const note = store.notes.find(item => item.id === id) ?? null;
+  if (!pending || pending.awaitingRead) return { base: note };
+  if (!pending.sequence) return pending.expected;
+  if (!pending.client || !pending.mutation || !pending.expected) return undefined;
+  // If a previous send lost its response, only its durable server receipt
+  // authorizes replacing that optimistic version instead of the original base.
+  const attempt = { client: pending.client, sequence: pending.sequence, mutation: pending.mutation, note };
+  return { ...pending.expected, attempts: [...(pending.expected.attempts ?? []), attempt] };
+}
+async function reviewStaleEdit(owner: JournalScope, store: Store, change: JournalReview) {
+  const next = { ...store, reviews: [...(store.reviews ?? []), change] };
+  await write(owner, next);
+  return finish(owner, next);
+}
+function matchesCached(store: Store, id: string, expected: JournalNote | null) {
+  const cached = store.notes.find(n => n.id === id);
+  return cached && expected ? sameNote(cached, expected) : !cached && !expected;
+}
+export function saveJournalNote(owner: JournalScope, note: JournalNote, options?: { ifAbsent?: boolean; expected?: JournalNote | null }): Promise<JournalResult & { duplicate: boolean }> {
   return serial(journalStorageKey(owner), async () => {
     const stored = durableNote(note);
     const store = await read(owner);
@@ -245,8 +274,13 @@ export function saveJournalNote(owner: JournalScope, note: JournalNote, options?
         store.reviews?.some(r => r.op === "save" && r.id === stored.id))) {
       return { ...result(store), duplicate: true };
     }
+    if (options?.expected !== undefined && !matchesCached(store, stored.id, options.expected)) {
+      const reviewed = await reviewStaleEdit(owner, store, { key: newClientId(), id: stored.id, op: "save", note: stored });
+      return { ...reviewed, duplicate: false };
+    }
+    const expected = mutationBase(store, stored.id);
     const next: Store = { ...store, notes: [stored, ...store.notes.filter(n => n.id !== stored.id)],
-      pending: owner ? [...store.pending.filter(p => p.id !== stored.id), { id: stored.id, op: "save", note: stored }] : [] };
+      pending: owner ? [...store.pending.filter(p => p.id !== stored.id), { id: stored.id, op: "save", note: stored, expected }] : [] };
     await write(owner, next);
     return { ...finish(owner, next), duplicate: false };
   });
@@ -262,16 +296,20 @@ export async function saveJournalCopy(owner: JournalScope, note: JournalNote): P
   const synced = await syncJournal(owner);
   return { ...synced, duplicate: false };
 }
-export function deleteJournalNote(owner: JournalScope, id: string): Promise<JournalResult> {
+export function deleteJournalNote(owner: JournalScope, id: string, seen?: JournalNote): Promise<JournalResult> {
   return serial(journalStorageKey(owner), async () => {
     const store = await read(owner);
+    if (seen && !matchesCached(store, id, seen)) {
+      return reviewStaleEdit(owner, store, { key: newClientId(), id, op: "delete" });
+    }
+    const expected = mutationBase(store, id);
     const next: Store = { ...store, notes: store.notes.filter(n => n.id !== id),
-      pending: owner ? [...store.pending.filter(p => p.id !== id), { id, op: "delete" }] : [] };
+      pending: owner ? [...store.pending.filter(p => p.id !== id), { id, op: "delete", expected }] : [] };
     await write(owner, next);
     return finish(owner, next);
   });
 }
-export async function resolveJournalReview(owner: string, key: string, action: "copy" | "delete" | "dismiss") {
+export async function resolveJournalReview(owner: JournalScope, key: string, action: "copy" | "delete" | "dismiss") {
   return serial(journalStorageKey(owner), async () => {
     const store = await read(owner);
     const review = store.reviews?.find(item => item.key === key);
@@ -281,10 +319,11 @@ export async function resolveJournalReview(owner: string, key: string, action: "
       const now = new Date().toISOString();
       const note = { ...review.note, id: newClientId(), createdAt: now, updatedAt: now };
       next.notes = [note, ...next.notes];
-      next.pending = [...next.pending, { id: note.id, op: "save", note }];
+      if (owner) next.pending = [...next.pending, { id: note.id, op: "save", note, expected: { base: null } }];
     } else if (action === "delete" && review.op === "delete") {
+      const expected = mutationBase(store, review.id);
       next.notes = next.notes.filter(note => note.id !== review.id);
-      next.pending = [...next.pending.filter(p => p.id !== review.id), { id: review.id, op: "delete" }];
+      if (owner) next.pending = [...next.pending.filter(p => p.id !== review.id), { id: review.id, op: "delete", expected }];
     } else if (action !== "dismiss") {
       throw Error("Invalid Journal review decision.");
     }
@@ -293,11 +332,11 @@ export async function resolveJournalReview(owner: string, key: string, action: "
   });
 }
 
-export const readJournalDraft = (owner: JournalScope): Promise<JournalNote | null> => serial(journalDraftKey(owner), async () => {
+export const readJournalDraft = (owner: JournalScope): Promise<JournalDraft | null> => serial(journalDraftKey(owner), async () => {
   const raw = await AsyncStorage.getItem(journalDraftKey(owner));
   return raw ? JSON.parse(raw) : null;
 });
-export function writeJournalDraft(owner: JournalScope, note: JournalNote | null): Promise<void> {
+export function writeJournalDraft(owner: JournalScope, note: JournalDraft | null): Promise<void> {
   return serial(journalDraftKey(owner), () => note
     ? AsyncStorage.setItem(journalDraftKey(owner), JSON.stringify(note))
     : AsyncStorage.removeItem(journalDraftKey(owner)));

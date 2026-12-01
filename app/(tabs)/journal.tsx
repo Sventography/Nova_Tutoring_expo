@@ -10,7 +10,7 @@ import { useUser } from "../context/UserContext";
 import { supabase } from "../lib/supabase";
 import { canImportGuestDiscoveries, importGuestDiscoveries, getArchiveFlags, getArgDiscoveryState } from "../utils/argState";
 import { makeJournalNote, matchingNotes, noteHtml, noteText, recoveredHeading, recoveredNotes, type JournalNote, type JournalScope, type RecoveredNote } from "../_lib/journalModel";
-import { deleteJournalNote, resolveJournalReview, loadJournalLocal, readJournalDraft, saveJournalNote, subscribeJournal, syncJournal, writeJournalDraft, type JournalResult, type JournalReview } from "../_lib/journalStorage";
+import { deleteJournalNote, resolveJournalReview, loadJournalLocal, readJournalDraft, saveJournalNote, subscribeJournal, syncJournal, writeJournalDraft, type JournalResult, type JournalReview, type JournalDraft } from "../_lib/journalStorage";
 
 export default function JournalScreen() {
   const { ready, session } = useUser();
@@ -24,7 +24,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   const [notes, setNotes] = useState<JournalNote[]>([]);
   const [reviews, setReviews] = useState<JournalReview[]>([]);
   const [recovered, setRecovered] = useState<RecoveredNote[]>([]);
-  const [draft, setDraft] = useState<JournalNote | null>(null);
+  const [draft, setDraft] = useState<JournalDraft | null>(null);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
@@ -41,7 +41,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     appliedRevision.current = r.revision;
     setNotes(r.notes);
     setReviews(r.reviews);
-    setStatus(r.reviews.length ? "A restored device has changes to review below." : r.syncFailed ? "Saved notes are available on this device. Account sync will retry." :
+    setStatus(r.reviews.length ? "You have local changes to review below." : r.syncFailed ? "Saved notes are available on this device. Account sync will retry." :
       r.pending ? "Saved on this device. Sync pending." : "");
   };
   useEffect(() => {
@@ -109,7 +109,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       { text: "Cancel", style: "cancel" }, { text: "Import", onPress: () => void run() },
     ]);
   }
-  function change(next: JournalNote | null) {
+  function change(next: JournalDraft | null) {
     editing.current = true;
     setDraft(next);
     void writeJournalDraft(owner, next).catch(() => { if (active.current) setStatus("Draft could not be saved on this device."); });
@@ -130,8 +130,9 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     setSaving(true);
     ++refreshVersion.current;
     try {
-      const next = { ...draft, title: draft.title.trim() || "Untitled note", updatedAt: new Date().toISOString() };
-      const r = await saveJournalNote(owner, next);
+      const { expected, ...edited } = draft;
+      const next = { ...edited, title: draft.title.trim() || "Untitled note", updatedAt: new Date().toISOString() };
+      const r = await saveJournalNote(owner, next, { expected });
       await writeJournalDraft(owner, null);
       if (active.current) { setDraft(null); showResultRef.current(r); }
       if (owner) void refreshCloud();
@@ -139,16 +140,15 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     finally { if (active.current) setSaving(false); }
   }
   async function decide(review: JournalReview, decision: "copy" | "delete" | "dismiss") {
-    if (!owner) return;
     try {
       showResultRef.current(await resolveJournalReview(owner, review.key, decision));
-      if (decision !== "dismiss") void refreshCloud();
+      if (owner && decision !== "dismiss") void refreshCloud();
     } catch {
       if (active.current) setStatus("Could not save your decision. Your local change is still available.");
     }
   }
   function confirmReview(review: JournalReview, decision: "delete" | "dismiss") {
-    const message = decision === "delete" ? "Delete the current account note?" :
+    const message = decision === "delete" ? "Delete the currently saved note?" :
       review.op === "save" ? "Discard this device’s saved change?" : "Keep the current account version?";
     const run = () => void decide(review, decision);
     if (Platform.OS === "web") {
@@ -164,7 +164,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     const run = async () => {
       ++refreshVersion.current;
       try {
-        const r = await deleteJournalNote(owner, note.id);
+        const r = await deleteJournalNote(owner, note.id, note);
         showResultRef.current(r);
         if (draft?.id === note.id) change(null);
         if (owner) void refreshCloud();
@@ -239,7 +239,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       {status ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{status}</Text> : null}
       {reviews.length > 0 && <View style={[s.card, palette]}>
         <Text accessibilityRole="header" style={{ color: tokens.text, fontWeight: "700" }}>Local changes to review</Text>
-        <Text style={{ color: tokens.text }}>Another device used this Journal history. Choose what to keep.</Text>
+        <Text style={{ color: tokens.text }}>The saved note changed while you were editing. Choose what to keep.</Text>
         {reviews.map(review => <View key={review.key} style={[s.card, palette]}>
           {review.op === "save" ? <>
             <Text style={{ color: tokens.text, fontWeight: "700" }}>{review.note.title}</Text>
@@ -299,7 +299,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         <Text style={{ color: tokens.text, opacity: .65 }}>{[note.subject, new Date(note.updatedAt).toLocaleDateString()].filter(Boolean).join(" · ")}</Text>
         <Text selectable style={[s.body, { color: tokens.text }]}>{note.body}</Text>
         <View style={s.actions}>
-          {action("Edit", () => change(note), !!draft)}
+          {action("Edit", () => change({ ...note, expected: note }), !!draft)}
           {action("Delete", () => remove(note), !!draft)}
         </View>
         {tools(note)}
