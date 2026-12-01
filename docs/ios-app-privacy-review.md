@@ -8,7 +8,7 @@ Each row is linked to the account. The reviewed first-party paths use none of th
 
 | Apple data type | Purpose | Candidate evidence |
 | --- | --- | --- |
-| Name | App Functionality | The registration screen asks for “Name.” It passes that input to the username normalizer and retains it as account metadata. Reassess this row if the released UI solicits only a handle. |
+| Name | App Functionality | Registration now asks for a username or nickname. Earlier builds solicited “Name,” and a permitted shipping form may collect a recipient’s name. Review the retained records and enabled release paths before changing the published answer. |
 | Email Address | App Functionality | Supabase Auth retains the sign-in and recovery address. |
 | User ID | App Functionality | Supabase user UUID and public-facing username scope the profile, Journal, progress and entitlements. |
 | Photos or Videos | App Functionality | A chosen profile image is uploaded to the account’s avatar object. The implementation accepts JPEG, PNG and WebP. |

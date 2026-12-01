@@ -39,14 +39,16 @@ function exampleKeys(id) {
     '@nova/spaced-review:v1:' + id + ':science', '@nova/study-expedition:completed:v1:' + id + ':2026-12-01',
     '@achieve/unlocked.v1.user.' + id, '@nova/streak.meta.user.' + id + '.v1',
     '@nova/quizHistory.v1:' + id, '@nova/focusPractice.v1:' + id,
-    '@nova/merchStartUntil.v1:' + id,
+    '@nova/merchStartUntil.v1:' + id, '@nova/ask/pending-withdrawal/' + id,
+    '@nova/companion.active/' + id, '@nova/active-companion/' + id,
+    '@nova/companion.friendship.v1/' + id, '@nova/companion.friendship.daily.v1/' + id,
     '@nova/coins:user:' + id, '@nova/coins:user:' + id + ':meta:v2',
   ];
 }
 (async () => {
   const erased = exampleKeys('A');
   const retained = [...exampleKeys('AB'), '@nova/journal/v1/guest', '@nova/coins:guest:v4',
-    '@nova/discover/journey.v1/guest', '@nova/spaced-review:v1:guest:science',
+    '@nova/discover/journey.v1/guest', '@nova/spaced-review:v1:guest:science', '@nova/companion.active/guest',
     '@nova/quizHistory.v1', 'app.ui.preferences'];
   for (const key of [...erased, ...retained]) disk.set(key, 'fixture');
   disk.set('nova.supabase.auth.v3', JSON.stringify({user: {id: 'A'}, access_token: 'synthetic-token'}));
