@@ -16,8 +16,6 @@ import {
   DeviceEventEmitter,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Linking from "expo-linking";
 import { Linking as RNLinking } from "react-native";
 import * as Haptics from "expo-haptics";
 import { createStoreSession, getStoreKit } from "../../features/commerce/storeKit";
@@ -60,9 +58,8 @@ const InsufficientCoinsModal =
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { canonId } from "../_lib/canonId";
 
-import { startCheckout } from "../utils/checkout";
-import { startCoinCheckout } from "../utils/coinCheckout";
-import { notifyCoinOrder } from "../utils/coin-order";
+import { checkMerchAvailability, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
+import { useAuthAlert } from "../_lib/useAuthAlert";
 import { showToast } from "../utils/toast";
 import { getArgDiscoveryState, markWhiteRabbitDiscovered, markArchiveFlag } from "../utils/argState";
 
@@ -134,14 +131,6 @@ type QuickItem = {
   equipped: boolean;
 };
 
-type Order = {
-  id: string;
-  sku: string;
-  title: string;
-  status: "paid" | "fulfilled" | "shipped";
-  createdAt: number;
-};
-
 type CompanionEffectType =
   | "hearts"
   | "stars"
@@ -168,8 +157,6 @@ type AskMemoryConfig = {
 };
 
 type IapUnavailableReason = "module_missing" | "connect_failed";
-
-const ORDERS_KEY = "@nova/orders";
 
 const REQUIRES_SHIPPING = new Set<Category>([
   "plushies",
@@ -489,19 +476,6 @@ function emitShopPurchaseCompleted(payload: {
   } catch (e) {
     console.warn("[shop] purchase achievement event failed", e);
   }
-}
-
-async function loadOrders(): Promise<Order[]> {
-  const raw = (await AsyncStorage.getItem(ORDERS_KEY)) || "[]";
-  try {
-    return JSON.parse(raw) as Order[];
-  } catch {
-    return [];
-  }
-}
-
-async function saveOrders(list: Order[]) {
-  await AsyncStorage.setItem(ORDERS_KEY, JSON.stringify(list));
 }
 
 function makeIsOwnedAny(isOwnedFn: (id: string) => boolean) {
@@ -978,140 +952,6 @@ function Card({
   );
 }
 
-function OrderSuccessModal({
-  visible,
-  title,
-  onClose,
-}: {
-  visible: boolean;
-  title?: string | null;
-  onClose: () => void;
-}) {
-  const { tokens } = useTheme();
-  const glow = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (!visible) return;
-    glow.setValue(0);
-    const anim = Animated.loop(
-      Animated.sequence([
-        Animated.timing(glow, {
-          toValue: 1,
-          duration: 900,
-          useNativeDriver: false,
-        }),
-        Animated.timing(glow, {
-          toValue: 0,
-          duration: 900,
-          useNativeDriver: false,
-        }),
-      ])
-    );
-    anim.start();
-    return () => anim.stop();
-  }, [visible, glow]);
-
-  const shadowOpacity = glow.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.35, 0.85],
-  });
-
-  return (
-    <Modal visible={visible} transparent animationType="fade">
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: "rgba(0,0,0,0.55)",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 24,
-        }}
-      >
-        <Animated.View
-          style={{
-            width: "100%",
-            maxWidth: 420,
-            borderRadius: 18,
-            overflow: "hidden",
-            shadowColor: "#00E5FF",
-            shadowOpacity: shadowOpacity as any,
-            shadowRadius: 24,
-            shadowOffset: { width: 0, height: 0 },
-          }}
-        >
-          <LinearGradient
-            colors={["#00111E", "#001D33"]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={{
-              padding: 18,
-              borderRadius: 18,
-              borderWidth: 1,
-              borderColor: "#00E5FF66",
-            }}
-          >
-            <View
-              style={{
-                borderRadius: 14,
-                padding: 16,
-                borderWidth: 1,
-                borderColor: "#00E5FF99",
-                backgroundColor: "rgba(0,229,255,0.08)",
-              }}
-            >
-              <Text
-                style={{
-                  color: "#9ff",
-                  fontSize: 20,
-                  fontWeight: "900",
-                  textAlign: "center",
-                  marginBottom: 8,
-                }}
-              >
-                Order Placed ✓
-              </Text>
-
-              <Text
-                style={{
-                  color: tokens.text as any,
-                  fontSize: 14,
-                  textAlign: "center",
-                  opacity: 0.9,
-                  marginBottom: 16,
-                }}
-              >
-                {title
-                  ? `“${title}” is confirmed. A confirmation was sent to your email.`
-                  : "Your order is confirmed. A confirmation was sent to your email."}
-              </Text>
-
-              <Pressable
-                onPress={onClose}
-                style={({ pressed }) => ({
-                  alignSelf: "center",
-                  minWidth: 160,
-                  alignItems: "center",
-                  paddingVertical: 12,
-                  paddingHorizontal: 16,
-                  borderRadius: 999,
-                  borderWidth: 1,
-                  borderColor: "#00E5FF",
-                  backgroundColor: pressed
-                    ? "rgba(0,229,255,0.25)"
-                    : "rgba(0,229,255,0.15)",
-                })}
-              >
-                <Text style={{ color: "#CFFFFF", fontWeight: "900" }}>
-                  Continue
-                </Text>
-              </Pressable>
-            </View>
-          </LinearGradient>
-        </Animated.View>
-      </View>
-    </Modal>
-  );
-}
 function ItemDetailModal({
   owner,
   visible,
@@ -2304,16 +2144,16 @@ export default function Shop() {
     isOwnedAny("cursor_orb") &&
     isOwnedAny("cursor_star_trail");
 
-  const [orders, setOrders] = useState<Order[]>([]);
   const [need, setNeed] = useState<number>(0);
   const [showInsufficient, setShowInsufficient] = useState(false);
-  const [showOrderSuccess, setShowOrderSuccess] = useState(false);
-  const [lastOrderTitle, setLastOrderTitle] = useState<string | null>(null);
-
-  const [addressVisible, setAddressVisible] = useState(false);
+  const [pendingMerch, setPendingMerch] = useState<MerchSelection | null>(null);
   const [addressSubmitting, setAddressSubmitting] = useState(false);
-  const [pendingItem, setPendingItem] = useState<any | null>(null);
-  const [pendingSize, setPendingSize] = useState<string | null>(null);
+  const requestingMerch = useRef(false);
+  const merchOwner = isAuthenticated && session.user.id === supabaseUserId ? String(supabaseUserId) : "";
+  const merchOwnerRef = useRef(merchOwner);
+  merchOwnerRef.current = merchOwner;
+  useEffect(() => { setPendingMerch(null); }, [merchOwner]);
+  const { alert: alertMerch, feedback: merchFeedback } = useAuthAlert();
 
   const [detailItem, setDetailItem] = useState<any | null>(null);
 
@@ -2507,40 +2347,13 @@ export default function Shop() {
     };
   }, []);
 
-  const initialAddressValues = useMemo<Partial<AddressPayload>>(
-    () => ({
-      name:
-        (currentUser as any)?.displayName ||
-        (currentUser as any)?.username ||
-        (currentUser as any)?.name ||
-        "",
-      email:
-        (currentUser as any)?.contactEmail ||
-        (currentUser as any)?.email ||
-        "",
-    }),
-    [
-      (currentUser as any)?.displayName,
-      (currentUser as any)?.username,
-      (currentUser as any)?.name,
-      (currentUser as any)?.contactEmail,
-      (currentUser as any)?.email,
-    ]
-  );
-
   useEffect(() => {
-    (async () => {
-      const ord = await loadOrders();
-      setOrders(ord);
-
-      track("shop_state_hydrated", {
-        coins: coinsRef.current ?? coins ?? 0,
-        purchases_count: Object.keys(purchases || {}).length,
-        cursor: cursorId,
-        theme: themeId,
-        orders: ord.length,
-      });
-    })();
+    track("shop_state_hydrated", {
+      coins: coinsRef.current ?? coins ?? 0,
+      purchases_count: Object.keys(purchases || {}).length,
+      cursor: cursorId,
+      theme: themeId,
+    });
   }, []);
 
   const getPurchaseProductId = (purchase: any): string =>
@@ -3249,64 +3062,6 @@ export default function Shop() {
     };
   }, [supabaseUserId, isAuthenticated]);
 
-  useEffect(() => {
-    const onUrl = async (event: { url: string }) => {
-      if (STAGING_CHECKOUT_CLOSED) return;
-      const { queryParams, path } = Linking.parse(event.url);
-      const sku = (queryParams?.sku as string) || "";
-      track("shop_return_deeplink", { url: event.url, path, sku });
-      if (!sku) return;
-
-      const it = catalog.find((x) => x.id === sku);
-      if (!it) return;
-
-      const requiresShip =
-        REQUIRES_SHIPPING.has(it.category as Category) ||
-        (it.category === "bundle" && !!(it as any)?.meta?.requiresShipping);
-
-      if (!requiresShip) {
-        console.warn("[shop] Ignoring non-shipping Stripe return for", it.id);
-        return;
-      }
-
-      const order: Order = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        sku: it.id,
-        title: it.title,
-        status: "paid",
-        createdAt: Date.now(),
-      };
-      setOrders((prev) => {
-        const next = [order, ...prev];
-        void saveOrders(next);
-        track("shop_order_created", { sku: it.id, title: it.title });
-        return next;
-      });
-
-      emitShopPurchaseCompleted({
-        purchaseKey: `stripe:${event.url}`,
-        source: "stripe",
-        sku: it.id,
-        category: it.category,
-        inventoryBacked: false,
-        ownedCountBefore: Object.keys(purchases || {}).length,
-      });
-
-      setLastOrderTitle(it.title);
-      setShowOrderSuccess(true);
-    };
-
-    const sub = RNLinking.addEventListener("url", onUrl);
-    Linking.getInitialURL().then((url) => url && onUrl({ url }));
-    return () => sub.remove();
-  }, []);
-
-  async function markOwned(id: string) {
-    const grantId = canonId(id) || id;
-    await grantAny(grantId);
-    track("shop_owned_marked", { id: grantId });
-  }
-
   function equipThemeImmediate(shopThemeId: string, meta?: Record<string, any>) {
     const cid = canonId(shopThemeId);
     const mapped = toThemeCtxId(cid) ?? cid;
@@ -3613,7 +3368,7 @@ export default function Shop() {
     if (STAGING_CHECKOUT_CLOSED && supabaseUserId) { showStagingCheckoutClosed(); return; }
     if (isRetiredNeonBundle(it?.id)) return;
     if (isPhysicalMerchItem(it)) {
-      Alert.alert(
+      alertMerch(
         "Physical merchandise",
         PHYSICAL_CHECKOUT_MESSAGE
       );
@@ -3641,42 +3396,6 @@ export default function Shop() {
     }
 
     if (it.category === "ask_memory" || it.category === "ask_personality") {
-      return;
-    }
-
-    if (REQUIRES_SHIPPING.has(it.category as Category)) {
-      const curCoins = coinsRef.current ?? coins ?? 0;
-      if (curCoins < price) {
-        setNeed(price - curCoins);
-        setShowInsufficient(true);
-        track("shop_modal_insufficient_shown", {
-          needed: price - curCoins,
-          sku: it.id,
-          via: "coins_shipping",
-        });
-        return;
-      }
-
-      const sizeKey =
-        it.stripeProductId ||
-        it.productId ||
-        (it.stripe && it.stripe.productId) ||
-        it.id;
-
-      const chosen = meta?.size || (getSizesFor(sizeKey)[0] ?? null);
-
-      track("shop_coin_checkout_start", {
-        sku: it.id,
-        category: it.category,
-        price,
-        size: chosen || null,
-        via: "coins",
-        withAddress: true,
-      });
-
-      setPendingItem({ ...it, priceCoins: price });
-      setPendingSize(chosen);
-      setAddressVisible(true);
       return;
     }
 
@@ -3799,262 +3518,54 @@ export default function Shop() {
   }
 
   async function handleAddressConfirm(addr: AddressPayload) {
-    if (STAGING_CHECKOUT_CLOSED) { showStagingCheckoutClosed(); return; }
-    const it = pendingItem;
-    if (!it) return;
-
-    if (isPhysicalMerchItem(it)) {
-      setAddressVisible(false);
-      setPendingItem(null);
-      setPendingSize(null);
-      Alert.alert(
-        "Physical merchandise",
-        PHYSICAL_CHECKOUT_MESSAGE
-      );
-      track("shop_blocked_legacy_coin_address_checkout", {
-        sku: it?.id,
-        category: it?.category,
-      });
-      return;
-    }
-
+    if (STAGING_CHECKOUT_CLOSED) return;
+    if (!pendingMerch || pendingMerch.owner !== merchOwnerRef.current || requestingMerch.current) return;
+    requestingMerch.current = true;
+    setAddressSubmitting(true);
     try {
-      setAddressSubmitting(true);
-
-      const size = pendingSize;
-      const priceCoins = it.priceCoins ?? 0;
-
-      const curCoins = coinsRef.current ?? coins ?? 0;
-      if (curCoins < priceCoins) {
-        setAddressSubmitting(false);
-        setAddressVisible(false);
-        setPendingItem(null);
-        setPendingSize(null);
-
-        setNeed(priceCoins - curCoins);
-        setShowInsufficient(true);
-        track("shop_modal_insufficient_shown", {
-          needed: priceCoins - curCoins,
-          sku: it.id,
-          via: "coins_address_confirm",
-        });
-        return;
+      await openMerchCheckout(pendingMerch, addr, async (url) => {
+        if (pendingMerch.owner !== merchOwnerRef.current) throw new Error("Account changed.");
+        if (Platform.OS === "web") window.location.assign(url);
+        else await RNLinking.openURL(url);
+      });
+    } catch (error) {
+      if (pendingMerch.owner === merchOwnerRef.current) {
+        alertMerch("Physical merchandise", error instanceof Error ? error.message : "Checkout is unavailable.");
       }
-
-      const nextCoins = curCoins - priceCoins;
-      coinsRef.current = nextCoins;
-      await setCoins(nextCoins);
-
-      await markOwned(it.id);
-
-      const userForOrder =
-        currentUser &&
-        ((currentUser as any).contactEmail ||
-          (currentUser as any).email ||
-          (currentUser as any).username)
-          ? {
-              id: (currentUser as any).id,
-              username:
-                (currentUser as any).username ??
-                (currentUser as any).name ??
-                undefined,
-              displayName:
-                (currentUser as any).displayName ??
-                (currentUser as any).name ??
-                (currentUser as any).username ??
-                undefined,
-              contactEmail:
-                (currentUser as any).contactEmail ??
-                (currentUser as any).email ??
-                null,
-              email:
-                (currentUser as any).contactEmail ??
-                (currentUser as any).email ??
-                null,
-            }
-          : undefined;
-
-      track("shop_coin_checkout_confirm_address", {
-        sku: it.id,
-        category: it.category,
-        priceCoins,
-        size: size || null,
-      });
-
-      startCoinCheckout({
-        id: it.id,
-        title: it.title,
-        priceCoins,
-        imageUrl: undefined,
-        category: it.category,
-        size: size || null,
-        user: userForOrder,
-        address: addr,
-      });
-
-      const a: any = addr || {};
-      const shippingName =
-        addr.name ||
-        a.fullName ||
-        a.recipient ||
-        userForOrder?.displayName ||
-        userForOrder?.username ||
-        "Nova customer";
-
-      const phone = a.phone || a.contactPhone || a.phoneNumber || "";
-      const address1 = a.address1 || a.line1 || a.addressLine1 || "";
-      const address2 = a.address2 || a.line2 || a.addressLine2 || "";
-      const city = a.city || "";
-      const state = a.state || a.region || "";
-      const postalCode = a.postalCode || a.zip || "";
-      const country = a.country || "";
-      const notes = a.notes || "";
-
-      void notifyCoinOrder({
-        coins: priceCoins,
-        user: userForOrder ?? null,
-        item: {
-          id: it.id,
-          sku: it.id,
-          title: it.title,
-          category: it.category,
-          size: size ?? null,
-          quantity: 1,
-        },
-        sessionId: null,
-        shippingName,
-        name: shippingName,
-        phone,
-        contactPhone: phone,
-        address1,
-        address2,
-        city,
-        state,
-        zip: postalCode,
-        postalCode,
-        country,
-        notes,
-        shipping: {
-          name: shippingName,
-          fullName: shippingName,
-          recipient: shippingName,
-          phone,
-          address1,
-          address2,
-          city,
-          state,
-          postalCode,
-          country,
-          notes,
-        },
-      } as any);
-
-      const order: Order = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        sku: it.id,
-        title: it.title,
-        status: "paid",
-        createdAt: Date.now(),
-      };
-      setOrders((prev) => {
-        const next = [order, ...prev];
-        void saveOrders(next);
-        track("shop_order_created", {
-          sku: it.id,
-          title: it.title,
-          via: "coins",
-        });
-        return next;
-      });
-
-      emitShopPurchaseCompleted({
-        purchaseKey: `coin-order:${order.id}`,
-        source: "coin_order",
-        sku: it.id,
-        category: it.category,
-        inventoryBacked: true,
-        ownedCountBefore: Object.keys(purchases || {}).length,
-      });
-
-      setLastOrderTitle(it.title);
-      setShowOrderSuccess(true);
-
-      setAddressVisible(false);
-      setPendingItem(null);
-      setPendingSize(null);
-    } catch (e: any) {
-      console.log("[coin-order] error", e);
-      Alert.alert(
-        "Order error",
-        e?.message
-          ? String(e.message)
-          : "Sorry, we couldn’t place your order. Please try again."
-      );
     } finally {
+      setPendingMerch(null);
       setAddressSubmitting(false);
+      requestingMerch.current = false;
     }
   }
 
   async function moneyBuy(it: any, meta?: { size?: string }) {
-    if (STAGING_CHECKOUT_CLOSED) { showStagingCheckoutClosed(); return; }
+    if (STAGING_CHECKOUT_CLOSED) {
+      alertMerch("Purchases unavailable in this preview", "This test build does not process payments.");
+      return;
+    }
+    if (isComingSoon(it)) {
+      alertMerch("Coming soon", COMING_SOON_TEXT);
+      return;
+    }
+    if (!isPhysicalMerchItem(it)) {
+      Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+      return;
+    }
+    if (requestingMerch.current || pendingMerch) return;
+    requestingMerch.current = true;
     try {
-      if (isComingSoon(it)) {
-        Alert.alert("Coming soon", COMING_SOON_TEXT);
-        track("shop_blocked_money_coming_soon", {
-          sku: it?.id,
-          category: it?.category,
-        });
-        return;
+      await checkMerchAvailability(merchOwner);
+      if (merchOwner !== merchOwnerRef.current) return;
+      const sizeKey = it.stripeProductId || it.productId || it.stripe?.productId || it.id;
+      const size = meta?.size || sizeCtl.get(sizeKey) || getSizesFor(sizeKey)[0];
+      setPendingMerch({ sku: it.id, size, owner: merchOwner });
+    } catch (error) {
+      if (merchOwner === merchOwnerRef.current) {
+        alertMerch("Physical merchandise", error instanceof Error ? error.message : "Checkout is unavailable.");
       }
-
-      if (!isPhysicalMerchItem(it)) {
-        Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
-        return;
-      }
-
-      const amount =
-        typeof it.priceUSD === "number" && isFinite(it.priceUSD)
-          ? it.priceUSD
-          : undefined;
-
-      const sizeKey =
-        it.stripeProductId ||
-        it.productId ||
-        (it.stripe && it.stripe.productId) ||
-        it.id;
-
-      const chosen =
-        meta?.size || sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
-
-      track("shop_money_buy_click", {
-        sku: it.id,
-        category: it.category,
-        amount,
-        via: "stripe_physical",
-        size: chosen || null,
-      });
-
-      await startCheckout({
-        sku: it.id,
-        productId: it.stripeProductId || it.productId || undefined,
-        priceId: it.stripePriceId || it.priceId || undefined,
-        amount,
-        currency: "usd",
-        quantity: 1,
-        meta: {
-          size: chosen || null,
-          category: it.category,
-          title: it.title,
-        },
-      } as any);
-    } catch (e: any) {
-      console.error("moneyBuy error", e);
-      Alert.alert(
-        "Checkout error",
-        e?.message
-          ? String(e.message)
-          : "We couldn't start checkout. Please try again."
-      );
+    } finally {
+      requestingMerch.current = false;
     }
   }
 
@@ -6005,25 +5516,18 @@ export default function Shop() {
         }}
       />
 
-      <OrderSuccessModal
-        visible={showOrderSuccess}
-        title={lastOrderTitle}
-        onClose={() => setShowOrderSuccess(false)}
-      />
-
-      <AddressSheet
-        visible={addressVisible}
-        submitting={addressSubmitting}
-        initialValues={initialAddressValues}
-        primaryLabel="Place order"
-        onClose={() => {
-          if (addressSubmitting) return;
-          setAddressVisible(false);
-          setPendingItem(null);
-          setPendingSize(null);
-        }}
-        onConfirm={handleAddressConfirm}
-      />
+      {pendingMerch && pendingMerch.owner === merchOwner && (
+        <AddressSheet
+          key={merchOwner}
+          visible
+          merchandise
+          submitting={addressSubmitting}
+          primaryLabel="Continue to Stripe"
+          onClose={() => { if (!requestingMerch.current) setPendingMerch(null); }}
+          onConfirm={handleAddressConfirm}
+        />
+      )}
+      {merchFeedback}
 
       {floatingCompanion && (
         <Animated.View

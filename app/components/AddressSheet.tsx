@@ -32,6 +32,7 @@ type SubmitHandler = (
 
 type Props = {
   visible: boolean;
+  merchandise?: boolean;
   onClose: () => void;
 
   /**
@@ -108,6 +109,7 @@ function normalizeAddress(
 
 export default function AddressSheet({
   visible,
+  merchandise = false,
   onClose,
   onConfirm,
   onSubmit,
@@ -182,14 +184,13 @@ export default function AddressSheet({
     () =>
       Boolean(
         form.name.trim() &&
-          form.email.trim() &&
-          form.phone.trim() &&
+          (merchandise || (form.email.trim() && form.phone.trim())) &&
           form.address1.trim() &&
           cleanValue(form.city).trim() &&
           cleanValue(form.state).trim() &&
           cleanValue(form.zip).trim()
       ),
-    [form]
+    [form, merchandise]
   );
 
   const handleConfirm = async () => {
@@ -250,8 +251,9 @@ export default function AddressSheet({
           </Text>
 
           <Text style={styles.subtitle}>
-            We’ll only use this to ship your order
-            and send an email receipt.
+            {merchandise
+              ? "Nova needs a US shipping address to prepare your order. Stripe will confirm shipping and payment. Your receipt goes to your account email."
+              : "We’ll use this to ship your order and send an email receipt."}
           </Text>
         </View>
 
@@ -273,33 +275,38 @@ export default function AddressSheet({
             }
           />
 
-          <Field
-            label="Email"
-            value={form.email}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            textContentType="emailAddress"
-            autoComplete="email"
-            returnKeyType="next"
-            editable={!busy}
-            onChangeText={(text) =>
-              updateField("email", text)
-            }
-          />
+          {!merchandise && (
+            <>
+              <Field
+                label="Email"
+                value={form.email}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="emailAddress"
+                autoComplete="email"
+                returnKeyType="next"
+                editable={!busy}
+                onChangeText={(text) =>
+                  updateField("email", text)
+                }
+              />
 
-          <Field
-            label="Phone"
-            value={form.phone}
-            keyboardType="phone-pad"
-            textContentType="telephoneNumber"
-            autoComplete="tel"
-            returnKeyType="next"
-            editable={!busy}
-            onChangeText={(text) =>
-              updateField("phone", text)
-            }
-          />
+              <Field
+                label="Phone"
+                value={form.phone}
+                keyboardType="phone-pad"
+                textContentType="telephoneNumber"
+                autoComplete="tel"
+                returnKeyType="next"
+                editable={!busy}
+                onChangeText={(text) =>
+                  updateField("phone", text)
+                }
+              />
+
+            </>
+          )}
 
           <Field
             label="Address line 1"
@@ -366,21 +373,23 @@ export default function AddressSheet({
             }
           />
 
-          <Field
-            label="Country"
-            value={form.country ?? ""}
-            autoCapitalize="words"
-            textContentType="countryName"
-            autoComplete="country"
-            returnKeyType="done"
-            editable={!busy}
-            onSubmitEditing={() => {
-              void handleConfirm();
-            }}
-            onChangeText={(text) =>
-              updateField("country", text)
-            }
-          />
+          {!merchandise && (
+            <Field
+              label="Country"
+              value={form.country ?? ""}
+              autoCapitalize="words"
+              textContentType="countryName"
+              autoComplete="country"
+              returnKeyType="done"
+              editable={!busy}
+              onSubmitEditing={() => {
+                void handleConfirm();
+              }}
+              onChangeText={(text) =>
+                updateField("country", text)
+              }
+            />
+          )}
         </ScrollView>
 
         <View style={styles.footer}>
