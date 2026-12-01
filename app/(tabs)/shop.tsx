@@ -3525,8 +3525,13 @@ export default function Shop() {
     try {
       await openMerchCheckout(pendingMerch, addr, async (url) => {
         if (pendingMerch.owner !== merchOwnerRef.current) throw new Error("Account changed.");
-        if (Platform.OS === "web") window.location.assign(url);
-        else await RNLinking.openURL(url);
+        if (Platform.OS === "web") {
+          const location = (globalThis as { location?: { assign(url: string): void } }).location;
+          if (!location) throw new Error("Checkout navigation is unavailable.");
+          location.assign(url);
+        } else {
+          await RNLinking.openURL(url);
+        }
       });
     } catch (error) {
       if (pendingMerch.owner === merchOwnerRef.current) {
