@@ -19,6 +19,7 @@ function deferred() {
 
 function screen(relative, { platform = 'web', session = null, params = { mode: 'login' } } = {}) {
   const slots = [], modules = new Map();
+  let fileInput;
   let cursor = 0, dirty = false, tree;
   const calls = { reset: [], login: [], signup: [], update: [], resend: [], verify: [], deletion: [], navigate: [], nativeAlerts: [] };
   const hooks = {
@@ -61,6 +62,7 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
     });
     const sandbox = {
       exports: {}, process: { env: {} }, console: { log() {}, warn() {} },
+      document: {createElement() { return fileInput = {click() {}}; }}, FileReader: class {},
       setTimeout(callback) { queueMicrotask(callback); return 1; }, clearTimeout() {},
       fetch() { throw Error('Auth UI tests must not send network requests'); },
       require(name) {
@@ -125,6 +127,7 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
   render();
   return {
     calls, auth,
+    cancelPhotoPicker() { assert.ok(fileInput); fileInput.oncancel?.(); },
     async settle() {
       for (let i = 0; i < 12; i++) {
         await Promise.resolve();
@@ -238,6 +241,12 @@ async function resetRequestChecks(relative, label) {
   }
 
   const account = screen('app/(tabs)/account.tsx', {session: {user: {id: 'test', email: 'tester@example.test'}}});
+  account.press('Change Photo');
+  await account.settle();
+  assert.equal(account.button('Saving Photo…').props.disabled, true);
+  account.cancelPhotoPicker();
+  await account.settle();
+  assert.equal(account.button('Change Photo').props.disabled, false, 'Cancel unlocks the photo picker');
   account.press('Delete My Account Permanently'); await account.settle();
   account.press('Delete Forever'); await account.settle();
   assert.match(account.text(), /Password required/, 'Show the validation error on web');

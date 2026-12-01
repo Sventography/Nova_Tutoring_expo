@@ -98,6 +98,7 @@ export default function AccountScreen() {
         input.type = "file";
         input.accept = "image/jpeg,image/png,image/webp";
 
+        input.oncancel = () => resolve(null);
         input.onchange = () => {
           const file = input.files?.[0];
 
