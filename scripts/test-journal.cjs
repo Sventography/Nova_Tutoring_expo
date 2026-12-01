@@ -58,14 +58,24 @@ const supabase = {
     return {
       select() {
         return {eq(field,uid) { assert.equal(field,'user_id'); assert.equal(uid,owner);
+          let afterId = null;
+          function readPage(start, count) {
+            if (fail()) return fail();
+            if (hideSelect) return { data: [], error: null };
+            const page = [...remote.values()]
+              .filter(row => row.user_id === uid && (afterId === null || row.id.localeCompare(afterId) > 0))
+              .sort((a,b) => a.id.localeCompare(b.id)).slice(start, start + count);
+            return interceptPage ? interceptPage(page, start === 0 && afterId === null) : { data: page, error: null };
+          }
           return {
-            order() { return {async range(start,end) {
-              if (fail()) return fail();
-              if (hideSelect) return { data: [], error: null };
-              const page = [...remote.values()].filter(r => r.user_id === uid)
-                .sort((a,b) => a.id.localeCompare(b.id)).slice(start, end + 1);
-              return interceptPage ? interceptPage(page, start) : { data: page, error: null };
-            }}; },
+            gt(field, id) { assert.equal(field, 'id'); afterId = id; return this; },
+            order(field) {
+              assert.equal(field, 'id');
+              return {
+                range: (start, end) => readPage(start, end - start + 1),
+                limit: count => readPage(0, count),
+              };
+            },
             eq(field,id) {
               assert.equal(field,'id');
               return {async maybeSingle() {
@@ -178,8 +188,8 @@ async function interruptSecondPage() {
     remote.set(owner + '/' + id, { ...saved, id, user_id: owner, created_at: saved.createdAt, updated_at: saved.updatedAt });
   }
   let secondPageAttempts = 0;
-  interceptPage = (page, start) => {
-    if (start === 0) return { data: page, error: null };
+  interceptPage = (page, firstPage) => {
+    if (firstPage) return { data: page, error: null };
     secondPageAttempts++;
     return { data: null, error: Error('read interrupted') };
   };
@@ -201,6 +211,37 @@ async function interruptSecondPage() {
   assert.equal(recovered.syncFailed, false);
   assert.equal(recovered.notes.length, 201);
   assert.equal(new Set(recovered.notes.map(n => n.id)).size, 201);
+}
+
+async function deleteBetweenPages() {
+  owner = 'moving-pages';
+  const note = model.makeJournalNote('Shared note');
+  for (let i = 0; i <= 200; i++) {
+    const id = 'note-' + String(i).padStart(3, '0');
+    remote.set(owner + '/' + id, { ...note, id, user_id: owner, created_at: note.createdAt, updated_at: note.updatedAt });
+  }
+  assert.equal((await store.syncJournal(owner)).notes.length, 201);
+  await store.saveJournalNote(owner, { ...note, id: 'note-000', title: 'Edited locally' });
+  interceptPage = (page, firstPage) => {
+    if (firstPage) {
+      // B deletes the last row of page one after the server has already read it.
+      assert.equal(page.at(-1).id, 'note-199');
+      assert.equal(remote.delete(owner + '/note-199'), true);
+    }
+    return { data: page, error: null };
+  };
+  const updated = await store.syncJournal(owner);
+  interceptPage = undefined;
+  assert.equal(updated.syncFailed, false);
+  assert.equal(updated.pending, 0);
+  assert.equal(updated.notes.find(n => n.id === 'note-000').title, 'Edited locally');
+  assert.ok(updated.notes.some(n => n.id === 'note-200'),
+    'deleting a row on the previous page cannot hide a surviving note');
+
+  const refreshed = await restartJournal().syncJournal(owner);
+  assert.equal(refreshed.notes.length, 200);
+  assert.ok(!refreshed.notes.some(n => n.id === 'note-199'));
+  assert.ok(refreshed.notes.some(n => n.id === 'note-200'));
 }
 
 async function interruptedBatch() {
@@ -455,6 +496,86 @@ async function mixedSaveAndDelete() {
   assert.equal(deleted.pending, 0);
 }
 
+async function reconcileOmittedConfirmedNote() {
+  owner = 'confirm-omissions';
+  const confirmed = model.makeJournalNote('Already confirmed', 'Original text');
+  const unobserved = model.makeJournalNote('Local copy', 'Keep until confirmed');
+  const confirmedKey = owner + '/' + confirmed.id;
+  const unobservedKey = owner + '/' + unobserved.id;
+  const storageKey = model.journalStorageKey(owner);
+  assert.equal((await store.commitJournalNote(owner, confirmed)).pending, 0);
+
+  // A filtered list omits the applied upload while the server receipt still sees the row.
+  interceptPage = page => {
+
+    return { data: page.filter(row => row.id !== unobserved.id), error: null };
+  };
+  const first = await store.commitJournalNote(owner, unobserved);
+  assert.equal(first.pending, 1);
+  const before = writes;
+
+  // B edits the unrelated, previously confirmed note. The listing omits it.
+  remote.set(confirmedKey, { ...remote.get(confirmedKey), body: 'Edited on B' });
+  interceptPage = () => ({ data: [], error: null });
+  const diskBefore = values.get(storageKey);
+  failPointRead = true;
+  try {
+    const failed = await restartJournal().syncJournal(owner);
+    assert.equal(failed.syncFailed, true);
+    assert.equal(failed.pending, 1);
+    assert.equal(failed.notes.find(note => note.id === confirmed.id)?.body, confirmed.body);
+    assert.equal(values.get(storageKey), diskBefore, 'an interrupted exact read must leave the durable state intact');
+  } finally {
+    failPointRead = false;
+  }
+  const edited = await restartJournal().syncJournal(owner);
+  assert.equal(edited.notes.find(note => note.id === confirmed.id)?.body, 'Edited on B',
+    'an exact read can recover a confirmed row omitted from the list');
+
+  remote.delete(confirmedKey);
+  const deleted = await restartJournal().syncJournal(owner);
+  assert.deepEqual(deleted.notes.map(note => note.id), [unobserved.id],
+    'a pending save must not conceal the deletion of an unrelated confirmed note on B');
+  assert.equal(deleted.notes[0].body, unobserved.body);
+  assert.equal(deleted.pending, 1);
+  assert.equal(deleted.syncFailed, true);
+  const persisted = await restartJournal().loadJournalLocal(owner);
+  assert.deepEqual(persisted.notes, deleted.notes);
+  assert.equal(persisted.pending, 1);
+  assert.equal(writes, before, 'confirming omissions must not replay a remote mutation');
+  assert.equal(remote.has(unobservedKey), true);
+  assert.equal(remote.has(confirmedKey), false);
+  interceptPage = undefined;
+}
+
+async function failFinalLocalWrite() {
+  owner = 'disk-interruption';
+  const note = model.makeJournalNote('Keep my edit');
+  await store.saveJournalNote(owner, note);
+  const setItem = storage.setItem;
+  const key = model.journalStorageKey(owner);
+  storage.setItem = async (k, value) => {
+    if (k === key && JSON.parse(value).pending.length === 0) throw Error('Disk write failed');
+    await setItem(k, value);
+  };
+  const before = writes;
+  try {
+    const failed = await store.syncJournal(owner);
+    assert.equal(failed.syncFailed, true);
+    assert.equal(failed.pending, 1);
+    assert.deepEqual(failed.notes, [note]);
+  } finally {
+    storage.setItem = setItem;
+  }
+  const fresh = restartJournal();
+  assert.equal((await fresh.loadJournalLocal(owner)).pending, 1);
+  const confirmed = await fresh.syncJournal(owner);
+  assert.equal(confirmed.pending, 0);
+  assert.equal(confirmed.syncFailed, false);
+  assert.deepEqual(confirmed.notes, [note]);
+  assert.equal(writes - before, 1, 'a failed local confirmation write must not replay the upload');
+}
+
 (async()=>{
   const found=async()=>model.recoveredNotes(await args.getArgDiscoveryState(),await args.getArchiveFlags());
   assert.deepEqual(await found(),[]);
@@ -596,6 +717,7 @@ async function mixedSaveAndDelete() {
   const restartGuard = setTimeout(() => { throw Error('restart scenario did not settle'); }, 5_000);
   try { await restartDuringRead(); } finally { clearTimeout(restartGuard); }
   await interruptSecondPage();
+  await deleteBetweenPages();
   await interruptedBatch();
   await deleteDuringRecovery();
   await restartAfterServerCommit();
@@ -603,5 +725,7 @@ async function mixedSaveAndDelete() {
   await upgradeCursorOnlyCheckpoint();
   await switchAccountDuringRead();
   await mixedSaveAndDelete();
+  await reconcileOmittedConfirmedNote();
+  await failFinalLocalWrite();
   console.log('PASS: progressive clue visibility, scoped drafts and notes, offline retries, interrupted reads and restarts, cross-device reconciliation, deletion, and HTML escaping.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

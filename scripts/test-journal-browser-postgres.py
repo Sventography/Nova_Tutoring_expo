@@ -144,8 +144,9 @@ class JournalAdapter(auth.LocalAuth):
                 statement = "select id,title,subject,body,pinned,created_at,updated_at from public.journal_notes where user_id=%s"
                 args = [user["id"]]
                 if note_id:
-                    assert note_id.startswith("eq.")
-                    statement += " and id=%s"
+                    operator = note_id[:3]
+                    assert operator in {"eq.", "gt."}
+                    statement += " and id=%s" if operator == "eq." else " and id>%s"
                     args.append(note_id[3:])
                 statement += " order by id limit %s offset %s"
                 args.extend([int(query.get("limit", [200])[0]), int(query.get("offset", [0])[0])])

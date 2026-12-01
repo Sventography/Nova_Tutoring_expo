@@ -110,6 +110,14 @@ async function journalRpc(owner: string, change: Pending, op: "save" | "delete" 
   }
   return data as { status: "applied" | "replayed" | "conflict"; present: boolean };
 }
+async function readRemoteNote(owner: string, id: string): Promise<JournalNote | null> {
+  const { data, error } = await supabase.from("journal_notes").select(noteColumns)
+    .eq("user_id", owner).eq("id", id).maybeSingle();
+  if (error) throw error;
+  if (data === null) return null;
+  if (data?.id !== id) throw Error("Journal read returned an unexpected row.");
+  return fromRow(data);
+}
 async function readConfirms(owner: string, change: Pending, listed: JournalNote | undefined) {
   if (!listed) {
     if (change.op === "delete") return true;
@@ -123,10 +131,8 @@ async function readConfirms(owner: string, change: Pending, listed: JournalNote 
 
   // A conflicting list entry may be stale or may be another device's later write.
   // Verify that row independently. Device edit timestamps cannot order server writes.
-  const { data, error } = await supabase.from("journal_notes").select(noteColumns)
-    .eq("user_id", owner).eq("id", change.id).maybeSingle();
-  if (error) throw error;
-  return data !== null && sameNote(fromRow(data), listed);
+  const current = await readRemoteNote(owner, change.id);
+  return current !== null && sameNote(current, listed);
 }
 function keepForReview(store: Store, change: Pending): Store {
   const key = change.mutation ?? newClientId();
@@ -157,15 +163,17 @@ async function reconcile(owner: string, store: Store, remote: Map<string, Journa
   }
   if (!pending.length) return { ...store, notes: [...remote.values()], pending };
 
-  // A stale/filtered read can still supply edits and additions for other rows.
-  // Keep omitted cached notes until a complete, confirmed read can reconcile deletions.
-  // Absence on that same suspect read cannot retire a pending delete either.
+  // Absence on a suspect list cannot retire a pending delete.
   pending.push(...store.pending.filter(change => change.op === "delete" && !remote.has(change.id)));
-  const notes = new Map(store.notes.map(note => [note.id, note]));
-  for (const change of store.pending) {
-    if (change.op === "save" && !remote.has(change.id) && !pending.includes(change)) notes.delete(change.id);
+  const notes = new Map(remote);
+  const changedIds = new Set(store.pending.map(change => change.id));
+  // A never-observed upload can remain pending indefinitely. Recheck other cached
+  // notes omitted by this list so a deletion on another device can still take effect.
+  for (const { id } of store.notes) {
+    if (notes.has(id) || changedIds.has(id)) continue;
+    const current = await readRemoteNote(owner, id);
+    if (current) notes.set(id, current);
   }
-  for (const [id, note] of remote) notes.set(id, note);
   for (const change of pending) {
     if (change.op === "save") notes.set(change.id, change.note);
     else notes.delete(change.id);
@@ -201,14 +209,18 @@ async function sync(owner: JournalScope, store: Store): Promise<JournalResult> {
       store = next;
     }
     const remote = new Map<string, JournalNote>();
-    for (let start = 0; ; start += 200) {
-      const { data: rows, error: fetchError } = await supabase.from("journal_notes")
-        .select(noteColumns)
-        .eq("user_id", owner).order("id").range(start, start + 199);
+    const pageSize = 200;
+    let afterId: string | null = null;
+    for (;;) {
+      let query = supabase.from("journal_notes").select(noteColumns).eq("user_id", owner);
+      // Earlier rows can disappear on another device while the next page is in flight.
+      if (afterId !== null) query = query.gt("id", afterId);
+      const { data: rows, error: fetchError } = await query.order("id").limit(pageSize);
       if (fetchError) throw fetchError;
       if (!Array.isArray(rows)) throw Error("Journal read returned no page.");
       for (const row of rows) remote.set(row.id, fromRow(row));
-      if (rows.length < 200) break;
+      if (rows.length < pageSize) break;
+      afterId = rows[rows.length - 1].id;
     }
     const next = await reconcile(owner, store, remote);
     await requireJournalOwner(owner);
