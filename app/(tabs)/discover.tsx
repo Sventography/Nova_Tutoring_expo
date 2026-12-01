@@ -19,6 +19,20 @@ import { discoveryNote } from "../_lib/discoveryReflection";
 import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import { useTheme, type Tokens } from "../context/ThemeContext";
 import { useUser } from "../context/UserContext";
+import { useCoins } from "../context/CoinsContext";
+import { supabase } from "../lib/supabase";
+import {
+  advanceDiscoveryStreak,
+  discoveryOpenedKey,
+  discoveryStreakKey,
+  emptyDiscoveryStreak,
+  localDateKey,
+  normalizeDiscoveryStreak,
+  normalizeOpened,
+  surpriseDiscovery,
+  visibleDiscoveryStreak,
+  type DiscoveryStreakState,
+} from "../_lib/discoveryEngagement";
 import LearningAdventure from "../components/LearningAdventure";
 import DiscoveryPractice from "../components/DiscoveryPractice";
 import DiscoveryLabs from "../components/DiscoveryLabs";
@@ -74,6 +88,22 @@ function interestLabel(interest: Interest) {
   return INTERESTS.find(([id]) => id === interest)?.[1] ?? interest;
 }
 
+function readStoredJson(raw: string | null): unknown {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function streakText(state: DiscoveryStreakState, today: string): string {
+  const count = visibleDiscoveryStreak(state, today);
+  if (count <= 0) return "Start a streak";
+  const bonus = state.lastDate === today && state.coinsAwarded > 0 ? ` · +${state.coinsAwarded} today` : "";
+  return `${count}-day streak${bonus}`;
+}
+
 function groupSections(items: readonly Discovery[], interests: readonly Interest[]): CatalogSection[] {
   const preferred = new Set(interests);
   const map = new Map<Interest, Discovery[]>();
@@ -107,6 +137,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   }>();
   const arrival = useRef(false);
   const { tokens } = useTheme();
+  const { addCoins, refreshCoins } = useCoins();
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
   const listRef = useRef<ScrollView>(null);
@@ -135,7 +166,15 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const [savedOnly, setSavedOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [subject, setSubject] = useState<Interest | "all">("all");
+  const [streak, setStreak] = useState<DiscoveryStreakState>(emptyDiscoveryStreak);
+  const [opened, setOpened] = useState<string[]>([]);
+  const [today, setToday] = useState(() => localDateKey());
+  const openedRef = useRef<string[]>([]);
+  const claimQueue = useRef(Promise.resolve());
   const key = discoveryStorageKey(owner);
+  const streakStorageKey = discoveryStreakKey(owner);
+  const openedStorageKey = discoveryOpenedKey(owner);
+  const catalogIds = useMemo(() => new Set(DISCOVERIES.map((item) => item.id)), []);
 
   useEffect(() => {
     arrival.current = false;
@@ -213,13 +252,33 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     });
   }, [journeyReady, personalKey]);
 
+  useEffect(() => {
+    let live = true;
+    Promise.all([
+      AsyncStorage.getItem(streakStorageKey),
+      AsyncStorage.getItem(openedStorageKey),
+    ]).then(([streakRaw, openedRaw]) => {
+      if (!live) return;
+      const nextStreak = normalizeDiscoveryStreak(readStoredJson(streakRaw));
+      const nextOpened = normalizeOpened(readStoredJson(openedRaw), catalogIds);
+      openedRef.current = nextOpened;
+      setStreak(nextStreak);
+      setOpened(nextOpened);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [streakStorageKey, openedStorageKey, catalogIds]);
+
   useFocusEffect(useCallback(() => {
     setDay(localDay());
+    setToday(localDateKey());
   }, []));
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") setDay(localDay());
+      if (state === "active") {
+        setDay(localDay());
+        setToday(localDateKey());
+      }
     });
     return () => sub.remove();
   }, []);
@@ -282,11 +341,59 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     }
   }, [districtAdventure, districtLesson]);
 
+  const claimEngagement = useCallback((discoveryId?: string) => {
+    const task = claimQueue.current.then(async () => {
+      const date = localDateKey();
+      setToday(date);
+      if (discoveryId && catalogIds.has(discoveryId) && !openedRef.current.includes(discoveryId)) {
+        const nextOpened = [...openedRef.current, discoveryId];
+        openedRef.current = nextOpened;
+        setOpened(nextOpened);
+        await AsyncStorage.setItem(openedStorageKey, JSON.stringify(nextOpened));
+      }
+      if (owner) {
+        const { data, error } = await supabase.rpc("nova_mark_discovery_streak", { p_local_date: date });
+        if (error) return;
+        const row = Array.isArray(data) ? data[0] : data;
+        if (!row || typeof row !== "object") return;
+        const record = row as { streak_count?: unknown; last_local_date?: unknown; coins_awarded?: unknown };
+        const awardedNow = Math.max(0, Math.floor(Number(record.coins_awarded) || 0));
+        const stored = normalizeDiscoveryStreak(readStoredJson(await AsyncStorage.getItem(streakStorageKey)));
+        const next: DiscoveryStreakState = {
+          count: Math.max(0, Math.floor(Number(record.streak_count) || 0)),
+          lastDate: typeof record.last_local_date === "string" ? record.last_local_date.slice(0, 10) : date,
+          coinsAwarded: awardedNow > 0 ? awardedNow : (stored.lastDate === date ? stored.coinsAwarded : 0),
+        };
+        await AsyncStorage.setItem(streakStorageKey, JSON.stringify(next));
+        setStreak(next);
+        if (awardedNow > 0) await refreshCoins();
+        return;
+      }
+      const stored = normalizeDiscoveryStreak(readStoredJson(await AsyncStorage.getItem(streakStorageKey)));
+      const advance = advanceDiscoveryStreak(stored, date);
+      if (!advance.changed) {
+        setStreak(advance.state);
+        return;
+      }
+      await AsyncStorage.setItem(streakStorageKey, JSON.stringify(advance.state));
+      setStreak(advance.state);
+      await addCoins(advance.state.coinsAwarded, "discovery_streak", { day: date, streak: advance.state.count });
+    }).catch(() => {});
+    claimQueue.current = task;
+  }, [addCoins, catalogIds, openedStorageKey, owner, refreshCoins, streakStorageKey]);
+
   const openDiscovery = useCallback((discovery: Discovery) => {
     scrollLesson.current = true;
     setChosen(discovery);
     setExpanded(true);
-  }, []);
+    claimEngagement(discovery.id);
+  }, [claimEngagement]);
+
+  const surprise = useCallback(() => {
+    const seen = new Set([...openedRef.current, ...opened, ...journey.saved]);
+    const pick = surpriseDiscovery(DISCOVERIES, seen);
+    if (pick) openDiscovery(pick);
+  }, [journey.saved, openDiscovery, opened]);
 
   const openJournal = useCallback(() => {
     router.push("/journal" as never);
@@ -323,6 +430,18 @@ function DiscoverBody({ owner }: { owner: string | null }) {
             <Text style={[s.eyebrow, { color: tokens.accent }]}>NOVA DISCOVER</Text>
             <Text accessibilityRole="header" style={[s.title, ink]}>What are you curious about?</Text>
             <Text style={[s.body, muted]}>Explore something unexpected, follow your interests, or get straight to your schoolwork.</Text>
+            <View style={s.streakRow}>
+              <View style={[s.streakPill, { borderColor: tokens.border, backgroundColor: tokens.card, flex: 1 }]}>
+                <Text accessibilityLabel={streakText(streak, today)} style={[s.streakLabel, ink]}>{streakText(streak, today)}</Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={surprise}
+                style={[s.streakPill, { borderColor: tokens.accent, backgroundColor: tokens.accent }]}
+              >
+                <Text style={[s.streakLabel, { color: ON_ACCENT }]}>Surprise me</Text>
+              </Pressable>
+            </View>
 
             <TextInput
               accessibilityLabel="Search discovery topics"
@@ -380,6 +499,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                       }
                       scrollLesson.current = true;
                       setExpanded(true);
+                      claimEngagement(current.id);
                     }}
                   />
                   <ActionButton
@@ -434,6 +554,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                 scrollLesson.current = true;
                 setExpanded(true);
                 scrollTo("featured");
+                claimEngagement(daily.id);
               }} />
               {detour && <FilterChip title="A Little Further Afield" selected={false} tokens={tokens} onPress={() => scrollTo("detour")} />}
               <FilterChip title="Learning adventures" selected={false} tokens={tokens} onPress={() => scrollTo("adventure")} />
@@ -980,6 +1101,9 @@ const s = StyleSheet.create({
   button: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 44, justifyContent: "center" },
   buttonText: { fontWeight: "700", fontSize: 15 },
   search: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, minHeight: 48, fontSize: 16 },
+  streakRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  streakPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, minHeight: 44, justifyContent: "center" },
+  streakLabel: { fontSize: 14, fontWeight: "700" },
   sectionHead: {
     paddingTop: 18,
     paddingBottom: 8,
