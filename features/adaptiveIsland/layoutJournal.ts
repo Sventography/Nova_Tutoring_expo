@@ -28,18 +28,9 @@ export async function restore(store:LayoutStore,owner:string,revision:number,val
 }
 // Prototype web storage. No writes to legacy inventories. Native providers require an
 // equivalent atomic backing store before a relocation plan can be applied to real items.
-type Request<T>={result:T;error:unknown;onsuccess:(()=>void)|null;onerror:(()=>void)|null};
-type BrowserDB={
- createObjectStore(name:string):unknown;close():void;
- transaction(name:string,mode?:"readwrite"):{
-  objectStore(name:string):{get(owner:string):Request<Layout|undefined>;put(next:Layout,owner:string):unknown};
-  oncomplete:(()=>void)|null;onabort:(()=>void)|null;error:unknown;
- };
-};
 export async function openLayoutJournal():Promise<LayoutStore & {close():void}>{
- const db=await new Promise<BrowserDB>((resolve,reject)=>{
-  const browser=globalThis as typeof globalThis & {indexedDB:{open(name:string,version:number):Request<BrowserDB> & {onupgradeneeded:(()=>void)|null}}};
-  const request=browser.indexedDB.open("nova-living-layout-preview-v1",1);
+ const db=await new Promise<IDBDatabase>((resolve,reject)=>{
+  const request=indexedDB.open("nova-living-layout-preview-v1",1);
   request.onupgradeneeded=()=>request.result.createObjectStore("layouts");
   request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
  });
