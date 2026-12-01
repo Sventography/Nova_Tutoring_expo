@@ -21,21 +21,25 @@ async function run() {
     `);
     await db.query('insert into auth.users values ($1),($2)', [a,b]);
     for (const file of ['20261125003000_journal_notes_owner_only.sql',
-      '20261125010000_private_journal_notes.sql','20261201030000_journal_mutation_cursors.sql']) {
+      '20261125010000_private_journal_notes.sql','20261201030000_journal_mutation_cursors.sql','20261201031000_journal_mutation_identity.sql']) {
       await db.exec(readFileSync(join(__dirname,'../supabase/migrations',file),'utf8'));
     }
-    async function signIn(user, anonymous = false) {
+    const signIn = async (user, anonymous = false) => {
       await db.exec('reset role; set role authenticated');
       await db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({sub:user,is_anonymous:anonymous})]);
-    }
+    };
     const note = {title:'Synthetic note', subject:'', body:'Device A', pinned:false,
       created_at:'2026-01-01T00:00:00Z', updated_at:'2026-01-01T00:00:00Z'};
-    async function apply(owner,seq,op,value = null) {
-      return (await db.query("select nova_apply_journal_mutation($1,$2,$3,$4,'shared',$5)::jsonb as result",
-        [owner,client,seq,op,value === null ? null : JSON.stringify(value)])).rows[0].result;
-    }
+    const apply = async (owner,seq,op,value = null,nonce = "20000000-0000-4000-8000-" + String(seq).padStart(12,"0"),id = "shared") =>
+      (await db.query("select nova_apply_journal_mutation($1,$2,$3,$4,$5,$6,$7)::jsonb as result",
+        [owner,client,seq,nonce,op,id,value === null ? null : JSON.stringify(value)])).rows[0].result;
     await signIn(a);
     assert.deepEqual(await apply(a,1,'save',note), {status:'applied',present:true});
+    const fork = '30000000-0000-4000-8000-000000000001';
+    assert.deepEqual(await apply(a,1,'save',{...note, body:'Different'},fork),{status:'conflict',present:true});
+    assert.deepEqual(await apply(a,1,'save',note,fork,'not-yet-uploaded'),{status:'conflict',present:false});
+    assert.deepEqual(await apply(a,1,'delete',null,fork),{status:'conflict',present:true});
+    assert.deepEqual((await db.query('select body from journal_notes')).rows,[{body:'Device A'}]);
     // A prior release still has normal owner-only table access. It edits and then deletes.
     await db.query("update journal_notes set body='Peer edit' where id='shared'");
     assert.deepEqual(await apply(a,1,'save',note), {status:'replayed',present:true});
@@ -50,7 +54,7 @@ async function run() {
     assert.equal((await apply(a,3,'delete')).present,false);
     await db.query("insert into journal_notes(user_id,id,title,body) values($1,'shared','Recreated','Device B')",[a]);
     assert.deepEqual(await apply(a,3,'delete'), {status:'replayed',present:true});
-    assert.deepEqual(await apply(a,1,'save',note), {status:'replayed',present:true});
+    assert.deepEqual(await apply(a,1,'save',note), {status:'conflict',present:true});
     assert.deepEqual((await db.query('select body from journal_notes')).rows,[{body:'Device B'}]);
     await assert.rejects(db.query('select * from journal_mutation_cursors'), /permission denied/);
     await signIn(b);
@@ -64,7 +68,7 @@ async function run() {
     await db.exec('reset role');
     const cursors = (await db.query('select * from journal_mutation_cursors order by user_id')).rows;
     assert.equal(cursors.length,2);
-    assert.deepEqual(Object.keys(cursors[0]), ['user_id','client_id','last_sequence']);
+    assert.deepEqual(Object.keys(cursors[0]), ['user_id','client_id','last_sequence','last_mutation']);
     assert.equal(Number(cursors[0].last_sequence),3);
     await db.query('delete from auth.users where id=$1',[a]);
     assert.deepEqual((await db.query('select user_id from journal_mutation_cursors')).rows,[{user_id:b}]);

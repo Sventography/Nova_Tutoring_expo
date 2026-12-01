@@ -2227,7 +2227,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 const noteOwner = session?.user?.id ?? archiveOwner;
                 const note = makeJournalNote("Ask Nova response", item.text.slice(0, 60000), "Ask Nova");
                 void commitJournalNote(noteOwner, note).then(saved => {
-                  showToast(saved.syncFailed
+                  showToast(saved.reviews.some(r => r.id === note.id) ? "Open Journal to review your local copy." : saved.syncFailed
                     ? "Saved on this device. Journal sync will retry."
                     : "Saved to Journal");
                 }).catch(() => showToast("Could not save to Journal"));

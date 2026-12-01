@@ -10,7 +10,7 @@ import { useUser } from "../context/UserContext";
 import { supabase } from "../lib/supabase";
 import { canImportGuestDiscoveries, importGuestDiscoveries, getArchiveFlags, getArgDiscoveryState } from "../utils/argState";
 import { makeJournalNote, matchingNotes, noteHtml, noteText, recoveredHeading, recoveredNotes, type JournalNote, type JournalScope, type RecoveredNote } from "../_lib/journalModel";
-import { deleteJournalNote, loadJournalLocal, readJournalDraft, saveJournalNote, subscribeJournal, syncJournal, writeJournalDraft, type JournalResult } from "../_lib/journalStorage";
+import { deleteJournalNote, resolveJournalReview, loadJournalLocal, readJournalDraft, saveJournalNote, subscribeJournal, syncJournal, writeJournalDraft, type JournalResult, type JournalReview } from "../_lib/journalStorage";
 
 export default function JournalScreen() {
   const { ready, session } = useUser();
@@ -22,6 +22,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   const { tokens } = useTheme();
   const [fontLoaded] = useFonts({ NoraHand: require("../../assets/fonts/ReenieBeanie.ttf") });
   const [notes, setNotes] = useState<JournalNote[]>([]);
+  const [reviews, setReviews] = useState<JournalReview[]>([]);
   const [recovered, setRecovered] = useState<RecoveredNote[]>([]);
   const [draft, setDraft] = useState<JournalNote | null>(null);
   const [query, setQuery] = useState("");
@@ -39,7 +40,8 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     if (!active.current || r.revision < appliedRevision.current) return;
     appliedRevision.current = r.revision;
     setNotes(r.notes);
-    setStatus(r.syncFailed ? "Saved notes are available on this device. Account sync will retry." :
+    setReviews(r.reviews);
+    setStatus(r.reviews.length ? "A restored device has changes to review below." : r.syncFailed ? "Saved notes are available on this device. Account sync will retry." :
       r.pending ? "Saved on this device. Sync pending." : "");
   };
   useEffect(() => {
@@ -136,6 +138,28 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     } catch { if (active.current) setStatus("Could not save your note. Your editor remains open."); }
     finally { if (active.current) setSaving(false); }
   }
+  async function decide(review: JournalReview, decision: "copy" | "delete" | "dismiss") {
+    if (!owner) return;
+    try {
+      showResultRef.current(await resolveJournalReview(owner, review.key, decision));
+      if (decision !== "dismiss") void refreshCloud();
+    } catch {
+      if (active.current) setStatus("Could not save your decision. Your local change is still available.");
+    }
+  }
+  function confirmReview(review: JournalReview, decision: "delete" | "dismiss") {
+    const message = decision === "delete" ? "Delete the current account note?" :
+      review.op === "save" ? "Discard this device’s saved change?" : "Keep the current account version?";
+    const run = () => void decide(review, decision);
+    if (Platform.OS === "web") {
+      if (globalThis.confirm(message)) run();
+    } else {
+      Alert.alert(message, undefined, [
+        { text: "Cancel", style: "cancel" },
+        { text: "Confirm", style: "destructive", onPress: run },
+      ]);
+    }
+  }
   function remove(note: JournalNote) {
     const run = async () => {
       ++refreshVersion.current;
@@ -213,6 +237,22 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         {owner && guestImportAvailable ? action(importing ? "Importing…" : "Import my guest discoveries", offerGuestImport, importing) : null}
       </View>
       {status ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{status}</Text> : null}
+      {reviews.length > 0 && <View style={[s.card, palette]}>
+        <Text accessibilityRole="header" style={{ color: tokens.text, fontWeight: "700" }}>Local changes to review</Text>
+        <Text style={{ color: tokens.text }}>Another device used this Journal history. Choose what to keep.</Text>
+        {reviews.map(review => <View key={review.key} style={[s.card, palette]}>
+          {review.op === "save" ? <>
+            <Text style={{ color: tokens.text, fontWeight: "700" }}>{review.note.title}</Text>
+            <Text selectable style={{ color: tokens.text }}>{review.note.body}</Text>
+            {action("Save as a separate note", () => void decide(review, "copy"))}
+            {action("Discard local change", () => confirmReview(review, "dismiss"))}
+          </> : <>
+            <Text style={{ color: tokens.text }}>Unconfirmed deletion: {notes.find(n => n.id === review.id)?.title ?? review.id}</Text>
+            {notes.some(n => n.id === review.id) && action("Delete account note", () => confirmReview(review, "delete"))}
+            {action("Keep account version", () => confirmReview(review, "dismiss"))}
+          </>}
+        </View>)}
+      </View>}
       {copyText !== null ? <View style={[s.card, palette]}>
         <Text style={{ color: tokens.text }}>Select the text to copy using your device’s menu.</Text>
         <TextInput accessibilityLabel="Text to copy" value={copyText} multiline editable={false} selectTextOnFocus style={[s.input, palette, { minHeight: 90 }]} />

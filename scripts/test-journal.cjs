@@ -29,15 +29,18 @@ const supabase = {
     if (!rpcAvailable || offline || args.p_id === failedUpsertId) return {error: Error('RPC unavailable')};
     assert.equal(args.p_owner, owner);
     const durable = JSON.parse(values.get(model.journalStorageKey(owner)));
-    assert.equal(durable.cursor.client, args.p_client);
-    assert.equal(durable.pending.find(p => p.id === args.p_id).sequence, args.p_sequence);
+    const intent = durable.pending.find(p => p.id === args.p_id);
+    assert.equal(intent.client, args.p_client);
+    assert.equal(intent.sequence, args.p_sequence);
+    assert.equal(intent.mutation, args.p_mutation);
     const clientKey = owner + '/' + args.p_client;
     const noteKey = owner + '/' + args.p_id;
-    const last = cursors.get(clientKey) ?? 0;
-    const applied = args.p_op !== 'confirm' && args.p_sequence > last;
+    const last = cursors.get(clientKey) ?? {sequence:0};
+    const replay = last.sequence === args.p_sequence && last.mutation === args.p_mutation;
+    const applied = args.p_op !== 'confirm' && args.p_sequence > last.sequence;
     if (applied) {
       writes++;
-      cursors.set(clientKey, args.p_sequence);
+      cursors.set(clientKey, {sequence:args.p_sequence, mutation:args.p_mutation});
       if (args.p_op === 'save') remote.set(noteKey, {...args.p_note, id: args.p_id, user_id: owner});
       else if (args.p_op === 'delete') remote.delete(noteKey);
       else assert.fail('unexpected mutation');
@@ -46,7 +49,7 @@ const supabase = {
       dropMutationReply = false;
       throw Error('response lost after commit');
     }
-    return {data: {status: applied ? 'applied' : 'replayed', present: remote.has(noteKey)}, error: null};
+    return {data: {status: applied ? 'applied' : replay || args.p_op === 'confirm' ? 'replayed' : 'conflict', present: remote.has(noteKey)}, error: null};
   },
   from(table) {
     assert.equal(table,'journal_notes');
@@ -323,6 +326,75 @@ async function restartAfterServerCommit() {
   assert.equal((await restartJournal().syncJournal(owner)).pending, 0);
 }
 
+async function restoreForks() {
+  for (const scenario of ['different-id', 'same-id', 'older', 'peer-deleted', 'delete-intent']) {
+    owner = 'fork-' + scenario;
+    const key = model.journalStorageKey(owner);
+    const seed = model.makeJournalNote('Baseline', 'Before fork');
+    await store.commitJournalNote(owner, seed);
+    const snapshot = values.get(key);
+    // Device A and restored device B start from exactly the same persisted bytes.
+    const peerNote = {...seed, body:'Edited on A'};
+    await store.commitJournalNote(owner, peerNote);
+    if (scenario === 'older' || scenario === 'peer-deleted') {
+      await store.deleteJournalNote(owner, seed.id);
+      await store.syncJournal(owner);
+    }
+    values.set(key, snapshot);
+    const restored = restartJournal();
+    const id = scenario === 'different-id' ? 'different-note' : seed.id;
+    const local = {...seed, id, body:'Only on restored B'};
+    if (scenario === 'delete-intent') await restored.deleteJournalNote(owner, id);
+    else await restored.saveJournalNote(owner, local);
+    const before = writes;
+    const result = await restored.syncJournal(owner);
+    const review = result.reviews[0];
+    assert.equal(result.reviews.length, 1);
+    assert.equal(review.id, id);
+    assert.equal(writes, before);
+    assert.ok(!result.notes.some(note => note.body === local.body), 'unconfirmed edit is separate from account notes');
+    const cold = restartJournal();
+    assert.deepEqual((await cold.syncJournal(owner)).reviews, result.reviews);
+    assert.equal(writes, before);
+    if (scenario === 'delete-intent') {
+      assert.equal(remote.get(owner + '/' + id).body, peerNote.body, 'unconfirmed delete cannot erase peer edit');
+      await cold.resolveJournalReview(owner, review.key, 'dismiss');
+      assert.equal((await cold.syncJournal(owner)).reviews.length,0);
+      assert.equal(remote.get(owner + '/' + id).body, peerNote.body);
+    } else {
+      assert.equal(review.note.body, local.body);
+      if (scenario === 'peer-deleted' || scenario === 'older') assert.ok(!remote.has(owner + '/' + id));
+      // Recovery by explicit choice uses a fresh ID; even a double tap cannot duplicate it.
+      await cold.resolveJournalReview(owner, review.key, 'copy');
+      await cold.resolveJournalReview(owner, review.key, 'copy');
+      const copied = await cold.syncJournal(owner);
+      assert.equal(copied.reviews.length,0);
+      const matches = copied.notes.filter(note => note.body === local.body);
+      assert.equal(matches.length,1);
+      assert.notEqual(matches[0].id,id);
+      assert.equal(writes,before+1);
+      if (scenario === 'same-id') assert.equal(remote.get(owner + '/' + id).body, peerNote.body);
+      else assert.ok(!remote.has(owner + '/' + id));
+    }
+  }
+}
+
+async function upgradeCursorOnlyCheckpoint() {
+  owner = 'old-cursor';
+  const note = model.makeJournalNote('Older local copy', 'Only on device');
+  const key = model.journalStorageKey(owner);
+  for (const awaitingRead of [false,true]) {
+    values.set(key, JSON.stringify({notes:[note],pending:[{op:'save',id:note.id,note,sequence:1,awaitingRead}],
+      cursor:{client:'12345678-1234-4123-8123-123456789abc',sequence:1}}));
+    const before = writes;
+    const review = await restartJournal().syncJournal(owner);
+    assert.equal(writes,before);
+    assert.equal(review.pending,0);
+    assert.equal(review.reviews[0].note.body,note.body);
+    assert.deepEqual(review.notes,[]);
+  }
+}
+
 async function switchAccountDuringRead() {
   const origin = 'switching';
   owner = origin;
@@ -527,6 +599,8 @@ async function mixedSaveAndDelete() {
   await interruptedBatch();
   await deleteDuringRecovery();
   await restartAfterServerCommit();
+  await restoreForks();
+  await upgradeCursorOnlyCheckpoint();
   await switchAccountDuringRead();
   await mixedSaveAndDelete();
   console.log('PASS: progressive clue visibility, scoped drafts and notes, offline retries, interrupted reads and restarts, cross-device reconciliation, deletion, and HTML escaping.');

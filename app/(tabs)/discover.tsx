@@ -959,8 +959,9 @@ function DiscoveryReflection({ discoveryId, owner, onOpenJournal }: { discoveryI
     setSaving(true);
     try {
       const title = note.split("\n", 1)[0] || "Discovery note";
-      const saved = await saveJournalCopy(owner, buildJournalCopy("discovery", discoveryId, title, note, "Discover"));
-      setCopyStatus(saved.duplicate
+      const copy = buildJournalCopy("discovery", discoveryId, title, note, "Discover");
+      const saved = await saveJournalCopy(owner, copy);
+      setCopyStatus(saved.reviews.some(r => r.id === copy.id) ? "Open Journal to review your local copy." : saved.duplicate
         ? "Already in your Journal."
         : saved.syncFailed
           ? "Saved on this device. Journal sync will retry."
