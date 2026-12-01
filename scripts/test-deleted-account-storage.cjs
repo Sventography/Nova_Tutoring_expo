@@ -45,7 +45,36 @@ function exampleKeys(id) {
     '@nova/coins:user:' + id, '@nova/coins:user:' + id + ':meta:v2',
   ];
 }
+async function eraseWhileJourneySaveIsPending() {
+  const {updateStoredJourney} = require('../features/discover/journeyStorage.ts');
+  const key = '@nova/discover/journey.v1/account/erasure-fixture';
+  const underlyingSet = storage.setItem;
+  let confirmAttempt, finishWrite;
+  const attempted = new Promise(resolve => { confirmAttempt = resolve; });
+  const release = new Promise(resolve => { finishWrite = resolve; });
+  storage.setItem = async (name, value) => {
+    if (name === key) {
+      confirmAttempt();
+      await release;
+    }
+    return underlyingSet(name, value);
+  };
+  try {
+    const save = updateStoredJourney(key, old => ({...old, completed: ['silent-film']}));
+    await attempted;
+    const erase = cleanDeletedAccount('erasure-fixture');
+    // Let cleanup enumerate a store in which the pending first save is absent.
+    await new Promise(resolve => setImmediate(resolve));
+    finishWrite();
+    await Promise.all([save, erase]);
+    assert.equal(disk.has(key), false, 'a pending first Adventure save must not resurrect an erased owner');
+  } finally {
+    finishWrite();
+    storage.setItem = underlyingSet;
+  }
+}
 (async () => {
+  await eraseWhileJourneySaveIsPending();
   const erased = exampleKeys('A');
   const retained = [...exampleKeys('AB'), '@nova/journal/v1/guest', '@nova/coins:guest:v4',
     '@nova/discover/journey.v1/guest', '@nova/spaced-review:v1:guest:science', '@nova/companion.active/guest',

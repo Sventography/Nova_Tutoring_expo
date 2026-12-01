@@ -1,3 +1,4 @@
+import { withStorageLock } from "../../features/storage/withStorageLock";
 import { GUEST_META_KEY } from "./guestWallet";
 
 const DATE_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -106,21 +107,8 @@ async function readProgress(storage: Storage, owner: string | null, allowed: Rea
   return { streak, opened: normalizeOpened(openedRaw ? JSON.parse(openedRaw) : null, allowed) };
 }
 
-const visits = new Map<string, Promise<Progress>>();
-function inVisitOrder(key: string, action: () => Promise<Progress>): Promise<Progress> {
-  const locks = (globalThis.navigator as {
-    locks?: { request<T>(name: string, task: () => Promise<T>): Promise<T> };
-  } | undefined)?.locks;
-  if (locks) return locks.request(key, action);
-  const task = Promise.resolve(visits.get(key)).catch(() => undefined).then(action);
-  visits.set(key, task);
-  const done = () => { if (visits.get(key) === task) visits.delete(key); };
-  void task.then(done, done);
-  return task;
-}
-
 export function readDiscoveryProgress(storage: Storage, owner: string | null, allowed: ReadonlySet<string>) {
-  return inVisitOrder(discoveryStreakKey(owner), () => readProgress(storage, owner, allowed));
+  return withStorageLock(discoveryStreakKey(owner), () => readProgress(storage, owner, allowed));
 }
 
 export function recordDiscoveryOpen(
@@ -128,7 +116,7 @@ export function recordDiscoveryOpen(
   date: string, isCurrent: () => boolean,
 ): Promise<Progress> {
   const key = discoveryStreakKey(owner);
-  return inVisitOrder(key, async () => {
+  return withStorageLock(key, async () => {
     if (!allowed.has(id)) throw Error("Unknown discovery.");
     if (!isCurrent()) throw Error("Discovery session changed.");
     const { streak, opened } = await readProgress(storage, owner, allowed);

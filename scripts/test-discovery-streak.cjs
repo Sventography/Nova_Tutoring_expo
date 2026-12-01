@@ -23,7 +23,10 @@ const {
   advanceDiscoveryStreak, discoveryOpenedKey, discoveryStreakKey, emptyDiscoveryStreak,
   localDateKey, normalizeDiscoveryStreak, readDiscoveryProgress, recordDiscoveryOpen,
   shiftLocalDate, surpriseDiscovery, visibleDiscoveryStreak,
-} = load('discoveryEngagement', { './guestWallet': wallet });
+} = load('discoveryEngagement', {
+  './guestWallet': wallet,
+  '../../features/storage/withStorageLock': load('../../features/storage/withStorageLock', {}),
+});
 const today = '2026-11-29';
 const allowed = new Set(['a', 'b', 'c']);
 const a = 'fixture-A', b = 'fixture-B';

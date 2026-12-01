@@ -20,6 +20,8 @@ import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import { useTheme, type Tokens } from "../context/ThemeContext";
 import { useUser } from "../context/UserContext";
 import {
+  discoveryOpenedKey,
+  discoveryStreakKey,
   localDateKey,
   readDiscoveryProgress,
   recordDiscoveryOpen,
@@ -29,6 +31,7 @@ import {
   type DiscoveryStreakState,
 } from "../_lib/discoveryEngagement";
 import { updateStoredJourney } from "../../features/discover/journeyStorage";
+import { withStorageLock } from "../../features/storage/withStorageLock";
 import LearningAdventure from "../components/LearningAdventure";
 import DiscoveryPractice from "../components/DiscoveryPractice";
 import DiscoveryLabs from "../components/DiscoveryLabs";
@@ -131,10 +134,12 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const [interests, setInterests] = useState<Interest[]>([]);
   const [draft, setDraft] = useState<Interest[]>([]);
   const [editing, setEditing] = useState(false);
+  const originalInterests = useRef<Interest[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [interestsReady, setInterestsReady] = useState(false);
   const [interestRetry, setInterestRetry] = useState(0);
   const [journeyRetry, setJourneyRetry] = useState(0);
+  const [progressRevision, setProgressRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [day, setDay] = useState(localDay);
@@ -172,13 +177,27 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   }, [districtLesson, districtAdventure]);
 
   useEffect(() => {
+    if (Platform.OS !== "web") return;
+    function onStorage(event: StorageEvent) {
+      if (event.storageArea !== window.localStorage) return;
+      // A null key means this origin's storage was cleared.
+      if (event.key === null || event.key === key) setInterestRetry(n => n + 1);
+      if (event.key === null || event.key === personalKey) setJourneyRetry(n => n + 1);
+      if (event.key === null || event.key === discoveryOpenedKey(owner) || event.key === discoveryStreakKey(owner)) {
+        setProgressRevision(n => n + 1);
+      }
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [key, personalKey, owner]);
+
+  useEffect(() => {
     let live = true;
     AsyncStorage.getItem(key)
       .then((raw) => {
         if (!live) return;
         const next = normalizeInterests(raw ? JSON.parse(raw) : []);
         setInterests(next);
-        setDraft(next);
         setInterestsReady(true);
         setStatus("");
       })
@@ -245,7 +264,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
       setOpened(opened);
     }).catch(() => {});
     return () => { live = false; };
-  }, [owner, catalogIds]);
+  }, [owner, catalogIds, progressRevision]);
 
   useFocusEffect(useCallback(() => {
     setDay(localDay());
@@ -267,8 +286,17 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     setSaving(true);
     setStatus("");
     try {
-      await AsyncStorage.setItem(key, JSON.stringify(draft));
-      setInterests(draft);
+      const before = originalInterests.current;
+      const next = await withStorageLock(key, async () => {
+        const stored = await AsyncStorage.getItem(key);
+        const current = normalizeInterests(stored ? JSON.parse(stored) : []);
+        const added = draft.filter(id => !before.includes(id) && !current.includes(id));
+        const kept = current.filter(id => !before.includes(id) || draft.includes(id));
+        const merged = [...kept, ...added];
+        await AsyncStorage.setItem(key, JSON.stringify(merged));
+        return merged;
+      });
+      setInterests(next);
       setEditing(false);
       setChosen(null);
     } catch {
@@ -549,6 +577,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                   tokens={tokens}
                   title={interests.length ? "Edit interests" : "Choose interests"}
                   onPress={() => {
+                    originalInterests.current = interests;
                     setDraft(interests);
                     setEditing(true);
                   }}

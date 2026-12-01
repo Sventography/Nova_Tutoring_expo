@@ -7,6 +7,7 @@ import { discoveryOpenedKey, discoveryStreakKey } from "../../app/_lib/discovery
 import { journeyKey } from "../../app/_lib/journeyModel";
 import { profileKey } from "../adaptiveIsland/preferences";
 import { collectionKey } from "../collections/store";
+import { withStorageLock } from "../storage/withStorageLock";
 
 const accountSessionKey = "nova.supabase.auth.v3";
 const cleanupPrefix = "@nova/deleted-account/v1/";
@@ -33,9 +34,11 @@ async function clearPersistedIdentity(owner: string) {
 // cannot safely be attributed to the deleted user on a shared device.
 async function clearOwnerData(owner: string) {
   const keys = await AsyncStorage.getAllKeys();
+  const interests = discoveryStorageKey(owner);
+  const journey = journeyKey(owner);
+  const streak = discoveryStreakKey(owner);
   const exact = new Set([
-    discoveryStorageKey(owner), discoveryOpenedKey(owner), discoveryStreakKey(owner),
-    journeyKey(owner), profileKey(owner), collectionKey(true, owner, owner),
+    profileKey(owner), collectionKey(true, owner, owner),
     "@nova/merchStartUntil.v1:" + owner,
     "@nova/ask/pending-withdrawal/" + encodeURIComponent(owner),
     ...["@nova/companion.active/", "@nova/active-companion/", "@nova/companion.friendship.v1/",
@@ -53,6 +56,10 @@ async function clearOwnerData(owner: string) {
     (key.startsWith("@achieve/") && key.endsWith(".user." + owner)));
   await Promise.all([
     clearJournalOwner(owner), clearLearningHistoryOwner(owner), clearArgOwner(owner), clearPersistedIdentity(owner),
+    // An in-flight first save might not be present in getAllKeys yet.
+    withStorageLock(interests, () => AsyncStorage.removeItem(interests)),
+    withStorageLock(journey, () => AsyncStorage.removeItem(journey)),
+    withStorageLock(streak, () => AsyncStorage.multiRemove([streak, discoveryOpenedKey(owner)])),
     AsyncStorage.multiRemove(owned),
   ]);
 }
