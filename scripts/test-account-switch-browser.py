@@ -190,7 +190,6 @@ def verify():
         """)
         page = context.new_page()
         page.set_default_timeout(10000)
-        page.expose_function('mutationCommitted', lambda: fixture.held_save is not None)
         dismiss_welcome = page.get_by_text('Maybe Later', exact=True)
         page.add_locator_handler(dismiss_welcome, lambda: dismiss_welcome.click())
 
@@ -254,7 +253,10 @@ def verify():
                 fixture.held_save = None
                 fixture.lose_next_write_reply = True
                 save.click()
-                page.wait_for_function('() => window.mutationCommitted()')
+                deadline = time.monotonic() + 10
+                while fixture.held_save is None:
+                    assert time.monotonic() < deadline, 'server did not receive the Journal mutation'
+                    page.wait_for_timeout(20)  # Process network events until the fixture has committed.
                 assert fixture.journal_writes == before + 1
                 # The other device writes to the same account after the lost response.
                 updated_body = 'Replacement from the second device'

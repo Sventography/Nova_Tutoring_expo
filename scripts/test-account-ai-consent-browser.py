@@ -109,7 +109,7 @@ def exercise(browser, origin):
         button("AI privacy").click()
         button("Withdraw AI permission").click()
         expect(page.get_by_text("Study locally with Discover, practice tools and story clues.", exact=True)).to_be_visible()
-        button("Close AI privacy").click()
+        button("Keep learning locally").click()
         field.fill(question)
         button("Send message").click()
         expect(denied).to_be_visible()
