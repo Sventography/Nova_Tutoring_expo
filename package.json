@@ -10,6 +10,7 @@
     "dev": "expo start --web",
     "dev:native": "expo start",
     "api:dev": "vercel dev --port 3000",
+    "typecheck": "tsc --noEmit",
     "build": "node scripts/export-vercel.cjs",
     "build:web": "node scripts/export-vercel.cjs",
     "export:web": "node scripts/export-vercel.cjs",
