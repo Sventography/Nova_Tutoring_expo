@@ -19,7 +19,7 @@ export default function AchievementBanner() {
   const { tokens } = useTheme();
   const [state, setState] = useState<BannerState>(null);
   const slide = useRef(new Animated.Value(80)).current;
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hide = () => {
     if (!state) return;

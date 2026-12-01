@@ -26,5 +26,14 @@
     "**/*.tsx",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "node_modules/**",
+    "**/backups/**",
+    "**/QUARANTINE_*/**",
+    "**/checkpoints/**",
+    "_archive/**",
+    "bak/**"
   ]
 }

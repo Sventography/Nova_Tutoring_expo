@@ -1,7 +1,7 @@
 // app/_lib/quizBridge.ts
 import { add as addQuizHistory } from "./quizHistory";
 import { reportQuizFinished } from "../utils/report-quiz-finish";
-import { unlockQuizAchievements } from "../utils/achievements-bridge";
+import { quizFinished } from "../utils/achievements-bridge";
 import { createCertificate } from "../utils/certificates";
 import { showToast } from "../utils/toast";
 
@@ -39,12 +39,7 @@ export async function handleQuizFinished(payload: QuizBridgePayload) {
 
   // 3) Achievements unlocks
   try {
-    await unlockQuizAchievements({
-      correct,
-      total,
-      pct: percent,
-      topicId,
-    });
+    await quizFinished(correct, 0, total, topicId);
   } catch (err) {
     console.log("[quizBridge] unlockQuizAchievements FAILED", err);
   }

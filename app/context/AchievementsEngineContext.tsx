@@ -1,43 +1,29 @@
 import React, { useContext } from "react";
-import { useAchievements } from "./AchievementsContext";
 
-const AchievementsEngineContext = React.createContext<any>(null);
+type AchievementsEngineApi = {
+  track: (event: string) => void;
+};
 
-export function AchievementsEngineProvider({ children }: { children: React.ReactNode }) {
-  const ach = useAchievements();
+const retiredEventApi: AchievementsEngineApi = {
+  // These historical events have no current server-backed achievement contract.
+  track: () => undefined,
+};
 
-  function track(event: string) {
-    let { counters, streaks, unlock } = ach;
+const AchievementsEngineContext =
+  React.createContext<AchievementsEngineApi>(retiredEventApi);
 
-    // ---- Brain Teasers ----
-    if (event === "teaser_correct_day") {
-      const today = (streaks.teaserDay || 0) + 1;
-      streaks = { ...streaks, teaserDay: today };
-    }
-
-    if (event === "teaser_streak") {
-      const streak = (streaks.teaserStreak || 0) + 1;
-      streaks = { ...streaks, teaserStreak: streak };
-      if (streak >= 7) unlock("teaser_streak_7");
-    }
-
-    if (event === "teaser_correct_total") {
-      const total = (counters.teaserTotal || 0) + 1;
-      counters = { ...counters, teaserTotal: total };
-      if (total >= 50) unlock("teaser_total_50");
-    }
-
-    ach.counters = counters;
-    ach.streaks = streaks;
-  }
-
+export function AchievementsEngineProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
-    <AchievementsEngineContext.Provider value={{ ...ach, track }}>
+    <AchievementsEngineContext.Provider value={retiredEventApi}>
       {children}
     </AchievementsEngineContext.Provider>
   );
 }
 
-export function useAchievementsEngine() {
+export function useAchievementsEngine(): AchievementsEngineApi {
   return useContext(AchievementsEngineContext);
 }

@@ -1,31 +1,66 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
-import { useAchievementsEngine } from "../context/AchievementEngineContext";
 import { Ionicons } from "@expo/vector-icons";
+import { ACHIEVEMENT_LIST } from "../constants/achievements";
+import {
+  ACHIEVEMENT_EVENT,
+  AchieveEmitter,
+} from "../context/AchievementsContext";
 
-export default function AchievementToasts(){
-  const { catalog, announce, popAnnounce } = useAchievementsEngine();
-  const [visible, setVisible] = useState<{ id: string; name: string; points: number } | null>(null);
+type AchievementToast = {
+  id: string;
+  sequence: number;
+  name: string;
+  points: number;
+};
 
-  const lookup = useMemo(() => {
-    const map: Record<string, any> = {};
-    if (catalog) for (const a of catalog.achievements) map[a.id] = a;
-    return map;
-  }, [catalog]);
+function achievementIdFromPayload(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null || !("id" in payload)) {
+    return null;
+  }
+
+  const id = payload.id;
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+export default function AchievementToasts() {
+  const sequence = useRef(0);
+  const [queue, setQueue] = useState<AchievementToast[]>([]);
+  const visible = queue[0] ?? null;
 
   useEffect(() => {
-    if (visible || announce.length === 0) return;
-    const { id } = announce[0];
-    const a = lookup[id];
-    if (!a) { popAnnounce(); return; }
-    setVisible({ id, name: a.name, points: a.points || 0 });
+    const subscription = AchieveEmitter.addListener(
+      ACHIEVEMENT_EVENT,
+      (payload: unknown) => {
+        const id = achievementIdFromPayload(payload);
+        if (!id) return;
 
-    const t = setTimeout(() => {
-      setVisible(null);
-      popAnnounce();
+        const achievement = ACHIEVEMENT_LIST.find((item) => item.id === id);
+        if (!achievement) return;
+
+        sequence.current += 1;
+        setQueue((items) => [
+          ...items,
+          {
+            id,
+            sequence: sequence.current,
+            name: achievement.title,
+            points: achievement.coins ?? 0,
+          },
+        ]);
+      }
+    );
+
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    const timeout = setTimeout(() => {
+      setQueue((items) => items.slice(1));
     }, 1400);
-    return () => clearTimeout(t);
-  }, [announce, popAnnounce, visible, lookup]);
+    return () => clearTimeout(timeout);
+  }, [visible?.sequence]);
 
   if (!visible) return null;
 
