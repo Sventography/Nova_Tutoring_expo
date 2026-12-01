@@ -19,6 +19,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -28,6 +29,7 @@ import { AppState } from "react-native";
 import { supabase } from "../lib/supabase";
 import { refreshNovaAiSubscriptionOnServer } from "../_lib/aiSubscriptionIap";
 import { useUser } from "./UserContext";
+import { useAskPrivacy } from "../_lib/askPrivacy";
 
 import {
   AI_PLAN_LIST,
@@ -107,6 +109,7 @@ export type AiPlanContextValue = {
   error: string | null;
 
   isGuest: boolean;
+  privacy: ReturnType<typeof useAskPrivacy>;
 
   planId: AiPlanId;
   plan: AiPlanDefinition;
@@ -334,6 +337,9 @@ export function AiPlanProvider({
       ? userContext.supabaseUserId
       : null;
 
+  const privacy = useAskPrivacy(userReady ? userContext.session : null);
+  const canUseAi = privacy.granted;
+
   const [ready, setReady] =
     useState(false);
 
@@ -401,9 +407,43 @@ export function AiPlanProvider({
   const requestVersionRef =
     useRef(0);
 
+  const session = useMemo(() => ({ userReady, supabaseUserId, canUseAi }), [userReady, supabaseUserId, canUseAi]);
+  const currentSession = useRef<typeof session | null>(session);
+  const [stateSession, setStateSession] = useState(session);
+
+  const clearAccountDetails = useCallback(() => {
+    setPlans(fallbackPlans());
+    setPlanId("free");
+    setSubscriptionStatus(supabaseUserId ? "free" : "guest");
+    setQuestionsUsed(0);
+    setQuestionsReserved(0);
+    setLegacyMemoryMessageLimit(0);
+    setPeriodStart(null);
+    setPeriodEnd(null);
+    setLastQuestionAt(null);
+    setVerifiedAt(null);
+  }, [supabaseUserId]);
+
+  // Reset before children can render the previous learner's usage or paid plan.
+  if (stateSession !== session) {
+    setStateSession(session);
+    clearAccountDetails();
+    setReady(false);
+    setLoading(true);
+    setError(null);
+  }
+
+  useLayoutEffect(() => {
+    currentSession.current = session;
+    return () => {
+      currentSession.current = null;
+      requestVersionRef.current += 1;
+    };
+  }, [session]);
+
   const refresh =
     useCallback(async () => {
-      if (!userReady) {
+      if (!userReady || currentSession.current !== session) {
         return;
       }
 
@@ -417,6 +457,11 @@ export function AiPlanProvider({
       setError(null);
 
       try {
+        if (!supabaseUserId || !session.canUseAi) {
+          // Local learners can use the catalog shipped with the app.
+          return;
+        }
+
         // --------------------------------------------------
         // Plan catalog
         // --------------------------------------------------
@@ -502,37 +547,6 @@ export function AiPlanProvider({
         setPlans(resolvedPlans);
 
         // --------------------------------------------------
-        // Guest
-        // --------------------------------------------------
-
-        if (!supabaseUserId) {
-          setPlanId("free");
-          setSubscriptionStatus(
-            "guest"
-          );
-
-          setQuestionsUsed(0);
-          setQuestionsReserved(0);
-
-          setLegacyMemoryMessageLimit(
-            0
-          );
-
-          setPeriodStart(null);
-          setPeriodEnd(null);
-          setLastQuestionAt(null);
-          setVerifiedAt(null);
-
-          if (planError) {
-            setError(
-              "Nova AI plans could not be refreshed. Local plan defaults are being used."
-            );
-          }
-
-          return;
-        }
-
-        // --------------------------------------------------
         // Entitlement + grandfathered memory
         // --------------------------------------------------
 
@@ -614,7 +628,7 @@ export function AiPlanProvider({
         if (shouldReconcileApple) {
           try {
             const refreshed =
-              await refreshNovaAiSubscriptionOnServer();
+              await refreshNovaAiSubscriptionOnServer(supabaseUserId);
 
             if (
               requestVersion !==
@@ -696,6 +710,7 @@ export function AiPlanProvider({
               }
             }
           } catch (reconcileError) {
+            if (requestVersion !== requestVersionRef.current) return;
             console.warn(
               "[AiPlanContext] Apple entitlement reconciliation failed",
               reconcileError
@@ -952,6 +967,7 @@ export function AiPlanProvider({
           );
         }
       } catch (caughtError) {
+        if (requestVersion !== requestVersionRef.current) return;
         console.warn(
           "[AiPlanContext] refresh failed:",
           caughtError
@@ -961,29 +977,7 @@ export function AiPlanProvider({
           "Nova AI account information could not be refreshed."
         );
 
-        setPlans(
-          fallbackPlans()
-        );
-
-        setPlanId("free");
-
-        setSubscriptionStatus(
-          supabaseUserId
-            ? "free"
-            : "guest"
-        );
-
-        setQuestionsUsed(0);
-        setQuestionsReserved(0);
-
-        setLegacyMemoryMessageLimit(
-          0
-        );
-
-        setPeriodStart(null);
-        setPeriodEnd(null);
-        setLastQuestionAt(null);
-        setVerifiedAt(null);
+        clearAccountDetails();
       } finally {
         if (
           requestVersion ===
@@ -994,6 +988,8 @@ export function AiPlanProvider({
         }
       }
     }, [
+      clearAccountDetails,
+      session,
       supabaseUserId,
       userReady,
     ]);
@@ -1003,6 +999,7 @@ export function AiPlanProvider({
       (
         snapshot: AiUsageSnapshot
       ) => {
+        if (currentSession.current !== session) return;
         setQuestionsUsed(
           safeInteger(
             snapshot.questionsUsed,
@@ -1027,7 +1024,7 @@ export function AiPlanProvider({
           );
         }
       },
-      []
+      [session]
     );
 
   useEffect(() => {
@@ -1115,8 +1112,8 @@ export function AiPlanProvider({
         loading,
         error,
 
-        isGuest:
-          !supabaseUserId,
+        isGuest: !supabaseUserId,
+        privacy,
 
         planId,
         plan,
@@ -1149,6 +1146,7 @@ export function AiPlanProvider({
         loading,
         error,
         supabaseUserId,
+        privacy,
         planId,
         plan,
         plans,

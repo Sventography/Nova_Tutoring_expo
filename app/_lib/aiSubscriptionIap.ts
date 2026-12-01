@@ -5,7 +5,7 @@
 // starts, and server-verifies subscription transactions.
 
 import { Platform } from "react-native";
-import * as ExpoIAP from "expo-iap";
+import { getStoreKit } from "../../features/commerce/storeKit";
 
 import {
   AI_SUBSCRIPTION_PRODUCT_IDS,
@@ -76,7 +76,7 @@ export async function fetchNovaAiSubscriptionProducts(
   }
 
   const products =
-    await ExpoIAP.fetchProducts({
+    await getStoreKit().fetchProducts({
       skus: ids,
       type: "subs",
     });
@@ -119,7 +119,7 @@ export async function requestNovaAiSubscriptionPurchase({
     );
   }
 
-  await ExpoIAP.requestPurchase({
+  await getStoreKit().requestPurchase({
     request: {
       apple: {
         sku,
@@ -459,7 +459,7 @@ export async function openNovaAiSubscriptionManagement(): Promise<void> {
   }
 
   const openSubscriptions =
-    (ExpoIAP as any)
+    (getStoreKit() as any)
       .deepLinkToSubscriptions;
 
   if (
@@ -482,7 +482,7 @@ export async function openNovaAiSubscriptionManagement(): Promise<void> {
 }
 
 
-export async function refreshNovaAiSubscriptionOnServer(): Promise<any> {
+export async function refreshNovaAiSubscriptionOnServer(expectedUserId: string): Promise<any> {
   const {
     data: sessionData,
     error: sessionError,
@@ -492,6 +492,10 @@ export async function refreshNovaAiSubscriptionOnServer(): Promise<any> {
     throw new Error(
       "Nova could not read your signed-in session."
     );
+  }
+
+  if (!expectedUserId || sessionData.session?.user.id !== expectedUserId) {
+    throw new Error("The signed-in account changed before the subscription refresh.");
   }
 
   const accessToken =

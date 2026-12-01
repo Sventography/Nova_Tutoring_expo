@@ -1,8 +1,6 @@
 const { spawnSync } = require("node:child_process");
 
 const STAGING_REF = "gouhhltupxaycuysdtrw";
-const PRODUCTION_REF = "owlbqyiqsyfcrpqqfacp";
-const PREVIEW_SUPABASE_REFS = new Set([STAGING_REF, PRODUCTION_REF]);
 
 function hostedSupabaseRef(url) {
   const hosted = /^https:\/\/([a-z0-9-]+)\.supabase\.co$/i.exec(
@@ -30,9 +28,9 @@ function isPublishableClientKey(key) {
 function previewEnvironment(env) {
   if (env.VERCEL_ENV !== "preview") return env;
   const ref = hostedSupabaseRef(env.EXPO_PUBLIC_SUPABASE_URL);
-  if (!PREVIEW_SUPABASE_REFS.has(ref)) {
+  if (ref !== STAGING_REF) {
     throw new Error(
-      "Set this preview branch's EXPO_PUBLIC_SUPABASE_URL to the isolated staging project or the nova-tutoring production project."
+      "Set this preview branch's EXPO_PUBLIC_SUPABASE_URL to the isolated staging project."
     );
   }
   // Only a public client key is safe to embed in a static bundle.
@@ -65,7 +63,6 @@ function previewEnvironment(env) {
     EXPO_PUBLIC_PASSWORD_RECOVERY_URL: callback,
     EXPO_PUBLIC_WEB_PASSWORD_RECOVERY_URL: callback,
     EXPO_PUBLIC_ANALYTICS_URL: "",
-    EXPO_PUBLIC_OPENAI_API_KEY: "",
     EXPO_PUBLIC_STRIPE_PK: "",
     EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY: "",
     EXPO_PUBLIC_GARDEN_CHECKS: "false",

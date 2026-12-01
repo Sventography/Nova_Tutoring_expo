@@ -1,3 +1,4 @@
+import { useUser } from "./context/UserContext";
 // app/focus-practice-session.tsx
 import React, { useCallback, useMemo, useState } from "react";
 import {
@@ -70,6 +71,12 @@ function normalizeChoices(item: FocusPracticeMistake): string[] {
 }
 
 export default function FocusPracticeSessionScreen() {
+  const { ready, session } = useUser();
+  if (!ready) return null;
+  const owner = session?.user.id ?? null;
+  return <PracticeSession key={owner ?? "guest"} owner={owner} />;
+}
+function PracticeSession({ owner }: { owner: string | null }) {
   const router = useRouter();
   const params = useLocalSearchParams<{
     topicId?: string;
@@ -80,6 +87,7 @@ export default function FocusPracticeSessionScreen() {
   const title = String(params.title ?? topicId ?? "Focus Practice");
 
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [items, setItems] = useState<PracticeItem[]>([]);
   const [index, setIndex] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
@@ -89,8 +97,9 @@ export default function FocusPracticeSessionScreen() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     try {
-      const mistakes = await getFocusMistakesForTopic(topicId);
+      const mistakes = await getFocusMistakesForTopic(topicId, owner);
       let prepared: PracticeItem[] = mistakes
         .map((item) => ({
           ...item,
@@ -136,10 +145,12 @@ export default function FocusPracticeSessionScreen() {
       setLocked(false);
       setCorrect(0);
       setFinished(false);
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, [topicId]);
+  }, [topicId, owner]);
 
   useFocusEffect(
     useCallback(() => {
@@ -172,7 +183,7 @@ export default function FocusPracticeSessionScreen() {
             await recordFocusCorrect({
               topicId: current.topicId,
               question: current.question,
-            });
+            }, owner);
           }
         } else {
           await recordFocusMistake({
@@ -182,13 +193,13 @@ export default function FocusPracticeSessionScreen() {
             correctAnswer: current.correctAnswer,
             chosenAnswer: choice,
             choices: current.practiceChoices,
-          });
+          }, owner);
         }
       } catch (error) {
         console.warn("[FocusPracticeSession] answer tracking failed", error);
       }
     },
-    [current, locked]
+    [current, locked, owner]
   );
 
   const next = useCallback(() => {
@@ -232,6 +243,10 @@ export default function FocusPracticeSessionScreen() {
             <ActivityIndicator color="#67e8f9" />
             <Text style={styles.stateText}>Loading missed questions...</Text>
           </View>
+        ) : loadFailed ? (
+          <Pressable accessibilityRole="button" onPress={load}>
+            <Text style={styles.stateText}>Practice history could not be loaded. Try again.</Text>
+          </Pressable>
         ) : total === 0 ? (
           <View style={styles.stateCard}>
             <Ionicons name="checkmark-circle-outline" size={34} color="#67e8f9" />

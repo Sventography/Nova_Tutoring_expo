@@ -12,6 +12,10 @@ localStorage.setItem('@nova/dailyGreeting.v1:guest', new Date().toLocaleDateStri
 window.blockIslandGL = true;
 window.failedContexts = 0;
 window.islandDraws = 0;
+window.setTestVisibility = state => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+  document.dispatchEvent(new Event('visibilitychange'));
+};
 const getContext = HTMLCanvasElement.prototype.getContext;
 HTMLCanvasElement.prototype.getContext = function(type, ...options) {
   if (window.blockIslandGL && type.includes('webgl')) {
@@ -28,8 +32,11 @@ WebGL2RenderingContext.prototype.drawElements = function(...args) {
 """
 
 
-def check(browser, origin):
-    context = browser.new_context(reduced_motion="reduce", service_workers="block")
+def check(browser, origin, mobile=False):
+    viewport = {"width": 390, "height": 844} if mobile else {"width": 1280, "height": 720}
+    context = browser.new_context(viewport=viewport, has_touch=mobile, is_mobile=mobile,
+                                  device_scale_factor=2 if mobile else 1,
+                                  reduced_motion="reduce", service_workers="block")
     try:
         context.route("**/*", lambda route: route.continue_() if
                       route.request.url.startswith(origin + "/") and route.request.method == "GET"
@@ -57,7 +64,29 @@ def check(browser, origin):
         retry.click()
         page.wait_for_function("window.islandDraws > 20", timeout=90000)
         expect(retry).to_have_count(0)
+        # Keep Chromium scheduling RAF while delivering React Native Web's
+        # visibility event. A browser background throttle would mask the bug.
+        page.evaluate("setTestVisibility('hidden')")
+        page.wait_for_timeout(700)
+        before_idle = page.evaluate("window.islandDraws")
+        page.wait_for_timeout(800)
+        idle_draws = page.evaluate("window.islandDraws") - before_idle
+        assert idle_draws == 0, f"Hidden Island made {idle_draws} extra WebGL draws"
+        page.evaluate("setTestVisibility('visible')")
+        page.wait_for_function("previous => window.islandDraws > previous", arg=before_idle)
+
+        page.get_by_role("button", name="Visit my Island interest garden").click()
+        page.wait_for_url("**/interest-garden")
+        page.wait_for_timeout(700)
+        away = page.evaluate("window.islandDraws")
+        page.wait_for_timeout(800)
+        away_draws = page.evaluate("window.islandDraws") - away
+        assert away_draws == 0, f"Unfocused Island made {away_draws} extra WebGL draws"
+        page.go_back()
+        page.wait_for_url("**/island")
+        page.wait_for_function("previous => window.islandDraws > previous", arg=away)
         assert not errors, errors
+        print(f"PASS {viewport['width']}px: hidden draws={idle_draws}, away draws={away_draws}, 3D resumed on return")
         print("PASS: WebGL failure, repeat retry, navigation, and resumed 3D rendering")
     finally:
         context.close()
@@ -71,5 +100,6 @@ if __name__ == "__main__":
         )
         try:
             check(browser, origin)
+            check(browser, origin, mobile=True)
         finally:
             browser.close()

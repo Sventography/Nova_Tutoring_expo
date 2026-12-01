@@ -3,7 +3,7 @@ import React, {
   createContext,
   useCallback,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -141,6 +141,16 @@ const FRIENDSHIP_POINTS_PER_ACTION: Record<
 const DAILY_FRIENDSHIP_POINT_CAP = 10;
 
 const MAX_FRIENDSHIP_POINTS = 120;
+const EMPTY_FRIENDSHIP: Record<string, number> = {};
+const NO_AWARD: CompanionInteractionResult = {
+  points: 0,
+  level: 1,
+  leveledUp: false,
+  awardedPoints: 0,
+  dailyCapReached: false,
+  maxed: false,
+  nextLevelAt: 8,
+};
 
 function storageKey(userId: string | null): string {
   return userId
@@ -324,7 +334,7 @@ function normalizeDailyState(
 }
 
 function statusFromState(
-  state: DailyInteractionState,
+  state: DailyInteractionState | null,
   id: string | null
 ): CompanionDailyStatus {
   const normalized =
@@ -332,24 +342,24 @@ function statusFromState(
   const entry =
     (id && normalized.companions[id]) ||
     emptyDailyEntry();
+  const earned = dailyFriendshipPoints(entry);
+  const remaining = DAILY_FRIENDSHIP_POINT_CAP - earned;
+  const available = (kind: CompanionInteractionKind) => Math.min(
+    Math.max(0, DAILY_CAPS[kind] - entry[kind]),
+    Math.ceil(remaining / FRIENDSHIP_POINTS_PER_ACTION[kind])
+  );
 
   return {
     date: normalized.date,
     tapsUsed: entry.tap,
     petsUsed: entry.pet,
     activitiesUsed: entry.activity,
-    tapsRemaining: Math.max(
-      0,
-      DAILY_CAPS.tap - entry.tap
-    ),
-    petsRemaining: Math.max(
-      0,
-      DAILY_CAPS.pet - entry.pet
-    ),
-    activitiesRemaining: Math.max(
-      0,
-      DAILY_CAPS.activity - entry.activity
-    ),
+    tapsRemaining: available("tap"),
+    petsRemaining: available("pet"),
+    activitiesRemaining: available("activity"),
+    friendshipPointsEarned: earned,
+    friendshipPointsRemaining: remaining,
+    friendshipPointCap: DAILY_FRIENDSHIP_POINT_CAP,
   };
 }
 
@@ -360,24 +370,33 @@ type CompanionProviderProps = {
 export const CompanionProvider: React.FC<
   CompanionProviderProps
 > = ({ children }) => {
-  const { supabaseUserId } = useUser();
+  const { supabaseUserId, ready: userReady } = useUser();
   const { purchases } = usePurchases();
 
   const userId = supabaseUserId
     ? String(supabaseUserId)
     : null;
 
-  const [activeCompanionId, setActiveCompanionId] =
+  const [storedActiveId, setActiveCompanionId] =
     useState<string | null>(null);
-  const [friendshipPoints, setFriendshipPoints] =
+  const [storedFriendship, setFriendshipPoints] =
     useState<Record<string, number>>({});
   const [
-    dailyInteractionState,
+    storedDaily,
     setDailyInteractionState,
   ] = useState<DailyInteractionState>(
     emptyDailyState
   );
-  const [ready, setReady] = useState(false);
+  // A second sign-in to the same account starts a distinct storage session.
+  const session = useMemo(() => ({
+    userId, userReady, active: false, hydrated: false, read: 0,
+    pending: null as Promise<void> | null,
+  }), [userId, userReady]);
+  const [loadedSession, setLoadedSession] = useState<typeof session | null>(null);
+  const ready = loadedSession === session;
+  const activeCompanionId = ready ? storedActiveId : null;
+  const friendshipPoints = ready ? storedFriendship : EMPTY_FRIENDSHIP;
+  const dailyInteractionState = ready ? storedDaily : null;
 
   const friendshipRef = useRef<
     Record<string, number>
@@ -440,7 +459,12 @@ export const CompanionProvider: React.FC<
     [friendshipDailyKey]
   );
 
-  const loadFromStorage = useCallback(async () => {
+  const readStorage = useCallback(async () => {
+    if (!session.active || !session.userReady) return;
+    const read = ++session.read;
+    session.hydrated = false;
+    setLoadedSession(null);
+    const current = () => session.active && read === session.read;
     try {
       const [
         currentRaw,
@@ -456,6 +480,7 @@ export const CompanionProvider: React.FC<
         ),
       ]);
 
+      if (!current()) return;
       const raw = currentRaw || legacyRaw;
 
       if (raw) {
@@ -502,52 +527,32 @@ export const CompanionProvider: React.FC<
         normalizedDaily
       );
 
-      await Promise.allSettled([
-        persistFriendship(
-          normalizedFriendship
-        ),
-        persistDailyState(normalizedDaily),
-      ]);
+      session.hydrated = true;
+      setLoadedSession(session);
     } catch (error) {
-      console.warn(
-        "[CompanionContext] Failed to hydrate companion data",
-        error
-      );
-
-      setActiveCompanionId(null);
-      friendshipRef.current = {};
-      dailyRef.current =
-        emptyDailyState();
-      setFriendshipPoints({});
-      setDailyInteractionState(
-        dailyRef.current
-      );
-    } finally {
-      setReady(true);
+      if (current()) {
+        console.warn("[CompanionContext] Failed to hydrate companion data", error);
+      }
     }
-  }, [
-    friendshipDailyKey,
-    friendshipKey,
-    key,
-    legacyKey,
-    persistDailyState,
-    persistFriendship,
-  ]);
+  }, [friendshipDailyKey, friendshipKey, key, legacyKey, session]);
 
-  useEffect(() => {
-    setReady(false);
-    setActiveCompanionId(null);
+  const loadFromStorage = useCallback(() => {
+    const pending = readStorage();
+    session.pending = pending;
+    return pending.finally(() => {
+      if (session.pending === pending) session.pending = null;
+    });
+  }, [readStorage, session]);
 
-    friendshipRef.current = {};
-    dailyRef.current = emptyDailyState();
-
-    setFriendshipPoints({});
-    setDailyInteractionState(
-      dailyRef.current
-    );
-
+  useLayoutEffect(() => {
+    session.active = true;
     void loadFromStorage();
-  }, [loadFromStorage]);
+    return () => {
+      session.active = false;
+      session.hydrated = false;
+      session.read++;
+    };
+  }, [loadFromStorage, session]);
 
   const persistActive = useCallback(
     async (id: string | null) => {
@@ -574,24 +579,25 @@ export const CompanionProvider: React.FC<
 
   const equipCompanion = useCallback(
     async (id: string) => {
+      if (session.active && !session.hydrated) await (session.pending ?? loadFromStorage());
+      if (!session.active || !session.hydrated) return;
       const cid = canonId(id);
 
       setActiveCompanionId(cid);
       await persistActive(cid);
     },
-    [persistActive]
+    [loadFromStorage, persistActive, session]
   );
 
   const clearCompanion =
     useCallback(async () => {
+      if (session.active && !session.hydrated) await (session.pending ?? loadFromStorage());
+      if (!session.active || !session.hydrated) return;
       setActiveCompanionId(null);
       await persistActive(null);
-    }, [persistActive]);
+    }, [loadFromStorage, persistActive, session]);
 
-  const reload = useCallback(async () => {
-    setReady(false);
-    await loadFromStorage();
-  }, [loadFromStorage]);
+  const reload = loadFromStorage;
 
   const ownedCompanions = useMemo(() => {
     const ids = Object.keys(purchases || {});
@@ -679,6 +685,8 @@ export const CompanionProvider: React.FC<
       rawId: string,
       kind: CompanionInteractionKind
     ): Promise<CompanionInteractionResult> => {
+      if (session.active && !session.hydrated) await (session.pending ?? loadFromStorage());
+      if (!session.active || !session.hydrated) return NO_AWARD;
       const id =
         normalizeCommonCompanionId(rawId);
       const profile =
@@ -693,15 +701,7 @@ export const CompanionProvider: React.FC<
         !companion ||
         companion.role !== "cosmetic"
       ) {
-        return {
-          points: 0,
-          level: 1,
-          leveledUp: false,
-          awardedPoints: 0,
-          dailyCapReached: false,
-          maxed: false,
-          nextLevelAt: 8,
-        };
+        return NO_AWARD;
       }
 
       const currentPoints = sanitizePoints(
@@ -832,6 +832,7 @@ export const CompanionProvider: React.FC<
         persistDailyState(nextDaily),
       ]);
 
+      if (!session.active) return NO_AWARD;
       return {
         points: nextPoints,
         level: nextProgress.level,
@@ -851,8 +852,10 @@ export const CompanionProvider: React.FC<
       };
     },
     [
+      loadFromStorage,
       persistDailyState,
       persistFriendship,
+      session,
     ]
   );
 

@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Image,
   Modal,
   Platform,
@@ -22,7 +21,6 @@ import { useRouter } from "expo-router";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { useUser } from "../context/UserContext";
 import { useTheme } from "../context/ThemeContext";
-import { useStreak } from "../context/StreakContext";
 import { showToast } from "../utils/toast";
 import { DISCORD_INVITE_URL, REDDIT_PROFILE_URL } from "../constants/community";
 
@@ -38,7 +36,6 @@ export default function AccountScreen() {
   } = useUser() as any;
 
   const { tokens } = useTheme();
-  const { resetStreak } = useStreak();
   const router = useRouter();
 
   const [avatarLocal, setAvatarLocal] = useState<string | null>(null);
@@ -50,6 +47,7 @@ export default function AccountScreen() {
 
   const { alert, feedback } = useAuthAlert();
   const resetInFlight = useRef(false);
+  const deleteInFlight = useRef(false);
   const [sendingReset, setSendingReset] = useState(false);
 
   const isLoggedIn = !!session?.user?.id;
@@ -98,6 +96,7 @@ export default function AccountScreen() {
         input.type = "file";
         input.accept = "image/jpeg,image/png,image/webp";
 
+        input.oncancel = () => resolve(null);
         input.onchange = () => {
           const file = input.files?.[0];
 
@@ -111,7 +110,7 @@ export default function AccountScreen() {
               String(file.type || "").toLowerCase()
             )
           ) {
-            Alert.alert(
+            alert(
               "Unsupported image",
               "Please choose a JPEG, PNG, or WebP image."
             );
@@ -120,7 +119,7 @@ export default function AccountScreen() {
           }
 
           if (Number(file.size || 0) > 5 * 1024 * 1024) {
-            Alert.alert(
+            alert(
               "Image too large",
               "Please choose an avatar smaller than 5 MB."
             );
@@ -171,7 +170,7 @@ export default function AccountScreen() {
           await ImagePicker.requestMediaLibraryPermissionsAsync();
 
         if (!permission.granted) {
-          Alert.alert(
+          alert(
             "Permission required",
             "Please allow Nova Tutoring to access your photos."
           );
@@ -217,7 +216,7 @@ export default function AccountScreen() {
       // Never leave a temporary preview behind after a failed upload.
       setAvatarLocal(previousAvatar);
 
-      Alert.alert(
+      alert(
         "Avatar error",
         error?.message || "The selected photo could not be saved."
       );
@@ -252,39 +251,33 @@ export default function AccountScreen() {
 
   async function handleConfirmDelete() {
     if (!deletePassword) {
-      Alert.alert(
+      alert(
         "Password required",
         "Enter your current password to permanently delete this account."
       );
       return;
     }
 
+    if (deleteInFlight.current) return;
+    deleteInFlight.current = true;
     setDeletingAccount(true);
 
     try {
-      await deleteAccount?.(deletePassword);
-
-      try {
-        await Promise.resolve(resetStreak?.());
-      } catch (error) {
-        console.warn(
-          "[Account] local streak reset after deletion warning:",
-          error
-        );
-      }
+      const result = await deleteAccount(deletePassword);
 
       setAvatarLocal(null);
       setDeletePassword("");
       setShowDeleteModal(false);
-      showToast("Account permanently deleted");
+      showToast(result?.cleanupPending ? "Account deleted. Reopen Nova to retry clearing this device." : "Account permanently deleted");
       (router as any).replace("/");
     } catch (error: any) {
-      Alert.alert(
+      alert(
         "Could not delete account",
         error?.message ||
           "Nova could not permanently delete this account."
       );
     } finally {
+      deleteInFlight.current = false;
       setDeletingAccount(false);
     }
   }
@@ -321,7 +314,7 @@ export default function AccountScreen() {
         `mailto:${email}?subject=${subject}&body=${body}`
       );
     } catch {
-      Alert.alert(
+      alert(
         "Email not available",
         "You can email contact.novatutoring@gmail.com."
       );
@@ -330,7 +323,7 @@ export default function AccountScreen() {
 
   async function onJoinDiscord() {
     if (!DISCORD_INVITE_URL) {
-      Alert.alert(
+      alert(
         "Discord unavailable",
         "The Nova Tutoring Discord invitation has not been configured."
       );
@@ -346,7 +339,7 @@ export default function AccountScreen() {
 
       await Linking.openURL(DISCORD_INVITE_URL);
     } catch {
-      Alert.alert(
+      alert(
         "Unable to open Discord",
         `Open ${DISCORD_INVITE_URL} in your browser or Discord.`
       );
@@ -355,7 +348,7 @@ export default function AccountScreen() {
 
   async function onVisitReddit() {
     if (!REDDIT_PROFILE_URL) {
-      Alert.alert(
+      alert(
         "Reddit unavailable",
         "Nova's Reddit profile has not been configured."
       );
@@ -371,7 +364,7 @@ export default function AccountScreen() {
 
       await Linking.openURL(REDDIT_PROFILE_URL);
     } catch {
-      Alert.alert(
+      alert(
         "Unable to open Reddit",
         `Open ${REDDIT_PROFILE_URL} in your browser or Reddit.`
       );
@@ -554,7 +547,7 @@ export default function AccountScreen() {
 
           <Pressable
             onPress={() =>
-              Alert.alert(
+              alert(
                 "Your login email",
                 loginEmail || "No login email is available."
               )
@@ -568,7 +561,7 @@ export default function AccountScreen() {
 
           <Pressable
             onPress={() =>
-              Alert.alert(
+              alert(
                 "Your username",
                 loginUsername || "No username is available."
               )

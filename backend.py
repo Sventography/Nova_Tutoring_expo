@@ -1,11 +1,8 @@
 from flask import Flask, jsonify, request, g, Response, send_from_directory
 from flask_cors import CORS
 from dotenv import load_dotenv
-import os, time, json, datetime as dt
+import os, time, datetime as dt
 
-# ----- OpenAI (Python SDK) -----
-# pip install openai
-from openai import OpenAI
 
 # ----- DB / Auth -----
 # pip install sqlalchemy pyjwt
@@ -20,11 +17,9 @@ import jwt
 # =========================
 load_dotenv()
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 JWT_SECRET = os.getenv("JWT_SECRET", "change-me")  # set a strong secret in .env
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///app.db")
 
-client = OpenAI(api_key=OPENAI_API_KEY)
 
 engine = create_engine(
     DATABASE_URL,
@@ -176,12 +171,6 @@ def create_app():
         return ("", 204)
 
     # ---------- Ask milestone coins ----------
-    def _coins_for_ask_milestone(next_q_count: int) -> int:
-        if next_q_count == 1:
-            return 25
-        if next_q_count % 25 == 0:
-            return next_q_count
-        return 0
 
     def _user_json(u: User) -> dict:
         return {
@@ -323,100 +312,15 @@ def create_app():
     def ping():
         return jsonify(pong=True), 200
 
-    # ----- Ask (OpenAI) -----
+    # ----- Retired tutoring entrypoints -----
     @api.post("/ask")
     def ask():
-        data = request.get_json(silent=True) or {}
-        q = (data.get("question") or "").strip()
-        if not q:
-            return jsonify(error="missing 'question'"), 400
-        try:
-            completion = client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {"role": "system", "content": "You are Nova, a warm, concise tutor. Keep answers clear and helpful."},
-                    {"role": "user", "content": q},
-                ],
-                max_tokens=400,
-                temperature=0.7,
-            )
-            answer = completion.choices[0].message.content if completion.choices else ""
-        except Exception as e:
-            return jsonify(error=f"LLM error: {str(e)[:200]}"), 500
-
-        coins_awarded = 0
-        auth = request.headers.get("Authorization", "")
-        if auth.startswith("Bearer "):
-            user = verify_token(auth.split(" ", 1)[1].strip(), "access")
-            if user:
-                db = SessionLocal()
-                try:
-                    u = db.get(User, user.id)
-                    u.questions_count += 1
-                    award = _coins_for_ask_milestone(u.questions_count)
-                    if award:
-                        u.coins += award
-                        coins_awarded = award
-                    db.commit()
-                finally:
-                    db.close()
-
-        return jsonify(answer=answer, coins_awarded=coins_awarded), 200
+        return jsonify(error="Open Ask Nova in the app."), 410
 
     # ----- Brain Teasers grader -----
     @api.post("/teasers/check")
     def teaser_check():
-        data = request.get_json(silent=True) or {}
-        teaser = (data.get("teaser") or "").strip()
-        ans = (data.get("answer") or "").strip()
-        if not teaser or not ans:
-            return jsonify(error="missing 'teaser' or 'answer'"), 400
-
-        sys_prompt = (
-            "You are a puzzle grader. Given a brain teaser and a user's answer, "
-            "respond ONLY in strict JSON with keys: correct (boolean), feedback (string)."
-        )
-        usr_prompt = json.dumps({"teaser": teaser, "answer": ans})
-
-        try:
-            completion = client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": usr_prompt},
-                ],
-                max_tokens=200,
-                temperature=0.2,
-            )
-            raw = completion.choices[0].message.content if completion.choices else "{}"
-            try:
-                j = json.loads(raw)
-                correct = bool(j.get("correct"))
-                feedback = str(j.get("feedback") or "")
-            except Exception:
-                low = (raw or "").lower()
-                correct = low.strip().startswith("correct")
-                feedback = raw
-        except Exception as e:
-            return jsonify(error=f"LLM error: {str(e)[:200]}"), 500
-
-        coins_awarded = 0
-        if correct:
-            auth = request.headers.get("Authorization", "")
-            if auth.startswith("Bearer "):
-                user = verify_token(auth.split(" ", 1)[1].strip(), "access")
-                if user:
-                    db = SessionLocal()
-                    try:
-                        u = db.get(User, user.id)
-                        u.teasers_correct += 1
-                        u.coins += 5
-                        coins_awarded = 5
-                        db.commit()
-                    finally:
-                        db.close()
-
-        return jsonify(correct=correct, feedback=feedback, coins_awarded=coins_awarded), 200
+        return jsonify(error="Use Brainteasers in the app."), 410
 
     # ----- Avatar upload (multipart form-data) -----
     @api.post("/upload/avatar")

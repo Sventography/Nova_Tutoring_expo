@@ -15,6 +15,10 @@ function pending() {
 async function main() {
   const storage = new Map([['user.profile.v1', JSON.stringify({id: 'A', username: 'Cached A'})]]);
   const reads = [], updates = [], effects = [], hooks = [];
+  const seeds = [], refreshes = [];
+  let foreground, deleteResponse, storageEvent;
+  const cleanupKey = owner => '@nova/deleted-account/v1/' + owner;
+  const cleanedOwners = [];
   const initial = pending();
   let usernameResult = {data: 'ok'};
   let signupData, loginData, listener, value, cursor, dirty;
@@ -42,6 +46,12 @@ async function main() {
   const auth = {
     getSession: () => initial.promise,
     onAuthStateChange(fn) { listener = fn; return {data: {subscription: {unsubscribe() {}}}}; },
+    async refreshSession() {
+      const req = pending(); refreshes.push(req);
+      const result = await req.promise;
+      if (result.data?.session) listener('TOKEN_REFRESHED', result.data.session);
+      return result;
+    },
     async signUp() { return {data: signupData}; },
     async signInWithPassword() { return {data: loginData}; },
     async signOut() { listener('SIGNED_OUT', null); return {}; },
@@ -51,6 +61,7 @@ async function main() {
     from() {
       let id, updating = false;
       return {
+        async upsert(row, opts) { assert.equal(opts.ignoreDuplicates, true); seeds.push(row); return {}; },
         select() { return this; }, eq(_field, owner) { id = owner; return this; },
         update() { updating = true; return this; },
         maybeSingle() {
@@ -67,14 +78,35 @@ async function main() {
     jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
   }}).outputText;
   const exported = {};
+  const locks = {};
+  const lockSource = fs.readFileSync(path.join(root, 'features/storage/withStorageLock.ts'), 'utf8');
+  vm.runInNewContext(ts.transpileModule(lockSource, {compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
+  }}).outputText, {exports: locks});
   vm.runInNewContext(code, {
-    exports: exported, process: {env: {}}, console: {log() {}, warn() {}},
+    exports: exported, process: {env: {}},
+    window: {
+      addEventListener(event, fn) { if (event === 'storage') storageEvent = fn; },
+      removeEventListener() {},
+    },
+    fetch: async (url, options) => {
+      assert.match(url, /\/api\/account\/delete$/);
+      assert.equal(options.headers.Authorization, 'Bearer test-A');
+      return deleteResponse;
+    }, console: {log() {}, warn() {}},
     setTimeout(fn, delay) { if (!delay) queueMicrotask(fn); return 1; }, clearTimeout() {},
     require(name) {
       if (name === 'react') return react;
       if (name === 'react/jsx-runtime') return {jsx: (_type, props) => props};
-      if (name === 'react-native') return {AppState: {addEventListener: () => ({remove() {}})}, Platform: {OS: 'web'}};
+      if (name === 'react-native') return {AppState: {addEventListener: (_event, fn) => { foreground = fn; return {remove() {}}; }}, Platform: {OS: 'web'}};
       if (name === '@react-native-async-storage/async-storage') return {default: disk};
+      if (name === '../../features/account/deletedAccountData') return {
+        deletedAccountCleanupKey: cleanupKey,
+        resumeDeletedAccountCleanup: async () => {},
+        cleanDeletedAccount: async id => { cleanedOwners.push(id); },
+      };
+      if (name === '../../features/storage/withStorageLock') return locks;
+      if (name === '../_lib/guestWallet') return {GUEST_META_KEY: '@nova/coins:guest:v4:meta:v2'};
       if (name === '../lib/supabase') return {supabase: db};
       if (['expo-constants', '../_lib/passwordRecovery', '../_lib/journalStorage', '../utils/argState'].includes(name)) return {};
       throw new Error('Unexpected import ' + name);
@@ -135,7 +167,25 @@ async function main() {
   assert.equal(value.username, 'Restored', 'A confirmed session may load its own cached profile offline');
   reads.at(-1).resolve({error: new Error('Offline')}); await settle();
   assert.equal(value.username, 'Restored');
+  signIn('A'); await settle();
+  reads.at(-1).resolve({data: null}); await settle();
+  assert.equal(seeds.length, 1);
+  const afterSeed = reads.at(-1);
+  afterSeed.resolve({data: {id: 'A', username: 'LongSavedUsername', avatar_url: 'https://example.test/synthetic.jpg', contact_email: 'A@example.test'}});
+  await settle();
+  assert.equal(value.username, 'LongSavedUsername', 'After create-only seed, read the actual existing account row');
+  assert.equal(value.user.avatarUrl, 'https://example.test/synthetic.jpg');
+  foreground('active'); foreground('active'); await settle();
+  assert.equal(refreshes.length, 1, 'Coalesce repeated foreground notifications');
+  const beforeRefresh = reads.length;
+  refreshes[0].resolve({data: {session: session('A'), user: session('A').user}}); await settle();
+  assert.equal(reads.length, beforeRefresh + 1, 'The SDK refresh notification hydrates exactly once');
+  finish(reads.at(-1), 'LongSavedUsername'); await settle();
+  assert.equal(value.user.avatarUrl, null, 'Server-cleared photo replaces the local cached photo');
+  assert.equal(JSON.parse(storage.get('user.profile.v1')).avatarUrl, null);
   await value.signOut(); await settle();
+  foreground('active'); await settle();
+  assert.equal(refreshes.length, 1, 'Foregrounding as a guest never requests a session refresh');
   usernameResult = {status: 503, error: {message: 'Gateway response'}};
   await assert.rejects(value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture'), /account service is temporarily unavailable/);
   usernameResult = {data: 'ok'};
@@ -147,6 +197,28 @@ async function main() {
   await assert.rejects(value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture'), /already in use/);
   signupData = {user: {id: 'id', identities: [{id: 'identity'}]}, session: null};
   assert.equal((await value.signUpWithEmailPassword('Tester', 'test@example.test', 'fixture')).needsEmailConfirmation, true);
+  signIn('A'); await settle(); finish(reads.at(-1), 'AccountA'); await settle();
+  loginData = {user: session('A').user, session: session('A')};
+  for (const body of ['<html>upstream unavailable</html>', '{"ok":true}', '{"ok":true,"deleted":false}']) {
+    deleteResponse = {ok: true, text: async () => body};
+    await assert.rejects(value.deleteAccount('fixture'), /could not confirm/);
+    assert.equal(value.supabaseUserId, 'A');
+    assert.deepEqual(cleanedOwners, [], 'ambiguous responses never erase device data');
+  }
+  const response = pending();
+  deleteResponse = {ok: true, text: () => response.promise};
+  const deletingA = value.deleteAccount('fixture');
+  await settle(); signIn('B'); await settle(); finish(reads.at(-1), 'AccountB'); await settle();
+  response.resolve('{"ok":true,"deleted":true}');
+  assert.equal((await deletingA).cleanupPending, false);
+  await settle();
+  assert.equal(value.supabaseUserId, 'B', 'an older deletion response must not log B out');
+  assert.equal(JSON.parse(storage.get('user.profile.v1')).id, 'B');
+  assert.deepEqual(cleanedOwners, ['A']);
+  storageEvent({key: cleanupKey('A'), newValue: '1'}); await settle();
+  assert.equal(value.supabaseUserId, 'B', 'another owner’s erasure is ignored');
+  storageEvent({key: cleanupKey('B'), newValue: '1'}); await settle();
+  assert.equal(value.supabaseUserId, null, 'a confirmed erasure signs this owner out in other tabs');
   console.log('PASS: profile bootstrap, delayed cross-account hydration, sign-out, incomplete responses and signup confirmation');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

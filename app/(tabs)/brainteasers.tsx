@@ -455,6 +455,10 @@ export default function BrainteasersTab() {
     if (ms > 0) setTimeout(() => setBanner(""), ms);
   }
 
+  function reportXpFailure() {
+    show("Island XP could not be added.", 2200);
+  }
+
   async function submit() {
     if (locked) return;
     const used = await getCount();
@@ -539,7 +543,7 @@ export default function BrainteasersTab() {
                 dayKey: award.dayKey,
                 slot: award.submittedSlot,
               }
-            );
+            ).catch(reportXpFailure);
           }
         } else if (
           award.newlySubmitted &&
@@ -586,7 +590,7 @@ export default function BrainteasersTab() {
                   dayKey: award.dayKey,
                   perfectPair: true,
                 }
-              );
+              ).catch(reportXpFailure);
             }
           } else {
             show(
@@ -638,7 +642,7 @@ export default function BrainteasersTab() {
 
       // 🌴 Nova Island XP: +5 XP per correct riddle
       if (addIslandXp) {
-        addIslandXp(5, "brainteaser_correct");
+        void addIslandXp(5, "brainteaser_correct").catch(reportXpFailure);
       }
 
       const nextMap = { ...correctMap, [cur.q]: true };
@@ -696,7 +700,7 @@ export default function BrainteasersTab() {
 
           // 🌴 Extra Nova Island XP: +5 XP for solving both
           if (addIslandXp) {
-            addIslandXp(5, "brainteaser_pair_bonus");
+            void addIslandXp(5, "brainteaser_pair_bonus").catch(reportXpFailure);
           }
         } else {
           show("Nice try! See you tomorrow ✨", 1800);

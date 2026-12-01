@@ -4,6 +4,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { createHash, randomUUID } = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 
 const POINTER_RE =
@@ -30,7 +31,6 @@ function walk(dir, found) {
       continue;
     }
     if (!entry.isFile()) continue;
-    let fd;
     try {
       const stat = fs.statSync(full);
       if (stat.size > 300 || stat.size < 80) continue;
@@ -43,8 +43,8 @@ function walk(dir, found) {
           size: Number(match[2]),
         });
       }
-    } catch {
-      if (fd) try { fs.closeSync(fd); } catch {}
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
     }
   }
   return found;
@@ -78,40 +78,60 @@ async function downloadBatch(repo, pointers) {
     }),
   });
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Git LFS batch download failed (${res.status}): ${body.slice(0, 300)}`);
+    throw new Error(`Git LFS batch download failed (HTTP ${res.status})`);
   }
-  const payload = await res.json();
+  let payload;
+  try {
+    payload = await res.json();
+  } catch {
+    throw new Error("Invalid Git LFS batch response");
+  }
   const byOid = new Map();
   for (const object of payload.objects || []) {
     const href = object?.actions?.download?.href;
     if (object.oid && href) byOid.set(object.oid, href);
     if (object.error) {
-      throw new Error(`Git LFS object ${object.oid}: ${object.error.message || "download error"}`);
+      throw new Error("Git LFS batch reported an unavailable object");
     }
   }
   return byOid;
 }
 
-async function writeObject(file, url, expectedSize) {
+async function writeObject({ files, size, oid }, url) {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to download ${file}: HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`Failed to download ${oid}: HTTP ${res.status}`);
   const buffer = Buffer.from(await res.arrayBuffer());
-  if (expectedSize && buffer.length !== expectedSize) {
-    throw new Error(`Size mismatch for ${file}: expected ${expectedSize}, got ${buffer.length}`);
+  if (buffer.length !== size) {
+    throw new Error(`Size mismatch for ${oid}: expected ${size}, got ${buffer.length}`);
   }
-  if (buffer.length < 80 && /^\s*version https:\/\/git-lfs\.github\.com/i.test(buffer.toString("utf8"))) {
-    throw new Error(`Download for ${file} was still a Git LFS pointer`);
+  if (createHash("sha256").update(buffer).digest("hex") !== oid) {
+    throw new Error(`SHA-256 mismatch for Git LFS object ${oid}`);
   }
-  fs.writeFileSync(file, buffer);
+  for (const file of files) {
+    const temporary = path.join(path.dirname(file), `.nova-lfs-${randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temporary, buffer, { flag: "wx", mode: fs.statSync(file).mode });
+      fs.renameSync(temporary, file);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  }
 }
 
 async function downloadPointers(root, pointers) {
   const repo = gitHubRepo();
   const sha = process.env.VERCEL_GIT_COMMIT_SHA || "";
   const chunkSize = 50;
-  for (let i = 0; i < pointers.length; i += chunkSize) {
-    const chunk = pointers.slice(i, i + chunkSize);
+  const byDigest = new Map();
+  for (const { file, oid, size } of pointers) {
+    const group = byDigest.get(oid);
+    if (!group) byDigest.set(oid, { oid, size, files: [file] });
+    else if (group.size === size) group.files.push(file);
+    else throw new Error(`Conflicting sizes for Git LFS object ${oid}`);
+  }
+  const objects = [...byDigest.values()];
+  for (let i = 0; i < objects.length; i += chunkSize) {
+    const chunk = objects.slice(i, i + chunkSize);
     let byOid;
     try {
       byOid = await downloadBatch(repo, chunk);
@@ -124,10 +144,10 @@ async function downloadPointers(root, pointers) {
       const href =
         byOid.get(item.oid) ||
         (sha
-          ? `https://media.githubusercontent.com/media/${repo}/${sha}/${path.relative(root, item.file).replaceAll("\\", "/")}`
+          ? `https://media.githubusercontent.com/media/${repo}/${sha}/${path.relative(root, item.files[0]).split(path.sep).map(encodeURIComponent).join("/")}`
           : null);
-      if (!href) throw new Error(`No download URL for ${item.file} (${item.oid})`);
-      await writeObject(item.file, href, item.size);
+      if (!href) throw new Error(`No download URL for Git LFS object ${item.oid}`);
+      await writeObject(item, href);
     }
   }
 }
@@ -160,7 +180,7 @@ async function ensureLfsAssets(root = path.resolve(__dirname, "..")) {
   if (leftover.length) {
     throw new Error(`Still have Git LFS pointers after download: ${leftover.slice(0, 5).map((p) => path.relative(root, p.file)).join(", ")}`);
   }
-  console.log(`[ensure-lfs-assets] Downloaded ${pointers.length} Git LFS objects from GitHub`);
+  console.log(`[ensure-lfs-assets] Materialized ${pointers.length} Git LFS pointer files from GitHub`);
   return { materialized: pointers.length, method: "github-lfs" };
 }
 

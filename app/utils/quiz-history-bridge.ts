@@ -20,9 +20,7 @@ export async function logQuizToHistory(entry: {
   percent: number;
 }) {
   try {
-    console.log("[bridge] logging quiz ->", entry);
     await addQuizHistory(entry);
-    console.log("[bridge] OK");
   } catch (err) {
     console.log("[bridge] FAILED", err);
   }

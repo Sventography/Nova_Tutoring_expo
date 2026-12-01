@@ -69,3 +69,19 @@ export function makeJournalNote(title = "", body = "", subject = ""): JournalNot
   const now = new Date().toISOString();
   return { id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 13), title, body, subject, pinned: false, createdAt: now, updatedAt: now };
 }
+
+// Postgres char_length counts Unicode code points. JavaScript slice counts UTF-16 units.
+export function clipJournalText(value: string, max: number): string {
+  return Array.from(value).slice(0, max).join("");
+}
+
+export function buildJournalCopy(source: string, key: string, title: string, body: string, subject = ""): JournalNote {
+  const note = makeJournalNote(
+    clipJournalText(title.trim(), 160) || "Untitled note",
+    clipJournalText(body, 60000),
+    clipJournalText(subject, 80),
+  );
+  const id = clipJournalText(`${source}-${key}`.replace(/[^a-zA-Z0-9_-]/g, ""), 100);
+  if (id.length < 3) throw new Error("Journal copy needs a source.");
+  return { ...note, id };
+}

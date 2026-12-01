@@ -24,7 +24,7 @@ import { isLegacyArchiveQuestion, openLanternFieldNotes, resolveArchiveReply, ty
 import { completeArchive, archiveReceiptText } from "../_lib/archiveReward";
 import { CHAPTER_PROMPT } from "../_lib/archiveArtifacts";
 import { makeJournalNote } from "../_lib/journalModel";
-import { saveJournalNote, syncJournal } from "../_lib/journalStorage";
+import { commitJournalNote } from "../_lib/journalStorage";
 import { showToast } from "../utils/toast";
 
 import { LinearGradient } from "expo-linear-gradient";
@@ -38,6 +38,7 @@ import { useUser } from "../context/UserContext";
 import { useIsland } from "../context/IslandContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useAiPlan } from "../context/AiPlanContext";
+import { ASK_DISCLOSURE, clearAskMemory } from "../_lib/askPrivacy";
 import { BACKEND_URL } from "../utils/ask";
 import {
   type ArgDiscoveryState,
@@ -177,15 +178,11 @@ type Msg = {
   archiveReceipt?: { accountId: string; text: string };
 };
 
-type AskHistoryItem = {
-  role: "user" | "assistant" | "system";
-  content: string;
-};
-
 type AskApiResponse = {
   answer?: string;
   error?: string;
   code?: string | null;
+  memory_saved?: boolean;
   coins_awarded?: number;
   ask_memory_tier?: string | null;
   ask_memory_limit?: number | null;
@@ -775,141 +772,6 @@ const BACKEND_BASE = (process.env.EXPO_PUBLIC_BACKEND_URL || BACKEND_URL).replac
 const ASK_EXPERIENCE_DETAILS_KEY =
   "@nova/ask/experience-details-expanded.v1";
 
-const GUEST_AI_INSTALLATION_ID_KEY =
-  "@nova/guest-ai-installation-id.v1";
-
-/*
- * Keep exactly one guest installation ID in memory.
- * The promise lock prevents the initial usage lookup and the
- * first Ask request from racing and creating different IDs.
- */
-let guestAiInstallationIdCache: string | null = null;
-let guestAiInstallationIdPromise: Promise<string> | null = null;
-
-function makeGuestAiInstallationId(): string {
-  const randomPart = () =>
-    Math.random().toString(36).slice(2, 14);
-
-  return [
-    "nova",
-    Date.now().toString(36),
-    randomPart(),
-    randomPart(),
-    randomPart(),
-  ].join("-");
-}
-
-async function getOrCreateGuestAiInstallationId(): Promise<string> {
-  if (guestAiInstallationIdCache) {
-    return guestAiInstallationIdCache;
-  }
-
-  if (guestAiInstallationIdPromise) {
-    return guestAiInstallationIdPromise;
-  }
-
-  guestAiInstallationIdPromise = (async () => {
-    const existing = String(
-      (await AsyncStorage.getItem(
-        GUEST_AI_INSTALLATION_ID_KEY
-      )) || ""
-    ).trim();
-
-    if (existing) {
-      guestAiInstallationIdCache = existing;
-      return existing;
-    }
-
-    const created = makeGuestAiInstallationId();
-
-    await AsyncStorage.setItem(
-      GUEST_AI_INSTALLATION_ID_KEY,
-      created
-    );
-
-    guestAiInstallationIdCache = created;
-    return created;
-  })();
-
-  try {
-    return await guestAiInstallationIdPromise;
-  } finally {
-    guestAiInstallationIdPromise = null;
-  }
-}
-
-type GuestQuota = {
-  limit: number;
-  remaining: number;
-};
-
-type GuestUsageResult =
-  | { ok: true; quota: GuestQuota }
-  | { ok: false; error: string };
-
-async function fetchGuestAiUsageApi(): Promise<GuestUsageResult> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
-
-  try {
-    const guestId =
-      await getOrCreateGuestAiInstallationId();
-
-    const res = await fetch(
-      `${BACKEND_BASE}/api/ask/guest-usage`,
-      {
-        method: "GET",
-        signal: controller.signal,
-        headers: {
-          "X-Nova-Guest-Id": guestId,
-        },
-      }
-    );
-
-    const responseText = await res.text();
-    let json: any = {};
-
-    try {
-      json = responseText
-        ? JSON.parse(responseText)
-        : {};
-    } catch {
-      json = {};
-    }
-
-    if (!res.ok || json?.error) {
-      return {
-        ok: false,
-        error: askErrorText(
-          json?.error || responseText,
-          res.status
-        ),
-      };
-    }
-
-    const limit = json?.ai_question_limit;
-    const remaining = json?.ai_questions_remaining;
-    if (
-      json?.ok !== true || json.ai_plan_id !== "guest" ||
-      !Number.isSafeInteger(limit) || limit < 0 ||
-      !Number.isSafeInteger(remaining) || remaining < 0 || remaining > limit
-    ) {
-      return { ok: false, error: "Guest trial usage is unavailable." };
-    }
-
-    return { ok: true, quota: { limit, remaining } };
-  } catch (error: any) {
-    return {
-      ok: false,
-      error: askErrorText(
-        error?.message || error
-      ),
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 function askErrorText(
   value: unknown,
   status?: number
@@ -985,9 +847,8 @@ export type PersonalityKey =
 
 async function callAskApi(
   question: string,
-  history: AskHistoryItem[],
   personality: PersonalityKey,
-  isGuest: boolean
+  accessToken: string
 ): Promise<{
   ok: boolean;
   data?: AskApiResponse;
@@ -995,24 +856,14 @@ async function callAskApi(
   status?: number;
 }> {
   try {
-    const jwt = isGuest
-      ? null
-      : await AsyncStorage.getItem("auth.supabase.jwt");
-
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
+    if (typeof accessToken !== "string" || !accessToken) return { ok: false, error: "Online tutoring is unavailable." };
+    const headers = {
+      "Content-Type": "application/json", Authorization: "Bearer " + accessToken,
+      "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
     };
-
-    if (isGuest) {
-      headers["X-Nova-Guest-Id"] =
-        await getOrCreateGuestAiInstallationId();
-    } else if (jwt) {
-      headers["Authorization"] = `Bearer ${jwt}`;
-    }
 
     const body = {
       question,
-      history,
       personality,
       archive_client_managed: true,
     };
@@ -1051,7 +902,6 @@ async function callAskApi(
         {
           status: res.status,
           code: apiCode,
-          rawError,
         }
       );
 
@@ -1102,6 +952,7 @@ async function callAskApi(
       data: {
         answer: json.answer,
         error: json.error,
+        memory_saved: typeof json.memory_saved === "boolean" ? json.memory_saved : undefined,
         coins_awarded: json.coins_awarded,
         ask_memory_tier: json.ask_memory_tier ?? null,
         ask_memory_limit: (() => {
@@ -1738,23 +1589,6 @@ async function removeLegacyLocalAskCounts() {
   }
 }
 
-function buildHistoryFromMessages(
-  msgs: Msg[],
-  limit: number | null | undefined
-): AskHistoryItem[] {
-  const relevant = msgs
-    .filter((m) => !m.novaIntrusion && (m.role === "user" || m.role === "assistant"))
-    .map((m) => ({ role: m.role, content: m.text }));
-
-  const parsedLimit = Number(limit);
-  const safeLimit =
-    Number.isFinite(parsedLimit) && parsedLimit > 0
-      ? Math.floor(parsedLimit)
-      : 5;
-
-  return relevant.slice(-safeLimit);
-}
-
 function prettyPeriodEnd(
   value: string | null
 ): string {
@@ -1802,7 +1636,6 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const { refreshArchiveOwnership } = useIslandDecorations();
   const { tokens } = useTheme() as any;
   const {
-    onAskQuestion,
     onServerQuizAchievementsEligible,
   } = useAchievements() as any;
 
@@ -1827,6 +1660,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   } = usePurchases() as any;
 
   const {
+    privacy,
     isGuest: isAiGuest,
     plan: aiPlan,
     monthlyQuestionLimit,
@@ -1872,10 +1706,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [usageExpanded, setUsageExpanded] = useState(false);
 
-  const [guestUsage, setGuestUsage] = useState<
-    { status: "loading" | "error" } | { status: "ready"; quota: GuestQuota }
-  >({ status: "loading" });
-  const guestUsageRequest = useRef(0);
+  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [eraseState, setEraseState] = useState<"idle" | "confirm" | "working" | "done" | "failed">("idle");
 
   const [memoryTier, setMemoryTier] = useState<string | null>(null);
   const [memoryLimit, setMemoryLimit] = useState<number | null>(null);
@@ -1900,27 +1732,6 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     setMemoryTier(askMemoryTier || "free");
     setMemoryLimit(typeof askMemoryLimit === "number" ? askMemoryLimit : null);
   }, [askMemoryTier, askMemoryLimit]);
-
-  const refreshGuestAiUsage = useCallback(async () => {
-    const request = ++guestUsageRequest.current;
-    setGuestUsage({ status: "loading" });
-    if (!isAiGuest || isolatedPreview) return;
-
-    const result = await fetchGuestAiUsageApi();
-    if (request !== guestUsageRequest.current) return;
-
-    if (result.ok === true) {
-      setGuestUsage({ status: "ready", quota: result.quota });
-    } else {
-      setGuestUsage({ status: "error" });
-      console.warn("[Ask] guest usage refresh failed", result.error);
-    }
-  }, [isAiGuest]);
-
-  useEffect(() => {
-    void refreshGuestAiUsage();
-    return () => { guestUsageRequest.current++; };
-  }, [refreshGuestAiUsage]);
 
   useEffect(() => {
     const experience = getPersonalityOption(activePersonality);
@@ -1977,20 +1788,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
   }, [messages]);
 
-  const guestQuota = guestUsage.status === "ready" ? guestUsage.quota : null;
-  const guestAskUnavailable = isAiGuest && (!guestQuota || guestQuota.remaining <= 0);
-
-  let visibleError = error;
-  if (errorCode === "GUEST_USAGE_CHECK" && isAiGuest && !guestQuota) {
-    visibleError = guestUsage.status === "loading"
-      ? "Checking your guest trial. Your question is still here."
-      : "Guest trial usage is unavailable. Retry the trial check to send your question.";
-  }
-
-  const aiLimitReached = isAiGuest
-    ? guestAskUnavailable
-    : !aiPlanLoading &&
-      questionsRemaining <= 0;
+  const visibleError = error;
+  const aiLimitReached = !aiPlanLoading && questionsRemaining <= 0;
 
   const lastMessage = messages[messages.length - 1];
   const inArchiveEnding = lastMessage?.archiveFramed === true && lastMessage.text.endsWith(CHAPTER_PROMPT);
@@ -1998,24 +1797,13 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const send = useCallback(
     async () => {
       const trimmed = input.trim();
-      if (!trimmed || sendLock.current) return;
+      if (!trimmed || sendLock.current || eraseState === "working") return;
 
       sendLock.current = true;
 
       setLoading(true);
       setError(null);
       setErrorCode(null);
-
-      const effectiveMemoryLimit = Math.max(
-        Number(effectiveMemoryMessageLimit) || 0,
-        Number(memoryLimit) || 0,
-        Number(askMemoryLimit) || 0,
-        5
-      );
-      const historyPayload = buildHistoryFromMessages(
-        messages,
-        effectiveMemoryLimit
-      );
 
       const userMsg: Msg = {
         id: `${Date.now()}`,
@@ -2105,14 +1893,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           return;
         }
 
-        if (isAiGuest && !guestQuota) {
-          setErrorCode("GUEST_USAGE_CHECK");
+        if (!accountToken || !privacy.granted || !(await privacy.authorize()) || currentAccount.current !== accountId) {
+          setError("Online tutoring requires an eligible account and current AI permission. You can still explore clues and curated lessons.");
           return;
         }
         if (aiLimitReached) {
-          setError(isAiGuest
-            ? "Your guest AI trial is used. Create a free account to keep studying."
-            : "You've reached the Nova AI question limit for this period.");
+          setError("You've reached the Nova AI question limit for this period.");
           return;
         }
 
@@ -2120,29 +1906,32 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         setInput("");
         const apiRes = await callAskApi(
           trimmed,
-          historyPayload,
           activePersonality,
-          isAiGuest
+          accountToken
         );
 
+        if (currentAccount.current !== accountId) return;
         if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
           setError(apiRes.error || "Something went wrong.");
           setErrorCode(apiRes.data?.code ?? null);
+          if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE") {
+            setMessages(current => current.filter(message => message.id !== userMsg.id));
+            setInput(current => current || trimmed);
+          }
 
           if (
             apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED"
           ) {
             await refreshAiPlan();
-          } else if (
-            apiRes.data?.code === "AI_GUEST_LIMIT_REACHED"
-          ) {
-            await refreshGuestAiUsage();
           }
         } else {
           setErrorCode(null);
 
           // All canonical ARG dialogue was resolved above the metered API.
           const answer = apiRes.data.answer;
+          if (apiRes.data.memory_saved === false) {
+            setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
+          }
           const isArgReply = false;
 
           const responsePersonality =
@@ -2170,114 +1959,103 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
             setMemoryLimit(apiRes.data.ask_memory_limit);
           }
 
-          if (isAiGuest) {
-            /*
-             * Guests keep the existing local achievement path.
-             * There is no authenticated server identity to own their
-             * permanent Ask achievement progress.
-             */
-            onAskQuestion?.();
-
-            await refreshGuestAiUsage();
+          /*
+           * Signed-in Ask achievement progress is now server-owned.
+           * The trusted backend finalizes ai_usage_events before it
+           * returns a successful answer. We only fetch eligibility here;
+           * the client never increments the signed-in Ask counter.
+           */
+          if (!askAchievementsServerBacked) {
+            console.warn(
+              "[AskAchievements] signed-in Ask returned without a server-backed user identity"
+            );
           } else {
-            /*
-             * Signed-in Ask achievement progress is now server-owned.
-             * The trusted backend finalizes ai_usage_events before it
-             * returns a successful answer. We only fetch eligibility here;
-             * the client never increments the signed-in Ask counter.
-             */
-            if (!askAchievementsServerBacked) {
-              console.warn(
-                "[AskAchievements] signed-in Ask returned without a server-backed user identity"
-              );
-            } else {
-              try {
-                const askStatus =
-                  await refreshServerAskAchievements();
+            try {
+              const askStatus =
+                await refreshServerAskAchievements();
 
-                if (
-                  askStatus.achievementIds.length
-                ) {
-                  onServerQuizAchievementsEligible?.(
-                    askStatus.achievementIds
-                  );
-                }
-
-                if (__DEV__) {
-                  console.log(
-                    "[AskAchievements] server progress",
-                    {
-                      successfulQuestions:
-                        askStatus.successfulQuestions,
-                      achievements:
-                        askStatus.achievementIds,
-                    }
-                  );
-                }
-              } catch (achievementError) {
-                /*
-                 * Keep a valid AI answer even if the immediate achievement
-                 * refresh fails. The server already recorded progress, and
-                 * Phase 3D pending-eligibility recovery can surface it after
-                 * reconnect/restart.
-                 */
-                console.warn(
-                  "[AskAchievements] eligibility refresh failed",
-                  achievementError
+              if (
+                askStatus.achievementIds.length
+              ) {
+                onServerQuizAchievementsEligible?.(
+                  askStatus.achievementIds
                 );
               }
-            }
 
-            // Supabase remains authoritative for signed-in Nova AI usage.
-            await refreshAiPlan();
-
-            /*
-             * /api/ask returns the post-finalization usage counters from the
-             * trusted backend. Apply them after the broader refresh so the UI
-             * cannot remain one successful request behind.
-             */
-            const responseQuestionsUsed =
-              Number(
-                apiRes.data
-                  .ai_questions_used
+              if (__DEV__) {
+                console.log(
+                  "[AskAchievements] server progress",
+                  {
+                    successfulQuestions:
+                      askStatus.successfulQuestions,
+                    achievements:
+                      askStatus.achievementIds,
+                  }
+                );
+              }
+            } catch (achievementError) {
+              /*
+               * Keep a valid AI answer even if the immediate achievement
+               * refresh fails. The server already recorded progress, and
+               * Phase 3D pending-eligibility recovery can surface it after
+               * reconnect/restart.
+               */
+              console.warn(
+                "[AskAchievements] eligibility refresh failed",
+                achievementError
               );
-
-            const responseQuestionsReserved =
-              Number(
-                apiRes.data
-                  .ai_questions_reserved
-              );
-
-            if (
-              Number.isFinite(
-                responseQuestionsUsed
-              ) &&
-              Number.isFinite(
-                responseQuestionsReserved
-              )
-            ) {
-              applyAiUsageSnapshot({
-                questionsUsed:
-                  Math.max(
-                    0,
-                    Math.trunc(
-                      responseQuestionsUsed
-                    )
-                  ),
-                questionsReserved:
-                  Math.max(
-                    0,
-                    Math.trunc(
-                      responseQuestionsReserved
-                    )
-                  ),
-                periodEnd:
-                  apiRes.data
-                    .ai_period_end ??
-                  aiPeriodEnd ??
-                  null,
-              });
             }
+          }
+
+          // Supabase remains authoritative for signed-in Nova AI usage.
+          await refreshAiPlan();
+
+          /*
+           * /api/ask returns the post-finalization usage counters from the
+           * trusted backend. Apply them after the broader refresh so the UI
+           * cannot remain one successful request behind.
+           */
+          const responseQuestionsUsed =
+            Number(
+              apiRes.data
+                .ai_questions_used
+            );
+
+          const responseQuestionsReserved =
+            Number(
+              apiRes.data
+                .ai_questions_reserved
+            );
+
+          if (
+            Number.isFinite(
+              responseQuestionsUsed
+            ) &&
+            Number.isFinite(
+              responseQuestionsReserved
+            )
+          ) {
+            applyAiUsageSnapshot({
+              questionsUsed:
+                Math.max(
+                  0,
+                  Math.trunc(
+                    responseQuestionsUsed
+                  )
+                ),
+              questionsReserved:
+                Math.max(
+                  0,
+                  Math.trunc(
+                    responseQuestionsReserved
+                  )
+                ),
+              periodEnd:
+                apiRes.data
+                  .ai_period_end ??
+                aiPeriodEnd ??
+                null,
+            });
           }
 
           // XP drip is okay to keep (Island bar will be greyed in v1 anyway)
@@ -2298,6 +2076,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     },
     [
       input,
+      eraseState,
       accountId,
       accountToken,
       archiveOwner,
@@ -2306,8 +2085,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       refreshCoins,
       refreshArchiveOwnership,
       messages,
-      onAskQuestion,
-      onServerQuizAchievementsEligible,
+        onServerQuizAchievementsEligible,
       askAchievementsServerBacked,
       refreshServerAskAchievements,
       addIslandXp,
@@ -2316,12 +2094,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       askMemoryLimit,
       effectiveMemoryMessageLimit,
       aiLimitReached,
-      guestQuota,
-      isAiGuest,
+      privacy,
       refreshAiPlan,
       applyAiUsageSnapshot,
       aiPeriodEnd,
-      refreshGuestAiUsage,
     ]
   );
 
@@ -2457,11 +2233,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           {!isUser && !item.novaIntrusion && item.text.trim() ? (
             <Pressable accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}
               onPress={() => {
-                const owner = session?.user?.id ?? null;
+                const noteOwner = session?.user?.id ?? archiveOwner;
                 const note = makeJournalNote("Ask Nova response", item.text.slice(0, 60000), "Ask Nova");
-                void saveJournalNote(owner, note).then(() => {
-                  showToast("Saved to Journal");
-                  if (owner) void syncJournal(owner).catch(() => undefined);
+                void commitJournalNote(noteOwner, note).then(saved => {
+                  showToast(saved.reviews.some(r => r.id === note.id) ? "Open Journal to review your local copy." : saved.syncFailed
+                    ? "Saved on this device. Journal sync will retry."
+                    : "Saved to Journal");
                 }).catch(() => showToast("Could not save to Journal"));
               }}>
               <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Save to Journal</Text>
@@ -2530,11 +2307,6 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const aiUsageWidth = `${aiUsedPercent}%` as `${number}%`;
   const aiResetLabel = prettyPeriodEnd(aiPeriodEnd);
-
-  const guestUsedPercent = guestQuota && guestQuota.limit > 0
-    ? ((guestQuota.limit - guestQuota.remaining) / guestQuota.limit) * 100
-    : 0;
-  const guestUsageWidth = `${guestUsedPercent}%` as `${number}%`;
 
   return (
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
@@ -2605,88 +2377,49 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               </View>
             </View>
 
-            {isAiGuest ? (
-              <View
-                style={[
-                  S.aiUsageCard,
-                  {
-                    borderColor: `${activeExperience.accent}88`,
-                    backgroundColor: tokens.isDark
-                      ? "rgba(2,6,23,0.48)"
-                      : "rgba(255,255,255,0.58)",
-                  },
-                ]}
-              >
-                <View style={S.aiUsageTopRow}>
-                  <View style={S.aiUsageTitleRow}>
-                    <Ionicons
-                      name={
-                        guestQuota?.remaining === 0
-                          ? "lock-closed-outline"
-                          : "sparkles-outline"
-                      }
-                      size={15}
-                      color={activeExperience.accent}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        S.aiUsageSummary,
-                        { color: tokens.text },
-                      ]}
-                    >
-                      {isolatedPreview ? "Preview" : "Guest trial"}
-                      {" • "}
-                      {isolatedPreview ? "Live tutoring offline" : guestQuota
-                        ? `${guestQuota.remaining} of ${guestQuota.limit} left`
-                        : guestUsage.status === "loading" ? "Updating…" : "Usage unavailable"}
-                    </Text>
-                  </View>
-                </View>
-
-                {guestQuota && (
-                  <>
-                    <View
-                      style={[
-                        S.aiUsageTrack,
-                        {
-                          backgroundColor: tokens.isDark
-                            ? "rgba(148,163,184,0.16)"
-                            : "rgba(15,23,42,0.10)",
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          S.aiUsageFill,
-                          { width: guestUsageWidth, backgroundColor: activeExperience.accent },
-                        ]}
-                      />
-                    </View>
-                    <Text style={[
-                      S.aiUsagePending,
-                      { color: guestQuota.remaining === 0 ? activeExperience.accent : tokens.cardText },
-                    ]}>
-                      {guestQuota.remaining === 0
-                        ? "Guest trial complete • create a free account to keep asking Nova"
-                        : `${guestQuota.limit} total guest questions • no conversation history is stored by Nova`}
-                    </Text>
-                  </>
-                )}
-                {!isolatedPreview && guestUsage.status === "error" && (
-                  <Pressable
-                    onPress={refreshGuestAiUsage}
-                    accessibilityRole="button"
-                    accessibilityLabel="Retry guest trial check"
-                    hitSlop={8}
-                  >
-                    <Text style={[S.aiUsagePending, { color: activeExperience.accent }]}>
-                      Retry guest trial check
-                    </Text>
+            <View style={{ paddingHorizontal: 12, paddingVertical: 6, gap: 6 }}>
+              <Text style={{ color: tokens.text }}>
+                {privacy.granted ? "Online tutoring is on." : "Study locally with Discover, practice tools and story clues."}
+              </Text>
+              <Pressable accessibilityRole="button" onPress={() => setShowPrivacy(open => !open)}>
+                <Text style={{ color: tokens.accent }}>AI privacy</Text>
+              </Pressable>
+              {showPrivacy && <View style={{ gap: 6 }}>
+                <Text style={{ color: tokens.text }}>
+                  Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
+                </Text>
+                {privacy.eligible && !privacy.granted && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("PUT")}>
+                  <Text style={{ color: tokens.accent }}>Allow sharing with OpenAI</Text>
+                </Pressable>}
+                {accountToken && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")}>
+                  <Text style={{ color: tokens.accent }}>Withdraw AI permission</Text>
+                </Pressable>}
+                {accountToken && <View style={{ gap: 6 }}>
+                  <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
+                    if (!accountId) return;
+                    if (eraseState !== "confirm") { setEraseState("confirm"); return; }
+                    setEraseState("working");
+                    try {
+                      await clearAskMemory(accountToken, accountId);
+                      if (currentAccount.current !== accountId) return;
+                      setMessages([]); setEraseState("done");
+                    } catch { setEraseState("failed"); }
+                  }}>
+                    <Text style={{ color: tokens.accent }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
                   </Pressable>
-                )}
-              </View>
-            ) : (
+                  {eraseState === "confirm" && <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
+                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
+                  </Pressable>}
+                  {eraseState === "done" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text>}
+                  {eraseState === "failed" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text>}
+                </View>}
+                <Pressable accessibilityRole="button" onPress={() => { setShowPrivacy(false); setEraseState("idle"); }}>
+                  <Text style={{ color: tokens.accent }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
+                </Pressable>
+                {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
+              </View>}
+            </View>
+            {privacy.granted && (
               <Pressable
                 onPress={() => setUsageExpanded((current) => !current)}
                 accessibilityRole="button"
@@ -2917,17 +2650,14 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               >
                 <TextInput
                   placeholder={
-                    isolatedPreview ? "Write a question or explore a clue" : isAiGuest && !guestQuota
-                      ? guestUsage.status === "loading" ? "Checking guest trial…" : "Guest trial unavailable"
-                      : aiLimitReached
-                      ? isAiGuest
-                        ? "Guest AI trial used — archive clues still work"
-                        : "Nova AI limit reached — archive clues still work"
+                    !privacy.granted ? "Explore a local clue" : aiLimitReached
+                      ? "Nova AI limit reached — archive clues still work"
                       : activeExperience.placeholder
                   }
                   placeholderTextColor={tokens.isDark ? "#678a94" : "#6b7685"}
                   value={input}
                   onChangeText={setInput}
+                  maxLength={12000}
                   onSubmitEditing={send}
                   style={{ flex: 1, color: tokens.text, paddingVertical: 10 }}
                   editable={!loading}

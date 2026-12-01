@@ -8,6 +8,7 @@ import React, {
   useState,
 } from "react";
 import {
+  AppState,
   Image,
   PanResponder,
   Platform,
@@ -16,6 +17,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -14176,6 +14178,15 @@ export default function NovaIsland3DScene({
     clearKeepsakeDrag,
   } = useIslandKeepsakes();
 
+  const focused = useIsFocused();
+  const [foreground, setForeground] = useState(() => AppState.currentState === "active");
+  const sceneActive = focused && foreground;
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", state => setForeground(state === "active"));
+    setForeground(AppState.currentState === "active");
+    return () => subscription?.remove();
+  }, []);
+
   const [now, setNow] =
     useState(
       () => new Date()
@@ -14335,15 +14346,11 @@ export default function NovaIsland3DScene({
     );
 
   useEffect(() => {
-    const timer =
-      setInterval(() => {
-        setNow(new Date());
-      }, 60_000);
-
-    return () => {
-      clearInterval(timer);
-    };
-  }, []);
+    if (!sceneActive) return;
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, [sceneActive]);
 
   const palette =
     useMemo(
@@ -15183,7 +15190,7 @@ const selectLegendary =
       />
 
       <Canvas
-        frameloop="demand"
+        frameloop={sceneActive ? "demand" : "never"}
         onPointerMissed={() => {
           if (builderEditing) {
             selectMilestone(
@@ -15217,7 +15224,7 @@ const selectLegendary =
           ],
         }}
       >
-        <IslandFrameDriver />
+        {sceneActive && <IslandFrameDriver />}
         {districtIds.length>0 && <ShoreClearance revision={[level,builderPlacements,decorationPlacements,placedKeepsakes,districtIds,legendaryCompanionIds,builderEditing]} onResult={setShoreClear}><DistrictShore ids={districtIds} level={level} activity={visitingShore&&residentMotion} celebrate={visitingShore&&construction} onExplore={visitingShore?onDistrictPress:undefined}/></ShoreClearance>}
         <IslandWorld
           reduceResidentMotion={reduceResidentMotion}

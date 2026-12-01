@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify
+from flask import Flask, jsonify
 from flask_cors import CORS
 import os
 app = Flask(__name__)
@@ -9,8 +9,7 @@ def api_health(): return jsonify(ok=True, service="dev-mock")
 
 @app.post("/checkout/start")
 def start():
-    body = request.get_json(silent=True) or {}
-    return jsonify(ok=True, mode=body.get("method"), sku=body.get("sku"), message="mock checkout created")
+    return jsonify(ok=False, error="This demo checkout has been retired."), 410
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "8787"))

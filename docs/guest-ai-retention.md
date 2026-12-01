@@ -1,0 +1,15 @@
+# Retiring historical guest AI usage
+
+Older versions stored `@nova/guest-ai-installation-id.v1` when a guest opened Ask. The release candidate removes that exact local key at startup without reading or transmitting its value. Offline devices keep their old copy until the updated app starts. Guest notes, drafts and learning progress stay on the device.
+
+The historical database stores keyed hashes, counters, reservation status, timestamps, model identifiers, token totals, cost estimates and error codes. The guest quota tables have no columns for questions, answers or recordings. The old transcription handler used a temporary audio file. The quota data provides no ownership link to legacy recordings, application logs, exports, backups or provider records. Assess those stores against their approved purposes and retention rules separately.
+
+## Operator procedure
+
+1. Verify every deployed guest AI writer has been retired, including older clients’ server routes and workers. Reconcile outstanding quota reservations and confirm which financial, support or legal holds apply. This utility has no record-specific hold register. Postpone the purge if an applicable hold overlaps the eligible population. It stops if quota-table relationships have changed or the database role lacks full row visibility.
+2. The owner must approve the retention purpose, target database and exclusive UTC cutoff. No default retention period or automated schedule is supplied. Use restricted libpq service credentials and the server’s pinned psycopg dependency. Test against a disposable copy first.
+3. Run `python scripts/purge_guest_ai_usage.py --service SERVICE --cutoff CUTOFF` to preview one batch in a read-only transaction. The output contains aggregate counts. A record qualifies only if its creation and latest usage/activity timestamps precede the cutoff, its reserved count is zero and every associated event is settled and older than the cutoff.
+4. After reviewing the target, cutoff and counts, use the same arguments with `--apply` for one committed batch. Use the same fixed cutoff on subsequent runs. Each invocation caps owners and events, drains an oversized event group over multiple runs, and uses the existing foreign key to delete the final events with their owner. Repeated runs converge as eligible records are removed. Locked rows may be skipped; check again after active maintenance ends.
+5. Record the approved cutoff and aggregate results, then run another dry run. Failure during a batch rolls back its transaction; after a lost connection, inspect a fresh preview before retrying. Cleared guest quota and event records cannot be restored by reverting this app change. Registered accounts, Journal, purchases and learning progress are outside these queries.
+
+The regression can be run with `python scripts/test_guest_ai_retention.py` using a local PostgreSQL installation with pgcrypto and the server’s psycopg dependency. Set `PG_BINDIR` if the PostgreSQL binaries are outside the executable path. The test creates its own temporary loopback instance.

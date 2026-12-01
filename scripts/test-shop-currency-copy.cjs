@@ -5,14 +5,14 @@ const path = require("node:path");
 const source = fs.readFileSync(path.join(__dirname, "..", "app/(tabs)/shop.tsx"), "utf8");
 assert.ok(source.includes("Nova Coins are the in-app currency for digital items"));
 assert.ok(source.includes("the only currency you earn by studying"));
-assert.ok(source.includes("optional coin packs and premium items are separate Apple in-app purchases"));
-assert.ok(source.includes('{NOVA_COIN_COPY}{Platform.OS === "ios"'), "The Shop shows Apple wording on iOS");
+assert.ok(source.includes("New coin packs and one-time digital purchases are unavailable"));
+assert.ok(source.includes("{NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}"));
 assert.equal(source.includes("merchRewards"), false);
 assert.equal(source.includes("useMerchRewards"), false);
 assert.equal(source.includes("Nova Rewards"), false);
 assert.equal(source.includes("a separate earned-only reward balance"), false);
 assert.ok(source.includes("REQUIRES_SHIPPING"), "physical goods must retain cash-shipping distinction");
-console.log("PASS: shop copy describes one in-app currency without changing checkout logic.");
+console.log("PASS: shop copy describes one in-app currency and communicates unavailable purchases.");
 
 // Retired bundle must never reappear in the active catalog or new checkout.
 const catalogSource = fs.readFileSync(path.join(__dirname, "..", "app/_lib/catalog.ts"), "utf8");
@@ -22,7 +22,5 @@ assert.ok(activeCatalog.includes('id: "theme_neon"'));
 assert.ok(activeCatalog.includes('id: "cursor_orb"'));
 assert.ok(catalogSource.includes("export const RETIRED_NEON_BUNDLE: CatalogItem"));
 assert.ok(catalogSource.includes('bundleGrants: ["theme_neon", "cursor_orb"]'));
-assert.ok(source.includes("if (isRetiredNeonBundle(pid)) return RETIRED_NEON_BUNDLE;"));
-assert.ok(source.includes("if (isRetiredNeonBundle(it?.id) || isRetiredNeonBundle(resolveStoreProductId(it))) return;"));
 assert.ok(source.includes("if (isRetiredNeonBundle(it?.id)) return;"));
-console.log("PASS: retired Neon bundle excluded from sale, legacy fulfillment retained.");
+console.log("PASS: retired Neon bundle excluded from sale, historical catalog metadata retained.");

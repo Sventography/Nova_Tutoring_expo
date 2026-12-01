@@ -51,14 +51,16 @@ export default function FocusPracticeScreen() {
 function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [topics, setTopics] = useState<FocusTopicInsight[]>([]);
   const [showArgNote, setShowArgNote] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     try {
       const [nextTopics, discovery] = await Promise.all([
-        getFocusTopicInsights(),
+        getFocusTopicInsights(owner),
         getArgDiscoveryState(owner),
       ]);
 
@@ -72,10 +74,12 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
       if (revealArgNote) {
         void markFocusPracticeNoteDiscovered(owner);
       }
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [owner]);
 
   useFocusEffect(
     useCallback(() => {
@@ -159,6 +163,10 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
               Building your focus map...
             </Text>
           </View>
+        ) : loadFailed ? (
+          <Pressable accessibilityRole="button" onPress={load}>
+            <Text style={styles.emptyText}>Practice history could not be loaded. Try again.</Text>
+          </Pressable>
         ) : topics.length === 0 ? (
           <View style={styles.empty}>
             <Ionicons

@@ -22,6 +22,10 @@ export function toggleSaved(journey: Journey, id: string): Journey {
   if (!discoveryForId(id)) return journey;
   return {...journey, saved: journey.saved.includes(id) ? journey.saved.filter(x => x !== id) : [...journey.saved, id]};
 }
+export function setDiscoverySaved(journey: Journey, id: string, shouldSave: boolean): Journey {
+  if (journey.saved.includes(id) === shouldSave) return journey;
+  return toggleSaved(journey, id);
+}
 export function markCompleted(journey: Journey, id: string): Journey {
   if (!ADVENTURES.some(a => a.id === id) || journey.completed.includes(id)) return journey;
   return {...journey, completed: [...journey.completed, id]};

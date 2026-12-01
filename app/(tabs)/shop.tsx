@@ -16,11 +16,9 @@ import {
   DeviceEventEmitter,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Linking from "expo-linking";
 import { Linking as RNLinking } from "react-native";
 import * as Haptics from "expo-haptics";
-import * as ExpoIAP from "expo-iap";
+import { createStoreSession, getStoreKit } from "../../features/commerce/storeKit";
 
 import { RABBIT_LABEL, PENCIL_TRACE, LANTERN_TRACE } from "../_lib/archiveArtifacts";
 import { useCoins } from "../context/CoinsContext";
@@ -34,7 +32,6 @@ import { useAiPlan } from "../context/AiPlanContext";
 
 import {
   catalog,
-  RETIRED_NEON_BUNDLE,
   isRetiredNeonBundle,
   CATEGORY_BORDER,
   dollarsToCoins,
@@ -61,9 +58,8 @@ const InsufficientCoinsModal =
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { canonId } from "../_lib/canonId";
 
-import { startCheckout } from "../utils/checkout";
-import { startCoinCheckout } from "../utils/coinCheckout";
-import { notifyCoinOrder } from "../utils/coin-order";
+import { checkMerchAvailability, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
+import { useAuthAlert } from "../_lib/useAuthAlert";
 import { showToast } from "../utils/toast";
 import { getArgDiscoveryState, markWhiteRabbitDiscovered, markArchiveFlag } from "../utils/argState";
 
@@ -83,30 +79,23 @@ import {
 } from "../_lib/aiSubscriptionIap";
 
 
-const InAppPurchases: any = ExpoIAP;
+
 
 // Staging must not initiate payments or finish unverified Apple transactions.
 function showStagingCheckoutClosed() {
   Alert.alert("Purchases unavailable in this preview", "This test build does not process payments. Your existing purchases are unchanged.");
 }
-function showIapDebug(step: string, extra?: any) {
-  const detail =
-    typeof extra === "string"
-      ? extra
-      : extra
-      ? JSON.stringify(extra, null, 2)
-      : "";
-
-  console.log(`[IAP DEBUG] ${step}`, detail || "No extra details");
-}
-
 async function getInAppPurchasesSafe() {
   if (Platform.OS === "web") {
     console.log("[IAP DEBUG] web platform detected; IAP unavailable on web");
     return null;
   }
 
-  return ExpoIAP;
+  try {
+    return getStoreKit();
+  } catch {
+    return null;
+  }
 }
 
 async function isIapAvailable() {
@@ -142,14 +131,6 @@ type QuickItem = {
   equipped: boolean;
 };
 
-type Order = {
-  id: string;
-  sku: string;
-  title: string;
-  status: "paid" | "fulfilled" | "shipped";
-  createdAt: number;
-};
-
 type CompanionEffectType =
   | "hearts"
   | "stars"
@@ -177,8 +158,6 @@ type AskMemoryConfig = {
 
 type IapUnavailableReason = "module_missing" | "connect_failed";
 
-const ORDERS_KEY = "@nova/orders";
-
 const REQUIRES_SHIPPING = new Set<Category>([
   "plushies",
   "clothing",
@@ -200,178 +179,11 @@ function isPhysicalMerchItem(item: any): boolean {
 }
 
 const NOVA_COIN_COPY = "Nova Coins are the in-app currency for digital items and the only currency you earn by studying.";
-const APPLE_PURCHASE_COPY = "On iOS, optional coin packs and premium items are separate Apple in-app purchases.";
+const ONE_TIME_UNAVAILABLE_COPY = "New coin packs and one-time digital purchases are unavailable until Nova can verify them.";
+const ONE_TIME_PENDING_COPY = "Nova cannot verify one-time Apple purchases yet. If you already paid, keep your Apple receipt for support.";
 const PHYSICAL_CHECKOUT_MESSAGE = NOVA_COIN_COPY + " Physical merchandise uses a separate checkout.";
 
 const NEON_BORDER = "#00E5FF";
-
-// Companion IAP lock is OFF so every digital item can use the same Apple IAP path.
-// Leave this false for the "make all digital items open IAP" build.
-const STRICT_TEST_COMPANION_IAP = false;
-const STRICT_TEST_COMPANION_PRODUCT_ID = "companion_nova_bunny_1";
-const STRICT_TEST_COMPANION_ITEM_IDS = new Set([
-  "companion_nova_bunny",
-  "companion_nova_bunny_1",
-  "nova_bunny",
-]);
-
-function isStrictCompanionTestItem(it: any): boolean {
-  const raw = String(it?.id || "").trim();
-  if (!raw) return false;
-  const normalized = raw.toLowerCase().replace(/[:\-]/g, "_");
-  const canonical = String(canonId(raw) || "").toLowerCase().replace(/[:\-]/g, "_");
-  return (
-    STRICT_TEST_COMPANION_ITEM_IDS.has(raw) ||
-    STRICT_TEST_COMPANION_ITEM_IDS.has(normalized) ||
-    STRICT_TEST_COMPANION_ITEM_IDS.has(canonical)
-  );
-}
-
-/**
- * App Store Connect product ID aliases.
- * These let the shop work even if local catalog IDs and ASC product IDs
- * are not identical.
- */
-const ASC_PRODUCT_ALIASES: Record<string, string> = {
-  // Coin packs
-  pack_1k: "coins_1000",
-  pack_5k: "coins_5000",
-  coins_1000: "coins_1000",
-  coins_5000: "coins_5000",
-
-  // Themes
-  theme_neon: "theme_neon",
-  theme_starry: "theme_starry",
-  theme_pink: "theme_pink",
-  theme_dark: "theme_dark",
-  theme_mint: "theme_mint",
-  theme_glitter: "theme_glitter",
-  theme_black_gold: "theme_black_gold",
-  theme_blackgold: "theme_black_gold",
-  theme_crimson: "theme_crimson_dream",
-  theme_crimson_dream: "theme_crimson_dream",
-  theme_emerald: "theme_emerald_wave",
-  theme_emerald_wave: "theme_emerald_wave",
-  theme_neon_purple: "theme_neon_purple",
-  theme_neonpurple: "theme_neon_purple",
-  theme_silver: "theme_silver_frost",
-  theme_silver_frost: "theme_silver_frost",
-
-  // Cursors
-  cursor_glow: "cursor_glow",
-  cursor_orb: "cursor_orb",
-  cursor_star_trail: "cursor_star_trail",
-  cursor_startrail: "cursor_star_trail",
-
-  // Ask memory
-  ask_memory_tier1: "ask_memory_tier1",
-  ask_memory_tier2: "ask_memory_tier2",
-  ask_memory_tier3: "ask_memory_tier3",
-  ask_memory_tier4: "ask_memory_tier4",
-
-  // Ask personalities
-  ask_personality_calm_focus: "ask_personality_calm_focus",
-  ask_personality_coach: "ask_personality_coach",
-  ask_personality_encouraging: "ask_personality_encouraging",
-  ask_personality_playful: "ask_personality_playful",
-  ask_personality_storyteller: "ask_personality_storyteller",
-
-  // Companions
-  companion_balloons: "companion_balloons",
-  companion_coins_rain: "companion_coins_rain",
-  companion_hearts: "companion_hearts",
-  companion_nova_bunny: "companion_nova_bunny_1",
-  companion_nova_bunny_1: "companion_nova_bunny_1",
-  companion_party_3d: "companion_party_3d",
-  companion_party_3d_2: "companion_party_3d_2",
-  companion_reading_buddy: "companion_reading_buddy",
-  companion_sleepy_moon: "companion_sleepy_moon",
-  companion_star_blow: "companion_star_blow",
-  companion_star_explode: "companion_star_explode",
-  companion_star_throw: "companion_star_throw",
-
-  // Legendary companions
-  companion_mecha_owl: "companion_mecha_owl",
-  companion_chrono_fox: "companion_chrono_fox",
-  companion_celestra: "companion_celestra",
-  companion_axolotl_oracle: "companion_axolotl_oracle",
-  companion_astral_nova: "companion_astral_nova",
-  companion_aetherwyrm: "companion_aetherwyrm",
-};
-
-function toUnderscoreId(raw: string | null | undefined) {
-  return String(raw || "")
-    .trim()
-    .toLowerCase()
-    .replace(/:/g, "_")
-    .replace(/-/g, "_");
-}
-
-function resolveStoreProductId(it: any): string | null {
-  const explicit =
-    (it as any)?.iapProductId ||
-    (it as any)?.meta?.iapProductId ||
-    (it as any)?.meta?.iapId ||
-    null;
-
-  if (explicit) return String(explicit);
-
-  const rawId = String((it as any)?.id || "");
-  const canonical = canonId(rawId);
-  const rawUnder = toUnderscoreId(rawId);
-  const canonUnder = toUnderscoreId(canonical);
-
-  return (
-    ASC_PRODUCT_ALIASES[rawId] ||
-    ASC_PRODUCT_ALIASES[canonical] ||
-    ASC_PRODUCT_ALIASES[rawUnder] ||
-    ASC_PRODUCT_ALIASES[canonUnder] ||
-    rawUnder ||
-    null
-  );
-}
-
-function normalizeIapProductIdSet(values: Array<string | null | undefined>) {
-  const out = new Set<string>();
-
-  for (const value of values) {
-    const raw = String(value || "").trim();
-    if (!raw) continue;
-
-    const under = toUnderscoreId(raw);
-    const canon = canonId(raw);
-    const canonUnder = toUnderscoreId(canon);
-
-    const variants = [
-      raw,
-      under,
-      canon,
-      canonUnder,
-      ASC_PRODUCT_ALIASES[raw],
-      ASC_PRODUCT_ALIASES[under],
-      ASC_PRODUCT_ALIASES[canon],
-      ASC_PRODUCT_ALIASES[canonUnder],
-    ].filter(Boolean) as string[];
-
-    for (const variant of variants) {
-      const cleaned = String(variant).trim();
-      if (cleaned) out.add(cleaned);
-    }
-  }
-
-  return Array.from(out);
-}
-
-function resolveStoreProductIdCandidates(it: any): string[] {
-  return normalizeIapProductIdSet([
-    (it as any)?.iapProductId,
-    (it as any)?.meta?.iapProductId,
-    (it as any)?.meta?.iapId,
-    (it as any)?.meta?.grantId,
-    (it as any)?.id,
-    resolveStoreProductId(it),
-  ]);
-}
 
 function showIapUnavailableAlert(
   reason: IapUnavailableReason = "module_missing"
@@ -664,29 +476,6 @@ function emitShopPurchaseCompleted(payload: {
   } catch (e) {
     console.warn("[shop] purchase achievement event failed", e);
   }
-}
-
-async function loadOrders(): Promise<Order[]> {
-  const raw = (await AsyncStorage.getItem(ORDERS_KEY)) || "[]";
-  try {
-    return JSON.parse(raw) as Order[];
-  } catch {
-    return [];
-  }
-}
-
-async function saveOrders(list: Order[]) {
-  await AsyncStorage.setItem(ORDERS_KEY, JSON.stringify(list));
-}
-
-async function persistOwnedPurchaseLocally(
-  _rawId: string | null | undefined
-) {
-  /*
-   * PurchasesContext.grant() is the only ownership writer. It persists to the
-   * current account/guest key and mirrors signed-in ownership to Supabase.
-   * Device-global purchase mirrors caused account data to leak into guests.
-   */
 }
 
 function makeIsOwnedAny(isOwnedFn: (id: string) => boolean) {
@@ -1163,140 +952,6 @@ function Card({
   );
 }
 
-function OrderSuccessModal({
-  visible,
-  title,
-  onClose,
-}: {
-  visible: boolean;
-  title?: string | null;
-  onClose: () => void;
-}) {
-  const { tokens } = useTheme();
-  const glow = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (!visible) return;
-    glow.setValue(0);
-    const anim = Animated.loop(
-      Animated.sequence([
-        Animated.timing(glow, {
-          toValue: 1,
-          duration: 900,
-          useNativeDriver: false,
-        }),
-        Animated.timing(glow, {
-          toValue: 0,
-          duration: 900,
-          useNativeDriver: false,
-        }),
-      ])
-    );
-    anim.start();
-    return () => anim.stop();
-  }, [visible, glow]);
-
-  const shadowOpacity = glow.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.35, 0.85],
-  });
-
-  return (
-    <Modal visible={visible} transparent animationType="fade">
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: "rgba(0,0,0,0.55)",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 24,
-        }}
-      >
-        <Animated.View
-          style={{
-            width: "100%",
-            maxWidth: 420,
-            borderRadius: 18,
-            overflow: "hidden",
-            shadowColor: "#00E5FF",
-            shadowOpacity: shadowOpacity as any,
-            shadowRadius: 24,
-            shadowOffset: { width: 0, height: 0 },
-          }}
-        >
-          <LinearGradient
-            colors={["#00111E", "#001D33"]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={{
-              padding: 18,
-              borderRadius: 18,
-              borderWidth: 1,
-              borderColor: "#00E5FF66",
-            }}
-          >
-            <View
-              style={{
-                borderRadius: 14,
-                padding: 16,
-                borderWidth: 1,
-                borderColor: "#00E5FF99",
-                backgroundColor: "rgba(0,229,255,0.08)",
-              }}
-            >
-              <Text
-                style={{
-                  color: "#9ff",
-                  fontSize: 20,
-                  fontWeight: "900",
-                  textAlign: "center",
-                  marginBottom: 8,
-                }}
-              >
-                Order Placed ✓
-              </Text>
-
-              <Text
-                style={{
-                  color: tokens.text as any,
-                  fontSize: 14,
-                  textAlign: "center",
-                  opacity: 0.9,
-                  marginBottom: 16,
-                }}
-              >
-                {title
-                  ? `“${title}” is confirmed. A confirmation was sent to your email.`
-                  : "Your order is confirmed. A confirmation was sent to your email."}
-              </Text>
-
-              <Pressable
-                onPress={onClose}
-                style={({ pressed }) => ({
-                  alignSelf: "center",
-                  minWidth: 160,
-                  alignItems: "center",
-                  paddingVertical: 12,
-                  paddingHorizontal: 16,
-                  borderRadius: 999,
-                  borderWidth: 1,
-                  borderColor: "#00E5FF",
-                  backgroundColor: pressed
-                    ? "rgba(0,229,255,0.25)"
-                    : "rgba(0,229,255,0.15)",
-                })}
-              >
-                <Text style={{ color: "#CFFFFF", fontWeight: "900" }}>
-                  Continue
-                </Text>
-              </Pressable>
-            </View>
-          </LinearGradient>
-        </Animated.View>
-      </View>
-    </Modal>
-  );
-}
 function ItemDetailModal({
   owner,
   visible,
@@ -2458,6 +2113,7 @@ export default function Shop() {
   } = useCompanion();
 
     const {
+    privacy: aiPrivacy,
     plan: currentAiPlan,
     subscriptionStatus:
       currentAiSubscriptionStatus,
@@ -2488,16 +2144,16 @@ export default function Shop() {
     isOwnedAny("cursor_orb") &&
     isOwnedAny("cursor_star_trail");
 
-  const [orders, setOrders] = useState<Order[]>([]);
   const [need, setNeed] = useState<number>(0);
   const [showInsufficient, setShowInsufficient] = useState(false);
-  const [showOrderSuccess, setShowOrderSuccess] = useState(false);
-  const [lastOrderTitle, setLastOrderTitle] = useState<string | null>(null);
-
-  const [addressVisible, setAddressVisible] = useState(false);
+  const [pendingMerch, setPendingMerch] = useState<MerchSelection | null>(null);
   const [addressSubmitting, setAddressSubmitting] = useState(false);
-  const [pendingItem, setPendingItem] = useState<any | null>(null);
-  const [pendingSize, setPendingSize] = useState<string | null>(null);
+  const requestingMerch = useRef(false);
+  const merchOwner = isAuthenticated && session.user.id === supabaseUserId ? String(supabaseUserId) : "";
+  const merchOwnerRef = useRef(merchOwner);
+  merchOwnerRef.current = merchOwner;
+  useEffect(() => { setPendingMerch(null); }, [merchOwner]);
+  const { alert: alertMerch, feedback: merchFeedback } = useAuthAlert();
 
   const [detailItem, setDetailItem] = useState<any | null>(null);
 
@@ -2559,18 +2215,10 @@ export default function Shop() {
   const MIN_FLOAT_SCALE = 0.7;
   const MAX_FLOAT_SCALE = 1.6;
 
-  const [iapReady, setIapReady] = useState(false);
-  const [availableIapProductIds, setAvailableIapProductIds] = useState<string[]>(
-    []
-  );
-  const processedPurchaseIdsRef = useRef<Set<string>>(new Set());
+  const [unverifiedOwner, setUnverifiedOwner] = useState<string | null>(null);
   const pendingIapProductIdRef = useRef<string | null>(null);
-  const pendingIapItemRef = useRef<any | null>(null);
   const iapPurchaseOwnerIdRef = useRef<string | null>(null);
-  const iapConnectedRef = useRef(false);
-  const iapProductsPromiseRef = useRef<Promise<string[]> | null>(null);
-  const purchaseUpdatedSubscriptionRef = useRef<{ remove: () => void } | null>(null);
-  const purchaseErrorSubscriptionRef = useRef<{ remove: () => void } | null>(null);
+  const storeSession = useRef<ReturnType<typeof createStoreSession> | null>(null);
   const iapPurchaseInFlightRef = useRef(false);
   const iapPurchaseStartedAtRef = useRef<number | null>(null);
   const purchaseResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2699,175 +2347,22 @@ export default function Shop() {
     };
   }, []);
 
-  const initialAddressValues = useMemo<Partial<AddressPayload>>(
-    () => ({
-      name:
-        (currentUser as any)?.displayName ||
-        (currentUser as any)?.username ||
-        (currentUser as any)?.name ||
-        "",
-      email:
-        (currentUser as any)?.contactEmail ||
-        (currentUser as any)?.email ||
-        "",
-    }),
-    [
-      (currentUser as any)?.displayName,
-      (currentUser as any)?.username,
-      (currentUser as any)?.name,
-      (currentUser as any)?.contactEmail,
-      (currentUser as any)?.email,
-    ]
-  );
-
   useEffect(() => {
-    (async () => {
-      const ord = await loadOrders();
-      setOrders(ord);
-
-      track("shop_state_hydrated", {
-        coins: coinsRef.current ?? coins ?? 0,
-        purchases_count: Object.keys(purchases || {}).length,
-        cursor: cursorId,
-        theme: themeId,
-        orders: ord.length,
-      });
-    })();
-  }, []);
-
-  const iapByProductId = useMemo(() => {
-    const m: Record<string, any> = {};
-
-    for (const it of catalog) {
-      const pid = resolveStoreProductId(it);
-      if (pid) {
-        m[String(pid)] = {
-          ...it,
-          iapProductId: pid,
-        };
-      }
-    }
-
-    for (const c of COMPANIONS as any[]) {
-      const pid = resolveStoreProductId(c);
-      if (pid) {
-        m[String(pid)] = {
-          id: c.id,
-          title: c.title,
-          desc: c.desc,
-          category: "companions",
-          image: c.image,
-          priceUSD: getCompanionUsdPrice(c),
-          priceCoins: c.coinPrice ?? 25000,
-          meta: (c as any)?.meta ?? {},
-          iapProductId: pid,
-        };
-      }
-    }
-
-    return m;
-  }, []);
-
-  const allIapProductIds = useMemo(() => {
-    return Object.keys(iapByProductId).filter(Boolean);
-  }, [iapByProductId]);
-
-  const resolveIapCatalogItem = (rawProductId: string | null | undefined) => {
-    const pid = String(rawProductId || "").trim();
-    if (!pid) return null;
-
-    // Retain fulfillment for legitimate historical StoreKit transactions,
-    // without advertising or requesting the retired product for new sales.
-    if (isRetiredNeonBundle(pid)) return RETIRED_NEON_BUNDLE;
-
-    const exact = iapByProductId[pid];
-    if (exact) return exact;
-
-    const under = toUnderscoreId(pid);
-    const alias =
-      ASC_PRODUCT_ALIASES[pid] ||
-      ASC_PRODUCT_ALIASES[under] ||
-      ASC_PRODUCT_ALIASES[canonId(pid)] ||
-      ASC_PRODUCT_ALIASES[canonId(under)];
-
-    if (alias && iapByProductId[alias]) {
-      return iapByProductId[alias];
-    }
-
-    const entry = Object.entries(iapByProductId).find(([key, value]) => {
-      const keyUnder = toUnderscoreId(key);
-      const valuePid = resolveStoreProductId(value as any);
-      return (
-        key === pid ||
-        keyUnder === under ||
-        String(valuePid || "") === pid ||
-        toUnderscoreId(String(valuePid || "")) === under
-      );
+    track("shop_state_hydrated", {
+      coins: coinsRef.current ?? coins ?? 0,
+      purchases_count: Object.keys(purchases || {}).length,
+      cursor: cursorId,
+      theme: themeId,
     });
-
-    if (entry?.[1]) return entry[1];
-
-    if (
-      pendingIapProductIdRef.current &&
-      toUnderscoreId(pendingIapProductIdRef.current) === under &&
-      pendingIapItemRef.current
-    ) {
-      return pendingIapItemRef.current;
-    }
-
-    if (pendingIapItemRef.current) {
-      const pendingResolved = resolveStoreProductId(pendingIapItemRef.current);
-      if (pendingResolved && toUnderscoreId(String(pendingResolved)) === under) {
-        return pendingIapItemRef.current;
-      }
-    }
-
-    return null;
-  };
-
-
-  const PROCESSED_IAP_TX_KEY = "@nova/iap-processed-transactions:v1";
+  }, []);
 
   const getPurchaseProductId = (purchase: any): string =>
     String(purchase?.productId || purchase?.id || "").trim();
-
-  const getPurchaseTransactionId = (purchase: any): string =>
-    String(
-      purchase?.transactionId ||
-        purchase?.id ||
-        purchase?.purchaseToken ||
-        purchase?.orderId ||
-        ""
-    ).trim();
-
-  const readProcessedIapTransactions = async (): Promise<Set<string>> => {
-    try {
-      const raw = await AsyncStorage.getItem(PROCESSED_IAP_TX_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return new Set(
-        Array.isArray(parsed) ? parsed.map((v) => String(v)).filter(Boolean) : []
-      );
-    } catch {
-      return new Set<string>();
-    }
-  };
-
-  const markIapTransactionProcessed = async (transactionId: string) => {
-    if (!transactionId) return;
-
-    const stored = await readProcessedIapTransactions();
-    stored.add(transactionId);
-
-    // Keep the newest bounded set so this cache cannot grow forever.
-    const values = Array.from(stored).slice(-500);
-    await AsyncStorage.setItem(PROCESSED_IAP_TX_KEY, JSON.stringify(values));
-  };
 
   const clearIapPurchasePendingState = () => {
     iapPurchaseInFlightRef.current = false;
     iapPurchaseStartedAtRef.current = null;
     pendingIapProductIdRef.current = null;
-    pendingIapItemRef.current = null;
     iapPurchaseOwnerIdRef.current = null;
     setPendingAiSubscriptionProductId(null);
 
@@ -2876,326 +2371,6 @@ export default function Shop() {
       purchaseResetTimerRef.current = null;
     }
   };
-
-  const ensureIapConnected = async () => {
-    const mod = await getInAppPurchasesSafe();
-
-    if (!mod || typeof mod.initConnection !== "function") {
-      console.warn("[IAP] expo-iap is unavailable in this runtime");
-      return false;
-    }
-
-    if (iapConnectedRef.current) return true;
-
-    try {
-      console.log("[IAP DEBUG] initConnection starting");
-      const connected = await mod.initConnection();
-      iapConnectedRef.current = connected !== false;
-      console.log("[IAP DEBUG] initConnection result", connected);
-      return iapConnectedRef.current;
-    } catch (e) {
-      console.warn("[IAP] initConnection failed", e);
-      iapConnectedRef.current = false;
-      return false;
-    }
-  };
-
-  const fetchIapProducts = async () => {
-    if (iapProductsPromiseRef.current) {
-      return iapProductsPromiseRef.current;
-    }
-
-    iapProductsPromiseRef.current = (async () => {
-      const available = await isIapAvailable();
-      if (!available) {
-        setIapReady(false);
-        setAvailableIapProductIds([]);
-        return [] as string[];
-      }
-
-      const connected = await ensureIapConnected();
-      if (!connected) {
-        setIapReady(false);
-        setAvailableIapProductIds([]);
-        return [] as string[];
-      }
-
-      try {
-        const ids = allIapProductIds;
-        if (!ids.length) {
-          setIapReady(true);
-          setAvailableIapProductIds([]);
-          return [] as string[];
-        }
-
-        const products = await ExpoIAP.fetchProducts({
-          skus: ids,
-          type: "in-app",
-        });
-
-        const returnedIds = (Array.isArray(products) ? products : [])
-          .map((product: any) => String(product?.id || product?.productId || ""))
-          .filter(Boolean);
-
-        console.log("[IAP DEBUG] expo-iap products loaded", {
-          requested: ids,
-          returned: returnedIds,
-        });
-
-        setAvailableIapProductIds(returnedIds);
-        setIapReady(true);
-
-        track("shop_iap_products_loaded", {
-          requested: ids.length,
-          returned: returnedIds.length,
-        });
-
-        return returnedIds;
-      } catch (e) {
-        console.warn("[IAP] fetchProducts failed", e);
-        setIapReady(false);
-        setAvailableIapProductIds([]);
-        return [] as string[];
-      } finally {
-        iapProductsPromiseRef.current = null;
-      }
-    })();
-
-    return iapProductsPromiseRef.current;
-  };
-
-  const fetchAiSubscriptionProducts = async () => {
-    const available = await isIapAvailable();
-
-    if (!available) {
-      setAiSubscriptionProductsById({});
-      return {};
-    }
-
-    const connected = await ensureIapConnected();
-
-    if (!connected) {
-      setAiSubscriptionProductsById({});
-      return {};
-    }
-
-    try {
-      const products =
-        await fetchNovaAiSubscriptionProducts();
-
-      const byId: Record<string, any> = {};
-
-      for (const product of products) {
-        const productId = String(
-          product?.id ||
-            product?.productId ||
-            ""
-        ).trim();
-
-        if (
-          productId &&
-          isNovaAiSubscriptionProductId(
-            productId
-          )
-        ) {
-          byId[productId] = product;
-        }
-      }
-
-      setAiSubscriptionProductsById(
-        byId
-      );
-
-      console.log(
-        "[AI IAP] subscriptions loaded",
-        Object.keys(byId)
-      );
-
-      return byId;
-    } catch (error) {
-      console.warn(
-        "[AI IAP] subscription fetch failed",
-        error
-      );
-
-      setAiSubscriptionProductsById(
-        {}
-      );
-
-      return {};
-    }
-  };
-
-  const fulfillDigitalItem = async (
-      it: any,
-      productId?: string,
-      options?: { autoEquip?: boolean; source?: string }
-    ) => {
-    const autoEquip = options?.autoEquip !== false;
-    const equipSource = options?.source || "iap_purchase";
-    if (isComingSoon(it)) {
-      track("shop_blocked_fulfill_coming_soon", {
-        sku: it?.id,
-        category: it?.category,
-      });
-      return;
-    }
-
-    if (it.category === "coin_pack") {
-      const meta = (it as any)?.meta ?? {};
-      const amt =
-        meta.coinAmount ??
-        (it as any).coinAmount ??
-        dollarsToCoins(it.priceUSD ?? 0);
-
-      const cur = coinsRef.current ?? coins ?? 0;
-      const nextCoins = cur + (amt || 0);
-      coinsRef.current = nextCoins;
-      await setCoins(nextCoins);
-
-      showIapDebug("fulfill_success", {
-        productId,
-        itemId: it.id,
-        category: it.category,
-      });
-
-      track("shop_coins_added", {
-        amount: amt,
-        via: "iap",
-        sku: it.id,
-      });
-      return;
-    }
-
-    if (it.category === "bundle") {
-      const grants: string[] =
-        (it as any)?.meta?.bundleGrants ||
-        (it as any)?.bundleGrants ||
-        [];
-
-      if (Array.isArray(grants) && grants.length) {
-        const normalized = grants.map((x) => canonId(x) || x);
-
-        for (const gid of normalized) {
-          await grantAny(gid);
-          await persistOwnedPurchaseLocally(gid);
-        }
-
-        showIapDebug("fulfill_success", {
-          productId,
-          itemId: it.id,
-          category: it.category,
-        });
-
-        track("shop_purchase_complete", {
-          sku: it.id,
-          category: "bundle",
-          mode: "iap",
-          grants: normalized,
-        });
-
-        const firstTheme = normalized.find((x) =>
-          String(x).startsWith("theme:")
-        );
-        const firstCursor = normalized.find((x) =>
-          String(x).startsWith("cursor:")
-        );
-
-        if (autoEquip && firstTheme)
-          equipThemeImmediate(firstTheme, { source: equipSource });
-        if (autoEquip && firstCursor)
-          await equipCursorImmediate(firstCursor, { source: equipSource });
-
-        return;
-      }
-
-      const fallbackId = canonId(it.id) || it.id;
-      await grantAny(fallbackId);
-      await persistOwnedPurchaseLocally(fallbackId);
-
-      showIapDebug("fulfill_success", {
-        productId,
-        itemId: it.id,
-        category: it.category,
-      });
-
-      track("shop_purchase_complete", {
-        sku: fallbackId,
-        category: "bundle",
-        mode: "iap",
-        note: "bundleGrants missing",
-      });
-      return;
-    }
-
-    const grantIdRaw = (it as any)?.meta?.grantId || it.id;
-    const grantId = canonId(grantIdRaw) || grantIdRaw;
-
-    await grantAny(grantId);
-    await persistOwnedPurchaseLocally(grantId);
-    await persistOwnedPurchaseLocally((it as any)?.id || null);
-    await persistOwnedPurchaseLocally(resolveStoreProductId(it));
-
-    showIapDebug("fulfill_success", {
-      productId,
-      itemId: it.id,
-      category: it.category,
-    });
-
-    track("shop_purchase_complete", {
-      sku: grantId,
-      category: it.category,
-      mode: "iap",
-    });
-
-    if (autoEquip && it.category === "theme")
-      equipThemeImmediate(grantId, { source: equipSource });
-    if (autoEquip && it.category === "cursor")
-      await equipCursorImmediate(grantId, { source: equipSource });
-
-    if (autoEquip && it.category === "companions") {
-      await equipCompanion(grantId).catch(() => {});
-    }
-
-    if (it.category === "ask_memory") {
-      const cfg = resolveAskMemoryConfigFromItem(it);
-
-      if (!cfg) {
-        console.warn(
-          "[shop] ask_memory purchased but meta is missing tier/limit"
-        );
-      } else if (typeof setAskMemoryConfig === "function") {
-        await setAskMemoryConfig(cfg.tier, cfg.limit);
-      } else {
-        await updateAskMemoryProfile(
-          (currentUser as any)?.id ?? null,
-          cfg
-        );
-      }
-    }
-
-    if (it.category === "ask_personality") {
-      const pid = resolveAskPersonalityFromItem(it);
-
-      if (!pid) {
-        console.warn(
-          "[shop] ask_personality purchased but meta is missing personalityId"
-        );
-      } else if (typeof setAskPersonality === "function") {
-        /**
-         * Newly purchased teaching styles become selected immediately.
-         * The Ask dropdown can switch to any other owned style afterward.
-         */
-        await Promise.resolve(setAskPersonality(pid));
-      } else {
-        await updateAskPersonalityProfile(
-          (currentUser as any)?.id ?? null,
-          pid
-        );
-      }
-    }
-  };
-
 
   const processCompletedAiSubscriptionPurchase =
     async (
@@ -3312,7 +2487,7 @@ export default function Shop() {
          * verified and persisted the entitlement.
          */
         try {
-          await ExpoIAP.finishTransaction({
+          await getStoreKit().finishTransaction({
             purchase,
             isConsumable: false,
           });
@@ -3408,167 +2583,6 @@ export default function Shop() {
       }
     };
 
-  const processCompletedIapPurchase = async (
-    purchase: any,
-    fallbackItem?: any,
-    options?: { restored?: boolean }
-  ) => {
-    if (STAGING_CHECKOUT_CLOSED) return false;
-    const restored = options?.restored === true;
-    const expectedOwnerId =
-      iapPurchaseOwnerIdRef.current ||
-      supabaseUserId ||
-      null;
-
-    if (
-      !supabaseUserId ||
-      (expectedOwnerId &&
-        expectedOwnerId !== supabaseUserId)
-    ) {
-      console.warn(
-        "[IAP] refusing to grant a purchase without the matching signed-in account",
-        {
-          expectedOwnerId,
-          currentOwnerId: supabaseUserId ?? null,
-          restored,
-        }
-      );
-
-      if (!restored) {
-        Alert.alert(
-          "Sign in required",
-          "Sign in to the account that started this purchase, then use Restore Apple Purchases."
-        );
-      }
-
-      clearIapPurchasePendingState();
-      return false;
-    }
-
-    const productId =
-      getPurchaseProductId(purchase) || pendingIapProductIdRef.current || "";
-    const item =
-      resolveIapCatalogItem(productId) ||
-      fallbackItem ||
-      pendingIapItemRef.current;
-
-    if (!item) {
-      console.warn("[IAP] Could not resolve purchased item", {
-        productId,
-        purchase,
-      });
-      clearIapPurchasePendingState();
-      return false;
-    }
-
-    const transactionId = getPurchaseTransactionId(purchase);
-    const persistedTransactions = await readProcessedIapTransactions();
-    const alreadyProcessed =
-      !!transactionId &&
-      (processedPurchaseIdsRef.current.has(transactionId) ||
-        persistedTransactions.has(transactionId));
-    const isConsumable = item?.category === "coin_pack";
-
-    try {
-      /*
-       * Non-consumable ownership is idempotent and must be reasserted during
-       * every restore, even when this transaction ID was processed before.
-       * The old code skipped fulfillment for processed IDs, so a stale local
-       * or Supabase hydrate could permanently hide a legitimate Apple purchase.
-       * Consumable coin packs remain transaction-ID guarded to prevent double
-       * credits.
-       */
-      if (!alreadyProcessed || !isConsumable) {
-        await fulfillDigitalItem(item, productId, {
-          autoEquip: !restored && !alreadyProcessed,
-          source: restored ? "iap_restore" : "iap_purchase",
-        });
-
-        if (!isConsumable) {
-          await persistOwnedPurchaseLocally((item as any)?.id || null);
-          await persistOwnedPurchaseLocally(
-            (item as any)?.meta?.grantId || null
-          );
-          await persistOwnedPurchaseLocally(productId);
-          await persistOwnedPurchaseLocally(
-            canonId((item as any)?.id || "") || null
-          );
-        }
-      }
-
-      if (!alreadyProcessed) {
-        if (transactionId) {
-          processedPurchaseIdsRef.current.add(transactionId);
-          await markIapTransactionProcessed(transactionId);
-        }
-
-        const fallbackPurchaseStamp = String(
-          purchase?.transactionDate ??
-            purchase?.purchaseTime ??
-            purchase?.purchaseDate ??
-            purchase?.purchaseToken ??
-            purchase?.originalTransactionIdentifierIOS ??
-            Date.now()
-        );
-
-        emitShopPurchaseCompleted({
-          purchaseKey: transactionId
-            ? `iap:${transactionId}`
-            : `iap:${productId}:${fallbackPurchaseStamp}`,
-          source: restored ? "iap_restore" : "iap",
-          sku: (item as any)?.id || productId,
-          category: (item as any)?.category || null,
-          inventoryBacked: (item as any)?.category !== "coin_pack",
-          ownedCountBefore: Object.keys(purchases || {}).length,
-        });
-      } else {
-        console.log("[IAP DEBUG] existing transaction entitlement refreshed", {
-          transactionId,
-          productId,
-          isConsumable,
-          restored,
-        });
-      }
-
-      try {
-        await ExpoIAP.finishTransaction({
-          purchase,
-          isConsumable,
-        });
-
-        console.log("[IAP DEBUG] transaction finished", {
-          transactionId,
-          productId,
-          isConsumable,
-          restored,
-        });
-      } catch (finishError) {
-        /*
-         * getAvailablePurchases may return an already-finished StoreKit 2
-         * entitlement. Ownership has already been safely refreshed above, so
-         * a harmless second-finish failure must not make the restore disappear.
-         */
-        console.warn("[IAP] finishTransaction did not complete", {
-          transactionId,
-          productId,
-          restored,
-          finishError,
-        });
-      }
-
-      try {
-        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-      } catch {}
-
-      clearIapPurchasePendingState();
-      return true;
-    } catch (error) {
-      console.warn("[IAP] purchase fulfillment failed", error);
-      clearIapPurchasePendingState();
-      return false;
-    }
-  };
-
   const restoreAvailableIapPurchases = async (silent = true) => {
     if (STAGING_CHECKOUT_CLOSED) { if (!silent) showStagingCheckoutClosed(); return 0; }
     if (!isAuthenticated) {
@@ -3585,15 +2599,16 @@ export default function Shop() {
 
     setRestoringIapPurchases(true);
     try {
+      const session = storeSession.current;
       const available = await isIapAvailable();
-      const connected = available ? await ensureIapConnected() : false;
+      const connected = available ? await session?.open() : false;
 
       if (!available || !connected) {
         if (!silent) showIapUnavailableAlert(available ? "connect_failed" : "module_missing");
         return 0;
       }
 
-      const storePurchases = await ExpoIAP.getAvailablePurchases();
+      const storePurchases = await getStoreKit().getAvailablePurchases();
       if (!Array.isArray(storePurchases) || !storePurchases.length) {
         if (!silent) {
           Alert.alert(
@@ -3605,7 +2620,9 @@ export default function Shop() {
       }
 
       let restoredCount = 0;
+      let hasUnsupportedItems = false;
       for (const purchase of storePurchases) {
+        if (storeSession.current !== session) return restoredCount;
         const productId =
           getPurchaseProductId(purchase);
 
@@ -3629,41 +2646,13 @@ export default function Shop() {
           continue;
         }
 
-        const item =
-          resolveIapCatalogItem(
-            productId
-          );
-
-        if (
-          !item ||
-          item?.category === "coin_pack"
-        ) {
-          continue;
-        }
-
-        const ok =
-          await processCompletedIapPurchase(
-            purchase,
-            item,
-            {
-              restored: true,
-            }
-          );
-
-        if (ok) {
-          restoredCount += 1;
-        }
+        hasUnsupportedItems = true;
       }
 
+      if (hasUnsupportedItems) setUnverifiedOwner(supabaseUserId);
       if (!silent) {
-        Alert.alert(
-          restoredCount > 0 ? "Purchases restored" : "Nothing to restore",
-          restoredCount === 1
-            ? "Your Apple purchase was restored."
-            : restoredCount > 1
-            ? `${restoredCount} Apple purchases were restored.`
-            : "No matching Nova Tutoring purchases were found."
-        );
+        const summary = restoredCount ? "Your verified subscription was restored." : "No subscription was restored.";
+        Alert.alert("Restore Apple purchases", hasUnsupportedItems ? summary + " " + ONE_TIME_PENDING_COPY : summary);
       }
 
       return restoredCount;
@@ -3682,34 +2671,6 @@ export default function Shop() {
     }
   };
 
-  const findExistingStorePurchaseForItem = async (
-    item: any,
-    candidateProductIds: string[]
-  ) => {
-    if (item?.category === "coin_pack") return null;
-
-    try {
-      const storePurchases = await ExpoIAP.getAvailablePurchases();
-      const candidateSet = new Set(
-        normalizeIapProductIdSet(candidateProductIds).map(toUnderscoreId)
-      );
-
-      return (
-        (Array.isArray(storePurchases) ? storePurchases : []).find(
-          (purchase: any) => {
-            const purchaseIds = normalizeIapProductIdSet([
-              getPurchaseProductId(purchase),
-            ]).map(toUnderscoreId);
-            return purchaseIds.some((id) => candidateSet.has(id));
-          }
-        ) || null
-      );
-    } catch (error) {
-      console.warn("[IAP] existing entitlement lookup failed", error);
-      return null;
-    }
-  };
-
   const buyAiSubscription = async (
     plan: any
   ) => {
@@ -3719,6 +2680,11 @@ export default function Shop() {
         "Sign in required",
         "Please sign in or create an account before subscribing to Nova AI."
       );
+      return;
+    }
+
+    if (!aiPrivacy.granted || !(await aiPrivacy.authorize())) {
+      Alert.alert("Online tutoring is unavailable", "Check AI privacy in Ask Nova before starting a new subscription.");
       return;
     }
 
@@ -3869,6 +2835,7 @@ export default function Shop() {
       }
     }
 
+    const session = storeSession.current;
     const available =
       await isIapAvailable();
 
@@ -3880,7 +2847,7 @@ export default function Shop() {
     }
 
     const connected =
-      await ensureIapConnected();
+      await session?.open();
 
     if (!connected) {
       showIapUnavailableAlert(
@@ -3923,6 +2890,7 @@ export default function Shop() {
         }
       }
 
+      if (storeSession.current !== session || iapPurchaseInFlightRef.current) return;
       if (!storeProduct) {
         Alert.alert(
           "Subscription unavailable",
@@ -3933,19 +2901,6 @@ export default function Shop() {
 
       pendingIapProductIdRef.current =
         productId;
-
-      pendingIapItemRef.current = {
-        id: `ai_subscription:${String(
-          plan?.id || productId
-        )}`,
-        title:
-          plan?.displayName ||
-          "Nova AI",
-        category:
-          "ai_subscription",
-        iapProductId:
-          productId,
-      };
 
       iapPurchaseOwnerIdRef.current =
         supabaseUserId;
@@ -4023,211 +2978,17 @@ export default function Shop() {
     }
   };
 
-  const buyWithIap = async (it: any) => {
-    if (STAGING_CHECKOUT_CLOSED) { showStagingCheckoutClosed(); return; }
-    if (isRetiredNeonBundle(it?.id) || isRetiredNeonBundle(resolveStoreProductId(it))) return;
-    if (!isAuthenticated) {
-      Alert.alert(
-        "Sign in required",
-        "Please sign in or create an account before making an Apple purchase. This keeps purchases attached to the correct Nova Tutoring account."
-      );
-      return;
-    }
-
-    console.log("[IAP DEBUG] buyWithIap invoked", {
-      itemId: it?.id,
-      category: it?.category,
-    });
-
-    if (iapPurchaseInFlightRef.current) {
-      const startedAt = iapPurchaseStartedAtRef.current ?? 0;
-      const isStale = !startedAt || Date.now() - startedAt > 45000;
-
-      if (isStale) {
-        console.warn("[IAP] clearing stale purchase lock", {
-          pendingProductId: pendingIapProductIdRef.current,
-          startedAt,
-        });
-        clearIapPurchasePendingState();
-      } else {
-        Alert.alert(
-          "Purchase in progress",
-          "Please finish or cancel the current Apple purchase first."
-        );
-        return;
-      }
-    }
-
-    if (
-      STRICT_TEST_COMPANION_IAP &&
-      it?.category === "companions" &&
-      !isStrictCompanionTestItem(it)
-    ) {
-      Alert.alert(
-        "Companion IAP test mode",
-        "Right now this build is locked to the Nova Bunny companion for IAP testing."
-      );
-      return;
-    }
-
-    if (isComingSoon(it)) {
-      Alert.alert("Coming soon", COMING_SOON_TEXT);
-      return;
-    }
-
-    const candidatePids =
-      STRICT_TEST_COMPANION_IAP &&
-      it?.category === "companions" &&
-      isStrictCompanionTestItem(it)
-        ? [STRICT_TEST_COMPANION_PRODUCT_ID]
-        : resolveStoreProductIdCandidates(it);
-
-    if (!candidatePids.length) {
-      Alert.alert(
-        "IAP not configured",
-        "This item is missing a usable App Store product ID."
-      );
-      return;
-    }
-
-    const available = await isIapAvailable();
-    if (!available) {
-      showIapUnavailableAlert("module_missing");
-      return;
-    }
-
-    const connected = await ensureIapConnected();
-    if (!connected) {
-      showIapUnavailableAlert("connect_failed");
-      return;
-    }
-
-    try {
-      const existingPurchase = await findExistingStorePurchaseForItem(
-        it,
-        candidatePids
-      );
-
-      if (existingPurchase) {
-        const restored = await processCompletedIapPurchase(
-          existingPurchase,
-          it,
-          { restored: true }
-        );
-
-        if (restored) {
-          Alert.alert(
-            "Purchase restored",
-            `${String(it?.title || "This item")} was already purchased with this Apple account and has been restored.`
-          );
-        }
-        return;
-      }
-
-      const requestedIds = Array.from(new Set(candidatePids));
-      const products = await ExpoIAP.fetchProducts({
-        skus: requestedIds,
-        type: "in-app",
-      });
-
-      const candidateSet = new Set(normalizeIapProductIdSet(candidatePids));
-      const eligibleProducts = (Array.isArray(products) ? products : []).filter(
-        (product: any) => {
-          const id = String(product?.id || product?.productId || "").trim();
-          return normalizeIapProductIdSet([id]).some((v) =>
-            candidateSet.has(v)
-          );
-        }
-      );
-
-      const product = eligibleProducts[0];
-      const productId = String(
-        product?.id ||
-          (product as any)?.productId ||
-          requestedIds[0] ||
-          ""
-      ).trim();
-
-      if (!product || !productId) {
-        Alert.alert(
-          "IAP unavailable for item",
-          `Apple did not return a matching product for ${String(it?.id || "this item")}.`
-        );
-        return;
-      }
-
-      pendingIapProductIdRef.current = productId;
-      pendingIapItemRef.current = it;
-      iapPurchaseOwnerIdRef.current = supabaseUserId;
-      iapPurchaseInFlightRef.current = true;
-      iapPurchaseStartedAtRef.current = Date.now();
-
-      // Safety reset only. Successful/cancelled flows clear this from listeners.
-      purchaseResetTimerRef.current = setTimeout(() => {
-        console.warn("[IAP] purchase request timed out; clearing local lock", {
-          productId,
-          itemId: it?.id,
-        });
-        clearIapPurchasePendingState();
-      }, 45000);
-
-      track("shop_iap_purchase_start", {
-        productId,
-        sku: it.id,
-        category: it.category,
-      });
-
-      console.log("[IAP DEBUG] requestPurchase starting", {
-        productId,
-        itemId: it?.id,
-      });
-
-      // The actual result is delivered to purchaseUpdatedListener or
-      // purchaseErrorListener. Never credit from this return value.
-      await ExpoIAP.requestPurchase({
-        request: {
-          apple: { sku: productId },
-          google: { skus: [productId] },
-        },
-        type: "in-app",
-      });
-    } catch (e: any) {
-      const message = String(e?.message || e || "");
-      const code = String(e?.code || "").toLowerCase();
-      const lower = message.toLowerCase();
-
-      console.warn("[IAP] requestPurchase failed", e);
-      clearIapPurchasePendingState();
-
-      if (
-        code.includes("cancel") ||
-        lower.includes("cancel") ||
-        lower.includes("user cancelled")
-      ) {
-        track("shop_iap_cancelled", { sku: it?.id });
-        return;
-      }
-
-      Alert.alert("Purchase error", message || "Could not start the purchase.");
-    }
-  };
-
   useEffect(() => {
     let mounted = true;
-
-    const startIap = async () => {
-      if (STAGING_CHECKOUT_CLOSED) return;
-      if (!(await isIapAvailable())) return;
+    let updates: { remove: () => void } | undefined;
+    let errors: { remove: () => void } | undefined;
+    const startIap = (store: ReturnType<typeof getStoreKit>) => {
+      if (STAGING_CHECKOUT_CLOSED || !isAuthenticated) throw new Error("Apple purchases unavailable");
 
       // Register listeners before starting any purchase request.
-      purchaseUpdatedSubscriptionRef.current =
-        ExpoIAP.purchaseUpdatedListener(async (purchase: any) => {
+      updates =
+        store.purchaseUpdatedListener(async (purchase: any) => {
           if (!mounted) return;
-
-          console.log("[IAP DEBUG] purchaseUpdatedListener fired", {
-            productId: getPurchaseProductId(purchase),
-            transactionId: getPurchaseTransactionId(purchase),
-          });
 
           const productId =
             getPurchaseProductId(
@@ -4248,15 +3009,12 @@ export default function Shop() {
             return;
           }
 
-          await processCompletedIapPurchase(
-            purchase,
-            pendingIapItemRef.current || undefined,
-            { restored: false }
-          );
+          // Leave unverified one-time transactions pending with Apple.
+          setUnverifiedOwner(supabaseUserId);
         });
 
-      purchaseErrorSubscriptionRef.current =
-        ExpoIAP.purchaseErrorListener((error: any) => {
+      errors =
+        store.purchaseErrorListener((error: any) => {
           if (!mounted) return;
 
           const message = String(error?.message || error || "");
@@ -4277,29 +3035,19 @@ export default function Shop() {
           Alert.alert("Purchase error", message || "The purchase failed.");
         });
 
-      const connected = await ensureIapConnected();
-      if (!connected || !mounted) return;
-
-      await fetchIapProducts();
-      await fetchAiSubscriptionProducts();
-
-      // Restore only for an authenticated Nova account. StoreKit entitlements
-      // must never be silently granted into an anonymous guest profile.
-      if (isAuthenticated) {
-        await restoreAvailableIapPurchases(true);
-      }
     };
-
-    void startIap();
+    const session = createStoreSession(startIap, () => {
+      updates?.remove();
+      errors?.remove();
+      updates = undefined;
+      errors = undefined;
+    });
+    storeSession.current = session;
 
     return () => {
       mounted = false;
-
-      purchaseUpdatedSubscriptionRef.current?.remove?.();
-      purchaseUpdatedSubscriptionRef.current = null;
-
-      purchaseErrorSubscriptionRef.current?.remove?.();
-      purchaseErrorSubscriptionRef.current = null;
+      storeSession.current = null;
+      session.dispose();
 
       if (purchaseResetTimerRef.current) {
         clearTimeout(purchaseResetTimerRef.current);
@@ -4307,78 +3055,12 @@ export default function Shop() {
       }
 
       pendingIapProductIdRef.current = null;
-      pendingIapItemRef.current = null;
       iapPurchaseOwnerIdRef.current = null;
-      iapProductsPromiseRef.current = null;
       iapPurchaseInFlightRef.current = false;
       iapPurchaseStartedAtRef.current = null;
 
-      if (iapConnectedRef.current) {
-        void ExpoIAP.endConnection().catch((e: any) =>
-          console.warn("[IAP] endConnection failed", e)
-        );
-        iapConnectedRef.current = false;
-      }
     };
   }, [supabaseUserId, isAuthenticated]);
-
-  useEffect(() => {
-    const onUrl = async (event: { url: string }) => {
-      if (STAGING_CHECKOUT_CLOSED) return;
-      const { queryParams, path } = Linking.parse(event.url);
-      const sku = (queryParams?.sku as string) || "";
-      track("shop_return_deeplink", { url: event.url, path, sku });
-      if (!sku) return;
-
-      const it = catalog.find((x) => x.id === sku);
-      if (!it) return;
-
-      const requiresShip =
-        REQUIRES_SHIPPING.has(it.category as Category) ||
-        (it.category === "bundle" && !!(it as any)?.meta?.requiresShipping);
-
-      if (!requiresShip) {
-        console.warn("[shop] Ignoring non-shipping Stripe return for", it.id);
-        return;
-      }
-
-      const order: Order = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        sku: it.id,
-        title: it.title,
-        status: "paid",
-        createdAt: Date.now(),
-      };
-      setOrders((prev) => {
-        const next = [order, ...prev];
-        void saveOrders(next);
-        track("shop_order_created", { sku: it.id, title: it.title });
-        return next;
-      });
-
-      emitShopPurchaseCompleted({
-        purchaseKey: `stripe:${event.url}`,
-        source: "stripe",
-        sku: it.id,
-        category: it.category,
-        inventoryBacked: false,
-        ownedCountBefore: Object.keys(purchases || {}).length,
-      });
-
-      setLastOrderTitle(it.title);
-      setShowOrderSuccess(true);
-    };
-
-    const sub = RNLinking.addEventListener("url", onUrl);
-    Linking.getInitialURL().then((url) => url && onUrl({ url }));
-    return () => sub.remove();
-  }, []);
-
-  async function markOwned(id: string) {
-    const grantId = canonId(id) || id;
-    await grantAny(grantId);
-    track("shop_owned_marked", { id: grantId });
-  }
 
   function equipThemeImmediate(shopThemeId: string, meta?: Record<string, any>) {
     const cid = canonId(shopThemeId);
@@ -4686,7 +3368,7 @@ export default function Shop() {
     if (STAGING_CHECKOUT_CLOSED && supabaseUserId) { showStagingCheckoutClosed(); return; }
     if (isRetiredNeonBundle(it?.id)) return;
     if (isPhysicalMerchItem(it)) {
-      Alert.alert(
+      alertMerch(
         "Physical merchandise",
         PHYSICAL_CHECKOUT_MESSAGE
       );
@@ -4714,42 +3396,6 @@ export default function Shop() {
     }
 
     if (it.category === "ask_memory" || it.category === "ask_personality") {
-      return;
-    }
-
-    if (REQUIRES_SHIPPING.has(it.category as Category)) {
-      const curCoins = coinsRef.current ?? coins ?? 0;
-      if (curCoins < price) {
-        setNeed(price - curCoins);
-        setShowInsufficient(true);
-        track("shop_modal_insufficient_shown", {
-          needed: price - curCoins,
-          sku: it.id,
-          via: "coins_shipping",
-        });
-        return;
-      }
-
-      const sizeKey =
-        it.stripeProductId ||
-        it.productId ||
-        (it.stripe && it.stripe.productId) ||
-        it.id;
-
-      const chosen = meta?.size || (getSizesFor(sizeKey)[0] ?? null);
-
-      track("shop_coin_checkout_start", {
-        sku: it.id,
-        category: it.category,
-        price,
-        size: chosen || null,
-        via: "coins",
-        withAddress: true,
-      });
-
-      setPendingItem({ ...it, priceCoins: price });
-      setPendingSize(chosen);
-      setAddressVisible(true);
       return;
     }
 
@@ -4872,301 +3518,59 @@ export default function Shop() {
   }
 
   async function handleAddressConfirm(addr: AddressPayload) {
-    if (STAGING_CHECKOUT_CLOSED) { showStagingCheckoutClosed(); return; }
-    const it = pendingItem;
-    if (!it) return;
-
-    if (isPhysicalMerchItem(it)) {
-      setAddressVisible(false);
-      setPendingItem(null);
-      setPendingSize(null);
-      Alert.alert(
-        "Physical merchandise",
-        PHYSICAL_CHECKOUT_MESSAGE
-      );
-      track("shop_blocked_legacy_coin_address_checkout", {
-        sku: it?.id,
-        category: it?.category,
-      });
-      return;
-    }
-
+    if (STAGING_CHECKOUT_CLOSED) return;
+    if (!pendingMerch || pendingMerch.owner !== merchOwnerRef.current || requestingMerch.current) return;
+    requestingMerch.current = true;
+    setAddressSubmitting(true);
     try {
-      setAddressSubmitting(true);
-
-      const size = pendingSize;
-      const priceCoins = it.priceCoins ?? 0;
-
-      const curCoins = coinsRef.current ?? coins ?? 0;
-      if (curCoins < priceCoins) {
-        setAddressSubmitting(false);
-        setAddressVisible(false);
-        setPendingItem(null);
-        setPendingSize(null);
-
-        setNeed(priceCoins - curCoins);
-        setShowInsufficient(true);
-        track("shop_modal_insufficient_shown", {
-          needed: priceCoins - curCoins,
-          sku: it.id,
-          via: "coins_address_confirm",
-        });
-        return;
+      await openMerchCheckout(pendingMerch, addr, async (url) => {
+        if (pendingMerch.owner !== merchOwnerRef.current) throw new Error("Account changed.");
+        if (Platform.OS === "web") {
+          const location = (globalThis as { location?: { assign(url: string): void } }).location;
+          if (!location) throw new Error("Checkout navigation is unavailable.");
+          location.assign(url);
+        } else {
+          await RNLinking.openURL(url);
+        }
+      });
+    } catch (error) {
+      if (pendingMerch.owner === merchOwnerRef.current) {
+        alertMerch("Physical merchandise", error instanceof Error ? error.message : "Checkout is unavailable.");
       }
-
-      const nextCoins = curCoins - priceCoins;
-      coinsRef.current = nextCoins;
-      await setCoins(nextCoins);
-
-      await markOwned(it.id);
-
-      const userForOrder =
-        currentUser &&
-        ((currentUser as any).contactEmail ||
-          (currentUser as any).email ||
-          (currentUser as any).username)
-          ? {
-              id: (currentUser as any).id,
-              username:
-                (currentUser as any).username ??
-                (currentUser as any).name ??
-                undefined,
-              displayName:
-                (currentUser as any).displayName ??
-                (currentUser as any).name ??
-                (currentUser as any).username ??
-                undefined,
-              contactEmail:
-                (currentUser as any).contactEmail ??
-                (currentUser as any).email ??
-                null,
-              email:
-                (currentUser as any).contactEmail ??
-                (currentUser as any).email ??
-                null,
-            }
-          : undefined;
-
-      track("shop_coin_checkout_confirm_address", {
-        sku: it.id,
-        category: it.category,
-        priceCoins,
-        size: size || null,
-      });
-
-      startCoinCheckout({
-        id: it.id,
-        title: it.title,
-        priceCoins,
-        imageUrl: undefined,
-        category: it.category,
-        size: size || null,
-        user: userForOrder,
-        address: addr,
-      });
-
-      const a: any = addr || {};
-      const shippingName =
-        addr.name ||
-        a.fullName ||
-        a.recipient ||
-        userForOrder?.displayName ||
-        userForOrder?.username ||
-        "Nova customer";
-
-      const phone = a.phone || a.contactPhone || a.phoneNumber || "";
-      const address1 = a.address1 || a.line1 || a.addressLine1 || "";
-      const address2 = a.address2 || a.line2 || a.addressLine2 || "";
-      const city = a.city || "";
-      const state = a.state || a.region || "";
-      const postalCode = a.postalCode || a.zip || "";
-      const country = a.country || "";
-      const notes = a.notes || "";
-
-      void notifyCoinOrder({
-        coins: priceCoins,
-        user: userForOrder ?? null,
-        item: {
-          id: it.id,
-          sku: it.id,
-          title: it.title,
-          category: it.category,
-          size: size ?? null,
-          quantity: 1,
-        },
-        sessionId: null,
-        shippingName,
-        name: shippingName,
-        phone,
-        contactPhone: phone,
-        address1,
-        address2,
-        city,
-        state,
-        zip: postalCode,
-        postalCode,
-        country,
-        notes,
-        shipping: {
-          name: shippingName,
-          fullName: shippingName,
-          recipient: shippingName,
-          phone,
-          address1,
-          address2,
-          city,
-          state,
-          postalCode,
-          country,
-          notes,
-        },
-      } as any);
-
-      const order: Order = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        sku: it.id,
-        title: it.title,
-        status: "paid",
-        createdAt: Date.now(),
-      };
-      setOrders((prev) => {
-        const next = [order, ...prev];
-        void saveOrders(next);
-        track("shop_order_created", {
-          sku: it.id,
-          title: it.title,
-          via: "coins",
-        });
-        return next;
-      });
-
-      emitShopPurchaseCompleted({
-        purchaseKey: `coin-order:${order.id}`,
-        source: "coin_order",
-        sku: it.id,
-        category: it.category,
-        inventoryBacked: true,
-        ownedCountBefore: Object.keys(purchases || {}).length,
-      });
-
-      setLastOrderTitle(it.title);
-      setShowOrderSuccess(true);
-
-      setAddressVisible(false);
-      setPendingItem(null);
-      setPendingSize(null);
-    } catch (e: any) {
-      console.log("[coin-order] error", e);
-      Alert.alert(
-        "Order error",
-        e?.message
-          ? String(e.message)
-          : "Sorry, we couldn’t place your order. Please try again."
-      );
     } finally {
+      setPendingMerch(null);
       setAddressSubmitting(false);
+      requestingMerch.current = false;
     }
   }
 
   async function moneyBuy(it: any, meta?: { size?: string }) {
-    if (STAGING_CHECKOUT_CLOSED) { showStagingCheckoutClosed(); return; }
+    if (STAGING_CHECKOUT_CLOSED) {
+      alertMerch("Purchases unavailable in this preview", "This test build does not process payments.");
+      return;
+    }
+    if (isComingSoon(it)) {
+      alertMerch("Coming soon", COMING_SOON_TEXT);
+      return;
+    }
+    if (!isPhysicalMerchItem(it)) {
+      Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+      return;
+    }
+    if (requestingMerch.current || pendingMerch) return;
+    requestingMerch.current = true;
     try {
-      if (isComingSoon(it)) {
-        Alert.alert("Coming soon", COMING_SOON_TEXT);
-        track("shop_blocked_money_coming_soon", {
-          sku: it?.id,
-          category: it?.category,
-        });
-        return;
+      await checkMerchAvailability(merchOwner);
+      if (merchOwner !== merchOwnerRef.current) return;
+      const sizeKey = it.stripeProductId || it.productId || it.stripe?.productId || it.id;
+      const size = meta?.size || sizeCtl.get(sizeKey) || getSizesFor(sizeKey)[0];
+      setPendingMerch({ sku: it.id, size, owner: merchOwner });
+    } catch (error) {
+      if (merchOwner === merchOwnerRef.current) {
+        alertMerch("Physical merchandise", error instanceof Error ? error.message : "Checkout is unavailable.");
       }
-
-      const isDigital =
-        it.category === "coin_pack" ||
-        it.category === "theme" ||
-        it.category === "cursor" ||
-        it.category === "companions" ||
-        it.category === "ask_memory" ||
-        it.category === "ask_personality" ||
-        (it.category === "bundle" && !(it as any)?.meta?.requiresShipping);
-
-      if (isDigital) {
-        if (
-          STRICT_TEST_COMPANION_IAP &&
-          it.category === "companions" &&
-          !isStrictCompanionTestItem(it)
-        ) {
-          Alert.alert(
-            "Companion IAP test mode",
-            "This build is focused on one companion only right now. Please tap the Nova Bunny companion for the IAP test."
-          );
-          return;
-        }
-
-        if (
-          (it.category === "ask_memory" || it.category === "ask_personality") &&
-          !(currentUser && (currentUser as any).id)
-        ) {
-          Alert.alert(
-            "Sign in required",
-            "Please sign in or create an account before purchasing Ask upgrades."
-          );
-          return;
-        }
-
-        track("shop_money_buy_click", {
-          sku: it.id,
-          category: it.category,
-          amount: it.priceUSD,
-          via: "iap",
-        });
-
-        await buyWithIap(it);
-        return;
-      }
-
-      const amount =
-        typeof it.priceUSD === "number" && isFinite(it.priceUSD)
-          ? it.priceUSD
-          : undefined;
-
-      const sizeKey =
-        it.stripeProductId ||
-        it.productId ||
-        (it.stripe && it.stripe.productId) ||
-        it.id;
-
-      const chosen =
-        meta?.size || sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
-
-      track("shop_money_buy_click", {
-        sku: it.id,
-        category: it.category,
-        amount,
-        via: "stripe_physical",
-        size: chosen || null,
-      });
-
-      await startCheckout({
-        sku: it.id,
-        productId: it.stripeProductId || it.productId || undefined,
-        priceId: it.stripePriceId || it.priceId || undefined,
-        amount,
-        currency: "usd",
-        quantity: 1,
-        meta: {
-          size: chosen || null,
-          category: it.category,
-          title: it.title,
-        },
-      } as any);
-    } catch (e: any) {
-      console.error("moneyBuy error", e);
-      Alert.alert(
-        "Checkout error",
-        e?.message
-          ? String(e.message)
-          : "We couldn't start checkout. Please try again."
-      );
+    } finally {
+      requestingMerch.current = false;
     }
   }
 
@@ -6050,6 +4454,11 @@ export default function Shop() {
           </View>
         ) : null}
 
+        {supabaseUserId && unverifiedOwner === supabaseUserId && (
+          <Text accessibilityRole="alert" style={{color: tokens.cardText as any}}>
+            {ONE_TIME_PENDING_COPY}
+          </Text>
+        )}
         {Platform.OS !== "web" && (
           <Pressable
             disabled={restoringIapPurchases}
@@ -7009,7 +5418,7 @@ export default function Shop() {
 
         <Section title="Coin Packs">
           <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
-            {NOVA_COIN_COPY}{Platform.OS === "ios" ? " " + APPLE_PURCHASE_COPY : ""}
+            {NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}
           </Text>
           {groups.coin_pack.map((it) =>
             renderItem(
@@ -7112,25 +5521,18 @@ export default function Shop() {
         }}
       />
 
-      <OrderSuccessModal
-        visible={showOrderSuccess}
-        title={lastOrderTitle}
-        onClose={() => setShowOrderSuccess(false)}
-      />
-
-      <AddressSheet
-        visible={addressVisible}
-        submitting={addressSubmitting}
-        initialValues={initialAddressValues}
-        primaryLabel="Place order"
-        onClose={() => {
-          if (addressSubmitting) return;
-          setAddressVisible(false);
-          setPendingItem(null);
-          setPendingSize(null);
-        }}
-        onConfirm={handleAddressConfirm}
-      />
+      {pendingMerch && pendingMerch.owner === merchOwner && (
+        <AddressSheet
+          key={merchOwner}
+          visible
+          merchandise
+          submitting={addressSubmitting}
+          primaryLabel="Continue to Stripe"
+          onClose={() => { if (!requestingMerch.current) setPendingMerch(null); }}
+          onConfirm={handleAddressConfirm}
+        />
+      )}
+      {merchFeedback}
 
       {floatingCompanion && (
         <Animated.View

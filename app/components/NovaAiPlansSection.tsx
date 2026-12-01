@@ -77,6 +77,7 @@ export default function NovaAiPlansSection({
   const { tokens } = useTheme();
 
   const {
+    privacy,
     plan: currentPlan,
     planId,
     plans,
@@ -106,6 +107,17 @@ export default function NovaAiPlansSection({
     ACTIVE_STATUSES.has(
       subscriptionStatus
     );
+
+  if (!privacy.granted) {
+    return (
+      <View style={{ marginBottom: 24, gap: 6 }}>
+        <Text style={{ color: tokens.titleText, fontWeight: "800" }}>Nova AI plans</Text>
+        <Text style={{ color: tokens.cardText }}>
+          Online tutoring must be available on your account and enabled in Ask Nova before you can start a new AI subscription. Apple manages existing subscriptions. You can still restore eligible purchases.
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <View

@@ -19,8 +19,9 @@ function deferred() {
 
 function screen(relative, { platform = 'web', session = null, params = { mode: 'login' } } = {}) {
   const slots = [], modules = new Map();
+  let fileInput;
   let cursor = 0, dirty = false, tree;
-  const calls = { reset: [], login: [], signup: [], update: [], resend: [], verify: [], navigate: [], nativeAlerts: [] };
+  const calls = { reset: [], login: [], signup: [], update: [], resend: [], verify: [], deletion: [], navigate: [], nativeAlerts: [] };
   const hooks = {
     useMemo(factory) { return factory(); },
     useEffect() {},
@@ -40,7 +41,7 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
   };
   const auth = { ready: true, session };
   for (const [method, target] of [
-    ['signUpWithEmailPassword', 'signup'], ['resetPassword', 'reset'], ['loginWithEmailPassword', 'login'], ['updatePassword', 'update'],
+    ['deleteAccount', 'deletion'], ['signUpWithEmailPassword', 'signup'], ['resetPassword', 'reset'], ['loginWithEmailPassword', 'login'], ['updatePassword', 'update'],
   ]) {
     auth[method] = (...args) => {
       const request = deferred();
@@ -61,6 +62,7 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
     });
     const sandbox = {
       exports: {}, process: { env: {} }, console: { log() {}, warn() {} },
+      document: {createElement() { return fileInput = {click() {}}; }}, FileReader: class {},
       setTimeout(callback) { queueMicrotask(callback); return 1; }, clearTimeout() {},
       fetch() { throw Error('Auth UI tests must not send network requests'); },
       require(name) {
@@ -125,6 +127,7 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
   render();
   return {
     calls, auth,
+    cancelPhotoPicker() { assert.ok(fileInput); fileInput.oncancel?.(); },
     async settle() {
       for (let i = 0; i < 12; i++) {
         await Promise.resolve();
@@ -238,6 +241,26 @@ async function resetRequestChecks(relative, label) {
   }
 
   const account = screen('app/(tabs)/account.tsx', {session: {user: {id: 'test', email: 'tester@example.test'}}});
+  account.press('Change Photo');
+  await account.settle();
+  assert.equal(account.button('Saving Photo…').props.disabled, true);
+  account.cancelPhotoPicker();
+  await account.settle();
+  assert.equal(account.button('Change Photo').props.disabled, false, 'Cancel unlocks the photo picker');
+  account.press('Delete My Account Permanently'); await account.settle();
+  account.press('Delete Forever'); await account.settle();
+  assert.match(account.text(), /Password required/, 'Show the validation error on web');
+  assert.equal(account.calls.deletion.length, 0);
+  account.dismiss();
+  account.input(0, 'fixture-password');
+  const confirmDelete = account.button('Delete Forever').props.onPress;
+  confirmDelete(); confirmDelete(); await account.settle();
+  assert.equal(account.calls.deletion.length, 1, 'One confirmation issues only one deletion');
+  account.calls.deletion[0].reject(new Error('Verification unavailable')); await account.settle();
+  assert.match(account.text(), /Verification unavailable/);
+  assert.deepEqual(account.calls.navigate, []);
+  account.dismiss();
+  account.press('Cancel'); await account.settle();
   const sendFromAccount = account.button('Forgot password? Send reset email').props.onPress;
   sendFromAccount(); sendFromAccount();
   assert.equal(account.calls.reset.length, 1);

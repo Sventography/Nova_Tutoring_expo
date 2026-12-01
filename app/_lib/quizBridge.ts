@@ -23,18 +23,9 @@ export async function handleQuizFinished(payload: QuizBridgePayload) {
       ? Math.round((correct / total) * 100)
       : 0;
 
-  console.log("[quizBridge] handleQuizFinished", {
-    topicId,
-    title,
-    total,
-    correct,
-    percent,
-  });
-
   // 1) HISTORY
   try {
     await addQuizHistory({ topicId, title, total, correct, percent });
-    console.log("[quizBridge] history add OK");
   } catch (err) {
     console.log("[quizBridge] history add FAILED", err);
   }

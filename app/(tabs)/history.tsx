@@ -7,18 +7,18 @@
 import React, { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useUser } from "../context/UserContext";
+import { useAuthAlert } from "../_lib/useAuthAlert";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
 
-import * as QuizHistoryModule from "../_lib/quizHistory";
+import { getAll, clear } from "../_lib/quizHistory";
 import {
   SUBJECT_KEYS,
   SUBJECT_LABELS,
@@ -71,23 +71,6 @@ const BLUE = "#0B2239";
 const BLACK = "#000000";
 const WHITE = "#FFFFFF";
 const MUTED = "#9BDFFF";
-
-const MODULE_READERS = [
-  "list",
-  "getAll",
-  "load",
-  "read",
-  "all",
-  "getHistory",
-  "loadHistory",
-] as const;
-
-const MODULE_CLEARERS = [
-  "clear",
-  "clearAll",
-  "reset",
-  "clearHistory",
-] as const;
 
 function finiteNumber(value: unknown): number | null {
   const n = Number(value);
@@ -239,118 +222,8 @@ function normalizeRecord(
   };
 }
 
-function isHistoryLikeRecord(value: unknown): value is RawHistoryRecord {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-
-  const record = value as RawHistoryRecord;
-  const hasQuizIdentity =
-    "topicId" in record ||
-    "topic_id" in record ||
-    "quizTitle" in record ||
-    "topicTitle" in record ||
-    "title" in record;
-
-  const hasQuizResult =
-    "percent" in record ||
-    "percentage" in record ||
-    "scorePct" in record ||
-    "score_percent" in record ||
-    "correct" in record ||
-    "total" in record;
-
-  return hasQuizIdentity && hasQuizResult;
-}
-
-function extractArrays(value: unknown): RawHistoryRecord[] {
-  if (Array.isArray(value)) {
-    return value.filter(isHistoryLikeRecord);
-  }
-
-  if (!value || typeof value !== "object") return [];
-
-  const object = value as RawHistoryRecord;
-
-  for (const key of [
-    "history",
-    "items",
-    "records",
-    "entries",
-    "quizzes",
-    "attempts",
-    "data",
-  ]) {
-    if (Array.isArray(object[key])) {
-      return object[key].filter(isHistoryLikeRecord);
-    }
-  }
-
-  return [];
-}
-
-async function loadFromQuizHistoryModule(): Promise<RawHistoryRecord[]> {
-  const moduleAny = QuizHistoryModule as any;
-
-  for (const name of MODULE_READERS) {
-    const candidate = moduleAny?.[name];
-    if (typeof candidate !== "function") continue;
-
-    try {
-      const result = await candidate();
-      const records = extractArrays(result);
-      if (records.length > 0) {
-        return records;
-      }
-
-      if (Array.isArray(result) && result.length === 0) {
-        return [];
-      }
-    } catch (error) {
-      if (__DEV__) {
-        console.warn(`[History] quizHistory.${name}() failed`, error);
-      }
-    }
-  }
-
-  return [];
-}
-
-function looksLikeQuizHistoryKey(key: string): boolean {
-  return String(key || "").toLowerCase() === "@nova/quizhistory.v1";
-}
-
-async function loadFromAsyncStorageFallback(): Promise<RawHistoryRecord[]> {
-  try {
-    const keys = await AsyncStorage.getAllKeys();
-    const candidates = keys.filter(looksLikeQuizHistoryKey);
-    if (!candidates.length) return [];
-
-    const pairs = await AsyncStorage.multiGet(candidates);
-    const output: RawHistoryRecord[] = [];
-
-    for (const [, raw] of pairs) {
-      if (!raw) continue;
-      try {
-        const parsed = JSON.parse(raw);
-        output.push(...extractArrays(parsed));
-      } catch {
-        // Not JSON history; ignore it.
-      }
-    }
-
-    return output;
-  } catch (error) {
-    console.warn("[History] AsyncStorage fallback failed", error);
-    return [];
-  }
-}
-
-async function loadHistoryRecords(): Promise<HistoryRecord[]> {
-  let raw = await loadFromQuizHistoryModule();
-
-  if (!raw.length) {
-    raw = await loadFromAsyncStorageFallback();
-  }
-
+async function loadHistoryRecords(owner: string | null): Promise<HistoryRecord[]> {
+  const raw = await getAll(owner);
   const normalized = raw
     .map((record, index) => normalizeRecord(record, index))
     .filter(Boolean) as HistoryRecord[];
@@ -379,30 +252,6 @@ async function loadHistoryRecords(): Promise<HistoryRecord[]> {
     const bTime = b.completedAt ?? 0;
     return bTime - aTime;
   });
-}
-
-async function clearHistoryRecords(): Promise<void> {
-  const moduleAny = QuizHistoryModule as any;
-
-  for (const name of MODULE_CLEARERS) {
-    const candidate = moduleAny?.[name];
-    if (typeof candidate !== "function") continue;
-
-    try {
-      await candidate();
-      return;
-    } catch (error) {
-      if (__DEV__) {
-        console.warn(`[History] quizHistory.${name}() failed`, error);
-      }
-    }
-  }
-
-  const keys = await AsyncStorage.getAllKeys();
-  const candidates = keys.filter(looksLikeQuizHistoryKey);
-  if (candidates.length) {
-    await AsyncStorage.multiRemove(candidates);
-  }
 }
 
 function groupHistory(records: HistoryRecord[]): SubjectGroup[] {
@@ -543,6 +392,15 @@ function plural(value: number, one: string, many = `${one}s`): string {
 }
 
 export default function HistoryScreen() {
+  const { ready, session } = useUser();
+  if (!ready) return null;
+  const owner = session?.user.id ?? null;
+  return <HistoryBody key={owner ?? "guest"} owner={owner} />;
+}
+
+function HistoryBody({ owner }: { owner: string | null }) {
+  const { alert, feedback } = useAuthAlert();
+  const [loadFailed, setLoadFailed] = useState(false);
   const router = useRouter();
   const [records, setRecords] = useState<HistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -556,9 +414,10 @@ export default function HistoryScreen() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
 
     try {
-      const next = await loadHistoryRecords();
+      const next = await loadHistoryRecords(owner);
       setRecords(next);
 
       setExpandedSubjects((current) => {
@@ -568,12 +427,12 @@ export default function HistoryScreen() {
         return firstSubject ? { [firstSubject]: true } : {};
       });
     } catch (error) {
-      console.warn("[History] load failed", error);
+      setLoadFailed(true);
       setRecords([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [owner]);
 
   useFocusEffect(
     useCallback(() => {
@@ -618,7 +477,7 @@ export default function HistoryScreen() {
   const askClear = useCallback(() => {
     if (!records.length) return;
 
-    Alert.alert(
+    alert(
       "Clear quiz history?",
       "This removes the quiz-attempt history shown on this device. It does not remove achievements, certificates, coins, Study XP, or server achievement progress.",
       [
@@ -629,13 +488,13 @@ export default function HistoryScreen() {
           onPress: () => {
             void (async () => {
               try {
-                await clearHistoryRecords();
+                await clear(owner);
                 setRecords([]);
                 setExpandedSubjects({});
                 setExpandedTopics({});
               } catch (error) {
                 console.warn("[History] clear failed", error);
-                Alert.alert(
+                alert(
                   "Could not clear history",
                   "Nova couldn't clear quiz history right now."
                 );
@@ -645,7 +504,7 @@ export default function HistoryScreen() {
         },
       ]
     );
-  }, [records.length]);
+  }, [records.length, owner, alert]);
 
   return (
     <LinearGradient colors={[BLACK, BLUE]} style={styles.root}>
@@ -749,6 +608,10 @@ export default function HistoryScreen() {
             <ActivityIndicator color={CYAN} />
             <Text style={styles.loadingText}>Loading quiz history…</Text>
           </View>
+        ) : loadFailed ? (
+          <Pressable style={styles.emptyCard} accessibilityRole="button" onPress={load}>
+            <Text style={styles.emptyText}>Quiz history could not be loaded. Try again.</Text>
+          </Pressable>
         ) : records.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>No quizzes yet</Text>
@@ -884,6 +747,7 @@ export default function HistoryScreen() {
           </View>
         )}
       </ScrollView>
+      {feedback}
     </LinearGradient>
   );
 }

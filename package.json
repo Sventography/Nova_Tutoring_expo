@@ -73,15 +73,20 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.16",
     "@types/react": "~19.1.10",
     "@types/three": "^0.185.1",
     "babel-plugin-module-resolver": "^5.0.2",
     "dotenv": "^17.2.3",
     "react-native-worklets-core": "^1.6.2",
+    "react-test-renderer": "19.1.0",
     "typescript": "~5.9.2",
     "vercel": "^50.1.6"
   },
   "overrides": {
-    "react-native-worklets": "0.5.1"
+    "react-native-worklets": "0.5.1",
+    "proxy-addr": "2.0.8",
+    "shell-quote": "1.11.0",
+    "tar": "7.5.21"
   }
 }

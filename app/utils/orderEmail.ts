@@ -14,18 +14,15 @@ function pickBase(): string {
 export async function sendOrderEmail(payload: OrderEmailPayload) {
   const url = `${pickBase()}/api/order-email`;
   try {
-    console.log("[orderEmail] POST", url, payload);
     const res = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
     const text = await res.text().catch(()=>"");
-    // Try to parse JSON, but always log raw text for debugging
     let json: any = null;
     try { json = JSON.parse(text); } catch {}
-    console.log("[orderEmail] status", res.status, "body:", text || "(empty)");
-    if (!res.ok) throw new Error(`order-email failed ${res.status}: ${text}`);
+    if (!res.ok) throw new Error(`order-email failed ${res.status}`);
     return json ?? { ok: true };
   } catch (e) {
     console.warn("[orderEmail] ERROR", e);

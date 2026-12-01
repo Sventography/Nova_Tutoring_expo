@@ -1,11 +1,17 @@
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
-const OpenAI = require("openai");
 const crypto = require("crypto");
 
 const router = express.Router();
-const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+const localAnswers = new Map([
+  ["What gets wetter the more it dries?", ["a towel", "towel"]],
+  ["Forward I am heavy, backward I am not. What am I?", ["ton", "a ton"]],
+  ["I have keys but open no locks. What am I?", ["piano", "a piano", "keyboard", "a keyboard"]],
+  ["I speak without a mouth and hear without ears. What am I?", ["echo", "an echo"]],
+  ["Taken from a mine, trapped in wood, used by all. What am I?", ["pencil lead", "graphite"]],
+]);
 
 // ---------- simple per-IP rate limit ----------
 const RATE = { windowMs: 60_000, max: 30 }; // 30 requests / minute / IP
@@ -42,14 +48,18 @@ function loadFromDisk(dateStr) {
         return j;
       }
     }
-  } catch {}
+  } catch {
+    // Fall back to the bundled local teasers on an unreadable cache.
+  }
   return null;
 }
 
 function saveToDisk(dateStr, items) {
   try {
     fs.writeFileSync(f(dateStr), JSON.stringify(items, null, 2));
-  } catch {}
+  } catch {
+    // Read-only hosting still serves the in-memory daily puzzles.
+  }
 }
 
 async function generateTeasersForDate(dateStr) {
@@ -57,35 +67,7 @@ async function generateTeasersForDate(dateStr) {
   const disk = loadFromDisk(dateStr);
   if (disk) return disk;
 
-  const prompt = `
-You are a puzzle writer. Create exactly 5 short brainteasers/riddles for the date ${dateStr}.
-Output strictly as JSON with this shape:
-{ "teasers": [ { "prompt": "..." }, { "prompt": "..." }, { "prompt": "..." }, { "prompt": "..." }, { "prompt": "..." } ] }
-Keep each prompt under 200 characters, self-contained, and without spoilers/answers.
-`;
-
-  let teasers = [];
-  try {
-    const completion = await client.chat.completions.create({
-      model: "gpt-4o-mini",
-      temperature: 0.8,
-      messages: [
-        { role: "system", content: "Return only valid JSON. No commentary." },
-        { role: "user", content: prompt },
-      ],
-    });
-    const text = completion.choices?.[0]?.message?.content || "{}";
-    const parsed = JSON.parse(text);
-    teasers = (parsed?.teasers || []).slice(0, 5);
-  } catch {
-    teasers = [
-      { prompt: "What gets wetter the more it dries?" },
-      { prompt: "Forward I am heavy, backward I am not. What am I?" },
-      { prompt: "I have keys but open no locks. What am I?" },
-      { prompt: "I speak without a mouth and hear without ears. What am I?" },
-      { prompt: "Taken from a mine, trapped in wood, used by all. What am I?" },
-    ];
-  }
+  const teasers = Array.from(localAnswers.keys(), prompt => ({prompt}));
 
   const withIds = teasers.map(t => {
     const id = hashId(`${dateStr}:${t.prompt}`);
@@ -119,32 +101,8 @@ router.post("/brainteasers/check", express.json(), async (req, res) => {
     const item = mem.byId.get(String(id));
     if (!item) return res.status(404).json({ error: "Unknown teaser id" });
 
-    const verifyPrompt = `
-You are a strict riddle checker. The riddle is:
-"${item.prompt}"
-
-The user's answer is: "${answer}"
-
-Reply ONLY valid JSON like:
-{ "correct": true }  OR  { "correct": false }
-Be lenient to common synonyms and spelling if the meaning matches.
-`;
-
-    let correct = false;
-    try {
-      const completion = await client.chat.completions.create({
-        model: "gpt-4o-mini",
-        temperature: 0,
-        messages: [
-          { role: "system", content: "Return only valid JSON. No commentary." },
-          { role: "user", content: verifyPrompt },
-        ],
-      });
-      const text = completion.choices?.[0]?.message?.content || "{}";
-      const parsed = JSON.parse(text);
-      correct = !!parsed?.correct;
-    } catch { correct = false; }
-
+    const answers = localAnswers.get(item.prompt);
+    const correct = Boolean(answers?.includes(answer.trim().toLowerCase()));
     res.json({ correct, award: correct ? 5 : 0 });
   } catch (e) {
     res.status(500).json({ error: e?.message || "Check failed" });

@@ -2,23 +2,29 @@ import FooterDonate from "@/components/FooterDonate";
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, FlatList, Pressable } from "react-native";
 import { useLocalSearchParams, Link } from "expo-router";
-import { FLASHCARD_TOPICS } from "../constants/flashcards";
-import { getCardsByTopic, shuffle } from "../_lib/cards";
-import { useUser } from "@/context/UserContext";
+import { getTopicById } from "../constants/flashcards";
+import { getTopics, getCardsById, toQA } from "../_lib/flashcards";
+import { useCollections } from "../context/CollectionsContext";
 
 function CardView({
   front,
   back,
   onSave,
+  saved,
 }: {
   front: string;
   back: string;
-  onSave: () => void;
+  onSave: () => Promise<void>;
+  saved: boolean;
 }) {
   const [flip, setFlip] = useState(false);
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
   return (
-    <View variant="bg" style={s.cardWrap}>
+    <View style={s.cardWrap}>
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={flip ? back : front}
         style={[s.card, flip && s.cardOn]}
         onPress={() => setFlip((v) => !v)}
       >
@@ -27,22 +33,42 @@ function CardView({
           {flip ? "tap to see front" : "tap to see back"}
         </Text>
       </Pressable>
-      <Pressable style={s.save} onPress={onSave}>
-        <Text style={s.saveT}>Save</Text>
+      <Pressable style={s.save} accessibilityRole="button"
+        accessibilityLabel={`${saved ? "Saved" : "Save"}: ${front}`}
+        disabled={saved || busy}
+        onPress={async () => {
+          setError(false);
+          setBusy(true);
+          try { await onSave(); } catch { setError(true); } finally { setBusy(false); }
+        }}>
+        <Text style={s.saveT}>{saved ? "Saved" : busy ? "Saving…" : "Save"}</Text>
       </Pressable>
-      <FooterDonate />
+      {error && <Text accessibilityRole="alert" style={s.hint}>Could not save. Try again.</Text>}
     </View>
   );
 }
 
 export default function TopicScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { notifyEvent } = useUser();
-  const topic = useMemo(() => FLASHCARD_TOPICS.find((t) => t.id === id), [id]);
+  const { addCard, topics } = useCollections();
+  const topic = useMemo(() => {
+    const current = getTopics().find(t => t.id === id);
+    if (current) {
+      const cards = getCardsById(current.id).flatMap(card => {
+        const qa = toQA(card);
+        return qa ? [{ front: qa.question, back: qa.answer }] : [];
+      });
+      return { ...current, cards };
+    }
+    const legacy = getTopicById(id);
+    return legacy && { ...legacy, cards: legacy.cards.map(c => ({ front: c.q, back: c.a })) };
+  }, [id]);
+  const savedCards = topics.find(t => t.id === id)?.cards ?? [];
   if (!topic)
     return (
       <View style={s.c}>
-        <Text style={s.tt}>Not found</Text>
+        <Text style={s.tt}>Topic not found</Text>
+        <Link style={s.backT} href="/topics">Browse flashcards</Link>
         <FooterDonate />
       </View>
     );
@@ -63,10 +89,8 @@ export default function TopicScreen() {
           <CardView
             front={item.front}
             back={item.back}
-            onSave={async () => {
-              await saveCard({ front: item.front, back: item.back });
-              await notifyEvent("saveCard");
-            }}
+            saved={savedCards.some(c => c.front === item.front && c.back === item.back)}
+            onSave={() => addCard(item, topic.id, topic.title)}
           />
         )}
       />

@@ -14,11 +14,10 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 
-import type { Card } from "../_lib/flashcards";
+import { getTopics } from "../_lib/flashcards";
+import type { Card } from "../_lib/cards20";
 import {
   getTwentyCardsById,
-  searchTopics,
-  getTopics,
 } from "../_lib/cards20";
 import { useCollections } from "../context/CollectionsContext";
 import { useTheme } from "../context/ThemeContext";
@@ -139,35 +138,7 @@ export default function Flashcards() {
 
   const { onFlashcardSaved } = useAchievements();
 
-  // 🔢 Ensure each topic has a reliable `count`
-  const allTopics = useMemo<Topic[]>(() => {
-    const base: any[] = (getTopics() as any[]) || [];
-    return base.map((t) => {
-      const id = String(t.id);
-      let count: number;
-
-      if (typeof t.count === "number") {
-        count = t.count;
-      } else if (typeof (t as any).cardCount === "number") {
-        count = (t as any).cardCount;
-      } else if (Array.isArray((t as any).cards)) {
-        count = (t as any).cards.length;
-      } else {
-        // Fallback: show how many we can pull in this 20-card slice
-        try {
-          count = getTwentyCardsById(id)?.length ?? 0;
-        } catch {
-          count = 0;
-        }
-      }
-
-      return {
-        id,
-        title: String(t.title || "Untitled"),
-        count,
-      };
-    });
-  }, []);
+  const allTopics = useMemo(getTopics, []);
 
   const [query, setQuery] = useState("");
   const [activeId, setActiveId] = useState<string | null>(
@@ -217,8 +188,9 @@ export default function Flashcards() {
   );
 
   const filteredTopics = useMemo(() => {
-    if (!query.trim()) return allTopics;
-    return searchTopics(allTopics as any, query.trim());
+    const term = query.trim().toLowerCase();
+    if (!term) return allTopics;
+    return allTopics.filter(t => t.title.toLowerCase().includes(term) || t.id.toLowerCase().includes(term));
   }, [allTopics, query]);
 
   const activeTitle =
@@ -368,6 +340,7 @@ export default function Flashcards() {
           Choose a Topic
         </Text>
         <FlatList
+          ListEmptyComponent={<Text style={{ color: tokens.text }}>No matching topics</Text>}
           data={filteredTopics}
           horizontal
           keyExtractor={(t) => t.id}

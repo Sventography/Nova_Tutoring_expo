@@ -95,16 +95,12 @@ export const ping = () => apiGet("/api/ping");
 export const health = () => apiGet("/health");
 
 /* Ask + Teasers */
-export async function ask(question: string) {
-  const q = question?.trim();
-  if (!q) throw new Error("Question is empty");
-  return apiPost("/api/ask", { question: q });
+export async function ask(_question: string): Promise<never> {
+  throw new Error("Open Ask Nova in the app.");
 }
 
-export async function checkTeaser(teaser: string, answer: string) {
-  const t = teaser?.trim(), a = answer?.trim();
-  if (!t || !a) throw new Error("Missing teaser or answer");
-  return apiPost("/api/teasers/check", { teaser: t, answer: a });
+export async function checkTeaser(_teaser: string, _answer: string): Promise<never> {
+  throw new Error("Open Brainteasers in the app.");
 }
 
 /* Auth */

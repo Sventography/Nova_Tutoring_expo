@@ -98,7 +98,7 @@ def register_merch_checkout_routes(
         if response.status_code >= 400:
             raise RuntimeError(
                 f"Supabase RPC {name} failed: "
-                f"{response.status_code} {response.text[:1000]}"
+                f"HTTP {response.status_code}"
             )
 
         if not response.text.strip():
@@ -125,7 +125,7 @@ def register_merch_checkout_routes(
         if response.status_code >= 400:
             raise RuntimeError(
                 f"Supabase read {table} failed: "
-                f"{response.status_code} {response.text[:1000]}"
+                f"HTTP {response.status_code}"
             )
 
         data = response.json()
@@ -148,7 +148,7 @@ def register_merch_checkout_routes(
         if response.status_code not in (200, 204):
             raise RuntimeError(
                 f"Supabase update {table} failed: "
-                f"{response.status_code} {response.text[:1000]}"
+                f"HTTP {response.status_code}"
             )
 
     def _one_rpc_row(data: Any) -> dict:
@@ -193,7 +193,7 @@ def register_merch_checkout_routes(
         try:
             user = verify_access_token(token)
         except Exception as error:
-            print("[merch] auth verification error:", repr(error))
+            print("[merch] auth verification error:", type(error).__name__)
             return None, (
                 jsonify(
                     ok=False,
@@ -372,7 +372,7 @@ def register_merch_checkout_routes(
                 else ""
             )
         except Exception as error:
-            print("[merch-email] auth lookup warning:", repr(error))
+            print("[merch-email] auth lookup warning:", type(error).__name__)
             return ""
 
     def _money(cents: Any, currency: str) -> str:
@@ -607,8 +607,7 @@ def register_merch_checkout_routes(
             )
             if response.status_code >= 400:
                 raise RuntimeError(
-                    f"Resend HTTP {response.status_code}: "
-                    f"{response.text[:500]}"
+                    f"Resend HTTP {response.status_code}"
                 )
 
             provider_id = ""
@@ -634,11 +633,6 @@ def register_merch_checkout_routes(
                     "Could not mark merchandise notification sent."
                 )
 
-            print(
-                "[merch-email] sent:",
-                kind,
-                order_id,
-            )
             return {"status": "sent", "sent": True}
 
         except Exception as error:
@@ -648,13 +642,13 @@ def register_merch_checkout_routes(
                     {
                         "p_order_id": order_id,
                         "p_kind": kind,
-                        "p_error": str(error)[:1500],
+                        "p_error": "Fulfillment notification failed (" + type(error).__name__ + ")",
                     },
                 )
             except Exception as mark_error:
                 print(
                     "[merch-email] failure-state warning:",
-                    repr(mark_error),
+                    type(mark_error).__name__,
                 )
             raise
 
@@ -1042,7 +1036,7 @@ def register_merch_checkout_routes(
         try:
             _rpc("nova_expire_stale_merch_orders", {})
         except Exception as error:
-            print("[merch] stale-order cleanup warning:", repr(error))
+            print("[merch] stale-order cleanup warning:", type(error).__name__)
 
         cancel_token = secrets.token_urlsafe(32)
         cancel_hash = _cancel_token_hash(cancel_token)
@@ -1065,7 +1059,7 @@ def register_merch_checkout_routes(
                 )
             )
         except Exception as error:
-            print("[merch] create order failed:", repr(error))
+            print("[merch] create order failed:", type(error).__name__)
             return jsonify(
                 ok=False,
                 code="MERCH_ORDER_REJECTED",
@@ -1201,11 +1195,11 @@ def register_merch_checkout_routes(
                 },
             )
         except Exception as error:
-            print("[merch] Stripe session creation failed:", repr(error))
+            print("[merch] Stripe session creation failed:", type(error).__name__)
             try:
                 _cancel_order(order_id, "stripe_session_create_failed")
             except Exception as cancel_error:
-                print("[merch] failed to release failed session:", repr(cancel_error))
+                print("[merch] failed to release failed session:", type(cancel_error).__name__)
 
             return jsonify(
                 ok=False,
@@ -1223,7 +1217,7 @@ def register_merch_checkout_routes(
                 },
             )
         except Exception as error:
-            print("[merch] could not bind Stripe session:", repr(error))
+            print("[merch] could not bind Stripe session:", type(error).__name__)
             try:
                 stripe_module.checkout.Session.expire(session.id)
             except Exception:
@@ -1307,7 +1301,7 @@ def register_merch_checkout_routes(
                 if valid:
                     _cancel_order(order_id, "cancelled_from_stripe")
             except Exception as error:
-                print("[merch] cancel landing error:", repr(error))
+                print("[merch] cancel landing error:", type(error).__name__)
 
         title = "Checkout cancelled" if valid else "Checkout closed"
         message = (
@@ -1336,7 +1330,7 @@ def register_merch_checkout_routes(
                     or result.get("payment_status") == "paid"
                 )
             except Exception as error:
-                print("[merch] success landing finalize warning:", repr(error))
+                print("[merch] success landing finalize warning:", type(error).__name__)
 
         if finalized:
             title = "Payment received"
@@ -1376,7 +1370,7 @@ def register_merch_checkout_routes(
                 webhook_key,
             )
         except Exception as error:
-            print("[merch] invalid Stripe webhook:", repr(error))
+            print("[merch] invalid Stripe webhook:", type(error).__name__)
             return jsonify(ok=False, error="Invalid webhook."), 400
 
         event_type = str(_stripe_value(event, "type", "") or "")
@@ -1433,7 +1427,7 @@ def register_merch_checkout_routes(
 
         except Exception as error:
             # Return non-2xx so Stripe retries a transient finalization failure.
-            print("[merch] webhook processing failed:", repr(error))
+            print("[merch] webhook processing failed:", type(error).__name__)
             return jsonify(ok=False, error="Webhook processing failed."), 500
 
         return jsonify(ok=True)

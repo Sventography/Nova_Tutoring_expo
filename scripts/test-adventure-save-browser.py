@@ -315,6 +315,97 @@ def owner_switch(browser, origin):
         context.close()
 
 
+def two_tabs_keep_completed_adventure(browser, origin):
+    context, first, errors, blocked, _ = setup(browser, origin)
+    try:
+        second = context.new_page()
+        for tab in (first, second):
+            tab.goto(origin + "/discover")
+            dismiss(tab)
+            expect(tab.get_by_role("button", name="Save to my discoveries", exact=True)).to_be_enabled()
+        # Keep the second tab open with its original view of this same guest journey.
+        panel = open_adventure(first)
+        finish_adventure(panel)
+        expect(panel.get_by_text("Saved to your learning journey.", exact=True)).to_be_visible()
+        second.get_by_role("button", name="Save to my discoveries", exact=True).click()
+        expect(second.get_by_role("button", name="Remove from my saved discoveries", exact=True)).to_be_visible()
+        second.reload()
+        stored = json.loads(second.evaluate("window.__journeyQA.read('@nova/discover/journey.v1/guest')"))
+        assert stored["completed"] == ["silent-film"] and len(stored["saved"]) == 1, stored
+        expect(second.get_by_text("1 saved discoveries · 1 adventures explored", exact=True)).to_be_visible()
+        assert not errors, errors
+        print(json.dumps({"case":"two-tabs-preserve-completion-after-reload", "result":"PASS"}), flush=True)
+    finally:
+        context.close()
+
+
+def overlapping_tabs_follow_progress(browser, origin, *, web_locks=True):
+    context, first, errors, _, _ = setup(browser, origin)
+    try:
+        if not web_locks:
+            context.add_init_script("Object.defineProperty(navigator, 'locks', {value: undefined})")
+        second = context.new_page()
+        for page in (first, second):
+            page.goto(origin + "/discover")
+            dismiss(page)
+            expect(page.get_by_role("button", name="Save to my discoveries", exact=True)).to_be_enabled()
+
+        # Pause an actual client save *before* its local commit. A second renderer
+        # now attempts a different change against the same originally empty row.
+        first.evaluate("__journeyQA.holdWrites = true")
+        panel = open_adventure(first)
+        finish_adventure(panel)
+        first.wait_for_function("__journeyQA.pending.length === 1")
+        second.get_by_role("button", name="Save to my discoveries", exact=True).click()
+        expect(second.get_by_role("button", name="Save to my discoveries", exact=True)).to_be_disabled()
+        first.evaluate("__journeyQA.release()")
+        for page in (first, second):
+            expect(page.get_by_text("1 saved discoveries · 1 adventures explored", exact=True)).to_be_visible()
+        second.get_by_role("button", name="Remove from my saved discoveries", exact=True).click()
+        expect(first.get_by_text("0 saved discoveries · 1 adventures explored", exact=True)).to_be_visible()
+        second.get_by_role("button", name="Explore this discovery", exact=True).click()
+        expect(first.get_by_text("1-day streak", exact=True)).to_be_visible()
+        for page in (first, second):
+            stored = json.loads(page.evaluate("__journeyQA.read('@nova/discover/journey.v1/guest')"))
+            assert stored == {"completed": ["silent-film"], "saved": []}, stored
+        assert not errors, errors
+        print(json.dumps({"case": "overlapping-tabs-live-completion-save-removal-streak",
+                          "web_locks": web_locks, "result": "PASS"}), flush=True)
+    finally:
+        context.close()
+
+
+def two_tabs_merge_interest_choices(browser, origin):
+    context, first, errors, _, _ = setup(browser, origin)
+    try:
+        second = context.new_page()
+        panels = []
+        for page, selection in ((first, "Astronomy"), (second, "Music")):
+            page.goto(origin + "/discover")
+            dismiss(page)
+            panel = page.get_by_role("heading", name="Your interests", exact=True).locator("..")
+            panel.get_by_role("button", name="Choose interests", exact=True).click()
+            panel.get_by_role("button", name=selection, exact=True).click()
+            panels.append(panel)
+        for panel in panels:
+            panel.get_by_role("button", name="Save interests", exact=True).click()
+            expect(panel.get_by_role("button", name="Edit interests", exact=True)).to_be_visible()
+        key = "@nova/discover/interests.v1/guest"
+        stored = json.loads(first.evaluate("key => localStorage.getItem(key)", key))
+        assert stored == ["space", "music"], stored
+        for panel in panels:
+            expect(panel.get_by_text("Astronomy · Music", exact=True)).to_be_visible()
+        # Explicit removal should remove just the selected interest for both tabs.
+        panels[0].get_by_role("button", name="Edit interests", exact=True).click()
+        panels[0].get_by_role("button", name="✓ Music", exact=True).click()
+        panels[0].get_by_role("button", name="Save interests", exact=True).click()
+        expect(panels[1].get_by_text("Astronomy", exact=True)).to_be_visible()
+        assert not errors, errors
+        print(json.dumps({"case": "two-tabs-interests-merge-then-remove", "result": "PASS"}), flush=True)
+    finally:
+        context.close()
+
+
 def main():
     with exported_site() as origin, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -325,6 +416,10 @@ def main():
             save_failure_retry(browser, origin, 390, True)
             load_failure_retry(browser, origin)
             owner_switch(browser, origin)
+            two_tabs_keep_completed_adventure(browser, origin)
+            two_tabs_merge_interest_choices(browser, origin)
+            overlapping_tabs_follow_progress(browser, origin)
+            overlapping_tabs_follow_progress(browser, origin, web_locks=False)
         finally:
             browser.close()
 

@@ -16,7 +16,6 @@ import StarTrailOverlay from "../components/StarTrailOverlay";
 import { AchieveEmitter } from "../context/AchievementsContext";
 import { CollectionsProvider } from "../context/CollectionsContext";
 
-import "../utils/coins-autoboot";
 import ToastHost from "../components/ToastHost";
 import "../utils/dev-expose";
 import "../utils/achievements-smoketest";

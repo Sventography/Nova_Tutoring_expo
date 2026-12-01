@@ -1,16 +1,10 @@
-# 🔥🔥 RUNNING FIXED SERVER VERSION v13-PERSONALITY-EXPERIENCES
-# (CHECKOUT + ASK MEMORY + COIN ORDER EMAILS via RESEND HTTP ONLY) 🔥🔥
-print(
-  "🔥🔥 RUNNING FIXED SERVER VERSION v13-PERSONALITY-EXPERIENCES "
-  "(CHECKOUT + ASK MEMORY + COIN ORDER EMAILS via RESEND HTTP ONLY) 🔥🔥"
-)
-
 import os
-import json  # used for raw payload pretty-print in owner emails
+import json
 import re    # used for simple coin-pack detection + helpers
 from datetime import datetime, timezone
+from uuid import UUID
 
-from flask import Flask, request, jsonify, Response
+from flask import Flask, g, request, jsonify, Response
 from flask_cors import CORS
 import requests  # used for Supabase REST + Resend HTTP
 
@@ -36,6 +30,7 @@ from apple_subscriptions import (
   apple_subscription_configuration_status,
   register_apple_subscription_routes,
 )
+from ask_privacy import AskPrivacy
 from archive_completion import register_archive_routes
 from wallet_routes import register_wallet_routes
 from collector_redemption import register_collector_routes
@@ -138,9 +133,6 @@ GUEST_AI_HASH_SECRET = (
   os.getenv("GUEST_AI_HASH_SECRET") or ""
 ).strip()
 
-# Admin / internal secret for debug/test routes
-ADMIN_SUPER_SECRET_CODE = (os.getenv("ADMIN_SUPER_SECRET_CODE") or "").strip()
-
 # Resend (HTTP email API)
 RESEND_API_KEY = (os.getenv("RESEND_API_KEY") or "").strip()
 RESEND_FROM_EMAIL = (
@@ -151,30 +143,7 @@ RESEND_FROM_EMAIL = (
 # SHOP_OWNER_EMAIL for owner notifications
 SHOP_OWNER_EMAIL = (os.getenv("SHOP_OWNER_EMAIL") or RESEND_FROM_EMAIL or "").strip()
 
-# Optional logo URL for emails (served via Flask static, e.g. /static/nova-email-logo.png)
-EMAIL_LOGO_URL = (os.getenv("EMAIL_LOGO_URL") or "").strip()
-
-# ---- Debug prints so you can see what the process actually sees ----
-print("[debug] SUPABASE_URL present:", bool(SUPABASE_URL))
-print("[debug] SUPABASE_SERVICE_ROLE_KEY length:", len(SUPABASE_SERVICE_ROLE_KEY))
-print("[debug] RESEND_API_KEY present:", bool(RESEND_API_KEY))
-print("[debug] RESEND_FROM_EMAIL:", repr(RESEND_FROM_EMAIL))
-print("[debug] SHOP_OWNER_EMAIL:", repr(SHOP_OWNER_EMAIL))
-print("[debug] EMAIL_LOGO_URL:", repr(EMAIL_LOGO_URL))
-print(
-  "[debug] GUEST_AI_HASH_SECRET present:",
-  bool(GUEST_AI_HASH_SECRET),
-)
-
-if RESEND_API_KEY:
-  print(f"[server] Resend configured: True, from={RESEND_FROM_EMAIL!r}")
-else:
-  print("[server] Resend configured: False (missing RESEND_API_KEY)")
-
-if SHOP_OWNER_EMAIL:
-  print(f"[server] SHOP_OWNER_EMAIL set to: {SHOP_OWNER_EMAIL!r}")
-else:
-  print("[server] SHOP_OWNER_EMAIL not set; owner notifications will be skipped.")
+print("[server] Order notifications configured:", bool(RESEND_API_KEY and RESEND_FROM_EMAIL and SHOP_OWNER_EMAIL))
 
 if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
   print("[server] Supabase REST configured (URL + service key present)")
@@ -190,17 +159,6 @@ if stripe and STRIPE_SECRET_KEY:
   print("[server] Stripe secret loaded: True")
 else:
   print("[server] Stripe secret loaded: False")
-
-# Map SKUs to Stripe Product IDs for legendary companions
-SKU_TO_PRODUCT_ID: dict[str, str] = {
-  # Legendary companions – these use existing Stripe Products
-  "companion:mecha_owl":      "prod_U0c6OkAwebm80d",
-  "companion:chrono_fox":     "prod_U0c0zLPdtVZuUG",
-  "companion:celestra":       "prod_U0bzgsK8mCGCAa",
-  "companion:axolotl_oracle": "prod_U0bxgNFYPhkOcW",
-  "companion:astral_nova":    "prod_U0bvNvwU8u7hCG",
-  "companion:aetherwyrm":     "prod_U0btlQ9ZuFnH5F",
-}
 
 # -------------------------------------------------
 # Ask monetization config (memory tiers + personalities)
@@ -414,46 +372,6 @@ ASK_PERSONALITY_LABELS: dict[str, str] = {
 
 
 # -------------------------------------------------
-# Small helpers
-# -------------------------------------------------
-
-def norm(v):
-  """
-  Normalize string-ish values:
-  - convert numbers to str
-  - strip whitespace
-  - return None if empty/whitespace
-  """
-  if v is None:
-    return None
-  if isinstance(v, (int, float)):
-    return str(v)
-  s = str(v).strip()
-  return s or None
-
-def pick(*vals):
-  """
-  Return the first non-empty value (after norm).
-  If everything is empty/None, returns None.
-  """
-  for v in vals:
-    nv = norm(v)
-    if nv is not None:
-      return nv
-  return None
-
-def dig(d, *path):
-  """
-  Safely dig nested dict keys, e.g. dig(obj, "shipping", "address", "line1").
-  """
-  cur = d
-  for key in path:
-    if not isinstance(cur, dict):
-      return None
-    cur = cur.get(key)
-  return cur
-
-# -------------------------------------------------
 # Supabase REST helpers
 # -------------------------------------------------
 
@@ -471,139 +389,6 @@ def supabase_headers(extra: dict | None = None):
 
 def supabase_rest_url(table: str) -> str:
   return f"{SUPABASE_URL}/rest/v1/{table}"
-
-# -------------------------------------------------
-# Purchases table helper (record each coin order)
-# -------------------------------------------------
-
-def record_purchase_row(
-  user_id: str | None,
-  coins: int,
-  item_sku: str | None = None,
-  item_title: str | None = None,
-  item_size: str | None = None,
-  item_category: str | None = None,
-  stripe_session_id: str | None = None,
-  *,
-  shipping_name: str | None = None,
-  shipping_phone: str | None = None,
-  shipping_address1: str | None = None,
-  shipping_address2: str | None = None,
-  shipping_city: str | None = None,
-  shipping_state: str | None = None,
-  shipping_postal_code: str | None = None,
-  shipping_country: str | None = None,
-  shipping_notes: str | None = None,
-):
-  """
-  Inserts a row into public.purchases via Supabase REST.
-
-  Supabase table columns (you'll want all of these present):
-    - user_id (uuid)
-    - coins_spent (int4)
-    - stripe_session_id (text)
-    - meta (jsonb)  -- { sku?, title?, size?, category?, shipping? }
-    - bought_at (timestamptz, default now())
-    - shipping_name (text)
-    - shipping_phone (text)
-    - shipping_address1 (text)
-    - shipping_address2 (text)
-    - shipping_city (text)
-    - shipping_state (text)
-    - shipping_postal_code (text)
-    - shipping_country (text)
-    - shipping_notes (text)
-  """
-  if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY):
-    print("[coin-order] Supabase REST not configured; skipping purchases row")
-    return
-
-  url = supabase_rest_url("purchases")
-  # return=representation so we see what actually got written
-  headers = supabase_headers(
-    {"Content-Type": "application/json", "Prefer": "return=representation"}
-  )
-
-  # Build meta JSON from item + shipping info
-  meta: dict = {}
-
-  if item_sku:
-    meta["sku"] = item_sku
-  if item_title:
-    meta["title"] = item_title
-  if item_size:
-    meta["size"] = item_size
-  if item_category:
-    meta["category"] = item_category
-
-  # Optional nested shipping blob for debugging / redundancy
-  shipping_meta: dict = {}
-  if shipping_name:
-    shipping_meta["name"] = shipping_name
-  if shipping_phone:
-    shipping_meta["phone"] = shipping_phone
-  if shipping_address1:
-    shipping_meta["address1"] = shipping_address1
-  if shipping_address2:
-    shipping_meta["address2"] = shipping_address2
-  if shipping_city:
-    shipping_meta["city"] = shipping_city
-  if shipping_state:
-    shipping_meta["state"] = shipping_state
-  if shipping_postal_code:
-    shipping_meta["postal_code"] = shipping_postal_code
-  if shipping_country:
-    shipping_meta["country"] = shipping_country
-  if shipping_notes:
-    shipping_meta["notes"] = shipping_notes
-
-  if shipping_meta:
-    meta["shipping"] = shipping_meta
-
-  payload: dict = {
-    "user_id": user_id,
-    "coins_spent": coins,
-    # bought_at will use DEFAULT now() in the DB
-  }
-
-  if stripe_session_id:
-    payload["stripe_session_id"] = stripe_session_id
-
-  if meta:
-    payload["meta"] = meta
-
-  # Also store shipping in dedicated columns for easy reading.
-  if shipping_name is not None:
-    payload["shipping_name"] = shipping_name
-  if shipping_phone is not None:
-    payload["shipping_phone"] = shipping_phone
-  if shipping_address1 is not None:
-    payload["shipping_address1"] = shipping_address1
-  if shipping_address2 is not None:
-    payload["shipping_address2"] = shipping_address2
-  if shipping_city is not None:
-    payload["shipping_city"] = shipping_city
-  if shipping_state is not None:
-    payload["shipping_state"] = shipping_state
-  if shipping_postal_code is not None:
-    payload["shipping_postal_code"] = shipping_postal_code
-  if shipping_country is not None:
-    payload["shipping_country"] = shipping_country
-  if shipping_notes is not None:
-    payload["shipping_notes"] = shipping_notes
-
-  try:
-    print("[coin-order] inserting purchases row to", url)
-    print("[coin-order] payload:", payload)
-    resp = requests.post(url, headers=headers, json=payload, timeout=10)
-    print("[coin-order] insert status:", resp.status_code)
-    print("[coin-order] insert body:", resp.text[:2000])
-    if resp.status_code >= 400:
-      print("[coin-order] purchases insert error:", resp.status_code, resp.text)
-    else:
-      print("[coin-order] purchases row inserted OK")
-  except Exception as e:
-    print("[coin-order] purchases insert exception:", repr(e))
 
 # -------------------------------------------------
 # Permanent account deletion
@@ -637,11 +422,6 @@ def _verify_supabase_access_token(access_token: str):
   )
 
   if response.status_code != 200:
-    print(
-      "[account-delete] token verification failed:",
-      response.status_code,
-      response.text[:1000],
-    )
     return None
 
   try:
@@ -650,6 +430,15 @@ def _verify_supabase_access_token(access_token: str):
     return None
 
   return user if isinstance(user, dict) else None
+
+
+ask_privacy = AskPrivacy(_extract_bearer_token, _verify_supabase_access_token,
+                        supabase_rest_url("nova_ai_consents"), supabase_headers)
+app.add_url_rule("/api/ask/consent", view_func=ask_privacy.preference,
+                 methods=["GET", "PUT", "DELETE"])
+
+
+app.add_url_rule("/api/ask/memory", view_func=ask_privacy.clear_memory, methods=["POST", "DELETE"])
 
 
 register_archive_routes(
@@ -700,22 +489,33 @@ register_merch_checkout_routes(
 )
 
 
-def _delete_public_rows(table: str, column: str, user_id: str):
+def _delete_account_avatars(user_id: str):
+  # UserContext writes these three exact object names. A format change can leave
+  # older versions in Storage even when the profile points to only the latest.
+  paths = [f"{user_id}/avatar.{ext}" for ext in ("jpg", "png", "webp")]
   response = requests.delete(
-    supabase_rest_url(table),
-    headers=supabase_headers({
-      "Content-Type": "application/json",
-      "Prefer": "return=minimal",
-    }),
-    params={column: f"eq.{user_id}"},
+    f"{SUPABASE_URL}/storage/v1/object/avatars",
+    headers=supabase_headers({"Content-Type": "application/json"}),
+    json={"prefixes": paths},
     timeout=15,
   )
+  data = response.json()
+  # A project where the optional bucket was never created has no Nova avatars.
+  if response.status_code in (400, 404) and isinstance(data, dict) and data.get("code") == "NoSuchBucket":
+    return
+  if response.status_code != 200 or not isinstance(data, list):
+    raise RuntimeError("Avatar cleanup failed.")
 
-  if response.status_code not in (200, 204):
-    raise RuntimeError(
-      f"Could not delete {table}: "
-      f"{response.status_code} {response.text[:1000]}"
-    )
+
+def _erase_account_data(owner: str):
+  response = requests.post(
+    supabase_rest_url("rpc/nova_erase_account_data"),
+    headers=supabase_headers({"Content-Type": "application/json"}),
+    json={"p_owner": owner},
+    timeout=15,
+  )
+  if response.status_code != 200 or response.json() is not True:
+    raise RuntimeError("Could not confirm account data erasure.")
 
 
 def _delete_supabase_auth_user(user_id: str):
@@ -730,10 +530,7 @@ def _delete_supabase_auth_user(user_id: str):
   )
 
   if response.status_code not in (200, 204):
-    raise RuntimeError(
-      "Could not delete the Supabase Auth user: "
-      f"{response.status_code} {response.text[:1000]}"
-    )
+    raise RuntimeError("Could not delete the Supabase Auth user.")
 
 
 @app.post("/api/account/delete")
@@ -758,7 +555,7 @@ def delete_current_account():
 
   payload = request.get_json(silent=True) or {}
 
-  if payload.get("confirmation") != "DELETE_MY_ACCOUNT":
+  if not isinstance(payload, dict) or payload.get("confirmation") != "DELETE_MY_ACCOUNT":
     return jsonify({
       "ok": False,
       "error": "Permanent deletion was not explicitly confirmed.",
@@ -774,379 +571,48 @@ def delete_current_account():
 
   try:
     verified_user = _verify_supabase_access_token(access_token)
-  except Exception as error:
-    print("[account-delete] verification exception:", repr(error))
+  except Exception:
+    app.logger.warning("[account-delete] Auth verification unavailable")
     return jsonify({
       "ok": False,
       "error": "Nova could not verify the signed-in account.",
     }), 503
 
-  user_id = norm((verified_user or {}).get("id"))
-
-  if not user_id:
+  try:
+    user_id = str(UUID((verified_user or {})["id"]))
+  except (AttributeError, KeyError, TypeError, ValueError):
     return jsonify({
       "ok": False,
       "error": "The signed-in account could not be verified.",
     }), 401
 
+  stage = "avatar storage"
   try:
-    # These tables have user ids but no foreign-key cascade.
-    _delete_public_rows("ask_messages", "user_id", user_id)
-    _delete_public_rows("transactions", "user_id", user_id)
-    _delete_public_rows(
-      "username_change_history",
-      "user_id",
-      user_id,
-    )
+    _delete_account_avatars(user_id)
 
-    # Deleting the profile cascades achievements, purchases, and quiz_results.
-    _delete_public_rows("profiles", "id", user_id)
+    stage = "account data"
+    _erase_account_data(user_id)
 
     # Finally remove the actual login from auth.users.
+    stage = "login"
     _delete_supabase_auth_user(user_id)
-
-    print("[account-delete] permanently deleted user:", user_id)
 
     return jsonify({
       "ok": True,
       "deleted": True,
     }), 200
 
-  except Exception as error:
-    print("[account-delete] deletion failed:", repr(error))
+  except Exception:
+    app.logger.warning("[account-delete] cleanup failed at %s", stage)
 
     return jsonify({
       "ok": False,
       "error": (
         "Nova could not finish deleting the account. "
-        "Please try again. No service-role credentials were exposed."
+        "Please try again."
       ),
     }), 500
 
-
-# -------------------------------------------------
-# Email helpers (Resend HTTP ONLY, no SMTP)
-# -------------------------------------------------
-
-def send_email(to_address: str, subject: str, body_text: str, body_html: str | None = None):
-  """
-  Send an email via Resend HTTP API.
-  This version does NOT attempt SMTP at all (Render blocks SMTP ports).
-  """
-  print(
-    f"[mail] send_email called: to={to_address!r} subject={subject!r} "
-    f"use_resend={bool(RESEND_API_KEY and RESEND_FROM_EMAIL)}"
-  )
-
-  if not to_address:
-    raise Exception("No to_address provided for send_email")
-
-  if not RESEND_API_KEY:
-    raise Exception("Resend not configured (missing RESEND_API_KEY)")
-  if not RESEND_FROM_EMAIL:
-    raise Exception("Resend not configured (missing RESEND_FROM_EMAIL / SHOP_OWNER_EMAIL)")
-
-  payload = {
-    "from": RESEND_FROM_EMAIL,
-    "to": [to_address],
-    "subject": subject or "",
-    "text": body_text or "",
-  }
-  if body_html:
-    payload["html"] = body_html
-
-  try:
-    print("[mail] sending via Resend HTTP API ...")
-    resp = requests.post(
-      "https://api.resend.com/emails",
-      headers={
-        "Authorization": f"Bearer {RESEND_API_KEY}",
-        "Content-Type": "application/json",
-      },
-      json=payload,
-      timeout=10,
-    )
-
-    print("[mail] Resend status_code:", resp.status_code)
-    print("[mail] Resend response text:", repr(resp.text))
-
-    if resp.status_code >= 400:
-      print("[mail] Resend error:", resp.status_code, resp.text)
-      raise Exception(f"Resend error {resp.status_code}: {resp.text}")
-
-    print("[mail] email sent OK via Resend")
-  except Exception as e:
-    print("[mail] Resend exception:", repr(e))
-    raise
-
-
-def send_coin_order_emails(
-  user_email: str | None,
-  coins_amount: int,
-  stripe_session_id: str | None = None,
-  user_display_name: str | None = None,
-  *,
-  item_title: str | None = None,
-  item_size: str | None = None,
-  item_sku: str | None = None,
-  item_category: str | None = None,
-  shipping_name: str | None = None,
-  shipping_phone: str | None = None,
-  address1: str | None = None,
-  address2: str | None = None,
-  city: str | None = None,
-  state: str | None = None,
-  postal_code: str | None = None,
-  country: str | None = None,
-  extra_notes: str | None = None,
-  raw_payload: dict | None = None,
-):
-  """
-  Sends:
-    - notification to shop owner (with full shipping + raw payload)
-    - confirmation to the user (if user_email present)
-  via Resend HTTP.
-  """
-  print(
-    "[mail] send_coin_order_emails called with: "
-    f"user_email={user_email!r} coins={coins_amount} "
-    f"item_title={item_title!r} item_size={item_size!r} "
-    f"item_sku={item_sku!r} item_category={item_category!r} "
-    f"shipping_name={shipping_name!r} shipping_phone={shipping_phone!r}"
-  )
-
-  # Optional logo HTML header
-  logo_html = ""
-  if EMAIL_LOGO_URL:
-    logo_html = (
-      f'<div style="text-align:center;margin-bottom:16px;">'
-      f'<img src="{EMAIL_LOGO_URL}" alt="Nova Tutoring" '
-      f'style="max-width:220px;height:auto;display:inline-block;" />'
-      f"</div>"
-    )
-
-  # ---------- Item block (text) ----------
-  item_lines = []
-  if item_title:
-    item_lines.append(f"Item: {item_title}")
-  if item_sku:
-    item_lines.append(f"SKU: {item_sku}")
-  if item_size:
-    item_lines.append(f"Size: {item_size}")
-  if item_category:
-    item_lines.append(f"Category: {item_category}")
-
-  item_block_text = ""
-  if item_lines:
-    item_block_text = "\n" + "\n".join(item_lines) + "\n"
-
-  # ---------- Shipping block (text + HTML) ----------
-  shipping_lines: list[str] = []
-
-  if shipping_name:
-    shipping_lines.append(f"Name: {shipping_name}")
-  if shipping_phone:
-    shipping_lines.append(f"Phone: {shipping_phone}")
-
-  address_parts: list[str] = []
-  if address1:
-    address_parts.append(address1)
-  if address2:
-    address_parts.append(address2)
-
-  city_line_parts: list[str] = []
-  if city:
-    city_line_parts.append(city)
-  if state:
-    if city_line_parts:
-      city_line_parts[-1] = f"{city_line_parts[-1]}, {state}"
-    else:
-      city_line_parts.append(state)
-  if postal_code:
-    city_line_parts.append(postal_code)
-
-  if address_parts:
-    shipping_lines.append("Address:")
-    for line in address_parts:
-      shipping_lines.append(f"  {line}")
-
-  if city_line_parts:
-    shipping_lines.append("Location:")
-    shipping_lines.append("  " + " ".join(city_line_parts))
-
-  if country:
-    shipping_lines.append(f"Country: {country}")
-
-  if extra_notes:
-    shipping_lines.append(f"Notes: {extra_notes}")
-
-  shipping_block_text = ""
-  if shipping_lines:
-    shipping_block_text = "\nShipping Info:\n" + "\n".join(shipping_lines) + "\n"
-
-  # HTML version of shipping info
-  shipping_block_html = ""
-  if shipping_name or shipping_phone or address1 or address2 or city or state or postal_code or country or extra_notes:
-    shipping_block_html = "<h3 style='margin-top:16px;'>Shipping Info</h3><p style='line-height:1.5;font-size:14px;'>"
-    if shipping_name:
-      shipping_block_html += f"<strong>Name:</strong> {shipping_name}<br>"
-    if shipping_phone:
-      shipping_block_html += f"<strong>Phone:</strong> {shipping_phone}<br>"
-    if address1:
-      shipping_block_html += f"{address1}<br>"
-    if address2:
-      shipping_block_html += f"{address2}<br>"
-    if city or state or postal_code:
-      line = ""
-      if city:
-        line += city
-      if state:
-        line += (", " if line else "") + state
-      if postal_code:
-        line += " " + postal_code
-      shipping_block_html += line + "<br>"
-    if country:
-      shipping_block_html += f"{country}<br>"
-    if extra_notes:
-      shipping_block_html += f"<strong>Notes:</strong> {extra_notes}<br>"
-    shipping_block_html += "</p>"
-
-  # ---------- OWNER email ----------
-  if SHOP_OWNER_EMAIL:
-    owner_subject = f"Nova Tutoring – Coin order: {item_title or 'Unknown item'}"
-    owner_body_text = (
-      "A coin-based order has been placed.\n\n"
-      f"User: {user_display_name or user_email or 'unknown'}\n"
-      f"Email: {user_email or 'unknown'}\n"
-      f"Coins: {coins_amount}\n"
-    )
-
-    if stripe_session_id:
-      owner_body_text += f"Stripe session: {stripe_session_id}\n"
-
-    if item_block_text:
-      owner_body_text += "\nItem Details:\n" + item_block_text
-
-    if shipping_block_text:
-      owner_body_text += shipping_block_text
-    else:
-      owner_body_text += "\nShipping Info: (not provided – may be digital or older form)\n"
-
-    # Append raw payload so dev can see EVERYTHING the form sent
-    if raw_payload is not None:
-      try:
-        pretty_json = json.dumps(raw_payload, indent=2, ensure_ascii=False, sort_keys=True)
-      except Exception:
-        pretty_json = str(raw_payload)
-      owner_body_text += "\nRaw payload:\n" + pretty_json + "\n"
-
-    owner_html = (
-      "<html><body style='font-family:system-ui,-apple-system,BlinkMacSystemFont,sans-serif;"
-      "font-size:14px;color:#222;background:#f7f7f7;padding:16px;'>"
-      "<div style='max-width:520px;margin:0 auto;background:#ffffff;border-radius:8px;"
-      "padding:16px;border:1px solid #e2e2e2;'>"
-      f"{logo_html}"
-      "<h2 style='margin-top:0;font-size:18px;'>New coin order received</h2>"
-      "<p style='line-height:1.5;'>"
-      f"<strong>User:</strong> {user_display_name or user_email or 'unknown'}<br>"
-      f"<strong>Email:</strong> {user_email or 'unknown'}<br>"
-      f"<strong>Coins:</strong> {coins_amount}<br>"
-    )
-
-    if stripe_session_id:
-      owner_html += f"<strong>Stripe session:</strong> {stripe_session_id}<br>"
-
-    owner_html += "</p>"
-
-    if item_title or item_sku or item_size or item_category:
-      owner_html += "<h3>Item Details</h3><p style='line-height:1.5;font-size:14px;'>"
-      if item_title:
-        owner_html += f"<strong>Item:</strong> {item_title}<br>"
-      if item_sku:
-        owner_html += f"<strong>SKU:</strong> {item_sku}<br>"
-      if item_size:
-        owner_html += f"<strong>Size:</strong> {item_size}<br>"
-      if item_category:
-        owner_html += f"<strong>Category:</strong> {item_category}<br>"
-      owner_html += "</p>"
-
-    if shipping_block_html:
-      owner_html += shipping_block_html
-    else:
-      owner_html += "<p style='margin-top:16px;'>Shipping Info not provided (may be digital or older form).</p>"
-
-    if raw_payload is not None:
-      try:
-        pretty_json_html = json.dumps(raw_payload, indent=2, ensure_ascii=False, sort_keys=True)
-      except Exception:
-        pretty_json_html = str(raw_payload)
-      owner_html += (
-        "<h3 style='margin-top:16px;'>Raw payload</h3>"
-        "<pre style='font-size:11px;background:#f3f3f3;padding:8px;border-radius:4px;"
-        "white-space:pre-wrap;word-wrap:break-word;'>"
-        f"{pretty_json_html}"
-        "</pre>"
-      )
-
-    owner_html += "</div></body></html>"
-
-    print("[mail] sending OWNER coin order email (Resend)... to", SHOP_OWNER_EMAIL)
-    send_email(SHOP_OWNER_EMAIL, owner_subject, owner_body_text, owner_html)
-  else:
-    print("[mail] SHOP_OWNER_EMAIL not set; owner will NOT receive order emails.")
-
-  # ---------- USER email ----------
-  if user_email:
-    user_subject = f"Nova Tutoring – Your coin order: {item_title or 'Unknown item'}"
-    user_body_text = (
-      f"Hi {user_display_name or 'there'},\n\n"
-      f"Thank you for your order paid with {coins_amount} Nova coins.\n"
-    )
-
-    if item_block_text:
-      user_body_text += "\nHere are your item details:\n" + item_block_text + "\n"
-
-    if shipping_block_text:
-      user_body_text += shipping_block_text + "\n"
-
-    user_body_text += "If you did not make this purchase, please contact support.\n"
-
-    user_html = (
-      "<html><body style='font-family:system-ui,-apple-system,BlinkMacSystemFont,sans-serif;"
-      "font-size:14px;color:#222;background:#f7f7f7;padding:16px;'>"
-      "<div style='max-width:520px;margin:0 auto;background:#ffffff;border-radius:8px;"
-      "padding:16px;border:1px solid #e2e2e2;'>"
-      f"{logo_html}"
-      f"<h2 style='margin-top:0;font-size:18px;'>Thank you for your order, {user_display_name or 'there'}!</h2>"
-      f"<p style='line-height:1.5;'>You paid with <strong>{coins_amount}</strong> Nova coins.</p>"
-    )
-
-    if item_title or item_sku or item_size or item_category:
-      user_html += "<h3>Item Details</h3><p style='line-height:1.5;font-size:14px;'>"
-      if item_title:
-        user_html += f"<strong>Item:</strong> {item_title}<br>"
-      if item_sku:
-        user_html += f"<strong>SKU:</strong> {item_sku}<br>"
-      if item_size:
-        user_html += f"<strong>Size:</strong> {item_size}<br>"
-      if item_category:
-        user_html += f"<strong>Category:</strong> {item_category}<br>"
-      user_html += "</p>"
-
-    if shipping_block_html:
-      user_html += shipping_block_html
-
-    user_html += (
-      "<p style='margin-top:16px;line-height:1.5;'>"
-      "If you did not make this purchase, please contact support."
-      "</p>"
-      "</div></body></html>"
-    )
-
-    print("[mail] sending USER coin order email (Resend)... to", user_email)
-    send_email(user_email, user_subject, user_body_text, user_html)
-  else:
-    print("[mail] no user_email for coin order; only owner was notified (if configured).")
 
 # -------------------------------------------------
 # Supabase REST for Ask Memory + Personalities
@@ -1231,7 +697,7 @@ def fetch_owned_purchase_skus(
       print(
         f"[ask] purchases entitlement lookup exception "
         f"for {column}:",
-        error,
+        type(error).__name__,
       )
       continue
 
@@ -1240,7 +706,6 @@ def fetch_owned_purchase_skus(
         f"[ask] purchases entitlement lookup skipped "
         f"for {column}:",
         response.status_code,
-        response.text[:500],
       )
       continue
 
@@ -1250,7 +715,7 @@ def fetch_owned_purchase_skus(
       print(
         f"[ask] purchases entitlement parse error "
         f"for {column}:",
-        error,
+        type(error).__name__,
       )
       continue
 
@@ -1324,7 +789,6 @@ def fetch_profile_ask_settings(
       print(
         "[ask] profile fetch error:",
         response.status_code,
-        response.text,
       )
       return (
         ASK_FREE_MEMORY_LIMIT,
@@ -1335,10 +799,6 @@ def fetch_profile_ask_settings(
     rows = response.json()
 
     if not rows:
-      print(
-        "[ask] profile fetch: no profile row for user",
-        user_id,
-      )
       return (
         ASK_FREE_MEMORY_LIMIT,
         "free",
@@ -1355,15 +815,10 @@ def fetch_profile_ask_settings(
       for value in owned_skus
     }
 
-    print(
-      f"[ask] merged owned entitlement keys for {user_id}:",
-      sorted(owned_skus),
-    )
 
     # ---------------- Memory ----------------
     memory_limit = ASK_FREE_MEMORY_LIMIT
     memory_tier_code = "free"
-    memory_sku_used = None
 
     for sku, limit in sorted(
       ASK_MEMORY_TIERS.items(),
@@ -1372,7 +827,6 @@ def fetch_profile_ask_settings(
     ):
       if _normalize_purchase_token(sku) in owned_tokens:
         memory_limit = limit
-        memory_sku_used = sku
 
         if sku == "ask_memory_tier4":
           memory_tier_code = "tier4"
@@ -1428,25 +882,6 @@ def fetch_profile_ask_settings(
     else:
       personality_code = ASK_PERSONALITY_FREE
 
-    if (
-      requested_personality
-      and requested_code not in allowed_personalities
-    ):
-      print(
-        f"[ask] requested personality {requested_code!r} "
-        "is not owned; using",
-        repr(personality_code),
-      )
-
-    print(
-      f"[ask] profile ask settings for {user_id}: "
-      f"memory_limit={memory_limit}, "
-      f"memory_tier={memory_tier_code!r}, "
-      f"memory_sku={memory_sku_used!r}, "
-      f"personality={personality_code!r}, "
-      f"allowed={sorted(allowed_personalities)}"
-    )
-
     return (
       memory_limit,
       memory_tier_code,
@@ -1454,7 +889,7 @@ def fetch_profile_ask_settings(
     )
 
   except Exception as error:
-    print("[ask] profile fetch exception:", error)
+    print("[ask] profile fetch exception:", type(error).__name__)
     return (
       ASK_FREE_MEMORY_LIMIT,
       "free",
@@ -1464,17 +899,17 @@ def fetch_profile_ask_settings(
 
 def fetch_memory_messages(user_id: str, memory_limit: int):
   """
-  Returns list of { role, content } messages for this user_id.
+  Return chronological rows, or None when the read cannot be confirmed.
   """
   if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and user_id and memory_limit > 0):
     print("[ask] fetch_memory_messages skipped (missing config or memory_limit <= 0)")
-    return []
+    return None
 
   url = supabase_rest_url("ask_messages")
   params = {
     "user_id": f"eq.{user_id}",
     "select": "role,content,created_at",
-    "order": "created_at.desc",
+    "order": "created_at.desc.nullslast,id.desc",
     "limit": memory_limit,
   }
   headers = supabase_headers()
@@ -1482,26 +917,22 @@ def fetch_memory_messages(user_id: str, memory_limit: int):
   try:
     resp = requests.get(url, headers=headers, params=params, timeout=10)
     if resp.status_code >= 400:
-      print("[ask] memory fetch error:", resp.status_code, resp.text)
-      return []
+      print("[ask] memory fetch error:", resp.status_code)
+      return None
 
     rows = resp.json()
 
     if not isinstance(rows, list):
-      return []
+      return None
 
     # The query selects the newest rows. Reverse them so the model receives
     # the conversation in chronological order.
     rows.reverse()
 
-    print(
-      f"[ask] fetched {len(rows)} recent memory messages "
-      f"for user {user_id}"
-    )
     return rows
   except Exception as e:
-    print("[ask] memory fetch exception:", e)
-    return []
+    print("[ask] memory fetch exception:", type(e).__name__)
+    return None
 
 
 
@@ -1571,7 +1002,6 @@ def fetch_memory_summary(
       print(
         "[ask-memory] summary fetch error:",
         response.status_code,
-        response.text,
       )
       return None
 
@@ -1587,7 +1017,7 @@ def fetch_memory_summary(
   except Exception as error:
     print(
       "[ask-memory] summary fetch exception:",
-      repr(error),
+      type(error).__name__,
     )
 
   return None
@@ -1608,70 +1038,12 @@ def upsert_memory_summary(
   ):
     return
 
-  url = supabase_rest_url(
-    "ai_memory_summaries"
-  )
-
-  payload = {
-    "user_id":
-      user_id,
-
-    "summary":
-      str(summary or "")[
-        :ASK_MEMORY_SUMMARY_MAX_CHARS
-      ],
-
-    "source_memory_limit":
-      max(
-        int(memory_limit or 0),
-        0,
-      ),
-
-    "summarized_message_count":
-      max(
-        int(
-          summarized_message_count
-          or 0
-        ),
-        0,
-      ),
-
-    "last_compacted_message_at":
-      last_compacted_message_at,
-
-    "model":
-      OPENAI_MODEL,
-  }
-
-  headers = supabase_headers({
-    "Content-Type":
-      "application/json",
-    "Prefer": (
-      "resolution=merge-duplicates,"
-      "return=minimal"
-    ),
-  })
-
-  response = requests.post(
-    url,
-    headers=headers,
-    params={
-      "on_conflict": "user_id",
-    },
-    json=payload,
-    timeout=10,
-  )
-
-  if response.status_code not in (
-    200,
-    201,
-    204,
-  ):
-    raise RuntimeError(
-      "Memory summary upsert failed: "
-      f"{response.status_code} "
-      f"{response.text[:800]}"
-    )
+  response = requests.post(supabase_rest_url("rpc/nova_store_ask_summary"), headers=supabase_headers(),
+    json={"p_owner": user_id, "p_revision": g.ask_memory_revision,
+          "p_summary": summary[:ASK_MEMORY_SUMMARY_MAX_CHARS], "p_limit": memory_limit,
+          "p_count": summarized_message_count, "p_compacted_at": last_compacted_message_at,
+          "p_model": OPENAI_MODEL}, timeout=10)
+  response.raise_for_status()
 
 
 def _build_memory_summary_transcript(
@@ -2101,6 +1473,7 @@ def rebuild_memory_summary(
     },
   ]
 
+  _require_current_ai_permission(user_id)
   completion = (
     openai_client
     .chat.completions.create(
@@ -2128,6 +1501,7 @@ def rebuild_memory_summary(
     :ASK_MEMORY_SUMMARY_MAX_CHARS
   ]
 
+  _require_current_ai_permission(user_id)
   upsert_memory_summary(
     user_id,
     summary=summary,
@@ -2144,24 +1518,6 @@ def rebuild_memory_summary(
     completion
   )
 
-  print(
-    "[ask-memory] summary rebuilt:",
-    {
-      "user_id":
-        user_id,
-      "memory_limit":
-        memory_limit,
-      "summarized_messages":
-        len(older_messages),
-      "summary_chars":
-        len(summary),
-      "prompt_tokens":
-        usage.get(
-          "prompt_tokens",
-          0,
-        ),
-    },
-  )
 
   return {
     "rebuilt": True,
@@ -2169,83 +1525,26 @@ def rebuild_memory_summary(
   }
 
 
-def insert_memory_messages(user_id: str, question: str, answer: str):
-  """
-  Inserts the latest user + assistant messages.
-  """
-  if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and user_id):
-    print("[ask] insert_memory_messages skipped (missing config or user_id)")
-    return
+def save_memory_turn(user_id, request_id, question, answer, memory_limit):
+  # Reuse the finalized quota request ID on a transport retry. Only the
+  # database operation is retried. The answer and its quota charge already exist.
+  payload = {"p_owner": user_id, "p_revision": g.ask_memory_revision, "p_request": request_id,
+             "p_started_at": datetime.now(timezone.utc).isoformat(),
+             "p_question": question, "p_answer": answer, "p_limit": memory_limit}
+  for attempt in range(2):
+    try:
+      response = requests.post(supabase_rest_url("rpc/nova_save_ask_turn"),
+                               headers=supabase_headers(), json=payload, timeout=5)
+      if attempt == 0 and response.status_code >= 500:
+        continue
+      response.raise_for_status()
+      return response.json() is True
+    except (requests.ConnectionError, requests.Timeout):
+      continue
+    except (requests.RequestException, ValueError):
+      break
+  return False
 
-  url = supabase_rest_url("ask_messages")
-  headers = supabase_headers({"Content-Type": "application/json", "Prefer": "return=minimal"})
-  payload = [
-    {"user_id": user_id, "role": "user", "content": question},
-    {"user_id": user_id, "role": "assistant", "content": answer},
-  ]
-
-  try:
-    print("[ask] inserting memory messages for user", user_id)
-    resp = requests.post(url, headers=headers, json=payload, timeout=10)
-    if resp.status_code >= 400:
-      print("[ask] insert memory error:", resp.status_code, resp.text)
-    else:
-      print("[ask] inserted memory messages ok")
-  except Exception as e:
-    print("[ask] insert_memory exception:", e)
-
-
-def trim_memory_non_pinned(user_id: str, memory_limit: int):
-  """
-  Trims non-pinned messages if there are more than memory_limit.
-  Here we treat memory_limit as the cap for NON-pinned messages (pinned can accumulate).
-  """
-  if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and user_id and memory_limit > 0):
-    print("[ask] trim_memory_non_pinned skipped (missing config or user_id/memory_limit)")
-    return
-
-  url = supabase_rest_url("ask_messages")
-  headers = supabase_headers()
-
-  # Fetch ALL non-pinned IDs ordered oldest-first
-  params = {
-    "user_id": f"eq.{user_id}",
-    "pinned": "eq.false",
-    "select": "id",
-    "order": "created_at.asc",
-  }
-
-  try:
-    resp = requests.get(url, headers=headers, params=params, timeout=10)
-    if resp.status_code >= 400:
-      print("[ask] trim fetch error:", resp.status_code, resp.text)
-      return
-
-    rows = resp.json()
-    ids = [row["id"] for row in rows if "id" in row]
-    print(f"[ask] trim check: {len(ids)} non-pinned rows for user {user_id}, limit={memory_limit}")
-    if len(ids) <= memory_limit:
-      return
-
-    overflow = len(ids) - memory_limit
-    ids_to_delete = ids[:overflow]
-    if not ids_to_delete:
-      return
-
-    in_clause = ",".join(ids_to_delete)
-    delete_params = {
-      "user_id": f"eq.{user_id}",
-      "pinned": "eq.false",
-      "id": f"in.({in_clause})",
-    }
-
-    del_resp = requests.delete(url, headers=headers, params=delete_params, timeout=10)
-    if del_resp.status_code >= 400:
-      print("[ask] trim delete error:", del_resp.status_code, del_resp.text)
-    else:
-      print(f"[ask] trimmed {len(ids_to_delete)} non-pinned memory messages")
-  except Exception as e:
-    print("[ask] trim exception:", e)
 
 # -------------------------------------------------
 # Health
@@ -2494,85 +1793,6 @@ def auth_confirmed():
     },
   )
 
-
-# -------------------------------------------------
-# Checkout core (card / Stripe)
-# -------------------------------------------------
-
-def _checkout_logic():
-  print("🔥🔥 CHECKOUT SESSION LOGIC HIT 🔥🔥")
-
-  body = request.get_json(silent=True) or {}
-
-  sku = body.get("sku")
-  title = body.get("title") or sku
-  amount = body.get("amount")  # cents
-  quantity = int(body.get("quantity") or 1)
-  currency = body.get("currency", "usd")
-  method = (body.get("method") or "").lower()
-  success_url = body.get("success_url")
-  cancel_url = body.get("cancel_url")
-
-  print("[server] incoming body:", body)
-
-  if not sku:
-    return jsonify(ok=False, error="missing sku"), 400
-
-  if method != "card":
-    return jsonify(ok=False, error="only card supported here"), 400
-
-  if not amount or amount <= 0:
-    return jsonify(ok=False, error="invalid amount"), 400
-
-  if not (stripe and STRIPE_SECRET_KEY):
-    return jsonify(ok=False, error="stripe not configured"), 500
-
-  product_id = SKU_TO_PRODUCT_ID.get(str(sku))
-
-  if product_id:
-    price_data = {
-      "currency": currency,
-      "product": product_id,
-      "unit_amount": int(amount),
-    }
-  else:
-    price_data = {
-      "currency": currency,
-      "product_data": {
-        "name": title,
-      },
-      "unit_amount": int(amount),
-    }
-
-  try:
-    session = stripe.checkout.Session.create(
-      mode="payment",
-      payment_method_types=["card"],
-      line_items=[
-        {
-          "price_data": price_data,
-          "quantity": quantity,
-        }
-      ],
-      success_url=success_url or "https://example.com/success",
-      cancel_url=cancel_url or "https://example.com/cancel",
-      metadata={
-        "sku": sku,
-        "quantity": quantity,
-      },
-    )
-
-    print("[server] created Checkout Session:", session.id)
-
-    return jsonify(
-      ok=True,
-      mode="card",
-      url=session.url,
-    )
-
-  except Exception as e:
-    print("[server] Stripe error:", e)
-    return jsonify(ok=False, error=str(e)), 500
 
 # -------------------------------------------------
 # OpenAI setup
@@ -2986,7 +2206,7 @@ def _classify_nova_archive_intent(
     # Never make the real tutoring experience depend on the hidden story.
     print(
       "[nova-archive] classifier failed; falling back to normal Ask:",
-      repr(error),
+      type(error).__name__,
     )
 
   return None
@@ -3139,31 +2359,62 @@ def _nova_archive_response(
 # Ask core (OpenAI + Supabase-backed memory via HTTP)
 # -------------------------------------------------
 
+class _AiPermissionChanged(Exception):
+  pass
+
+
+def _require_current_ai_permission(user_id):
+  if ask_privacy.permitted_account()[0] != user_id:
+    raise _AiPermissionChanged()
+
+
 def _ask_logic():
+  user_id, failure = ask_privacy.permitted_account()
+  if failure:
+    return failure
   if not openai_client:
     return jsonify(
       ok=False,
       error="OpenAI not configured on server",
     ), 500
 
-  body = request.get_json(silent=True) or {}
+  if not request.is_json:
+    return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 415
+  if request.content_length is not None and request.content_length > 160_000:
+    return jsonify(ok=False, error="Ask text is too long."), 413
+  raw = request.stream.read(160_001)
+  if len(raw) > 160_000:
+    return jsonify(ok=False, error="Ask text is too long."), 413
+  try:
+    body = json.loads(raw)
+  except (ValueError, UnicodeError, RecursionError):
+    return jsonify(ok=False, error="Invalid tutoring request."), 400
+  allowed_fields = {"question", "prompt", "q", "history", "personality", "archive_client_managed"}
+  if not isinstance(body, dict) or set(body) - allowed_fields:
+    return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 400
+  question = body.get("question") or body.get("prompt") or body.get("q") or ""
+  if not isinstance(question, str):
+    return jsonify(ok=False, error="Ask accepts text questions only."), 400
+  question = question.strip()
+  history = body.get("history", [])
+  if not isinstance(history, list) or any(
+    not isinstance(item, dict) or set(item) - {"role", "content"} or
+    item.get("role") not in ("user", "assistant") or not isinstance(item.get("content"), str)
+    for item in history
+  ):
+    return jsonify(ok=False, error="Invalid tutoring history."), 400
 
-  question = (
-    body.get("question")
-    or body.get("prompt")
-    or body.get("q")
-    or ""
-  )
-  question = str(question).strip()
-
+  if len(question) > 12_000 or len(history) > 100 or any(len(item["content"]) > 12_000 for item in history):
+    return jsonify(ok=False, error="Ask text is too long."), 413
   if not question:
     return jsonify(
       ok=False,
       error="missing question",
     ), 400
 
-  history = body.get("history") or []
   requested_personality = body.get("personality")
+  if requested_personality is not None and (not isinstance(requested_personality, str) or len(requested_personality) > 80):
+    return jsonify(ok=False, error="Invalid tutoring style."), 400
 
   print(
     "[server] /ask request:",
@@ -3174,81 +2425,15 @@ def _ask_logic():
         if isinstance(history, list)
         else 0
       ),
-      "requested_personality": requested_personality,
+      "has_requested_personality": bool(requested_personality),
       "has_authorization": bool(
         request.headers.get("Authorization")
       ),
     },
   )
 
-  # Resolve identity only from a verified Supabase bearer token.
-  # A caller cannot unlock another account by changing body.user_id.
-  user_id = None
-  access_token = _extract_bearer_token()
-
-  if request.headers.get("Authorization") and not access_token:
-    return jsonify(
-      ok=False,
-      error="A valid signed-in session is required.",
-    ), 401
-
-  if access_token:
-    try:
-      verified_user = _verify_supabase_access_token(
-        access_token
-      )
-    except Exception as error:
-      print(
-        "[ask] token verification exception:",
-        repr(error),
-      )
-      return jsonify(
-        ok=False,
-        error="Nova could not verify the signed-in account.",
-      ), 503
-
-    user_id = norm((verified_user or {}).get("id"))
-
-    if not user_id:
-      return jsonify(
-        ok=False,
-        error="The signed-in account could not be verified.",
-      ), 401
-
-  body_user_id = norm(body.get("user_id"))
-
-  if body_user_id and body_user_id != user_id:
-    print(
-      "[ask] ignored unverified body user_id:",
-      body_user_id,
-    )
-
+  # Only registered accounts with current permission reach the metered path.
   guest_key_hash = None
-
-  if not user_id:
-    try:
-      guest_key_hash = (
-        _guest_ai_key_hash_from_request()
-      )
-    except ValueError as error:
-      return jsonify(
-        ok=False,
-        code="GUEST_ID_REQUIRED",
-        error=str(error),
-      ), 400
-    except Exception as error:
-      print(
-        "[ask] guest quota identity failed:",
-        repr(error),
-      )
-      return jsonify(
-        ok=False,
-        code="AI_USAGE_UNAVAILABLE",
-        error=(
-          "Nova could not check the guest AI allowance. "
-          "Please try again in a moment."
-        ),
-      ), 503
 
   memory_limit = ASK_FREE_MEMORY_LIMIT
   memory_tier = "free"
@@ -3266,7 +2451,7 @@ def _ask_logic():
     except Exception as error:
       print(
         "[ask] entitlement lookup failed:",
-        repr(error),
+        type(error).__name__,
       )
       return jsonify(
         ok=False,
@@ -3304,6 +2489,9 @@ def _ask_logic():
         user_id,
         memory_limit,
       )
+      if memory_messages is None:
+        return jsonify(ok=False, code="AI_MEMORY_UNAVAILABLE",
+          error="Nova could not load your tutoring history. Please try again."), 503
   else:
     # Guests receive the free style and current-device history only.
     personality_code = ASK_PERSONALITY_FREE
@@ -3356,41 +2544,8 @@ def _ask_logic():
       )
     )
 
-  # Use client history only when server-side memory is unavailable.
-  tail: list[dict] = []
-
-  if not memory_messages and isinstance(history, list):
-    max_items = (
-      memory_limit
-      if memory_limit > 0
-      else ASK_FREE_MEMORY_LIMIT
-    )
-
-    for item in history[-max_items:]:
-      if not isinstance(item, dict):
-        continue
-
-      role = str(
-        item.get("role") or "user"
-      ).strip().lower()
-
-      if role not in ("user", "assistant"):
-        continue
-
-      content = str(
-        item.get("content") or ""
-      ).strip()
-
-      if content:
-        tail.append({
-          "role": role,
-          "content": content,
-        })
-
-    print(
-      f"[ask] using {len(tail)} client-side "
-      "history items as fallback"
-    )
+  # Server memory is authoritative after a learner clears history on another device.
+  history = []
 
   system_prompt = ASK_PERSONALITY_SYSTEM_PROMPTS.get(
     personality_code,
@@ -3437,11 +2592,7 @@ def _ask_logic():
       ),
     })
 
-  source_messages = (
-    memory_context_messages
-    if memory_messages
-    else tail
-  )
+  source_messages = memory_context_messages
 
   for message in source_messages:
     role = str(
@@ -3482,7 +2633,7 @@ def _ask_logic():
     except Exception as error:
       print(
         "[ask] quota reservation failed:",
-        repr(error),
+        type(error).__name__,
       )
       return jsonify(
         ok=False,
@@ -3553,7 +2704,7 @@ def _ask_logic():
     except Exception as error:
       print(
         "[ask] guest quota reservation failed:",
-        repr(error),
+        type(error).__name__,
       )
       return jsonify(
         ok=False,
@@ -3602,10 +2753,10 @@ def _ask_logic():
       ), 429
 
   try:
-    nova_archive_reply = {} if body.get("archive_client_managed") is True else _nova_archive_response(
-      question,
-      history,
-    )
+    nova_archive_reply = {}
+    if body.get("archive_client_managed") is not True:
+      _require_current_ai_permission(user_id)
+      nova_archive_reply = _nova_archive_response(question, history)
 
     nova_intrusion = bool(
       nova_archive_reply.get("nova_intrusion")
@@ -3621,6 +2772,7 @@ def _ask_logic():
         or ""
       ).strip()
     else:
+      _require_current_ai_permission(user_id)
       completion = openai_client.chat.completions.create(
         model=OPENAI_MODEL,
         messages=messages,
@@ -3652,7 +2804,7 @@ def _ask_logic():
         except Exception as release_error:
           print(
             "[ask] empty-answer release failed:",
-            repr(release_error),
+            type(release_error).__name__,
           )
 
       return jsonify(
@@ -3709,7 +2861,7 @@ def _ask_logic():
         # just because optional memory compaction failed.
         print(
           "[ask-memory] compaction failed:",
-          repr(error),
+          type(error).__name__,
         )
 
     if quota_request_id:
@@ -3746,14 +2898,13 @@ def _ask_logic():
           finalized_usage.get("finalized")
         ):
           raise RuntimeError(
-            "Quota finalization did not succeed: "
-            + repr(finalized_usage)
+            "Quota finalization did not succeed."
           )
 
       except Exception as finalize_error:
         print(
           "[ask] quota finalization failed:",
-          repr(finalize_error),
+          type(finalize_error).__name__,
         )
 
         try:
@@ -3774,7 +2925,7 @@ def _ask_logic():
         except Exception as release_error:
           print(
             "[ask] finalization release failed:",
-            repr(release_error),
+            type(release_error).__name__,
           )
 
         return jsonify(
@@ -3787,21 +2938,10 @@ def _ask_logic():
           ),
         ), 503
 
+    memory_saved = None
     if user_id and memory_limit > 0:
-      insert_memory_messages(
-        user_id,
-        question,
-        answer,
-      )
-      trim_memory_non_pinned(
-        user_id,
-        memory_limit,
-      )
-    else:
-      print(
-        "[ask] skipping memory insert/trim "
-        "(guest or unavailable profile)"
-      )
+      memory_saved = (ask_privacy.permitted_account()[0] == user_id and
+                      save_memory_turn(user_id, quota_request_id, question, answer, memory_limit))
 
     return jsonify(
       ok=True,
@@ -3818,6 +2958,7 @@ def _ask_logic():
       memory_limit=memory_limit,
       ask_memory_tier=memory_tier,
       ask_memory_limit=memory_limit,
+      memory_saved=memory_saved,
 
       ai_plan_id=(
         entitlement.get("plan_id")
@@ -3926,7 +3067,7 @@ def _ask_logic():
         "type": error_type,
         "status": status_code,
         "code": error_code,
-        "detail": repr(error),
+
       },
     )
 
@@ -3954,8 +3095,11 @@ def _ask_logic():
       except Exception as release_error:
         print(
           "[ask] error reservation release failed:",
-          repr(release_error),
+          type(release_error).__name__,
         )
+
+    if isinstance(error, _AiPermissionChanged):
+      return ask_privacy.denied(403, "AI_CONSENT_REQUIRED")
 
     # Never expose provider messages, API links,
     # keys, quota details, or raw JSON to users.
@@ -3974,62 +3118,18 @@ def _ask_logic():
 # -------------------------------------------------
 
 @app.post("/checkout/start")
-def checkout_start():
-  return _checkout_logic()
-
-
 @app.post("/api/checkout/start")
-def checkout_start_api():
-  return _checkout_logic()
+@app.post("/payments/checkout/start")
+@app.post("/api/coin-order")
+def retired_checkout():
+  # These old clients supplied prices or claimed payment. Only the
+  # authenticated catalog checkout may collect shipping or start a purchase.
+  return jsonify(ok=False, error="Open the current Nova Shop for purchase options."), 410
 
 
 @app.get("/api/ask/guest-usage")
 def ask_guest_usage():
-  try:
-    guest_key_hash = (
-      _guest_ai_key_hash_from_request()
-    )
-
-    usage = get_guest_ai_usage(
-      supabase_url=SUPABASE_URL,
-      service_role_key=SUPABASE_SERVICE_ROLE_KEY,
-      guest_key_hash=guest_key_hash,
-    )
-
-    return jsonify(
-      ok=True,
-      ai_plan_id="guest",
-      ai_question_limit=GUEST_AI_QUESTION_LIMIT,
-      ai_questions_used=usage[
-        "questions_used"
-      ],
-      ai_questions_reserved=usage[
-        "questions_reserved"
-      ],
-      ai_questions_remaining=usage[
-        "questions_remaining"
-      ],
-      ai_period_end=None,
-    )
-  except ValueError as error:
-    return jsonify(
-      ok=False,
-      code="GUEST_ID_REQUIRED",
-      error=str(error),
-    ), 400
-  except Exception as error:
-    print(
-      "[ask] guest usage lookup failed:",
-      repr(error),
-    )
-    return jsonify(
-      ok=False,
-      code="AI_USAGE_UNAVAILABLE",
-      error=(
-        "Nova could not check the guest AI allowance. "
-        "Please try again in a moment."
-      ),
-    ), 503
+  return ask_privacy.denied(403, "AI_ACCOUNT_REQUIRED")
 
 
 @app.post("/ask")
@@ -4045,369 +3145,15 @@ def ask_api():
 # Fulfillment endpoint for Stripe redirects (/checkout/success)
 # -------------------------------------------------
 
-def _infer_coin_pack_from_sku(sku: str) -> int:
-  """
-  Very lightweight coin-pack detector:
-  - If sku looks like it has digits in it, we grab the first integer and return it as 'coins'.
-  - Example: 'coins_1000', 'coins:2500-pack' → 1000 / 2500
-  - If nothing is parsable, returns 0.
-  """
-  if not sku:
-    return 0
-  s = str(sku).lower()
-  if "coin" not in s:
-    return 0
-  nums = re.findall(r"\d+", s)
-  if not nums:
-    return 0
-  try:
-    return int(nums[0])
-  except Exception:
-    return 0
-
-
 @app.post("/api/fulfill")
 def api_fulfill():
-  """
-  Fulfillment endpoint called by the Expo /checkout/success screen.
-
-  Expected body (current client):
-    { "sku": "<sku>", "tx": "<stripe_session_id>" }
-
-  Response shape expected by the client:
-    - For coin packs:
-        { ok: true, type: "coins", sku, tx, coins: <int> }
-    - For ownable items (themes, cursors, plushies, etc.):
-        { ok: true, type: "ownable", sku, tx }
-
-  This endpoint does NOT manage entitlements directly. The front end
-  (PurchasesContext + grant()) is the source of truth for ownership.
-  """
-  body = request.get_json(silent=True) or {}
-  print("[fulfill] incoming body:", body)
-
-  sku = body.get("sku")
-  tx = body.get("tx") or body.get("session_id") or body.get("stripeSessionId")
-
-  if not sku:
-    return jsonify(ok=False, error="missing sku"), 400
-
-  hinted_type = (
-    body.get("type")
-    or body.get("kind")
-    or body.get("purchase_type")
-    or ""
-  ).strip().lower()
-
-  coins = 0
-  is_coin_pack = False
-
-  if hinted_type == "coins":
-    coins = int(body.get("coins") or 0)
-    if coins <= 0:
-      coins = _infer_coin_pack_from_sku(str(sku))
-    is_coin_pack = coins > 0
-  else:
-    coins = _infer_coin_pack_from_sku(str(sku))
-    is_coin_pack = coins > 0
-
-  if is_coin_pack and coins > 0:
-    print(f"[fulfill] treating sku={sku!r} as coin-pack with {coins} coins")
-    return jsonify(
-      ok=True,
-      type="coins",
-      sku=sku,
-      tx=tx,
-      coins=coins,
-    )
-
-  print(f"[fulfill] treating sku={sku!r} as ownable (non-coin) item")
-  return jsonify(
-    ok=True,
-    type="ownable",
-    sku=sku,
-    tx=tx,
-  )
-
-# ---------------------- Coin order email + purchases endpoint --------------------------
-
-@app.post("/api/coin-order")
-def api_coin_order():
-  data = request.get_json(silent=True) or {}
-  print("[coin-order] incoming raw data:", data)
-
-  coins = int(data.get("coins") or 0)
-  if coins <= 0:
-    return jsonify(ok=False, error="invalid coins"), 400
-
-  user = data.get("user") or {}
-  shipping = data.get("shipping") or {}
-
-  # User + identity info
-  user_email = pick(
-    dig(user, "contactEmail"),
-    dig(user, "email"),
-    data.get("contactEmail"),
-    data.get("email"),
-  )
-  display_name = pick(
-    dig(user, "displayName"),
-    dig(user, "username"),
-    dig(user, "name"),
-    data.get("displayName"),
-    data.get("name"),
-  )
-  session_id = pick(
-    data.get("sessionId"),
-    data.get("stripeSessionId"),
-  )
-  user_id = pick(
-    data.get("user_id"),
-    dig(user, "id"),
-  )
-
-  # Item info
-  item = data.get("item") or {}
-  item_title = pick(
-    item.get("title"),
-    data.get("itemTitle"),
-    data.get("title"),
-  )
-  item_size = pick(
-    item.get("size"),
-    data.get("itemSize"),
-    data.get("size"),
-  )
-  item_sku = pick(
-    item.get("id"),
-    item.get("sku"),
-    data.get("sku"),
-  )
-  item_category = pick(
-    item.get("category"),
-    data.get("category"),
-  )
-
-  # Shipping/contact info from scrollable form (and fallbacks)
-  shipping_name = pick(
-    data.get("shippingName"),
-    data.get("name"),
-    shipping.get("name"),
-    shipping.get("fullName"),
-    shipping.get("recipient"),
-    display_name,
-  )
-  shipping_phone = pick(
-    data.get("phone"),
-    data.get("contactPhone"),
-    data.get("shippingPhone"),
-    data.get("shipping_phone"),
-    shipping.get("phone"),
-    shipping.get("contactPhone"),
-    shipping.get("shippingPhone"),
-    user.get("phone"),
-  )
-
-  address1 = pick(
-    data.get("address1"),
-    data.get("address_1"),
-    data.get("shippingAddress1"),
-    data.get("shipping_address1"),
-    data.get("shippingLine1"),
-    data.get("line1"),
-    data.get("addressLine1"),
-    data.get("street1"),
-    shipping.get("address1"),
-    shipping.get("address_1"),
-    shipping.get("shippingAddress1"),
-    shipping.get("shipping_address1"),
-    shipping.get("line1"),
-    shipping.get("addressLine1"),
-    shipping.get("street1"),
-    dig(shipping, "address", "line1"),
-    dig(shipping, "address", "address1"),
-  )
-  address2 = pick(
-    data.get("address2"),
-    data.get("address_2"),
-    data.get("shippingAddress2"),
-    data.get("shipping_address2"),
-    data.get("shippingLine2"),
-    data.get("line2"),
-    data.get("addressLine2"),
-    data.get("street2"),
-    shipping.get("address2"),
-    shipping.get("address_2"),
-    shipping.get("shippingAddress2"),
-    shipping.get("shipping_address2"),
-    shipping.get("line2"),
-    shipping.get("addressLine2"),
-    shipping.get("street2"),
-    dig(shipping, "address", "line2"),
-    dig(shipping, "address", "address2"),
-  )
-  city = pick(
-    data.get("city"),
-    data.get("shippingCity"),
-    data.get("shipping_city"),
-    shipping.get("city"),
-    shipping.get("shippingCity"),
-    dig(shipping, "address", "city"),
-  )
-  state = pick(
-    data.get("state"),
-    data.get("region"),
-    data.get("shippingState"),
-    data.get("shipping_state"),
-    shipping.get("state"),
-    shipping.get("region"),
-    shipping.get("shippingState"),
-    dig(shipping, "address", "state"),
-  )
-  postal_code = pick(
-    data.get("postal_code"),
-    data.get("postalCode"),
-    data.get("zip"),
-    data.get("zipCode"),
-    data.get("shippingPostalCode"),
-    data.get("shipping_postal_code"),
-    shipping.get("postal_code"),
-    shipping.get("postalCode"),
-    shipping.get("zip"),
-    shipping.get("zipCode"),
-    shipping.get("shippingPostalCode"),
-    dig(shipping, "address", "postal_code"),
-    dig(shipping, "address", "postalCode"),
-    dig(shipping, "address", "zip"),
-  )
-  country = pick(
-    data.get("country"),
-    data.get("shippingCountry"),
-    data.get("shipping_country"),
-    shipping.get("country"),
-    shipping.get("shippingCountry"),
-    dig(shipping, "address", "country"),
-  )
-  notes = pick(
-    data.get("notes"),
-    data.get("instructions"),
-    data.get("shippingNotes"),
-    data.get("shipping_notes"),
-    shipping.get("notes"),
-    shipping.get("instructions"),
-    shipping.get("shippingNotes"),
-  )
-
-  print(
-    "[coin-order] resolved fields:",
-    {
-      "coins": coins,
-      "user_email": user_email,
-      "display_name": display_name,
-      "user_id": user_id,
-      "session_id": session_id,
-      "item_title": item_title,
-      "item_size": item_size,
-      "item_sku": item_sku,
-      "item_category": item_category,
-      "shipping_name": shipping_name,
-      "shipping_phone": shipping_phone,
-      "address1": address1,
-      "address2": address2,
-      "city": city,
-      "state": state,
-      "postal_code": postal_code,
-      "country": country,
-      "notes": notes,
-      "shop_owner_email": SHOP_OWNER_EMAIL,
-    },
-  )
-
-  try:
-    send_coin_order_emails(
-      user_email=user_email,
-      coins_amount=coins,
-      stripe_session_id=session_id,
-      user_display_name=display_name,
-      item_title=item_title,
-      item_size=item_size,
-      item_sku=item_sku,
-      item_category=item_category,
-      shipping_name=shipping_name,
-      shipping_phone=shipping_phone,
-      address1=address1,
-      address2=address2,
-      city=city,
-      state=state,
-      postal_code=postal_code,
-      country=country,
-      extra_notes=notes,
-      raw_payload=data,
-    )
-
-    record_purchase_row(
-      user_id=user_id,
-      coins=coins,
-      item_sku=item_sku,
-      item_title=item_title,
-      item_size=item_size,
-      item_category=item_category,
-      stripe_session_id=session_id,
-      shipping_name=shipping_name,
-      shipping_phone=shipping_phone,
-      shipping_address1=address1,
-      shipping_address2=address2,
-      shipping_city=city,
-      shipping_state=state,
-      shipping_postal_code=postal_code,
-      shipping_country=country,
-      shipping_notes=notes,
-    )
-
-    return jsonify(ok=True)
-  except Exception as e:
-    print("[coin-order] error sending emails or recording purchase:", repr(e))
-    return jsonify(ok=False, error=str(e)), 500
-
-# -------------------------------------------------
-# Debug route – send a test email
-# -------------------------------------------------
+  # Legacy clients treated this response as proof of payment.
+  return jsonify(ok=False, error="This checkout cannot verify purchases. Keep your receipt for support."), 410
 
 @app.post("/debug/send-test-email")
-def debug_send_test_email():
-  body = request.get_json(silent=True) or {}
-  code = body.get("code") or ""
-  override_to = (body.get("to") or body.get("email") or "").strip()
+def retired_test_mail():
+  return jsonify(ok=False, error="Test mail is unavailable."), 410
 
-  if ADMIN_SUPER_SECRET_CODE:
-    if code != ADMIN_SUPER_SECRET_CODE:
-      return jsonify(ok=False, error="invalid code"), 403
-  else:
-    print("[debug] ADMIN_SUPER_SECRET_CODE not set; skipping code check")
-
-  target = (
-    override_to
-    or (os.getenv("DEBUG_TEST_EMAIL") or "").strip()
-    or SHOP_OWNER_EMAIL
-    or RESEND_FROM_EMAIL
-  )
-
-  if not target:
-    print(
-      "[debug] No target email configured for debug_send_test_email",
-      "override_to:", override_to,
-      "SHOP_OWNER_EMAIL:", SHOP_OWNER_EMAIL,
-      "RESEND_FROM_EMAIL:", RESEND_FROM_EMAIL,
-    )
-    return jsonify(ok=False, error="no target email configured"), 400
-
-  send_email(
-    target,
-    "Nova Tutoring Test Email",
-    "If you got this, Resend HTTP works ✅",
-    "<p>If you got this, Resend HTTP works ✅</p>",
-  )
-  return jsonify(ok=True, to=target)
 
 # -------------------------------------------------
 # Main (for local dev)

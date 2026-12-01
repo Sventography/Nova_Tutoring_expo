@@ -18,7 +18,6 @@
 
     "resolveJsonModule": true,
     "target": "es2017",
-    "lib": ["esnext"],
 
     "types": ["react", "react-native", "expo-router"]
   },

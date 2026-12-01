@@ -1,3 +1,5 @@
+import { withStorageLock } from "../../features/storage/withStorageLock";
+import { GUEST_META_KEY } from "../_lib/guestWallet";
 // app/context/UserContext.tsx
 
 import React, {
@@ -14,8 +16,7 @@ import Constants from "expo-constants";
 import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { clearJournalOwner } from "../_lib/journalStorage";
-import { clearArgOwner } from "../utils/argState";
+import { cleanDeletedAccount, deletedAccountCleanupKey, resumeDeletedAccountCleanup } from "../../features/account/deletedAccountData";
 import { supabase } from "../lib/supabase";
 import { passwordRecoveryRedirect } from "../_lib/passwordRecovery";
 
@@ -148,7 +149,7 @@ type UserContextValue = {
 
   signOut: () => Promise<void>;
 
-  deleteAccount: (currentPassword: string) => Promise<void>;
+  deleteAccount: (currentPassword: string) => Promise<{ cleanupPending: boolean }>;
 };
 
 const UserContext = createContext<UserContextValue | null>(null);
@@ -658,13 +659,14 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       const authEmail = authUser?.email ?? null;
 
-      const { data: row, error } = await supabase
+      const readProfile = () => supabase
         .from("profiles")
         .select(
           "id, username, username_changed_at, contact_email, avatar_url, ask_personality, ask_memory_tier, ask_memory_limit"
         )
         .eq("id", userId)
         .maybeSingle();
+      let { data: row, error } = await readProfile();
 
       if (version !== ownerVersion.current) return;
       if (error) {
@@ -678,11 +680,16 @@ export function UserProvider({ children }: { children: ReactNode }) {
           normalizeUsername(metaUsername),
           authEmail
         );
+        if (version !== ownerVersion.current) return;
+        // A concurrent creator may already have saved a name and photo.
+        // Only the owner-scoped read can establish which profile was created.
+        const reread = await readProfile();
+        if (reread.error || !reread.data) return;
+        row = reread.data;
       }
 
       if (version !== ownerVersion.current) return;
-      const usernameRaw = row?.username ?? metaUsername ?? null;
-      const normalizedUsername = normalizeUsername(usernameRaw);
+      const savedUsername = row.username?.trim() || normalizeUsername(metaUsername);
 
       let askMemoryLimit: number | null = null;
 
@@ -696,9 +703,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
       const next: LocalUserProfile = {
         id: userId,
 
-        username: normalizedUsername,
-        name: normalizedUsername,
-        displayName: normalizedUsername,
+        username: savedUsername,
+        name: savedUsername,
+        displayName: savedUsername,
         usernameChangedAt: row?.username_changed_at ?? null,
 
         contactEmail: authEmail ?? row?.contact_email ?? null,
@@ -745,6 +752,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    void resumeDeletedAccountCleanup().catch(() => { /* Retry on the next launch. */ });
 
     const failSafe = setTimeout(() => {
       if (!cancelled) {
@@ -807,6 +815,19 @@ export function UserProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       clearTimeout(failSafe);
     };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    function onStorage(event: StorageEvent) {
+      const owner = activeSession.current?.user.id;
+      if (!owner || event.key !== deletedAccountCleanupKey(owner) || event.newValue !== "1") return;
+      // The other tab already verified permanent deletion with the backend.
+      // Drop this tab's cached login before it can recreate erased records.
+      selectSession(null);
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   useEffect(() => {
@@ -896,55 +917,20 @@ export function UserProvider({ children }: { children: ReactNode }) {
    * so a newly changed email appears without requiring an app restart.
    */
   useEffect(() => {
-    let active = true;
+    let refreshing = false;
 
     async function refreshAuthenticatedUser() {
-      const version = ownerVersion.current;
+      if (refreshing || !activeSession.current?.user) return;
+      refreshing = true;
       try {
-        const { data, error } = await supabase.auth.refreshSession();
-
-        if (error) {
-          console.warn(
-            "[UserContext] foreground refreshSession error:",
-            error
-          );
-          return;
-        }
-
-        const refreshedSession = data.session ?? null;
-        const authUser = data.user ?? refreshedSession?.user ?? null;
-
-        if (!active || version !== ownerVersion.current || !refreshedSession || !authUser) {
-          return;
-        }
-
-        selectSession(refreshedSession);
-
-        if (refreshedSession.access_token) {
-          await AsyncStorage.setItem(
-            SUPABASE_JWT_KEY,
-            refreshedSession.access_token
-          );
-        }
-
-        const pendingEmailChange = cleanEmail(
-          (await AsyncStorage.getItem(PENDING_EMAIL_CHANGE_KEY)) || ""
-        );
-
-        if (
-          pendingEmailChange &&
-          cleanEmail(authUser.email || "") === pendingEmailChange
-        ) {
-          await AsyncStorage.removeItem(PENDING_EMAIL_CHANGE_KEY);
-        }
-
-        await hydrateProfileFromSupabase(authUser.id, authUser);
-        setReady(true);
+        // The SDK emits TOKEN_REFRESHED before this resolves. The auth listener
+        // already persists the session and reloads the matching profile.
+        const { error } = await supabase.auth.refreshSession();
+        if (error) console.warn("[UserContext] foreground refreshSession error:", error);
       } catch (error) {
-        console.warn(
-          "[UserContext] foreground auth refresh warning:",
-          error
-        );
+        console.warn("[UserContext] foreground auth refresh warning:", error);
+      } finally {
+        refreshing = false;
       }
     }
 
@@ -958,7 +944,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
     );
 
     return () => {
-      active = false;
       subscription.remove();
     };
   }, []);
@@ -1608,51 +1593,53 @@ export function UserProvider({ children }: { children: ReactNode }) {
      * and Supabase data remain untouched.
      */
     try {
-      await AsyncStorage.setItem(
-        GUEST_RESET_GUARD_KEY,
-        String(
-          Date.now() +
-            GUEST_RESET_GUARD_MS
-        )
-      );
+      await withStorageLock(GUEST_META_KEY, async () => {
+        await AsyncStorage.setItem(
+          GUEST_RESET_GUARD_KEY,
+          String(
+            Date.now() +
+              GUEST_RESET_GUARD_MS
+          )
+        );
 
-      await AsyncStorage.multiRemove([
-        /*
-         * Current + legacy anonymous coin wallets.
-         */
-        "@nova/coins:guest",
-        "@nova/coins:guest:meta:v2",
-        "@nova/coins:guest:v2",
-        "@nova/coins:guest:v2:meta:v2",
-        "@nova/coins:guest:v3",
-        "@nova/coins:guest:v3:meta:v2",
-        "@nova/coins:guest:v4",
-        "@nova/coins:guest:v4:meta:v2",
+        await AsyncStorage.multiRemove([
+          /*
+           * Current + legacy anonymous coin wallets.
+           */
+          "@nova/coins:guest",
+          "@nova/coins:guest:meta:v2",
+          "@nova/coins:guest:v2",
+          "@nova/coins:guest:v2:meta:v2",
+          "@nova/coins:guest:v3",
+          "@nova/coins:guest:v3:meta:v2",
+          "@nova/coins:guest:v4",
+          "@nova/coins:guest:v4:meta:v2",
 
-        /*
-         * Anonymous achievement progress.
-         * User-scoped keys such as .user.<uuid> are untouched.
-         */
-        "@achieve/unlocked.v1.guest",
-        "@achieve/quizCount.v1.guest",
-        "@achieve/askCount.v1.guest",
-        "@achieve/flashcardCount.v1.guest",
-        "@achieve/brainteaserCount.v1.guest",
-        "@achieve/relaxMinutes.v1.guest",
-        "@achieve/purchaseCount.v1.guest",
-        "@achieve/purchaseKeys.v1.guest",
-        "@nova/achievements.quizFlags.v1",
+          /*
+           * Anonymous achievement progress.
+           * User-scoped keys such as .user.<uuid> are untouched.
+           */
+          "@achieve/unlocked.v1.guest",
+          "@achieve/quizCount.v1.guest",
+          "@achieve/askCount.v1.guest",
+          "@achieve/flashcardCount.v1.guest",
+          "@achieve/brainteaserCount.v1.guest",
+          "@achieve/relaxMinutes.v1.guest",
+          "@achieve/purchaseCount.v1.guest",
+          "@achieve/purchaseKeys.v1.guest",
+          "@nova/achievements.quizFlags.v1",
 
-        "@nova/purchases/guest",
-        "@nova/purchases",
-        "@nova/purchases.v2",
-        "@nova/companion.active/guest",
-        "@nova/active-companion/guest",
-        "@nova/companion.friendship.v1/guest",
-        "@nova/companion.friendship.daily.v1/guest",
-        "@nova/themeId.guest",
-        "@nova/cursor.equipped.v1.guest",
-      ]);
+          "@nova/purchases/guest",
+          "@nova/purchases",
+          "@nova/purchases.v2",
+          "@nova/companion.active/guest",
+          "@nova/active-companion/guest",
+          "@nova/companion.friendship.v1/guest",
+          "@nova/companion.friendship.daily.v1/guest",
+          "@nova/themeId.guest",
+          "@nova/cursor.equipped.v1.guest",
+        ]);
+      });
     } catch (error) {
       console.warn(
         "[UserContext] guest profile cleanup warning:",
@@ -1752,9 +1739,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
       );
     }
 
-    const accessToken =
-      verificationData.session?.access_token ||
-      currentSession.access_token;
+    const accessToken = verificationData.session?.access_token;
+    if (!accessToken || verificationData.session?.user.id !== currentUser.id ||
+        activeSession.current?.user.id !== currentUser.id) {
+      throw new Error("Your session changed. Sign in again before deleting your account.");
+    }
 
     let response: Response;
 
@@ -1789,37 +1778,28 @@ export function UserProvider({ children }: { children: ReactNode }) {
       payload = null;
     }
 
-    if (!response.ok) {
+    if (!response.ok || payload?.ok !== true || payload?.deleted !== true) {
       throw new Error(
-        payload?.error ||
-          payload?.message ||
-          rawBody ||
-          "Nova could not permanently delete this account."
+        (typeof payload?.error === "string" && payload.error) ||
+          "Nova could not confirm permanent account deletion. Please check your connection and retry."
       );
     }
 
-    /*
-     * The server has removed the Auth user and linked database data.
-     * Clear all local identity state without waiting for another remote call.
-     */
-    selectSession(null);
-    setProfileSnapshot(null);
-    setReady(true);
-
-    await Promise.allSettled([
-      clearSupabaseAuthStorage("permanent account deletion"),
-      clearJournalOwner(currentUser.id),
-      clearArgOwner(currentUser.id),
-      AsyncStorage.multiRemove([
-        "@nova/journal/v1/user/" + encodeURIComponent(currentUser.id),
-        "@nova/journal/v1/user/" + encodeURIComponent(currentUser.id) + "/draft",
-      ]),
-      persistProfile(null),
-      AsyncStorage.removeItem(
-        "nova.auth.pending-confirmation-email.v1"
-      ),
-      AsyncStorage.removeItem(PENDING_EMAIL_CHANGE_KEY),
-    ]);
+    // A response to A's deletion must not sign B out if the user switched
+    // accounts while the request was in flight.
+    const cleanup: Promise<unknown>[] = [cleanDeletedAccount(currentUser.id)];
+    if (activeSession.current?.user.id === currentUser.id) {
+      selectSession(null);
+      setProfileSnapshot(null);
+      setReady(true);
+      cleanup.push(
+        clearSupabaseAuthStorage("permanent account deletion"), persistProfile(null),
+        AsyncStorage.removeItem("nova.auth.pending-confirmation-email.v1"),
+        AsyncStorage.removeItem(PENDING_EMAIL_CHANGE_KEY)
+      );
+    }
+    const outcomes = await Promise.allSettled(cleanup);
+    return { cleanupPending: outcomes.some(outcome => outcome.status === "rejected") };
   };
 
   const flatUsername =

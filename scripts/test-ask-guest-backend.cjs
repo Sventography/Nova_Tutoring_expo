@@ -25,7 +25,7 @@ function compile(file, expose = "") {
 }
 
 const askConfig = compile("app/utils/ask.ts");
-const askScreen = compile("app/(tabs)/ask.tsx", "export { fetchGuestAiUsageApi, callAskApi };");
+const askScreen = compile("app/(tabs)/ask.tsx", "export { callAskApi };");
 
 function reply(status, body) {
   return { ok: status < 400, status, text: async () => JSON.stringify(body) };
@@ -43,7 +43,6 @@ async function check(env, expected) {
     },
   };
   let respond;
-  let onTimeout;
   function load(source) {
     const context = {
       exports: {},
@@ -51,8 +50,8 @@ async function check(env, expected) {
       require: name => imports[name] ?? {},
       console: { log() {}, warn() {} },
       AbortController,
-      setTimeout: callback => { onTimeout = callback; return 1; },
-      clearTimeout: () => { onTimeout = undefined; },
+      setTimeout,
+      clearTimeout,
       fetch: async (url, options) => {
         calls.push({ url, options });
         return respond(options);
@@ -62,54 +61,34 @@ async function check(env, expected) {
     return context.exports;
   }
   imports["../utils/ask"] = load(askConfig);
+  const privacy = load(compile("app/_lib/askPrivacy.ts"));
+  imports["../_lib/askPrivacy"] = privacy;
   const api = load(askScreen);
-  const quota = { ok: true, ai_plan_id: "guest", ai_question_limit: 2, ai_questions_remaining: 1 };
-  for (const response of [
-    reply(503, { error: "Unavailable" }),
-    reply(200, {}),
-    reply(200, { ...quota, ai_questions_remaining: null }),
-    reply(200, { ...quota, ai_questions_remaining: 3 }),
-  ]) {
-    respond = () => response;
-    const result = await api.fetchGuestAiUsageApi();
-    assert.equal(result.ok, false);
-    assert.equal(result.quota, undefined);
-  }
-  respond = ({ signal }) => new Promise((resolve, reject) => {
-    signal.addEventListener("abort", () => reject(new Error("Aborted")));
-    onTimeout();
-  });
-  assert.equal((await api.fetchGuestAiUsageApi()).ok, false);
-
-  for (const remaining of [1, 0]) {
-    respond = () => reply(200, { ...quota, ai_questions_remaining: remaining });
-    const result = await api.fetchGuestAiUsageApi();
-    assert.equal(result.ok, true);
-    assert.equal(result.quota.limit, 2);
-    assert.equal(result.quota.remaining, remaining);
-  }
-  for (const { url, options } of calls) {
-    assert.equal(url, expected + "/api/ask/guest-usage");
-    assert.equal(options.method, "GET");
-    assert.equal(options.body, undefined);
-  }
-
-  respond = () => reply(200, { answer: "fixture" });
-  assert.equal((await api.callAskApi("fixture", [], "encouraging", true)).ok, true);
+  assert.equal((await api.callAskApi("fixture", "encouraging", "")).ok, false);
+  assert.equal(calls.length, 0, "no guest identifiers, quota reads, or question traffic");
+  assert.equal(storage.size, 0);
+  const header = privacy.ASK_DISCLOSURE;
+  respond = () => ({ok: true, json: async () => ({ok: true, disclosure_version: header, granted: true})});
+  assert.equal(await privacy.readAskPreference("fixture-token", "PUT"), true);
+  assert.equal(calls[0].url, expected + "/api/ask/consent");
+  assert.deepEqual(JSON.parse(calls[0].options.body), {disclosure_version: header, allow: true});
+  respond = () => ({ok: true, json: async () => ({ok: true, disclosure_version: "old", granted: true})});
+  await assert.rejects(privacy.readAskPreference("fixture-token", "GET"));
+  respond = () => reply(200, {answer: "fixture"});
+  assert.equal((await api.callAskApi("fixture", "encouraging", "fixture-token")).ok, true);
   assert.equal(calls.at(-1).url, expected + "/api/ask");
-  assert.equal(calls.at(-1).options.method, "POST");
-  const guest = storage.get("@nova/guest-ai-installation-id.v1");
-  assert.ok(guest);
-  for (const { options } of calls) {
-    assert.equal(options.headers["X-Nova-Guest-Id"], guest);
-    assert.equal(options.headers.Authorization, undefined);
-  }
+  const sent = calls.at(-1).options;
+  assert.equal(sent.headers.Authorization, "Bearer fixture-token");
+  assert.equal(sent.headers["X-Nova-AI-Disclosure"], header);
+  assert.equal(sent.headers["X-Nova-Guest-Id"], undefined);
+  assert.equal(JSON.parse(sent.body).history, undefined, "another device cannot bring back an erased conversation");
+  assert.equal(storage.size, 0);
 }
 
 (async () => {
   await check({}, manifest.extra.backendBase);
   await check({ EXPO_PUBLIC_BACKEND_URL: "https://example.invalid/" }, "https://example.invalid");
-  console.log("PASS Ask guest routing, failures, timeout and read-only retries with release and overridden origins");
+  console.log("PASS local guest Ask, explicit disclosure, authenticated requests, and story-text isolation");
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

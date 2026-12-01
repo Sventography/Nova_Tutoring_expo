@@ -89,16 +89,29 @@ def main():
         browser = playwright.chromium.launch(executable_path=os.environ["QA_CHROMIUM"],
                                              args=["--no-sandbox", "--renderer-process-limit=1"])
         context = browser.new_context(service_workers="block", reduced_motion="reduce")
-        context.route("**/*", lambda route: route.continue_() if
-                      urlparse(route.request.url).netloc == urlparse(origin).netloc and
-                      route.request.method in {"GET", "HEAD"} else route.abort())
+        learning_requests = []
+        def intercept(route):
+            req = route.request
+            url = urlparse(req.url)
+            if url.netloc == urlparse(origin).netloc and req.method in {"GET", "HEAD"}:
+                return route.continue_()
+            if any(name in url.path for name in ("discovery", "lesson", "claim_quiz_reward", "economy_reward_events")):
+                learning_requests.append((req.method, url.path))
+            return route.abort()
+        context.route("**/*", intercept)
+        context.route_web_socket("**/*", lambda socket: socket.close())
         context.add_init_script("localStorage.setItem('@nova/dailyGreeting.v1:guest', new Date().toLocaleDateString('sv-SE'))")
         errors = []
         page = context.new_page()
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
             page.goto(origin + "/discover")
+            page.get_by_text("100 discoveries found", exact=True).wait_for()
+            wallet = """() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith('@nova/coins')))"""
+            before = page.evaluate(wallet)
             check(page)
+            assert page.evaluate(wallet) == before, "A lesson, workshop or adventure changed the guest wallet"
+            assert not learning_requests, learning_requests
             assert not errors, errors
         finally:
             browser.close()

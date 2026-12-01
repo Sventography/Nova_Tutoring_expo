@@ -1,5 +1,5 @@
 // app/(tabs)/quiz/[topic].tsx
-import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -14,6 +14,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 
+import { awardGuestCertificate } from "../../../features/quiz/guestQuizRewards";
 import { buildQuiz } from "../../_lib/quiz";
 import { classifyTopic } from "../../_lib/topicTaxonomy";
 import { getCardsById, toQA } from "../../_lib/flashcards";
@@ -22,7 +23,6 @@ import {
   recordFocusCorrect,
   recordFocusMistake,
 } from "../../_lib/focusPractice";
-import { safeLogQuiz } from "../../utils/quiz-history-bridge"; // ✅ bridge logger
 import { quizFinished } from "../../utils/achievements-bridge"; // ✅ achievements bridge
 import { useAchievements } from "../../context/AchievementsContext"; // ✅ achievements context
 import { useCoins } from "../../context/CoinsContext";
@@ -97,11 +97,19 @@ function QuizShell({
 
 
 export default function TopicQuiz() {
+  const { ready, session } = useUser();
+  if (!ready) return null;
+  const owner = session?.user.id ?? null;
+  return <TopicQuizBody key={owner ?? "guest"} owner={owner} />;
+}
+function TopicQuizBody({ owner }: { owner: string | null }) {
   const { id = "", title = "" } =
     useLocalSearchParams<{ id?: string; title?: string }>();
   const router = useRouter();
   const ach = useAchievements();
-  const { addCoins } = useCoins();
+  const { refreshCoins } = useCoins();
+  const active = useRef(true);
+  useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const { show: showToast } = useToast();
   const { user } = useUser() as any;
   const { addIslandXp } = useIsland();
@@ -139,6 +147,7 @@ export default function TopicQuiz() {
   const [idx, setIdx] = useState(0);
   const [correct, setCorrect] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
+  const answered = useRef(false);
   const [locked, setLocked] = useState(false);
   const [noData, setNoData] = useState(false);
 
@@ -155,6 +164,7 @@ export default function TopicQuiz() {
   const midNeedHelpShownRef = useRef(false);
   const pendingNeedHelpAfterFeedbackRef = useRef(false);
 
+  const attemptId = useRef("");
   const loggedRef = useRef(false);
   const notifiedRef = useRef(false);
   const certificateCreatedRef =
@@ -298,10 +308,12 @@ export default function TopicQuiz() {
         const built = buildQuiz(raw as any, QUIZ_LEN);
 
         if (mounted) {
+          attemptId.current = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
           setItems(built);
           setIdx(0);
           setCorrect(0);
           setSelected(null);
+          answered.current = false;
           setLocked(false);
           setDone(false);
           setTotalLeft(quizTotalTime);
@@ -385,11 +397,13 @@ export default function TopicQuiz() {
     }
     setIdx((i) => i + 1);
     setSelected(null);
+    answered.current = false;
     setLocked(false);
   }
 
   async function onPick(i: number) {
-    if (locked || !current) return;
+    if (answered.current || locked || !current) return;
+    answered.current = true;
 
     setSelected(i);
     setLocked(true);
@@ -419,7 +433,7 @@ export default function TopicQuiz() {
       void recordFocusCorrect({
         topicId: String(id || headerTitle),
         question: current.question,
-      }).catch((error) => {
+      }, owner).catch((error) => {
         console.warn("[FocusPractice] correct-answer sync failed", error);
       });
     } else {
@@ -430,7 +444,7 @@ export default function TopicQuiz() {
         correctAnswer: current.answer,
         chosenAnswer: chosen,
         choices: current.choices,
-      }).catch((error) => {
+      }, owner).catch((error) => {
         console.warn("[FocusPractice] mistake sync failed", error);
       });
     }
@@ -457,6 +471,7 @@ export default function TopicQuiz() {
       // allowance and an all-quiz daily allowance. Legendary bonuses still
       // apply on top of the base quota.
       void awardCorrectAnswer({
+        attemptId: attemptId.current,
         topicId: String(id || headerTitle),
         questionIndex: idx,
         question: current.question,
@@ -467,6 +482,8 @@ export default function TopicQuiz() {
               showToast(
                 `+${award.coinsAwarded} coins • Correct answer!`
               );
+            } else if (award.reason === "duplicate") {
+              return;
             } else if (award.reason === "daily_limit") {
               showToast(
                 "Correct! Daily Quiz Coin Goal complete • XP still counts."
@@ -588,10 +605,12 @@ export default function TopicQuiz() {
       return;
     }
 
+    attemptId.current = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     setItems(built);
     setIdx(0);
     setCorrect(0);
     setSelected(null);
+    answered.current = false;
     setLocked(false);
     setDone(false);
     setTotalLeft(quizTotalTime);
@@ -659,6 +678,7 @@ export default function TopicQuiz() {
     // This bonus is intentionally separate from the normal correct-answer quota.
     if (pct === 100) {
       void awardPerfectBonus({
+        attemptId: attemptId.current,
         topicId,
         title: headerTitle,
       })
@@ -684,47 +704,21 @@ export default function TopicQuiz() {
     const durationSecRaw = quizTotalTime - totalLeft;
     const durationSec = durationSecRaw < 0 ? 0 : durationSecRaw;
 
-    void safeLogQuiz({
-      topicId,
-      title: headerTitle,
-      total,
-      correct,
-      percent: pct,
-    }).catch(() => {});
-
     void addQuizHistory({
       topicId,
       title: headerTitle,
       total,
       correct,
       percent: pct,
-    }).catch(() => {});
+    }, owner).catch(() => showToast("Quiz history could not be saved on this device."));
 
     if (serverBackedQuizAchievements) {
       void finishServerQuizAchievementAttempt()
         .then((result) => {
           if (!result.completed) {
-            console.log(
-              "[QuizAchievements] incomplete attempt; no quiz achievements counted",
-              {
-                answered:
-                  result.answeredCount,
-                correct:
-                  result.correctCount,
-              }
-            );
             return;
           }
 
-          console.log(
-            "[QuizAchievements] server finish",
-            {
-              scorePct: result.scorePct,
-              correct: result.correctCount,
-              achievements:
-                result.achievementIds,
-            }
-          );
 
           if (
             result.achievementIds.length > 0 &&
@@ -838,13 +832,6 @@ if (studyXpEligibleRef.current) {
               percent: pct,
             }
           ).catch(() => {});
-        } else if (__DEV__) {
-          // eslint-disable-next-line no-console
-          console.log("[Island] No XP from quiz (totalXp=0)", {
-            pct,
-            correct,
-            total,
-          });
         }
       } else {
         setLastXp(0);
@@ -875,13 +862,6 @@ if (studyXpEligibleRef.current) {
           });
 
           certificateCreated = true;
-
-          console.log(
-            "[Quiz] Local certificate created once for this attempt",
-            headerTitle,
-            pct,
-            name
-          );
         } catch (error) {
           certificateCreatedRef.current =
             false;
@@ -905,62 +885,16 @@ if (studyXpEligibleRef.current) {
         astralBonusGivenRef.current =
           true;
 
-        let bonusAlreadyClaimed = false;
-
+        // Registered balances are updated only by server-verified operations.
+        if (owner) return;
         try {
-          bonusAlreadyClaimed =
-            !!(await AsyncStorage.getItem(
-              astralTopicBonusStorageKey
-            ));
-        } catch (error) {
-          console.warn(
-            "[Quiz] Could not verify Astral Nova topic bonus",
-            error
-          );
-
-          setLegendaryNotice(
-            "Astral Nova bonus could not be verified. No bonus was awarded."
-          );
-          return;
-        }
-
-        if (bonusAlreadyClaimed) {
-          setLegendaryNotice(
-            "Astral Nova's 500-coin bonus was already claimed for this topic."
-          );
-          return;
-        }
-
-        try {
-          // Reserve the topic before changing the balance so two finish paths
-          // cannot award the same bonus at the same time.
-          await AsyncStorage.setItem(
-            astralTopicBonusStorageKey,
-            JSON.stringify({
-              topicId,
-              title: headerTitle,
-              claimedAt: Date.now(),
-            })
-          );
-
-          await addCoins(
-            certificateReward.totalCoins,
-            "astral_nova_certificate_bonus",
-            {
-              topicId,
-              title: headerTitle,
-              percent: pct,
-              baseCoins:
-                certificateReward.baseCoins,
-              specialistBonus:
-                certificateReward.specialistBonus,
-              aetherwyrmBonus:
-                certificateReward.aetherwyrmBonus,
-              appliedCompanions:
-                certificateReward.appliedCompanions,
-            }
-          );
-
+          const credited = await awardGuestCertificate(AsyncStorage, astralTopicBonusStorageKey,
+            certificateReward.totalCoins, () => active.current);
+          if (!credited) {
+            setLegendaryNotice("Astral Nova's 500-coin bonus was already claimed for this topic.");
+            return;
+          }
+          await refreshCoins();
           setLegendaryNotice(
             certificateReward.aetherwyrmBonus > 0
               ? `Astral Nova awakened · +${certificateReward.totalCoins} coins with Aetherwyrm`
@@ -975,12 +909,6 @@ if (studyXpEligibleRef.current) {
         } catch (error) {
           astralBonusGivenRef.current =
             false;
-
-          try {
-            await AsyncStorage.removeItem(
-              astralTopicBonusStorageKey
-            );
-          } catch {}
 
           console.warn(
             "[Quiz] Astral Nova certificate bonus failed",
@@ -1021,7 +949,8 @@ if (studyXpEligibleRef.current) {
     quizTotalTime,
     hasAstralNova,
     astralCertificateBonus,
-    addCoins,
+    refreshCoins,
+    owner,
     certificateReward,
     showToast,
     astralTopicBonusStorageKey,

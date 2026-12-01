@@ -14,7 +14,7 @@ import { useUser } from "../context/UserContext";
 export default function Register() {
   const { signUpWithEmailPassword } = useUser();
 
-  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -25,6 +25,10 @@ export default function Register() {
     if (inFlight.current) return;
     const trimmedEmail = email.trim();
 
+    if (!username.trim()) {
+      alert("Choose a username", "Use a nickname for your Nova profile.");
+      return;
+    }
     if (!trimmedEmail || !password.trim()) {
       alert("Register", "Please enter your email and password.");
       return;
@@ -40,7 +44,7 @@ export default function Register() {
 
     try {
       const result = await signUpWithEmailPassword(
-        name,
+        username,
         trimmedEmail,
         password
       );
@@ -70,12 +74,14 @@ export default function Register() {
       <Text style={s.h}>Create Account</Text>
 
       <TextInput
-        value={name}
-        onChangeText={setName}
-        placeholder="Name"
+        value={username}
+        onChangeText={setUsername}
+        accessibilityLabel="Username"
+        placeholder="Username or nickname"
         placeholderTextColor="#7d7d92"
         style={s.in}
-        autoCapitalize="words"
+        autoCapitalize="none"
+        autoCorrect={false}
         editable={!busy}
       />
 

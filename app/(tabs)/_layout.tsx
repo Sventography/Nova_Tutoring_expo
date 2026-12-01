@@ -1779,6 +1779,9 @@ function FloatingCompanionOverlay() {
         tapsRemaining: 0,
         petsRemaining: 0,
         activitiesRemaining: 0,
+        friendshipPointsEarned: 0,
+        friendshipPointsRemaining: 0,
+        friendshipPointCap: 0,
       };
 
   const activeRef =

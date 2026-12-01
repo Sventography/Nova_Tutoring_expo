@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Animated,
   Easing,
@@ -27,8 +28,6 @@ import * as Haptics from "expo-haptics";
 
 import { useUser } from "./context/UserContext";
 import { useIsland } from "./context/IslandContext";
-import { useCoins } from "./context/CoinsContext";
-import { useAchievements } from "./context/AchievementsContext";
 import { useStreak } from "./context/StreakContext";
 
 const TUTORIAL_KEY =
@@ -236,17 +235,26 @@ export default function HomeScreen() {
     markToday,
   } = useStreak();
 
-  const {
-    resetGuestCoins,
-  } = useCoins();
-
-  const {
-    resetGuestAchievements,
-  } = useAchievements();
-
   const pulseAnim = useRef(
     new Animated.Value(1)
   ).current;
+
+  const [reduceMotion, setReduceMotion] = useState(true);
+
+  useEffect(() => {
+    let waitingForInitialValue = true;
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
+      waitingForInitialValue = false;
+      setReduceMotion(value);
+    });
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((value) => { if (waitingForInitialValue) setReduceMotion(value); })
+      .catch(() => {});
+    return () => {
+      waitingForInitialValue = false;
+      subscription?.remove();
+    };
+  }, []);
 
   const [
     startupDestination,
@@ -420,6 +428,10 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
+    if (reduceMotion) {
+      pulseAnim.setValue(1);
+      return;
+    }
     const animation =
       Animated.loop(
         Animated.sequence([
@@ -449,7 +461,7 @@ export default function HomeScreen() {
     return () => {
       animation.stop();
     };
-  }, [pulseAnim]);
+  }, [pulseAnim, reduceMotion]);
 
   const hapticTap =
     async () => {
@@ -469,22 +481,6 @@ export default function HomeScreen() {
   const handleLetsLearn =
     async () => {
       await hapticTap();
-
-      /*
-       * A user who explicitly chooses Continue as Guest starts with
-       * fresh ephemeral game progress every time.
-       *
-       * This resets ONLY guest coins + achievements.
-       *
-       * The anonymous Nova AI installation ID is intentionally
-       * preserved so the 2-question guest Ask trial cannot reset.
-       */
-      if (!isLoggedIn) {
-        await Promise.all([
-          resetGuestCoins(),
-          resetGuestAchievements(),
-        ]);
-      }
 
       (router as any).push(
         "/discover"
@@ -534,7 +530,6 @@ export default function HomeScreen() {
 
   if (
     !userReady ||
-    !islandReady ||
     startupDestination.type ===
       "checking"
   ) {
@@ -544,7 +539,7 @@ export default function HomeScreen() {
           styles.loadingContainer
         }
       >
-        <SplashShimmer />
+        {!reduceMotion && <SplashShimmer />}
 
         <View
           style={
@@ -612,7 +607,7 @@ export default function HomeScreen() {
     <View
       style={styles.container}
     >
-      <SplashShimmer />
+      {!reduceMotion && <SplashShimmer />}
 
       {dailyLoginReward && isLoggedIn ? (
         <View

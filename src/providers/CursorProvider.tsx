@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { Platform } from "react-native";
-import { CURSOR_MAP, CursorKey } from "../theme/cursorMap";
+import { Asset } from "expo-asset";
+import type { CursorKey } from "../theme/cursorMap";
 import { useInventory } from "../state/InventoryProvider";
 
 type CursorContextValue = {
@@ -34,7 +35,14 @@ export const CursorProvider: React.FC<React.PropsWithChildren> = ({ children }) 
     if (Platform.OS !== "web") return;
     const html = document.documentElement;
     html.classList.add("use-custom-cursor");
-    html.style.setProperty("--app-cursor", CURSOR_MAP[cursor]);
+    const css = cursor === "star"
+      ? `url("${Asset.fromModule(require("../../app/assets/cursors/star_trail_cursor.png")).uri}"), auto`
+      : "auto";
+    html.style.setProperty("--app-cursor", css);
+    return () => {
+      html.style.removeProperty("--app-cursor");
+      html.classList.remove("use-custom-cursor");
+    };
   }, [cursor]);
 
   const value = useMemo(() => ({ cursor, equipCursor }), [cursor]);

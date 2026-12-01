@@ -36,6 +36,9 @@ def exercise(browser, origin):
                 counts["recover"] += 1
             if mode == "unavailable":
                 return reply({"message": "upstream unavailable"}, 503)
+            if mode == "verify-delete-password":
+                assert url.path == "/auth/v1/token"
+                return reply({"message": "Invalid login credentials"}, 400)
             if mode == "offline":
                 return route.abort("internetdisconnected")
             if url.path.endswith("/recover"):
@@ -90,6 +93,17 @@ def exercise(browser, origin):
         with page.expect_response(lambda response: response.url.endswith("/rpc/nova_mark_daily_streak") and response.status == 403):
             label("Continue").click()
         page.wait_for_url("**/account")
+        expect(label("Sign Out")).to_be_visible()
+        label("Delete My Account Permanently").click()
+        label("Delete Forever").click()
+        expect(page.get_by_role("alert")).to_contain_text("Password required")
+        label("OK").click()
+        mode = "verify-delete-password"
+        page.get_by_placeholder("Enter current password").fill("incorrect-synthetic-password")
+        label("Delete Forever").click()
+        expect(page.get_by_role("alert")).to_contain_text("Your current password is incorrect.")
+        label("OK").click()
+        label("Cancel").click()
         expect(label("Sign Out")).to_be_visible()
         # Let the rejected background promise and browser error event settle.
         page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
