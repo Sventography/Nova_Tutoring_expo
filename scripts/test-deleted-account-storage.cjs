@@ -18,6 +18,8 @@ const storage = {
 };
 const original = Module._load;
 Module._load = function (name, parent, main) {
+  // Node provides Web Crypto; loading the native shim here would require Metro.
+  if (name === 'react-native-get-random-values') return {};
   if (name === '@react-native-async-storage/async-storage') return { default: storage };
   if (name.endsWith('/lib/supabase')) return { supabase: {} };
   return original.call(this, name, parent, main);
