@@ -34,6 +34,7 @@ import {
   type DiscoveryStreakState,
 } from "../_lib/discoveryEngagement";
 import { guestDiscoveryStreak, readGuestWallet } from "../_lib/guestWallet";
+import { updateStoredJourney } from "../../features/discover/journeyStorage";
 import LearningAdventure from "../components/LearningAdventure";
 import DiscoveryPractice from "../components/DiscoveryPractice";
 import DiscoveryLabs from "../components/DiscoveryLabs";
@@ -44,7 +45,7 @@ import {
   emptyJourney,
   journeyKey,
   normalizeJourney,
-  toggleSaved,
+  setDiscoverySaved,
   markCompleted,
   relatedDiscoveries,
   dailyDetour,
@@ -161,7 +162,6 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const [journeyReady, setJourneyReady] = useState(false);
   const [journeyStatus, setJourneyStatus] = useState("");
   const [journeyBusy, setJourneyBusy] = useState(false);
-  const journeyRef = useRef<Journey>(emptyJourney());
   const journeyQueue = useRef<Promise<void>>(Promise.resolve());
   const personalKey = journeyKey(owner);
   const [savedOnly, setSavedOnly] = useState(false);
@@ -221,7 +221,6 @@ function DiscoverBody({ owner }: { owner: string | null }) {
       .then((raw) => {
         if (!live) return;
         const next = normalizeJourney(raw ? JSON.parse(raw) : null);
-        journeyRef.current = next;
         setJourney(next);
         setJourneyReady(true);
         setJourneyStatus("");
@@ -241,10 +240,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     }
     setJourneyBusy(true);
     const task = journeyQueue.current.then(async () => {
-      const next = change(journeyRef.current);
-      if (next === journeyRef.current) return;
-      await AsyncStorage.setItem(personalKey, JSON.stringify(next));
-      journeyRef.current = next;
+      const next = await updateStoredJourney(personalKey, change);
       setJourney(next);
       setJourneyStatus("");
     }).catch(() => setJourneyStatus("Could not save your journey. Please try again."));
@@ -508,7 +504,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                     tokens={tokens}
                     disabled={!journeyReady || journeyBusy}
                     title={savedCurrent ? "Remove from my saved discoveries" : "Save to my discoveries"}
-                    onPress={() => updateJourney((old) => toggleSaved(old, current.id))}
+                    onPress={() => updateJourney(old => setDiscoverySaved(old, current.id, !savedCurrent))}
                   />
                 </View>
                 <ActionButton

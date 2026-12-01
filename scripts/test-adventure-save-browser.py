@@ -315,6 +315,30 @@ def owner_switch(browser, origin):
         context.close()
 
 
+def two_tabs_keep_completed_adventure(browser, origin):
+    context, first, errors, blocked, _ = setup(browser, origin)
+    try:
+        second = context.new_page()
+        for tab in (first, second):
+            tab.goto(origin + "/discover")
+            dismiss(tab)
+            expect(tab.get_by_role("button", name="Save to my discoveries", exact=True)).to_be_enabled()
+        # Keep the second tab open with its original view of this same guest journey.
+        panel = open_adventure(first)
+        finish_adventure(panel)
+        expect(panel.get_by_text("Saved to your learning journey.", exact=True)).to_be_visible()
+        second.get_by_role("button", name="Save to my discoveries", exact=True).click()
+        expect(second.get_by_role("button", name="Remove from my saved discoveries", exact=True)).to_be_visible()
+        second.reload()
+        stored = json.loads(second.evaluate("window.__journeyQA.read('@nova/discover/journey.v1/guest')"))
+        assert stored["completed"] == ["silent-film"] and len(stored["saved"]) == 1, stored
+        expect(second.get_by_text("1 saved discoveries · 1 adventures explored", exact=True)).to_be_visible()
+        assert not errors, errors
+        print(json.dumps({"case":"two-tabs-preserve-completion-after-reload", "result":"PASS"}), flush=True)
+    finally:
+        context.close()
+
+
 def main():
     with exported_site() as origin, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -325,6 +349,7 @@ def main():
             save_failure_retry(browser, origin, 390, True)
             load_failure_retry(browser, origin)
             owner_switch(browser, origin)
+            two_tabs_keep_completed_adventure(browser, origin)
         finally:
             browser.close()
 
