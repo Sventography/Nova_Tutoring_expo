@@ -11,7 +11,7 @@ import re    # used for simple coin-pack detection + helpers
 from datetime import datetime, timezone
 from uuid import UUID
 
-from flask import Flask, request, jsonify, Response
+from flask import Flask, g, request, jsonify, Response
 from flask_cors import CORS
 import requests  # used for Supabase REST + Resend HTTP
 
@@ -655,6 +655,9 @@ app.add_url_rule("/api/ask/consent", view_func=ask_privacy.preference,
                  methods=["GET", "PUT", "DELETE"])
 
 
+app.add_url_rule("/api/ask/memory", view_func=ask_privacy.clear_memory, methods=["DELETE"])
+
+
 register_archive_routes(
   app,
   extract_bearer_token=_extract_bearer_token,
@@ -810,6 +813,8 @@ def delete_current_account():
 
     # These tables have user ids but no foreign-key cascade.
     stage = "account data"
+    _delete_public_rows("nova_ai_consents", "user_id", user_id)
+    _delete_public_rows("ai_memory_summaries", "user_id", user_id)
     _delete_public_rows("ask_messages", "user_id", user_id)
     _delete_public_rows("transactions", "user_id", user_id)
     _delete_public_rows(
@@ -1500,7 +1505,7 @@ def fetch_memory_messages(user_id: str, memory_limit: int):
   try:
     resp = requests.get(url, headers=headers, params=params, timeout=10)
     if resp.status_code >= 400:
-      print("[ask] memory fetch error:", resp.status_code, resp.text)
+      print("[ask] memory fetch error:", resp.status_code)
       return []
 
     rows = resp.json()
@@ -1589,7 +1594,6 @@ def fetch_memory_summary(
       print(
         "[ask-memory] summary fetch error:",
         response.status_code,
-        response.text,
       )
       return None
 
@@ -1605,7 +1609,7 @@ def fetch_memory_summary(
   except Exception as error:
     print(
       "[ask-memory] summary fetch exception:",
-      repr(error),
+      type(error).__name__,
     )
 
   return None
@@ -1626,70 +1630,12 @@ def upsert_memory_summary(
   ):
     return
 
-  url = supabase_rest_url(
-    "ai_memory_summaries"
-  )
-
-  payload = {
-    "user_id":
-      user_id,
-
-    "summary":
-      str(summary or "")[
-        :ASK_MEMORY_SUMMARY_MAX_CHARS
-      ],
-
-    "source_memory_limit":
-      max(
-        int(memory_limit or 0),
-        0,
-      ),
-
-    "summarized_message_count":
-      max(
-        int(
-          summarized_message_count
-          or 0
-        ),
-        0,
-      ),
-
-    "last_compacted_message_at":
-      last_compacted_message_at,
-
-    "model":
-      OPENAI_MODEL,
-  }
-
-  headers = supabase_headers({
-    "Content-Type":
-      "application/json",
-    "Prefer": (
-      "resolution=merge-duplicates,"
-      "return=minimal"
-    ),
-  })
-
-  response = requests.post(
-    url,
-    headers=headers,
-    params={
-      "on_conflict": "user_id",
-    },
-    json=payload,
-    timeout=10,
-  )
-
-  if response.status_code not in (
-    200,
-    201,
-    204,
-  ):
-    raise RuntimeError(
-      "Memory summary upsert failed: "
-      f"{response.status_code} "
-      f"{response.text[:800]}"
-    )
+  response = requests.post(supabase_rest_url("rpc/nova_store_ask_summary"), headers=supabase_headers(),
+    json={"p_owner": user_id, "p_revision": g.ask_memory_revision,
+          "p_summary": summary[:ASK_MEMORY_SUMMARY_MAX_CHARS], "p_limit": memory_limit,
+          "p_count": summarized_message_count, "p_compacted_at": last_compacted_message_at,
+          "p_model": OPENAI_MODEL}, timeout=10)
+  response.raise_for_status()
 
 
 def _build_memory_summary_transcript(
@@ -2197,22 +2143,13 @@ def insert_memory_messages(user_id: str, question: str, answer: str):
     print("[ask] insert_memory_messages skipped (missing config or user_id)")
     return
 
-  url = supabase_rest_url("ask_messages")
-  headers = supabase_headers({"Content-Type": "application/json", "Prefer": "return=minimal"})
-  payload = [
-    {"user_id": user_id, "role": "user", "content": question},
-    {"user_id": user_id, "role": "assistant", "content": answer},
-  ]
-
   try:
-    print("[ask] inserting memory messages for user", user_id)
-    resp = requests.post(url, headers=headers, json=payload, timeout=10)
-    if resp.status_code >= 400:
-      print("[ask] insert memory error:", resp.status_code, resp.text)
-    else:
-      print("[ask] inserted memory messages ok")
-  except Exception as e:
-    print("[ask] insert_memory exception:", e)
+    response = requests.post(supabase_rest_url("rpc/nova_store_ask_turn"), headers=supabase_headers(),
+      json={"p_owner": user_id, "p_revision": g.ask_memory_revision,
+            "p_question": question, "p_answer": answer}, timeout=10)
+    response.raise_for_status()
+  except requests.RequestException as error:
+    print("[ask] memory write failed:", type(error).__name__)
 
 
 def trim_memory_non_pinned(user_id: str, memory_limit: int):
@@ -2238,7 +2175,7 @@ def trim_memory_non_pinned(user_id: str, memory_limit: int):
   try:
     resp = requests.get(url, headers=headers, params=params, timeout=10)
     if resp.status_code >= 400:
-      print("[ask] trim fetch error:", resp.status_code, resp.text)
+      print("[ask] trim fetch error:", resp.status_code)
       return
 
     rows = resp.json()
@@ -2261,7 +2198,7 @@ def trim_memory_non_pinned(user_id: str, memory_limit: int):
 
     del_resp = requests.delete(url, headers=headers, params=delete_params, timeout=10)
     if del_resp.status_code >= 400:
-      print("[ask] trim delete error:", del_resp.status_code, del_resp.text)
+      print("[ask] trim delete error:", del_resp.status_code)
     else:
       print(f"[ask] trimmed {len(ids_to_delete)} non-pinned memory messages")
   except Exception as e:
@@ -3178,6 +3115,8 @@ def _ask_logic():
       error="OpenAI not configured on server",
     ), 500
 
+  if request.content_length is None or request.content_length > 160_000:
+    return jsonify(ok=False, error="Ask text is too long."), 413
   body = request.get_json(silent=True)
   allowed_fields = {"question", "prompt", "q", "history", "personality", "archive_client_managed"}
   if not isinstance(body, dict) or set(body) - allowed_fields:
@@ -3194,6 +3133,8 @@ def _ask_logic():
   ):
     return jsonify(ok=False, error="Invalid tutoring history."), 400
 
+  if len(question) > 12_000 or len(history) > 100 or any(len(item["content"]) > 12_000 for item in history):
+    return jsonify(ok=False, error="Ask text is too long."), 413
   if not question:
     return jsonify(
       ok=False,
@@ -3201,6 +3142,8 @@ def _ask_logic():
     ), 400
 
   requested_personality = body.get("personality")
+  if requested_personality is not None and (not isinstance(requested_personality, str) or len(requested_personality) > 80):
+    return jsonify(ok=False, error="Invalid tutoring style."), 400
 
   print(
     "[server] /ask request:",
@@ -3237,7 +3180,7 @@ def _ask_logic():
     except Exception as error:
       print(
         "[ask] entitlement lookup failed:",
-        repr(error),
+        type(error).__name__,
       )
       return jsonify(
         ok=False,
@@ -3327,41 +3270,8 @@ def _ask_logic():
       )
     )
 
-  # Use client history only when server-side memory is unavailable.
-  tail: list[dict] = []
-
-  if not memory_messages and isinstance(history, list):
-    max_items = (
-      memory_limit
-      if memory_limit > 0
-      else ASK_FREE_MEMORY_LIMIT
-    )
-
-    for item in history[-max_items:]:
-      if not isinstance(item, dict):
-        continue
-
-      role = str(
-        item.get("role") or "user"
-      ).strip().lower()
-
-      if role not in ("user", "assistant"):
-        continue
-
-      content = str(
-        item.get("content") or ""
-      ).strip()
-
-      if content:
-        tail.append({
-          "role": role,
-          "content": content,
-        })
-
-    print(
-      f"[ask] using {len(tail)} client-side "
-      "history items as fallback"
-    )
+  # Server memory is authoritative after a learner clears history on another device.
+  history = []
 
   system_prompt = ASK_PERSONALITY_SYSTEM_PROMPTS.get(
     personality_code,
@@ -3408,11 +3318,7 @@ def _ask_logic():
       ),
     })
 
-  source_messages = (
-    memory_context_messages
-    if memory_messages
-    else tail
-  )
+  source_messages = memory_context_messages
 
   for message in source_messages:
     role = str(
@@ -3453,7 +3359,7 @@ def _ask_logic():
     except Exception as error:
       print(
         "[ask] quota reservation failed:",
-        repr(error),
+        type(error).__name__,
       )
       return jsonify(
         ok=False,
@@ -3524,7 +3430,7 @@ def _ask_logic():
     except Exception as error:
       print(
         "[ask] guest quota reservation failed:",
-        repr(error),
+        type(error).__name__,
       )
       return jsonify(
         ok=False,
@@ -3624,7 +3530,7 @@ def _ask_logic():
         except Exception as release_error:
           print(
             "[ask] empty-answer release failed:",
-            repr(release_error),
+            type(release_error).__name__,
           )
 
       return jsonify(
@@ -3681,7 +3587,7 @@ def _ask_logic():
         # just because optional memory compaction failed.
         print(
           "[ask-memory] compaction failed:",
-          repr(error),
+          type(error).__name__,
         )
 
     if quota_request_id:
@@ -3725,7 +3631,7 @@ def _ask_logic():
       except Exception as finalize_error:
         print(
           "[ask] quota finalization failed:",
-          repr(finalize_error),
+          type(finalize_error).__name__,
         )
 
         try:
@@ -3746,7 +3652,7 @@ def _ask_logic():
         except Exception as release_error:
           print(
             "[ask] finalization release failed:",
-            repr(release_error),
+            type(release_error).__name__,
           )
 
         return jsonify(
@@ -3898,7 +3804,7 @@ def _ask_logic():
         "type": error_type,
         "status": status_code,
         "code": error_code,
-        "detail": repr(error),
+
       },
     )
 
@@ -3926,7 +3832,7 @@ def _ask_logic():
       except Exception as release_error:
         print(
           "[ask] error reservation release failed:",
-          repr(release_error),
+          type(release_error).__name__,
         )
 
     if isinstance(error, _AiPermissionChanged):

@@ -38,7 +38,7 @@ import { useUser } from "../context/UserContext";
 import { useIsland } from "../context/IslandContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useAiPlan } from "../context/AiPlanContext";
-import { ASK_DISCLOSURE } from "../_lib/askPrivacy";
+import { ASK_DISCLOSURE, clearAskMemory } from "../_lib/askPrivacy";
 import { BACKEND_URL } from "../utils/ask";
 import {
   type ArgDiscoveryState,
@@ -176,11 +176,6 @@ type Msg = {
   archiveFramed?: boolean;
   archiveArtifact?: boolean;
   archiveReceipt?: { accountId: string; text: string };
-};
-
-type AskHistoryItem = {
-  role: "user" | "assistant" | "system";
-  content: string;
 };
 
 type AskApiResponse = {
@@ -851,7 +846,6 @@ export type PersonalityKey =
 
 async function callAskApi(
   question: string,
-  history: AskHistoryItem[],
   personality: PersonalityKey,
   accessToken: string
 ): Promise<{
@@ -861,7 +855,7 @@ async function callAskApi(
   status?: number;
 }> {
   try {
-    if (!accessToken) return { ok: false, error: "Online tutoring is unavailable." };
+    if (typeof accessToken !== "string" || !accessToken) return { ok: false, error: "Online tutoring is unavailable." };
     const headers = {
       "Content-Type": "application/json", Authorization: "Bearer " + accessToken,
       "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
@@ -869,7 +863,6 @@ async function callAskApi(
 
     const body = {
       question,
-      history,
       personality,
       archive_client_managed: true,
     };
@@ -908,7 +901,6 @@ async function callAskApi(
         {
           status: res.status,
           code: apiCode,
-          rawError,
         }
       );
 
@@ -1595,23 +1587,6 @@ async function removeLegacyLocalAskCounts() {
   }
 }
 
-function buildHistoryFromMessages(
-  msgs: Msg[],
-  limit: number | null | undefined
-): AskHistoryItem[] {
-  const relevant = msgs
-    .filter((m) => !m.novaIntrusion && (m.role === "user" || m.role === "assistant"))
-    .map((m) => ({ role: m.role, content: m.text }));
-
-  const parsedLimit = Number(limit);
-  const safeLimit =
-    Number.isFinite(parsedLimit) && parsedLimit > 0
-      ? Math.floor(parsedLimit)
-      : 5;
-
-  return relevant.slice(-safeLimit);
-}
-
 function prettyPeriodEnd(
   value: string | null
 ): string {
@@ -1730,6 +1705,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const [usageExpanded, setUsageExpanded] = useState(false);
 
   const [showPrivacy, setShowPrivacy] = useState(false);
+  const [eraseState, setEraseState] = useState<"idle" | "confirm" | "working" | "done" | "failed">("idle");
 
   const [memoryTier, setMemoryTier] = useState<string | null>(null);
   const [memoryLimit, setMemoryLimit] = useState<number | null>(null);
@@ -1819,24 +1795,13 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const send = useCallback(
     async () => {
       const trimmed = input.trim();
-      if (!trimmed || sendLock.current) return;
+      if (!trimmed || sendLock.current || eraseState === "working") return;
 
       sendLock.current = true;
 
       setLoading(true);
       setError(null);
       setErrorCode(null);
-
-      const effectiveMemoryLimit = Math.max(
-        Number(effectiveMemoryMessageLimit) || 0,
-        Number(memoryLimit) || 0,
-        Number(askMemoryLimit) || 0,
-        5
-      );
-      const historyPayload = buildHistoryFromMessages(
-        messages,
-        effectiveMemoryLimit
-      );
 
       const userMsg: Msg = {
         id: `${Date.now()}`,
@@ -1939,11 +1904,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         setInput("");
         const apiRes = await callAskApi(
           trimmed,
-          historyPayload,
           activePersonality,
           accountToken
         );
 
+        if (currentAccount.current !== accountId) return;
         if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
           setError(apiRes.error || "Something went wrong.");
           setErrorCode(apiRes.data?.code ?? null);
@@ -2102,6 +2067,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     },
     [
       input,
+      eraseState,
       accountId,
       accountToken,
       archiveOwner,
@@ -2411,7 +2377,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               </Pressable>
               {showPrivacy && <View style={{ gap: 6 }}>
                 <Text style={{ color: tokens.text }}>
-                  Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. Older tutoring messages may also be sent to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
+                  Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
                 </Text>
                 {privacy.eligible && !privacy.granted && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("PUT")}>
                   <Text style={{ color: tokens.accent }}>Allow sharing with OpenAI</Text>
@@ -2419,8 +2385,26 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 {accountToken && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")}>
                   <Text style={{ color: tokens.accent }}>Withdraw AI permission</Text>
                 </Pressable>}
-                <Pressable accessibilityRole="button" onPress={() => setShowPrivacy(false)}>
-                  <Text style={{ color: tokens.accent }}>Close AI privacy</Text>
+                {accountToken && <View style={{ gap: 6 }}>
+                  <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
+                    if (eraseState !== "confirm") { setEraseState("confirm"); return; }
+                    setEraseState("working");
+                    try {
+                      await clearAskMemory(accountToken);
+                      if (currentAccount.current !== accountId) return;
+                      setMessages([]); setEraseState("done");
+                    } catch { setEraseState("failed"); }
+                  }}>
+                    <Text style={{ color: tokens.accent }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
+                  </Pressable>
+                  {eraseState === "confirm" && <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
+                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
+                  </Pressable>}
+                  {eraseState === "done" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text>}
+                  {eraseState === "failed" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text>}
+                </View>}
+                <Pressable accessibilityRole="button" onPress={() => { setShowPrivacy(false); setEraseState("idle"); }}>
+                  <Text style={{ color: tokens.accent }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
                 </Pressable>
                 {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
               </View>}
@@ -2663,6 +2647,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   placeholderTextColor={tokens.isDark ? "#678a94" : "#6b7685"}
                   value={input}
                   onChangeText={setInput}
+                  maxLength={12000}
                   onSubmitEditing={send}
                   style={{ flex: 1, color: tokens.text, paddingVertical: 10 }}
                   editable={!loading}

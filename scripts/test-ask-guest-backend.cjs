@@ -25,7 +25,7 @@ function compile(file, expose = "") {
 }
 
 const askConfig = compile("app/utils/ask.ts");
-const askScreen = compile("app/(tabs)/ask.tsx", "export { callAskApi, buildHistoryFromMessages };");
+const askScreen = compile("app/(tabs)/ask.tsx", "export { callAskApi };");
 
 function reply(status, body) {
   return { ok: status < 400, status, text: async () => JSON.stringify(body) };
@@ -65,7 +65,7 @@ async function check(env, expected) {
   const privacy = load(compile("app/_lib/askPrivacy.ts"));
   imports["../_lib/askPrivacy"] = privacy;
   const api = load(askScreen);
-  assert.equal((await api.callAskApi("fixture", [], "encouraging", "")).ok, false);
+  assert.equal((await api.callAskApi("fixture", "encouraging", "")).ok, false);
   assert.equal(calls.length, 0, "no guest identifiers, quota reads, or question traffic");
   assert.equal(storage.size, 0);
   const header = privacy.ASK_DISCLOSURE;
@@ -76,17 +76,13 @@ async function check(env, expected) {
   respond = () => ({ok: true, json: async () => ({ok: true, disclosure_version: "old", granted: true})});
   await assert.rejects(privacy.readAskPreference("fixture-token", "GET"));
   respond = () => reply(200, {answer: "fixture"});
-  const history = api.buildHistoryFromMessages([
-    {role: "user", text: "local clue", novaIntrusion: true},
-    {role: "user", text: "study"},
-  ], 4);
-  assert.equal((await api.callAskApi("fixture", history, "encouraging", "fixture-token")).ok, true);
+  assert.equal((await api.callAskApi("fixture", "encouraging", "fixture-token")).ok, true);
   assert.equal(calls.at(-1).url, expected + "/api/ask");
   const sent = calls.at(-1).options;
   assert.equal(sent.headers.Authorization, "Bearer fixture-token");
   assert.equal(sent.headers["X-Nova-AI-Disclosure"], header);
   assert.equal(sent.headers["X-Nova-Guest-Id"], undefined);
-  assert.deepEqual(JSON.parse(sent.body).history, [{role: "user", content: "study"}]);
+  assert.equal(JSON.parse(sent.body).history, undefined, "another device cannot bring back an erased conversation");
   assert.equal(storage.size, 0);
 }
 

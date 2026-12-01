@@ -6,14 +6,14 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 const root = process.env.NOVA_TEST_ROOT || path.resolve(__dirname, '..');
-function load(file, imports) {
+function load(file, imports, globals = {}) {
   const source = fs.readFileSync(path.join(root, file), 'utf8');
   const compiled = ts.transpileModule(source, {compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
   }});
   const exports = {};
   vm.runInNewContext(compiled.outputText, {
-    require: imports, exports, process: {env: {}}, __DEV__: false, console,
+    require: imports, exports, process: {env: {}}, __DEV__: false, console, ...globals,
   }, {filename: file});
   return exports;
 }
@@ -76,6 +76,55 @@ function requireMapped(modules) {
     assert.ok(name in modules, 'unexpected import ' + name);
     return modules[name];
   };
+}
+
+async function privacyChoices() {
+  const values = new Map(), methods = [];
+  let session = null, granted = false, offline = false;
+  function device() {
+    const r = renderer();
+    const {useAskPrivacy} = load('app/_lib/askPrivacy.ts', requireMapped({
+      react:r.hooks, '../utils/ask':{BACKEND_URL:'https://example.invalid'},
+      '@react-native-async-storage/async-storage':{default:{
+        getItem:async key => values.get(key), setItem:async (key, value) => values.set(key, value),
+        removeItem:async key => values.delete(key),
+      }},
+    }), {fetch:async (url, options) => {
+      assert.ok(url.endsWith('/api/ask/consent'));
+      methods.push(options.method);
+      if (offline) throw Error('offline');
+      if (options.method === 'PUT') granted = true;
+      if (options.method === 'DELETE') granted = false;
+      return {ok:true, json:async () => ({ok:true, disclosure_version:'ask-openai-v1', granted})};
+    }});
+    return {render:() => r.render(() => useAskPrivacy(session)), dispose:r.dispose};
+  }
+  let app = device();
+  assert.equal((await app.render()).granted, false);
+  session = {access_token:'fixture', user:{id:'fixture',user_metadata:{nova_ai_eligible:true}}};
+  assert.equal((await app.render()).eligible, false);
+  assert.deepEqual(methods, []);
+  session.user.app_metadata = {nova_ai_eligible:true};
+  let choice = await app.render();
+  assert.equal(choice.granted, false);
+  assert.deepEqual(methods, ['GET']);
+  await choice.change('PUT');
+  choice = await app.render();
+  assert.equal(choice.granted, true);
+  assert.equal(await choice.authorize(), true);
+  offline = true;
+  await choice.change('DELETE');
+  assert.equal(await choice.authorize(), false, 'even the old render is paused after withdrawal');
+  choice = await app.render();
+  assert.equal(choice.granted, false);
+  assert.equal(values.size, 1, 'withdrawal survives restart');
+  app.dispose(); app = device();
+  offline = false;
+  assert.equal((await app.render()).granted, false);
+  assert.equal(methods.at(-1), 'DELETE');
+  assert.equal(values.size, 0);
+  assert.equal(granted, false);
+  app.dispose();
 }
 
 async function plans() {
@@ -227,6 +276,12 @@ async function shop() {
   assert.deepEqual(finished, skus.filter(sku => sku !== 'nova_ai_pro_monthly'));
   assert.ok(notices.includes('synthetic'));
   assert.match(notices.at(-1)[1], /Pending one-time/);
+  const subscribe = shopHandler('buyAiSubscription', {
+    ...env, STAGING_CHECKOUT_CLOSED:false, isAuthenticated:true,
+    aiPrivacy:{granted:false, authorize:() => assert.fail('local choice must stop purchase')},
+  });
+  await subscribe({appleProductId:skus[0]});
+  assert.equal(notices.at(-1)[0], 'Online tutoring is unavailable');
   const buy = shopHandler('moneyBuy', {
     ...env, isComingSoon: () => false, isPhysicalMerchItem: () => false, ONE_TIME_UNAVAILABLE_COPY:'Unavailable',
   });
@@ -259,6 +314,7 @@ async function lifecycle() {
 }
 
 (async () => {
+  await privacyChoices();
   await plans();
   await island();
   await lifecycle();

@@ -22,9 +22,10 @@ class AskPrivacyTests(unittest.TestCase):
         self.db.RequestException = OSError
         stack.enter_context(patch("requests.sessions.Session.request", side_effect=AssertionError("external I/O")))
         self.rows = {}
+        self.revision = "fixture-revision"
         def read(url, headers, params, timeout):
             owner = params["user_id"].removeprefix("eq.")
-            return Mock(**{"json.return_value": [{"disclosure_version": self.rows[owner]}] if owner in self.rows else []})
+            return Mock(**{"json.return_value": [{"disclosure_version": self.rows[owner], "memory_revision": self.revision}] if owner in self.rows else []})
         def put(url, params, headers, json, timeout):
             self.rows[json["user_id"]] = json["disclosure_version"]
             return Mock()
@@ -73,6 +74,8 @@ class AskPrivacyTests(unittest.TestCase):
         self.assertTrue(self.client.put(url, headers=self.auth, json={"disclosure_version": DISCLOSURE, "allow": True}).json["granted"])
         self.assertEqual(self.client.post("/ask", headers={"Authorization":"Bearer fixture"}, json=self.body).status_code, 403)
         self.assertEqual(self.client.post("/ask", headers=self.auth, json={**self.body, "attachments":["fixture"]}).status_code, 400)
+        self.assertEqual(self.client.post("/ask", headers=self.auth, json={**self.body, "history":[{"role":"user","content":{"file":"hidden"}}]}).status_code, 400)
+        self.assertEqual(self.client.post("/ask", headers=self.auth, json={**self.body, "question": "a"*12_001}).status_code, 413)
         for path in ("/ask", "/api/ask"):
             response = self.client.post(path, headers=self.auth, json=self.body)
             self.assertEqual(response.status_code, 200, response.json)
@@ -108,6 +111,21 @@ class AskPrivacyTests(unittest.TestCase):
             with self.assertRaises(api._AiPermissionChanged):
                 api.rebuild_memory_summary("owner-a", 10, plan)
             persist.assert_not_called()
+
+    def test_clear_uses_verified_identity_and_invalidates_inflight_request(self):
+        self.rows["owner-a"] = DISCLOSURE
+        self.db.post.side_effect = lambda *args, **kw: Mock()
+        response = self.client.delete("/api/ask/memory", headers=self.auth)
+        self.assertTrue(response.json["cleared"])
+        self.assertTrue(self.db.post.call_args.args[0].endswith("/rpc/nova_clear_ask_memory"))
+        self.assertEqual(self.db.post.call_args.kwargs["json"], {"p_owner": "owner-a"})
+        self.assertEqual(self.client.delete("/api/ask/memory").status_code, 401)
+        with api.app.test_request_context("/api/ask", headers=self.auth):
+            owner, _ = api.ask_privacy.permitted_account()
+            self.revision = "new-after-clear"
+            with self.assertRaises(api._AiPermissionChanged):
+                api._require_current_ai_permission(owner)
+        self.provider.chat.completions.create.assert_not_called()
 
     def test_unavailable_consent_store_stays_closed(self):
         self.db.get.side_effect = OSError("synthetic unavailable")

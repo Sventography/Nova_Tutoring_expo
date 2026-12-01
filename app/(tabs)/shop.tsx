@@ -2273,6 +2273,7 @@ export default function Shop() {
   } = useCompanion();
 
     const {
+    privacy: aiPrivacy,
     plan: currentAiPlan,
     subscriptionStatus:
       currentAiSubscriptionStatus,
@@ -2866,6 +2867,11 @@ export default function Shop() {
         "Sign in required",
         "Please sign in or create an account before subscribing to Nova AI."
       );
+      return;
+    }
+
+    if (!aiPrivacy.granted || !(await aiPrivacy.authorize())) {
+      Alert.alert("Online tutoring is unavailable", "Check AI privacy in Ask Nova before starting a new subscription.");
       return;
     }
 

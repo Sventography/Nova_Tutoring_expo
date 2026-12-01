@@ -20,6 +20,13 @@ export async function readAskPreference(token: string, method: Method) {
   return result.granted as boolean;
 }
 
+export async function clearAskMemory(token: string) {
+  const response = await fetch(origin + "/api/ask/memory", {
+    method: "DELETE", headers: { Authorization: "Bearer " + token },
+  });
+  if (!response.ok || (await response.json()).cleared !== true) throw Error("Tutoring history could not be cleared.");
+}
+
 export function useAskPrivacy(session: Session | null) {
   const owner = session?.user.id;
   const token = session?.access_token;
