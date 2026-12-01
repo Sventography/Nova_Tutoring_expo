@@ -3,7 +3,7 @@ import { Platform, PanResponder, Animated, Image } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getEquipped } from "../lib/store";
 import bus from "../lib/bus";
-import { getCursorForId } from "../theme/cursorMap";
+import { getCursorForId } from "../../app/theme/cursorMap";
 
 const K_CURSOR_SIM = "settings.cursor_sim";
 

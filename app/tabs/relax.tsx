@@ -35,7 +35,7 @@ export default function Relax(){
   const [phase, setPhase] = useState<Phase>("inhale");
   const [left, setLeft] = useState(mode.inhale);
   const [running, setRunning] = useState(true);
-  const timerRef = useRef<NodeJS.Timeout|null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // bubble anim
   const scale = useRef(new Animated.Value(0.9)).current;

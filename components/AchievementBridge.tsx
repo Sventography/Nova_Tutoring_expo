@@ -1,5 +1,5 @@
 import React, { createContext, useContext, PropsWithChildren } from "react";
-import useAchievementToast, { ToastOpts } from "./AchievementToast";
+import useAchievementToast, { ToastOpts } from "../src/components/useAchievementToast";
 
 type Ctx = { show: (o: ToastOpts) => void };
 const AchievementToastContext = createContext<Ctx | null>(null);
@@ -13,10 +13,9 @@ export function useAchievementToaster() {
 }
 
 export default function AchievementBridge({ children }: PropsWithChildren) {
-  const { show, Toast } = useAchievementToast();
+  const show = useAchievementToast();
   return (
     <AchievementToastContext.Provider value={{ show }}>
-      <Toast />
       {children}
     </AchievementToastContext.Provider>
   );

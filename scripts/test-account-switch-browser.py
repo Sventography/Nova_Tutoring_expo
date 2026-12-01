@@ -1,4 +1,4 @@
-"""Registration, local persistence and account switching on an isolated Expo export.
+"""Local persistence and account switching on an isolated Expo export.
 
 Set QA_EXPORT to a local isolated-preview export and optionally set QA_CHROMIUM.
 The synthetic auth service exists only in the browser's request interceptor. It
@@ -43,10 +43,19 @@ class LocalAuth:
         self.held_confirmation = False
         self.journal_reads = 'visible'
 
+    def add_user(self, email, username, app_metadata=None, user_metadata=None):
+        user = {"id": str(uuid.uuid4()), "aud": "authenticated", "role": "authenticated",
+                "email": email, "user_metadata": {"username": username, **(user_metadata or {})},
+                "app_metadata": {"provider": "email", "providers": ["email"], **(app_metadata or {})},
+                "identities": [{"id": str(uuid.uuid4()), "provider": "email"}]}
+        self.users[email] = user
+        return user
+
     def session(self, user):
         now = int(time.time())
         claims = {'iat': now, 'exp': now + 3600, 'sub': user['id'], 'role': 'authenticated',
-                  'aud': 'authenticated', 'session_id': str(uuid.uuid4())}
+                  'aud': 'authenticated', 'session_id': str(uuid.uuid4()),
+                  'amr': [{'method': 'password', 'timestamp': now}]}
         body = '.'.join(encoded(json.dumps(part).encode())
                         for part in ({'alg': 'HS256', 'typ': 'JWT'}, claims))
         signature = hmac.new(b'test-fixture-only', body.encode(), hashlib.sha256).digest()
@@ -76,16 +85,7 @@ class LocalAuth:
         if url.path == '/rest/v1/rpc/check_username':
             return respond('ok')
         if url.path == '/auth/v1/signup':
-            data = req.post_data_json
-            email = data['email']
-            if email not in EMAILS or email in self.users or data['password'] != PASSWORD:
-                return respond({}, 400)
-            user = {'id': str(uuid.uuid4()), 'aud': 'authenticated', 'role': 'authenticated',
-                    'email': email, 'user_metadata': data['data'],
-                    'app_metadata': {'provider': 'email', 'providers': ['email']},
-                    'identities': [{'id': str(uuid.uuid4()), 'provider': 'email'}]}
-            self.users[email] = user
-            return respond(self.session(user))
+            raise AssertionError("Public registration must remain closed")
         if url.path == '/auth/v1/token':
             data = req.post_data_json
             user = self.users.get(data.get('email'))
@@ -217,18 +217,14 @@ def verify():
                     raise
                 page.goto(origin + path, wait_until='domcontentloaded')
 
-        def authenticate(index, signup):
-            visit('/sign-in')
-            if signup:
-                page.get_by_placeholder('NovaUser').fill('qa' + str(index))
-                field = page.get_by_placeholder('you@example.com')
-            else:
-                text('Log In').click()
-                field = page.get_by_label('Login email')
-            field.fill(EMAILS[index])
-            for password_field in page.get_by_placeholder('••••••••').all():
-                password_field.fill(PASSWORD)
-            page.get_by_text('Create Account' if signup else 'Log In', exact=True).last.click()
+        def authenticate(index):
+            email = EMAILS[index]
+            if email not in fixture.users:
+                fixture.add_user(email, 'qa' + str(index))
+            visit('/sign-in?mode=login')
+            page.get_by_label('Login email').fill(email)
+            page.get_by_placeholder('••••••••').last.fill(PASSWORD)
+            page.get_by_text('Log In', exact=True).last.click()
             page.wait_for_function("location.pathname !== '/sign-in'")
             visit('/account')
             text('Sign Out').wait_for()
@@ -364,14 +360,14 @@ def verify():
             assert not text(hidden).count()
 
         a, b, card = 'Isolated note A', 'Isolated note B', 'Isolated flashcard A'
-        visit('/sign-in')
-        page.get_by_placeholder('NovaUser').wait_for()
+        visit('/sign-in?mode=signup')
+        text('New account registration is paused.').wait_for()
         assert page.evaluate('window.retiredWalletAccess') == [], 'Startup accessed a legacy or foreign wallet'
         assert page.evaluate("localStorage.getItem('@nova/coins:guest:v4')") == '37'
         guest_note = 'Guest-only study note'
         save_note(guest_note)
         assert fixture.journal_requests == 0, 'guest Journal contacted the server fixture'
-        authenticate(0, True)
+        authenticate(0)
         check_discover(0, True)
         check_notes(None, guest_note)
         save_note(a, interrupt=True)
@@ -388,14 +384,14 @@ def verify():
         assert page.evaluate("localStorage.getItem('@nova/coins:guest:v4')") in (None, '0')
         assert page.evaluate("localStorage.getItem('@nova/coins.v1')") == '73'
         assert page.evaluate("localStorage.getItem('@nova/coins:user:former-owner')") == '194'
-        authenticate(1, True)
+        authenticate(1)
         check_discover(1, True)
         check_notes(None, a)
         save_note(b, peer_action='edit')
         save_note('Removed on another device', peer_action='delete')
         resolve_restored_copy()
         logout()
-        authenticate(0, False)
+        authenticate(0)
         check_discover(0, False)
         check_notes(a, b)
         visit('/collections')
@@ -403,7 +399,7 @@ def verify():
         logout()
         for signed_in in (False, True):
             if signed_in:
-                authenticate(1, False)
+                authenticate(1)
             visit('/collections')
             text('0 sets • 0 cards').wait_for()
             assert not text(card).count()
@@ -412,4 +408,4 @@ def verify():
 
 if __name__ == '__main__':
     verify()
-    print('PASS two registrations, guest/account isolation, interrupted confirmation, lost replies across peer edits and deletes, restored draft copied separately, and private study cards')
+    print('PASS two pre-provisioned accounts, guest/account isolation, interrupted confirmation, lost replies across peer edits and deletes, restored draft copied separately, and private study cards')

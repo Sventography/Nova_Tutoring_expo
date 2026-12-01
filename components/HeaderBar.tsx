@@ -9,7 +9,7 @@ import { useCoins } from "../context/CoinsContext";
 
 const ACCOUNT_ROUTE = "/tabs/account"; // change to "/(tabs)/account" if your tabs group is "(tabs)"
 
-export default function HeaderBar() {
+export default function HeaderBar({ right, hideCoins = false }: { right?: React.ReactNode; hideCoins?: boolean }) {
   const router = useRouter();
   const { user } = (useUser() || {}) as any;
   const { coins = 0 } = (useCoins() || {}) as any;
@@ -53,19 +53,19 @@ export default function HeaderBar() {
           {name}
         </Text>
 
-        <View style={S.coinPill}>
+        {!hideCoins && <View style={S.coinPill}>
           {coinImg ? (
             <Image source={coinImg} style={S.coinImg} resizeMode="contain" />
           ) : (
             <Ionicons name="sparkles" size={14} color="#00e5ff" style={{ marginRight: 6 }} />
           )}
           <Text style={S.coinText}>{Number(coins).toLocaleString()}</Text>
-        </View>
+        </View>}
       </Pressable>
 
       {/* Right side */}
       <View style={S.right}>
-        <DonateButton size="sm" label="Donate" />
+        {right ?? <DonateButton size="sm" label="Donate" />}
       </View>
     </View>
   );

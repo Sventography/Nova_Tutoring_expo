@@ -2,9 +2,12 @@ import { useAchievements } from "@/context/AchievementsContext";
 import { useCallback } from "react";
 
 export function useAchieve() {
-  const { unlockAchievement, isUnlocked } = useAchievements();
+  const { devUnlockAchievement, unlocked } = useAchievements();
   return {
-    unlock: useCallback((id: string) => unlockAchievement(id), [unlockAchievement]),
-    isUnlocked,
+    unlock: useCallback(
+      (id: string) => devUnlockAchievement?.(id),
+      [devUnlockAchievement]
+    ),
+    isUnlocked: useCallback((id: string) => unlocked[id] !== undefined, [unlocked]),
   };
 }

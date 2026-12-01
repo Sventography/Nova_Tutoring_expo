@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 export function useQuizTimer(secondsTotal: number) {
   const [secondsLeft, setSecondsLeft] = useState(secondsTotal);
   const [running, setRunning] = useState(false);
-  const intervalRef = useRef<NodeJS.Timer | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     if (!running) return;

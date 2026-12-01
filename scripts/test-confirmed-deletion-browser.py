@@ -24,7 +24,7 @@ with exported_site() as site, sync_playwright() as pw:
                 assert req.method == 'POST' and req.post_data_json == {'confirmation':'DELETE_MY_ACCOUNT'}
                 token = req.headers['authorization'].removeprefix('Bearer ')
                 owner = fixture.sessions[token]
-                assert reauth == [owner['email']]
+                assert reauth == [owner['email'], owner['email']]
                 erased.append(owner['id'])
                 fixture.users.pop(owner['email'])
                 for t in [t for t,u in fixture.sessions.items() if u['id'] == owner['id']]:
@@ -37,21 +37,13 @@ with exported_site() as site, sync_playwright() as pw:
         page=ctx.new_page()
         page.set_default_timeout(22000)
         label=lambda n:page.get_by_text(n,exact=True).last
-        page.goto(site+'/register',wait_until='domcontentloaded')
-        nickname = page.get_by_label('Username', exact=True)
-        expect(nickname).to_have_attribute('placeholder', 'Username or nickname')
-        page.get_by_placeholder('Email', exact=True).fill(accounts['EMAILS'][0])
-        page.get_by_placeholder('Password', exact=True).fill(accounts['PASSWORD'])
-        label('Create Account').click()
-        expect(label('Use a nickname for your Nova profile.')).to_be_visible()
-        assert fixture.users == {}
-        page.get_by_role('button', name='OK', exact=True).click()
-        nickname.fill('qadelete')
-        with page.expect_response(lambda r: '/auth/v1/signup' in r.url and r.ok):
-            label('Create Account').click()
-        expect(label('Your Nova Tutoring account is ready.')).to_be_visible()
-        user=fixture.users[accounts['EMAILS'][0]]
-        assert user['user_metadata'] == {'username': 'qadelete'}
+        email = accounts['EMAILS'][0]
+        user = fixture.add_user(email, 'qadelete')
+        page.goto(site+'/sign-in?mode=login',wait_until='domcontentloaded')
+        page.get_by_label('Login email').fill(email)
+        page.get_by_placeholder('••••••••').last.fill(accounts['PASSWORD'])
+        label('Log In').click()
+        page.wait_for_function("location.pathname !== '/sign-in'")
         # Keep the unrelated daily greeting from competing with the deletion modal.
         page.evaluate("(owner) => localStorage.setItem('@nova/dailyGreeting.v1:' + owner, new Date().toLocaleDateString('sv-SE'))", user['id'])
         page.goto(site+'/account',wait_until='domcontentloaded')
@@ -94,6 +86,6 @@ with exported_site() as site, sync_playwright() as pw:
         save.press('Enter')
         peer.wait_for_function("() => JSON.parse(localStorage.getItem('@nova/discover/journey.v1/guest'))?.saved.length === 1")
         assert peer.evaluate("key => localStorage.getItem(key)", owner_journey) is None
-        print('PASS nickname-only registration, one reauthenticated deletion, guest reload, owner history, commerce, companion and withdrawal data erased, other-owner and guest data preserved, open Discover tab saves only as guest.')
+        print('PASS existing account reauthenticated deletion, guest reload, owner history, commerce, companion and withdrawal data erased, other-owner and guest data preserved, open Discover tab saves only as guest.')
     finally:
         browser.close()

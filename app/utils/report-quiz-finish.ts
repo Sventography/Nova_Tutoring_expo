@@ -63,6 +63,7 @@ export async function reportQuizFinished(
         const quizTitle = rec.topicTitle || "Quiz";
         // Name is optional; CertificatesScreen will fall back to current user
         await createCertificate({
+          name: payload.username || "Nova Student",
           quizTitle,
           scorePct: rec.scorePct,
           // You *can* add name/username later; they're optional in the meta type.

@@ -19,13 +19,17 @@ const hold = '@nova/merchStartUntil.v1:' + owner;
 
 function fixture({stage=false, origin=backend, store=new Map()}={}) {
   const calls = [], opened = [], responses = [];
-  let session = {user:{id:owner},access_token:'synthetic-token'}, authError = null;
+  let session = {user:{id:owner,app_metadata:{nova_shop_eligible:true}},access_token:'synthetic-token'}, authError = null, trustedUser;
+  const eligibility = {};
+  vm.runInNewContext(compile(text('features/privacy/eligibility.ts')), {exports: eligibility});
   const mods = {
+    '../privacy/eligibility': eligibility,
     '@react-native-async-storage/async-storage': {default:{
       getItem:async k => store.get(k) ?? null, setItem:async (k,v) => store.set(k,v), removeItem:async k => store.delete(k),
     }},
     'react-native-url-polyfill': {URL}, './staging': {STAGING_CHECKOUT_CLOSED:stage},
-    '../../app/lib/supabase': {supabase:{auth:{getSession:async () => ({data:{session},error:authError})}}},
+    '../../app/lib/supabase': {supabase:{auth:{getSession:async () => ({data:{session},error:authError}),
+      getUser:async () => ({data:{user:trustedUser ?? session?.user},error:authError})}}},
   };
   const exports = {};
   const fetch = async (url,opts) => {
@@ -43,6 +47,7 @@ function fixture({stage=false, origin=backend, store=new Map()}={}) {
   });
   return {calls, opened, store, responses, ...exports,
     setAuth:(s,e) => {session=s;authError=e;},
+    setTrustedUser:user => {trustedUser=user;},
     open:() => exports.openMerchCheckout(selection,address,async url => {opened.push(url);}),
   };
 }
@@ -60,6 +65,14 @@ async function main() {
   guest.setAuth(null, Error('offline'));
   await assert.rejects(guest.open(), /Sign in/);
   assert.equal(guest.calls.length,0);
+  const unknown = fixture();
+  unknown.setAuth({user:{id:owner,user_metadata:{nova_shop_eligible:true}},access_token:'fixture'}, null);
+  await assert.rejects(unknown.open(), /eligible/);
+  assert.equal(unknown.calls.length, 0);
+  const revoked = fixture();
+  revoked.setTrustedUser({id:owner, app_metadata:{}});
+  await assert.rejects(revoked.open(), /eligible/);
+  assert.equal(revoked.calls.length, 0);
   const f = fixture();
   for (const config of [{ok:true, app_checkout_enabled:false, configured:ready},
                          {ok:true, app_checkout_enabled:true, configured:{...ready,notifications:false}}]) {

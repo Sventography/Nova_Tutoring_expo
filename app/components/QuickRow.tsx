@@ -102,7 +102,7 @@ export default function QuickRow({ title, items, onEquip, onBuy }: Props) {
                     paddingHorizontal: 12,
                     borderRadius: 999,
                     borderWidth: 1,
-                    borderColor: tokens.muted as any,
+                    borderColor: tokens.cardText,
                     backgroundColor: pressed
                       ? "rgba(148,163,184,0.15)"
                       : "transparent",
@@ -110,7 +110,7 @@ export default function QuickRow({ title, items, onEquip, onBuy }: Props) {
                 >
                   <Text
                     style={{
-                      color: tokens.muted as any,
+                      color: tokens.cardText,
                       fontWeight: "700",
                     }}
                   >

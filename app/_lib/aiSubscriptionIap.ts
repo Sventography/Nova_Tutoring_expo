@@ -4,6 +4,8 @@
 // Shop owns the single purchase listener; this module only fetches,
 // starts, and server-verifies subscription transactions.
 
+import { verifyShopSession } from "../../features/privacy/eligibility";
+import { readAskPreference } from "./askPrivacy";
 import { Platform } from "react-native";
 import { getStoreKit } from "../../features/commerce/storeKit";
 
@@ -119,6 +121,15 @@ export async function requestNovaAiSubscriptionPurchase({
     );
   }
 
+  const current = await verifyShopSession(supabase.auth, accountToken);
+  if (!(await readAskPreference(current.access_token, "GET"))) {
+    throw new Error("Enable online tutoring before starting a Nova AI subscription.");
+  }
+  // Recheck the active account after the consent request, before native UI opens.
+  const latest = await supabase.auth.getSession();
+  if (latest.error || latest.data.session?.access_token !== current.access_token) {
+    throw new Error("The active account changed.");
+  }
   await getStoreKit().requestPurchase({
     request: {
       apple: {

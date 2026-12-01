@@ -1659,7 +1659,7 @@ def register_apple_subscription_routes(
       print(
         "[apple-subscriptions] "
         "refresh auth exception:",
-        repr(error),
+        type(error).__name__,
       )
 
       return jsonify(
@@ -1674,7 +1674,7 @@ def register_apple_subscription_routes(
       (verified_user or {}).get("id")
     )
 
-    if not user_id:
+    if not user_id or verified_user.get("is_anonymous"):
       return jsonify(
         ok=False,
         error=(
@@ -2612,7 +2612,7 @@ def register_apple_subscription_routes(
       print(
         "[apple-subscriptions] "
         "Supabase auth exception:",
-        repr(error),
+        type(error).__name__,
       )
 
       return jsonify(
@@ -2627,7 +2627,7 @@ def register_apple_subscription_routes(
       (verified_user or {}).get("id")
     )
 
-    if not user_id:
+    if not user_id or verified_user.get("is_anonymous"):
       return jsonify(
         ok=False,
         error=(

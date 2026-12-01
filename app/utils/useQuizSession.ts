@@ -11,7 +11,7 @@ export function useQuizSession(
   const [secondsLeft, setSecondsLeft] = useState<number>(durationSec);
   const [isRunning, setIsRunning] = useState(false);
   const [sessionKey, setSessionKey] = useState<number>(() => Date.now());
-  const timerRef = useRef<NodeJS.Timer | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {

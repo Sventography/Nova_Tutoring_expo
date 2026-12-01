@@ -10,15 +10,18 @@ export default function ScrollableBottomTabBar({
 }: BottomTabBarProps) {
   // Show every real tab unless the screen sets options.href === null
   const routes = state.routes.filter(
-    (r) => descriptors[r.key]?.options?.href !== null
+    (r) => {
+      const options = descriptors[r.key]?.options;
+      return !options || !("href" in options) || options.href !== null;
+    }
   );
 
   return (
     <View style={S.container}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={S.scroll}>
-        {routes.map((route, index) => {
+        {routes.map((route) => {
           const { options } = descriptors[route.key] || {};
-          const isFocused = state.index === index;
+          const isFocused = state.routes[state.index]?.key === route.key;
 
           // Robust label resolution (stringify if React node/function)
           let rawLabel: any =

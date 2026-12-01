@@ -86,3 +86,9 @@ assert.throws(() => configWithKey(legacyKey('fixture-a', 'service_role')), /publ
 assert.throws(() => configWithKey('sb_secret_fixture'), /public Supabase client key/);
 assert.throws(() => configWithKey('bad.invalid.payload'), /malformed/);
 console.log('PASS: mismatched hosted legacy project refs and private keys rejected before export');
+
+for (const url of ['http://backend.example.test', 'https://user:pass@backend.example.test', 'https://backend.example.test/?key=fixture']) {
+  assert.throws(() => appConfig({ EXPO_PUBLIC_BACKEND_URL: url }), /requires HTTPS/);
+}
+assert.doesNotThrow(() => appConfig({ EXPO_PUBLIC_BACKEND_URL: 'http://127.0.0.1:5055' }));
+assert.doesNotThrow(() => appConfig({ EXPO_PUBLIC_BACKEND_URL: 'https://backend.example.test' }));

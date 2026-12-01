@@ -1,33 +1,33 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { TouchableOpacity, Text, StyleSheet, ViewStyle } from "react-native";
-import { isSaved, saveCard, removeCard, SavedCard } from "../lib/collections";
+import { useCollections, type CollectionCard } from "../context/CollectionsContext";
 
 export default function CollectButton({
   card,
   style,
+  topicId = "saved-flashcards",
 }: {
-  card: SavedCard;
+  card: CollectionCard;
+  topicId?: string;
   style?: ViewStyle;
 }) {
-  const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    isSaved(card.id).then(setSaved);
-  }, [card.id]);
+  const { ownerKey, topics, addCard, removeCard } = useCollections();
+  const saved = topics.some(topic =>
+    topic.id === topicId && topic.cards.some(item => item.id === card.id)
+  );
 
   const toggle = async () => {
-    const now = await isSaved(card.id);
-    if (now) {
-      await removeCard(card.id);
-      setSaved(false);
-    } else {
-      await saveCard(card);
-      setSaved(true);
+    try {
+      if (saved) await removeCard(topicId, card.id);
+      else await addCard(card, topicId);
+    } catch {
+      // A session change invalidates this screen's storage scope.
     }
   };
 
   return (
-    <TouchableOpacity style={[s.btn, style]} onPress={toggle} hitSlop={10}>
+    <TouchableOpacity style={[s.btn, style]} onPress={toggle} disabled={!ownerKey} hitSlop={10}
+      accessibilityLabel={saved ? "Remove saved flashcard" : "Save flashcard"}>
       <Text style={[s.txt, saved && s.txtOn]}>{saved ? "✓" : "+"}</Text>
     </TouchableOpacity>
   );

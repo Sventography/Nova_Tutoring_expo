@@ -8,6 +8,7 @@ import React, {
 import type { Session, User as SupabaseUser } from "@supabase/supabase-js";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
+import { REGISTRATION_PAUSED } from "../features/privacy/eligibility";
 
 type LocalUserProfile = {
   id: string;
@@ -537,127 +538,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   // -------------------- auth helpers (signup/login/etc.) --------------------
 
-  const signUpWithEmailPassword = async (
-    username: string,
-    email: string,
-    password: string
-  ) => {
-    try {
-      const normalizedUsername = normalizeUsername(username);
-      const trimmedEmail = email.trim().toLowerCase();
-
-      console.log(
-        "[UserContext] signUpWithEmailPassword called for",
-        trimmedEmail
-      );
-
-      const { data, error } = await supabase.auth.signUp({
-        email: trimmedEmail,
-        password,
-        options: {
-          data: { username: normalizedUsername },
-        },
-      });
-
-      if (error) {
-        console.warn("[UserContext] signUp error:", error);
-        throw error;
-      }
-
-      // After signUp, explicitly fetch the current user to be sure
-      const { data: userRes, error: userErr } = await supabase.auth.getUser();
-      if (userErr) {
-        console.warn("[UserContext] getUser after signUp error:", userErr);
-      }
-
-      const authUser = userRes?.user ?? data.user ?? null;
-      const sess = data.session ?? null;
-
-      if (!authUser) {
-        const err = new Error(
-          "Sign up succeeded, but your email must be confirmed before you can sign in. Please check your inbox."
-        );
-        (err as any).code = "EMAIL_CONFIRMATION_REQUIRED";
-        console.warn("[UserContext] no authUser after signUp:", err);
-        throw err;
-      }
-
-      console.log(
-        "[UserContext] signUp created auth user id:",
-        authUser.id
-      );
-
-      setSession(sess);
-
-      if (sess?.access_token) {
-        await AsyncStorage.setItem(SUPABASE_JWT_KEY, sess.access_token);
-      }
-
-      setSupabaseUserId(authUser.id);
-
-      const next: LocalUserProfile = {
-        id: authUser.id,
-        username: normalizedUsername,
-        name: normalizedUsername,
-        displayName: normalizedUsername,
-        contactEmail: trimmedEmail,
-        avatar: null,
-        avatarUrl: null,
-        avatarUri: null,
-        photoURL: null,
-        imageUrl: null,
-      };
-
-      setProfile(next);
-      await persistProfile(next);
-
-      // Try to seed profiles table with a CLEAN starting row.
-      const seedRow = {
-        id: authUser.id,
-        username: normalizedUsername,
-        contact_email: trimmedEmail,
-        coins: 0,
-        daily_streak_current: 0,
-        daily_streak_last_utc: null,
-        daily_streak_best: 0,
-        avatar_url: null,
-      };
-
-      const { error: profileError } = await supabase
-        .from("profiles")
-        .upsert(seedRow, { onConflict: "id" });
-
-      if (profileError) {
-        console.warn(
-          "[UserContext] profiles upsert on signUp error:",
-          profileError
-        );
-
-        // Only block sign-up if username is actually taken
-        if ((profileError as any).code === "23505") {
-          const err = new Error(
-            "That username is already taken. Please choose another."
-          );
-          (err as any).code = "USERNAME_TAKEN";
-          throw err;
-        }
-
-        // For row-level security or other policy issues, just log.
-        console.log(
-          "[UserContext] continuing sign-up despite profiles RLS/policy error"
-        );
-      }
-
-      // After seeding, hydrate from Supabase so we exactly match the row
-      try {
-        await hydrateProfileFromSupabase(authUser.id, authUser);
-      } catch (e) {
-        console.warn("[UserContext] signUp hydrate error:", e);
-      }
-    } catch (e) {
-      console.warn("[UserContext] signUpWithEmailPassword threw:", e);
-      throw e;
-    }
+  const signUpWithEmailPassword = async (): Promise<never> => {
+    throw new Error(REGISTRATION_PAUSED);
   };
 
   const loginWithEmailPassword = async (email: string, password: string) => {

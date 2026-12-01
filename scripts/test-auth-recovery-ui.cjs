@@ -77,6 +77,7 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
             'TouchableOpacity', 'View'].map(name => [name, name])),
         };
         if (name === 'expo-router') return {
+          Redirect: 'Redirect',
           useRouter: () => ({ replace: route => calls.navigate.push(route) }),
           useLocalSearchParams: () => params,
         };
@@ -96,6 +97,7 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
         if (name.endsWith('/context/ThemeContext')) return { useTheme: () => ({ tokens: { gradient: ['black', 'navy'] } }) };
         if (name.endsWith('/utils/toast')) return { showToast() {} };
         if (name.endsWith('/constants/community')) return { DISCORD_INVITE_URL: 'https://example.test/discord' };
+        if (name.endsWith('/features/privacy/eligibility')) return load(path.join(root, 'features/privacy/eligibility.ts'));
         if (name.endsWith('/_lib/useAuthAlert')) return load(path.resolve(path.dirname(file), name + '.tsx'));
         throw Error('Unexpected import: ' + name);
       },
@@ -127,6 +129,7 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
   render();
   return {
     calls, auth,
+    redirect() { return nodes().find(node => node.type === 'Redirect')?.props.href; },
     cancelPhotoPicker() { assert.ok(fileInput); fileInput.oncancel?.(); },
     async settle() {
       for (let i = 0; i < 12; i++) {
@@ -215,21 +218,8 @@ async function resetRequestChecks(relative, label) {
   assert.deepEqual(direct.calls.navigate, ['/(tabs)/account']);
 
   const register = screen('app/(auth)/register.tsx');
-  register.input(0, 'tester');
-  register.input(1, 'tester@example.test');
-  register.input(2, 'test-password');
-  const create = register.button('Create Account').props.onPress;
-  create(); create();
-  assert.equal(register.calls.signup.length, 1);
-  register.calls.signup[0].resolve({email: 'tester@example.test', needsEmailConfirmation: true});
-  await register.settle();
-  assert.match(register.text(), /Check your email/);
-  assert.doesNotMatch(register.text(), /iPhone/);
-  register.dismiss();
-  register.press('Create Account');
-  register.calls.signup[1].reject(new Error('This email is already in use.'));
-  await register.settle();
-  assert.match(register.text(), /already in use/);
+  assert.equal(register.redirect(), '/sign-in?mode=signup');
+  assert.equal(register.calls.signup.length, 0);
 
   for (const platform of ['ios', 'android']) {
     const forgot = screen('app/(auth)/forgot.tsx', {platform});
@@ -328,10 +318,8 @@ async function resetRequestChecks(relative, label) {
 
   login.press('Sign Up');
   await login.settle();
-  login.press('Create Account');
-  await login.settle();
-  assert.match(login.text(), /Please fill out all fields/, 'Signup validation is visible on web too');
-  login.dismiss();
+  assert.match(login.text(), /New account registration is paused/);
+  assert.equal(login.calls.signup.length, 0);
   login.press('Log In');
   await login.settle();
   login.press('Log In');

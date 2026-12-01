@@ -27,6 +27,7 @@ import * as Linking from "expo-linking";
 import { useTheme } from "./context/ThemeContext";
 import { useUser } from "./context/UserContext";
 import { DISCORD_INVITE_URL } from "./constants/community";
+import { REGISTRATION_PAUSED } from "../features/privacy/eligibility";
 import { showToast } from "./utils/toast";
 import { useAuthAlert } from "./_lib/useAuthAlert";
 
@@ -41,18 +42,6 @@ function normalizeEmail(
   return String(value || "")
     .trim()
     .toLowerCase();
-}
-
-function errorCode(
-  error: any
-): string {
-  return String(
-    error?.code ||
-      error?.error_code ||
-      ""
-  )
-    .trim()
-    .toUpperCase();
 }
 
 function errorMessage(
@@ -78,11 +67,10 @@ export default function SignInScreen() {
   const { tokens } = useTheme();
 
   const {
-    signUpWithEmailPassword,
     loginWithEmailPassword,
     resetPassword,
     ready,
-  } = useUser() as any;
+  } = useUser();
 
   /*
    * Route values are read once as initial state only.
@@ -107,25 +95,10 @@ export default function SignInScreen() {
 
   const [mode, setMode] =
     useState<Mode>(() =>
-      rawInitialMode === "login"
-        ? "login"
-        : "signup"
+      rawInitialMode === "signup"
+        ? "signup"
+        : "login"
     );
-
-  const [
-    suUsername,
-    setSuUsername,
-  ] = useState("");
-  const [suEmail, setSuEmail] =
-    useState("");
-  const [
-    suPassword,
-    setSuPassword,
-  ] = useState("");
-  const [
-    suConfirmPassword,
-    setSuConfirmPassword,
-  ] = useState("");
 
   const [liEmail, setLiEmail] =
     useState(initialLoginEmail);
@@ -177,16 +150,6 @@ export default function SignInScreen() {
     );
   };
 
-  const goToLoginWithEmail = (
-    email: string
-  ) => {
-    setLiEmail(
-      normalizeEmail(email)
-    );
-    setLiPassword("");
-    setMode("login");
-  };
-
   const sendResetEmail = async (
     emailValue: string
   ) => {
@@ -227,237 +190,6 @@ export default function SignInScreen() {
     } finally {
       inFlight.current = false;
       setSendingReset(false);
-    }
-  };
-
-  const handleSignUp = async () => {
-    if (authBusy || inFlight.current) return;
-
-    const username =
-      suUsername.trim();
-    const email =
-      normalizeEmail(suEmail);
-    const password = suPassword;
-    const confirmPassword =
-      suConfirmPassword;
-
-    if (
-      !username ||
-      !email ||
-      !password ||
-      !confirmPassword
-    ) {
-      alert(
-        "Missing info",
-        "Please fill out all fields."
-      );
-      return;
-    }
-
-    if (
-      !email.includes("@") ||
-      !email.includes(".")
-    ) {
-      alert(
-        "Invalid email",
-        "Enter a valid email address."
-      );
-      return;
-    }
-
-    if (username.length < 3) {
-      alert(
-        "Username too short",
-        "Usernames must be at least 3 characters long."
-      );
-      return;
-    }
-
-    if (username.length > 8) {
-      alert(
-        "Username too long",
-        "Usernames can be up to 8 characters long."
-      );
-      return;
-    }
-
-    if (
-      !/^[A-Za-z0-9_]+$/.test(
-        username
-      )
-    ) {
-      alert(
-        "Invalid username",
-        "Use only letters, numbers, and underscores."
-      );
-      return;
-    }
-
-    if (password.length < 6) {
-      alert(
-        "Weak password",
-        "Please use a password with at least 6 characters."
-      );
-      return;
-    }
-
-    if (
-      password !==
-      confirmPassword
-    ) {
-      alert(
-        "Passwords do not match",
-        "Make sure both password fields match."
-      );
-      return;
-    }
-
-    inFlight.current = true;
-    setLoading(true);
-
-    try {
-      await hapticTap();
-
-      const result =
-        await signUpWithEmailPassword(
-          username,
-          email,
-          password
-        );
-
-      const confirmationEmail =
-        normalizeEmail(
-          String(
-            result?.email ||
-              email
-          )
-        );
-
-      if (
-        result
-          ?.needsEmailConfirmation
-      ) {
-        await AsyncStorage.setItem(
-          PENDING_CONFIRMATION_EMAIL_KEY,
-          confirmationEmail
-        );
-
-        showToast(
-          "Account created! Check your email for the code."
-        );
-
-        (router as any).replace({
-          pathname:
-            "/confirm-email",
-          params: {
-            email:
-              confirmationEmail,
-          },
-        });
-
-        return;
-      }
-
-      await AsyncStorage.removeItem(
-        PENDING_CONFIRMATION_EMAIL_KEY
-      );
-
-      await new Promise(
-        (resolve) =>
-          setTimeout(resolve, 150)
-      );
-
-      showToast(
-        "Account created! You’re signed in."
-      );
-      goToMainTabs();
-    } catch (error: any) {
-      const code =
-        errorCode(error);
-      const message =
-        errorMessage(error);
-      const lower =
-        message.toLowerCase();
-
-      if (
-        code ===
-          "EMAIL_ALREADY_REGISTERED" ||
-        lower.includes(
-          "email is already in use"
-        ) ||
-        lower.includes(
-          "account with this email"
-        )
-      ) {
-        await AsyncStorage.removeItem(
-          PENDING_CONFIRMATION_EMAIL_KEY
-        ).catch(() => {});
-
-        alert(
-          "Email already in use",
-          "An account already exists with this email. Log in or reset the password instead.",
-          [
-            {
-              text: "Cancel",
-              style: "cancel",
-            },
-            {
-              text:
-                "Reset Password",
-              onPress: () => {
-                void sendResetEmail(
-                  email
-                );
-              },
-            },
-            {
-              text: "Go to Login",
-              onPress: () =>
-                goToLoginWithEmail(
-                  email
-                ),
-            },
-          ]
-        );
-      } else if (
-        code ===
-          "USERNAME_TAKEN" ||
-        lower.includes(
-          "already taken"
-        )
-      ) {
-        alert(
-          "Username already taken",
-          "That username is already taken. Please choose another."
-        );
-      } else if (
-        code.includes(
-          "RATE_LIMIT"
-        ) ||
-        lower.includes(
-          "rate limit"
-        ) ||
-        lower.includes(
-          "too many"
-        ) ||
-        lower.includes(
-          "email rate"
-        )
-      ) {
-        alert(
-          "Too many emails",
-          "We’ve sent too many emails recently. Please wait a little while and try again."
-        );
-      } else {
-        alert(
-          "Sign up error",
-          message ||
-            "Could not sign up right now."
-        );
-      }
-    } finally {
-      inFlight.current = false;
-      setLoading(false);
     }
   };
 
@@ -587,7 +319,7 @@ export default function SignInScreen() {
     mode === "signup";
 
   const subtitle = isSignup
-    ? "Create an account to save your progress!"
+    ? REGISTRATION_PAUSED
     : "Log in to see your saved progress!";
 
   const inputStyle = {
@@ -729,163 +461,13 @@ export default function SignInScreen() {
             ) : null}
 
             {isSignup ? (
-              <View
-                style={styles.form}
+              <Pressable
+                accessibilityRole="button"
+                style={styles.primaryBtn}
+                onPress={() => router.replace("/(tabs)/discover")}
               >
-                <Text
-                  style={[
-                    styles.label,
-                    {
-                      color:
-                        tokens.cardText,
-                    },
-                  ]}
-                >
-                  Username
-                </Text>
-
-                <TextInput
-                  value={suUsername}
-                  onChangeText={
-                    setSuUsername
-                  }
-                  placeholder="NovaUser"
-                  placeholderTextColor="#6b7685"
-                  style={[
-                    styles.input,
-                    inputStyle,
-                  ]}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  maxLength={8}
-                  editable={!authBusy}
-                />
-
-                <Text
-                  style={[
-                    styles.label,
-                    {
-                      color:
-                        tokens.cardText,
-                    },
-                  ]}
-                >
-                  Email
-                </Text>
-
-                <TextInput
-                  value={suEmail}
-                  onChangeText={
-                    setSuEmail
-                  }
-                  placeholder="you@example.com"
-                  placeholderTextColor="#6b7685"
-                  style={[
-                    styles.input,
-                    inputStyle,
-                  ]}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="email-address"
-                  textContentType="emailAddress"
-                  editable={!authBusy}
-                />
-
-                <Text
-                  style={[
-                    styles.label,
-                    {
-                      color:
-                        tokens.cardText,
-                    },
-                  ]}
-                >
-                  Password
-                </Text>
-
-                <TextInput
-                  value={suPassword}
-                  onChangeText={
-                    setSuPassword
-                  }
-                  placeholder="••••••••"
-                  placeholderTextColor="#6b7685"
-                  style={[
-                    styles.input,
-                    inputStyle,
-                  ]}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  textContentType="newPassword"
-                  editable={!authBusy}
-                />
-
-                <Text
-                  style={[
-                    styles.label,
-                    {
-                      color:
-                        tokens.cardText,
-                    },
-                  ]}
-                >
-                  Confirm Password
-                </Text>
-
-                <TextInput
-                  value={
-                    suConfirmPassword
-                  }
-                  onChangeText={
-                    setSuConfirmPassword
-                  }
-                  placeholder="••••••••"
-                  placeholderTextColor="#6b7685"
-                  style={[
-                    styles.input,
-                    inputStyle,
-                  ]}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  textContentType="newPassword"
-                  editable={!authBusy}
-                  onSubmitEditing={() => {
-                    if (!authBusy) {
-                      void handleSignUp();
-                    }
-                  }}
-                />
-
-                <Pressable
-                  onPress={() =>
-                    void handleSignUp()
-                  }
-                  disabled={authBusy}
-                  style={({ pressed }) => [
-                    styles.primaryBtn,
-                    {
-                      backgroundColor:
-                        tokens.accent,
-                    },
-                    pressed &&
-                      styles.pressed,
-                    authBusy &&
-                      styles.disabled,
-                  ]}
-                >
-                  <Text
-                    style={
-                      styles.primaryBtnText
-                    }
-                  >
-                    {loading
-                      ? "Creating account…"
-                      : "Create Account"}
-                  </Text>
-                </Pressable>
-              </View>
+                <Text style={[styles.primaryBtnText, { color: tokens.text }]}>Explore Discover</Text>
+              </Pressable>
             ) : (
               <View
                 style={styles.form}

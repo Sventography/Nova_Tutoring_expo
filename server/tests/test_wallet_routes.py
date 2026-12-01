@@ -24,7 +24,7 @@ class WalletRoutesTests(unittest.TestCase):
         self.addCleanup(self.post.stop)
         self.rpc.return_value.status_code = 200
         self.rpc.return_value.json.return_value = {**QUESTION,"correct_index":2,"correct":True,"balance":100,"coins_awarded":5}
-        self.verify = Mock(return_value={"id":A,"is_anonymous":False})
+        self.verify = Mock(return_value={"id":A,"is_anonymous":False,"app_metadata":{"nova_shop_eligible": True}})
 
     def client(self, url=STAGING_URL, token="fixture", headers=True):
         app = Flask(__name__)
@@ -92,6 +92,15 @@ class WalletRoutesTests(unittest.TestCase):
         r=self.client().post("/api/wallet/purchase",json={"item_id":"lamp"})
         self.assertEqual(r.json,{"status":"owned","balance":10})
         self.assertEqual(self.rpc.call_args.kwargs["json"],{"p_user_id":A,"p_item_id":"lamp"})
+
+    def test_purchase_requires_separate_trusted_shop_permission(self):
+        for fields in ({}, {"user_metadata":{"nova_shop_eligible":True}},
+                       {"app_metadata":{"nova_ai_eligible":True}},
+                       {"app_metadata":{"nova_shop_eligible":"true"}}):
+            self.verify.return_value = {"id": A, **fields}
+            result = self.client().post("/api/wallet/purchase", json={"item_id":"lamp"})
+            self.assertEqual(result.status_code, 403)
+        self.rpc.assert_not_called()
 
     def test_invalid_input(self):
         c=self.client()

@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { URL } from "react-native-url-polyfill";
+import { verifyShopSession } from "../privacy/eligibility";
 import { supabase } from "../../app/lib/supabase";
 import { STAGING_CHECKOUT_CLOSED } from "./staging";
 
@@ -24,11 +25,7 @@ function checkoutBase() {
 }
 
 async function tokenFor(owner: string) {
-  const { data, error } = await supabase.auth.getSession();
-  if (error || !owner || data?.session?.user?.id !== owner || !data?.session?.access_token) {
-    throw new Error(SIGN_IN);
-  }
-  return data.session.access_token;
+  return (await verifyShopSession(supabase.auth, owner)).access_token;
 }
 
 const holdKey = (owner: string) => `@nova/merchStartUntil.v1:${owner}`;
@@ -107,7 +104,7 @@ export async function openMerchCheckout(
     // These canonical responses are emitted before an order can be created.
     if (!response.ok && result?.ok === false &&
       ["MERCH_CHECKOUT_DISABLED", "MERCH_FULFILLMENT_NOT_CONFIGURED", "STRIPE_NOT_CONFIGURED",
-        "AUTH_REQUIRED", "AUTH_UNAVAILABLE", "CUSTOMER_EMAIL_REQUIRED"].includes(result.code)) {
+        "AUTH_REQUIRED", "SHOP_INELIGIBLE", "AUTH_UNAVAILABLE", "CUSTOMER_EMAIL_REQUIRED"].includes(result.code)) {
       await AsyncStorage.removeItem(key);
       throw new Error(result.code === "AUTH_REQUIRED" ? SIGN_IN :
         result.code === "CUSTOMER_EMAIL_REQUIRED" ? "A verified account email is required." : CLOSED);

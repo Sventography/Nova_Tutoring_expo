@@ -20,19 +20,9 @@ function auth(req,res,next){
     return next()
   }catch(e){return res.status(401).json({error:'unauth'})}
 }
-router.post('/register',async(req,res)=>{
-  const {email,password,confirm}=req.body
-  if(!email||!password||!confirm)return res.status(400).json({error:'missing'})
-  if(password!==confirm)return res.status(400).json({error:'mismatch'})
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return res.status(400).json({error:'email'})
-  if(password.length<8)return res.status(400).json({error:'weak'})
-  const users=readUsers()
-  if(users.find(u=>u.email===email))return res.status(409).json({error:'exists'})
-  const hash=await bcrypt.hash(password,12)
-  users.push({email,password:hash,resetCode:null,resetExp:0})
-  writeUsers(users)
-  return res.json({ok:true,token:token(email)})
-})
+router.post('/register', (_req, res) => {
+  res.status(410).json({ error: 'Use the current Nova account service.' });
+});
 router.post('/login',async(req,res)=>{
   const {email,password}=req.body
   const u=readUsers().find(x=>x.email===email)
@@ -51,37 +41,7 @@ router.get('/me',auth,(req,res)=>{
   if(!u)return res.status(404).json({error:'nf'})
   return res.json({email:u.email})
 })
-router.post('/request-reset',async(req,res)=>{
-  const {email}=req.body
-  const users=readUsers()
-  const u=users.find(x=>x.email===email)
-  if(!u)return res.json({ok:true})
-  const code=Math.floor(100000+Math.random()*900000).toString()
-  u.resetCode=code
-  u.resetExp=Date.now()+15*60*1000
-  writeUsers(users)
-  return res.json({ok:true,code})
-})
-router.post('/verify-reset',(req,res)=>{
-  const {email,code}=req.body
-  const u=readUsers().find(x=>x.email===email)
-  if(!u)return res.status(400).json({ok:false})
-  if(!u.resetCode||u.resetExp<Date.now())return res.status(400).json({ok:false})
-  if(u.resetCode!==code)return res.status(400).json({ok:false})
-  return res.json({ok:true})
-})
-router.post('/reset',async(req,res)=>{
-  const {email,code,newPassword}=req.body
-  const users=readUsers()
-  const u=users.find(x=>x.email===email)
-  if(!u)return res.status(400).json({error:'bad'})
-  if(!u.resetCode||u.resetExp<Date.now())return res.status(400).json({error:'expired'})
-  if(u.resetCode!==code)return res.status(400).json({error:'code'})
-  if(!newPassword||newPassword.length<8)return res.status(400).json({error:'weak'})
-  u.password=await bcrypt.hash(newPassword,12)
-  u.resetCode=null
-  u.resetExp=0
-  writeUsers(users)
-  return res.json({ok:true})
-})
-module.exports=router
+router.post(['/request-reset', '/verify-reset', '/reset'], (_req, res) => {
+  res.status(410).json({ error: 'Use the current Nova account service.' });
+});
+module.exports = router;

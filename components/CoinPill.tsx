@@ -1,10 +1,10 @@
 import React from "react";
 import { TouchableOpacity, View, Text } from "react-native";
 import { useRouter } from "expo-router";
-import { useUser } from "@/context/UserContext";
+import { useCoins } from "@/context/CoinsContext";
 
 export default function CoinPill() {
-  const { coins } = useUser();
+  const { coins } = useCoins();
   const router = useRouter();
   const goProfile = () => router.push("/(tabs)/account?focus=profile");
 

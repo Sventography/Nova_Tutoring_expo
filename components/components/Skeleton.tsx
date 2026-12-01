@@ -7,7 +7,7 @@ export default function Skeleton({
   style,
 }: {
   height?: number;
-  width?: number | string;
+  width?: import("react-native").DimensionValue;
   radius?: number;
   style?: ViewStyle;
 }) {

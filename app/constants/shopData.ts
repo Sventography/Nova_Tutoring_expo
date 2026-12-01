@@ -17,12 +17,12 @@ const RAW: TShopItem[] = [
   { id:"plush_nova", name:"Nova Plushie",
     description:"Soft, cuddly plushie of Nova to keep you company.",
     price:6000, coins:60000, category:"plushies",
-    imageKey:"nova_plushie_purple" },
+    imageKey:"nova_plushie_purple_front", imageBackKey:"nova_plushie_purple_back" },
 
   { id:"plush_nova_devil", name:"Devil Nova Plushie",
     description:"Mischievous Nova plushie with a devilish charm.",
     price:6000, coins:60000, category:"plushies",
-    imageKey:"nova_plushie_devil" },
+    imageKey:"nova_plushie_devil_front", imageBackKey:"nova_plushie_devil_back" },
 
   { id:"plush_nova_pajamas", name:"Nova Pajamas Plushie",
     description:"Adorable Nova plushie in cozy star pajamas.",

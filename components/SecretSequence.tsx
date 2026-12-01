@@ -3,7 +3,7 @@ import { Pressable, View } from "react-native";
 
 export default function SecretSequence() {
   const count = useRef(0);
-  const timer = useRef<NodeJS.Timeout | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const onTap = () => {
     count.current += 1;
