@@ -5,6 +5,7 @@ import Svg,{Rect,Polygon,Line,Circle,Path} from "react-native-svg";
 import {useTheme} from "../context/ThemeContext";
 import HarmonyPlayback from "./HarmonyPlayback";
 import OrbitLab from "./OrbitLab";
+import LightingLab from "../../features/lightingLab/LightingLab";
 import {SCALE_FACTORS,DEPTH_LEVELS,squareScale,mountainPalette,EDIT_CONTEXTS,editContext,COIN_BATCHES,simulateCoins,PIXEL_RESOLUTIONS,PIXEL_SHAPES,PIXEL_COLORS,pixelMask,KEY_NOTES,CHORD_ROOTS,triad,noteFrequency,STORY_SHOTS,shotReading,moveShot,VIEWPOINTS,viewpoint,SETUPS,storyPayoff} from "../_lib/discoveryLabs";
 
 function Choices({values,selected,onChange,labels}:{values:readonly number[];selected:number;onChange:(n:number)=>void;labels:readonly string[]}){
@@ -140,17 +141,11 @@ function HarmonyLab(){
  const [root,setRoot]=useState(0);
  const [minor,setMinor]=useState(0);
  const notes=triad(root,minor===1);
- const white=[0,2,4,5,7,9,11,12];
- const black=[{key:1,x:27},{key:3,x:67},{key:6,x:147},{key:8,x:187},{key:10,x:227}];
  return <View style={s.panel}>
    <Text style={[s.title,{color:tokens.text}]}>Build a chord</Text>
-   <Text style={{color:tokens.text}}>Choose the root and change the middle note by one semitone. Compare the major and minor triads on this visual keyboard.</Text>
+   <Text style={{color:tokens.text}}>Choose the root and change the middle note by one semitone. Play the highlighted keys or listen to the full major or minor chord.</Text>
    <Choices values={CHORD_ROOTS} selected={root} onChange={setRoot} labels={["C","D","F"]}/>
    <Choices values={[0,1]} selected={minor} onChange={setMinor} labels={["Major","Minor"]}/>
-   <Svg width="100%" height={132} viewBox="0 0 320 132" accessibilityLabel={"Keyboard highlighting "+notes.map(n=>KEY_NOTES[n]).join(", ")}>
-    {white.map((key,i)=><Rect key={key} x={i*40+1} y={3} width={38} height={126} rx={3} stroke="#374151" fill={notes.includes(key)?"#f5c76a":"#ffffff"}/>)}
-    {black.map(({key,x})=><Rect key={key} x={x} y={3} width={26} height={77} rx={3} stroke="#374151" fill={notes.includes(key)?"#f5c76a":"#252b35"}/>)}
-   </Svg>
    <Text accessibilityLiveRegion="polite" style={[s.title,{color:tokens.text}]}>{KEY_NOTES[root].slice(0,-1)} {minor?"minor":"major"}: {notes.map(n=>KEY_NOTES[n]).join(" · ")}</Text>
    <Text style={{color:tokens.text}}>Root to third: {minor?3:4} semitones · Root to fifth: 7 semitones.</Text>
    <Text style={{color:tokens.text}}>Frequencies (A4 = 440 Hz): {notes.map(n=>noteFrequency(n).toFixed(1)+" Hz").join(" · ")}</Text>
@@ -215,6 +210,7 @@ function PayoffLab(){
 export default function DiscoveryLabs({discoveryId}:{discoveryId:string}){
  if(discoveryId==="tech-algorithm")return <RobotWorkshop/>;
  if(discoveryId==="space-orbit")return <OrbitLab/>;
+ if(discoveryId==="film-light")return <LightingLab/>;
  if(discoveryId==="music-mood")return <HarmonyLab/>;
  if(discoveryId==="writing-pov")return <ViewpointLab/>;
  if(discoveryId==="writing-payoff")return <PayoffLab/>;

@@ -43,3 +43,28 @@ for(let len=0;len<=5;len++){
  assert.equal(waveBase64(bytes),Buffer.from(bytes).toString('base64'));
 }
 console.log('Harmony audio waveform checks passed');
+
+// Every open guitar string is tuned to concert pitch and synthesized distinctly.
+const {guitarWave,GUITAR_STRINGS,midiFrequency}=mod.exports;
+assert.deepEqual(GUITAR_STRINGS.map(({name,midi})=>[name,midi]),[
+ ['E2',40],['A2',45],['D3',50],['G3',55],['B3',59],['E4',64],
+]);
+const guitarWaves=new Set();
+for(const [index,{midi}] of GUITAR_STRINGS.entries()){
+ const expected=[82.41,110,146.83,196,246.94,329.63][index];
+ assert.ok(Math.abs(midiFrequency(midi)-expected)<0.01);
+ const wave=guitarWave(midi);
+ const pcm=new DataView(wave.buffer);
+ let crossings=0;
+ for(let i=44+TONE_SAMPLE_RATE*0.1*2;i<44+TONE_SAMPLE_RATE*0.6*2;i+=2){
+  if(pcm.getInt16(i-2,true)<=0 && pcm.getInt16(i,true)>0)crossings++;
+ }
+ assert.ok(Math.abs(crossings/0.5-expected)<2.1);
+ assert.equal(pcm.getInt16(44,true),0);
+ assert.equal(pcm.getInt16(wave.length-2,true),0);
+ guitarWaves.add(waveBase64(wave));
+}
+assert.equal(guitarWaves.size,6);
+assert.notEqual(waveBase64(guitarWave(64)),waveBase64(harmonyWave([4])));
+for(const invalid of [42,69,NaN,-1])assert.throws(()=>guitarWave(invalid));
+console.log('Six standard-tuned guitar strings passed pitch and waveform checks');
