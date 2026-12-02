@@ -45,6 +45,7 @@ async function clearOwnerData(owner: string) {
     profileKey(owner), collectionKey(true, owner, owner),
     "@nova/purchases/" + owner, "@nova/themeId.user." + owner, "@nova/cursor.equipped.v1.user." + owner,
     "@nova/merchStartUntil.v1:" + owner,
+    "@nova/verified-quiz/v1/" + encodeURIComponent(owner),
     "@nova/ask/pending-clear/" + encodeURIComponent(owner),
     "@nova/ask/pending-withdrawal/" + encodeURIComponent(owner),
     ...["@nova/companion.active/", "@nova/active-companion/", "@nova/companion.friendship.v1/",
@@ -58,6 +59,7 @@ async function clearOwnerData(owner: string) {
   ]);
   const prefixes = ["@nova/study-expedition:completed:v1:", "@nova/spaced-review:v1:",
     "@nova/eventIntro.v1:", "@nova/astral-topic-certificate-bonus:v1:"].map(base => base + owner + ":");
+  prefixes.push("@nova/verified-quiz-complete/v1/" + owner + "/");
   const owned = keys.filter(key => exact.has(key) || prefixes.some(prefix => key.startsWith(prefix)) ||
     (key.startsWith("@achieve/") && key.endsWith(".user." + owner)));
   await Promise.all([
@@ -65,6 +67,8 @@ async function clearOwnerData(owner: string) {
     // An in-flight first save might not be present in getAllKeys yet.
     withStorageLock(interests, () => AsyncStorage.removeItem(interests)),
     withStorageLock(journey, () => AsyncStorage.removeItem(journey)),
+    withStorageLock("@nova/verified-quiz/v1/" + encodeURIComponent(owner), () =>
+      AsyncStorage.removeItem("@nova/verified-quiz/v1/" + encodeURIComponent(owner))),
     withStorageLock(streak, () => AsyncStorage.multiRemove([streak, discoveryOpenedKey(owner)])),
     AsyncStorage.multiRemove(owned),
   ]);

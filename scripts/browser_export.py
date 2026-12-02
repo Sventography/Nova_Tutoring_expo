@@ -12,7 +12,7 @@ from threading import Thread
 # Mirror the narrow Vercel topic rewrite against the actual exported file.
 # Static destinations (including /topics/customize) keep their normal priority.
 config = json.loads((Path(__file__).resolve().parents[1] / "vercel.json").read_text())
-topic_rule = next((r for r in config["rewrites"] if r["source"].startswith("/topics/:topic(")), None)
+topic_rules = [r for r in config["rewrites"] if r["source"].startswith(("/topics/:topic(", "/quiz/:topic("))]
 
 
 class ExportHandler(SimpleHTTPRequestHandler):
@@ -21,7 +21,7 @@ class ExportHandler(SimpleHTTPRequestHandler):
         html = Path(str(base) + '.html')
         if html.is_file():
             return str(html)
-        if topic_rule:
+        for topic_rule in topic_rules:
             name = base.relative_to(self.directory).as_posix()
             expression = topic_rule["source"].replace(":topic(", "(")
             if re.fullmatch(expression, "/" + name):

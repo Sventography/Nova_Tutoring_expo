@@ -27,6 +27,8 @@ _CONFIG = {
     "supabase": False,
     "notifications": False,
     "checkout_enabled": False,
+    "checkout_requested": False,
+    "public_origin": False,
 }
 
 
@@ -70,10 +72,12 @@ def register_merch_checkout_routes(
     owner_email = (shop_owner_email or "").strip()
 
     origin = urlsplit(public_origin.rstrip("/"))
-    checkout_enabled = checkout_enabled and bool(
+    checkout_requested = bool(checkout_enabled)
+    public_origin_valid = bool(
         origin.scheme == "https" and origin.hostname and not origin.username
         and not origin.password and not origin.path and not origin.query and not origin.fragment
     )
+    checkout_enabled = checkout_requested and public_origin_valid
 
     _CONFIG.update(
         registered=True,
@@ -84,6 +88,8 @@ def register_merch_checkout_routes(
             resend_key and resend_from and owner_email
         ),
         checkout_enabled=bool(checkout_enabled),
+        checkout_requested=checkout_requested,
+        public_origin=public_origin_valid,
     )
 
     if stripe_module and stripe_key:
@@ -289,6 +295,13 @@ def register_merch_checkout_routes(
     def _stripe_mapping(value: Any) -> dict:
         if isinstance(value, dict):
             return value
+        # StripeObject in current stripe-python is deliberately not iterable.
+        # dict(value) silently fell back to {}, so valid merch webhooks were
+        # acknowledged as unrelated sessions and orders never became paid.
+        to_dict = getattr(value, "to_dict", None)
+        if callable(to_dict):
+            converted = to_dict()
+            return converted if isinstance(converted, dict) else {}
         try:
             return dict(value or {})
         except Exception:
@@ -716,13 +729,7 @@ def register_merch_checkout_routes(
 
 
     def _finalize_session(session: Any):
-        metadata = _stripe_value(session, "metadata", {}) or {}
-
-        if not isinstance(metadata, dict):
-            try:
-                metadata = dict(metadata)
-            except Exception:
-                metadata = {}
+        metadata = _stripe_mapping(_stripe_value(session, "metadata", {}))
 
         order_id = str(
             metadata.get("nova_merch_order_id") or ""
@@ -1389,6 +1396,13 @@ def register_merch_checkout_routes(
             return jsonify(ok=False, error="Invalid webhook."), 400
 
         event_type = str(_stripe_value(event, "type", "") or "")
+        # A correctly signed event from the other Stripe mode must never mark
+        # an order paid in this environment (including test-to-live replays).
+        expected_live = True if stripe_key.startswith(("sk_live_", "rk_live_")) else (
+            False if stripe_key.startswith(("sk_test_", "rk_test_")) else None
+        )
+        if expected_live is not None and _stripe_value(event, "livemode") is not expected_live:
+            return jsonify(ok=False, error="Stripe event mode does not match this checkout."), 400
         event_data = _stripe_value(event, "data", {}) or {}
         data_object = _stripe_value(event_data, "object", {}) or {}
 
@@ -1403,12 +1417,7 @@ def register_merch_checkout_routes(
         # A valid Nova merch session always carries nova_merch_order_id.
         # Ignore unrelated Checkout Sessions instead of returning 500/retrying.
         if event_type in nova_checkout_events:
-            metadata = _stripe_value(data_object, "metadata", {}) or {}
-            if not isinstance(metadata, dict):
-                try:
-                    metadata = dict(metadata)
-                except Exception:
-                    metadata = {}
+            metadata = _stripe_mapping(_stripe_value(data_object, "metadata", {}))
             order_id = str(
                 metadata.get("nova_merch_order_id") or ""
             ).strip()

@@ -74,7 +74,7 @@ begin
  if a.status='complete' then return jsonb_build_object('status','complete','attempt_id',a.id,'correct_count',a.correct_count,'total',20); end if;
  if a.status<>'active' or a.expires_at<=now() or a.day_key<>timezone('America/New_York',now())::date then return jsonb_build_object('status','expired'); end if;
  select * into strict q from public.nova_verified_quiz_questions where attempt_id=a.id and step=a.next_step;
- return jsonb_build_object('status','question','attempt_id',a.id,'topic_id',a.topic_id,'question_id',q.id,'step',a.next_step,'total',20,'prompt',q.prompt,'choices',q.choices);
+ return jsonb_build_object('status','question','attempt_id',a.id,'topic_id',a.topic_id,'question_id',q.id,'step',a.next_step,'total',20,'prompt',q.prompt,'choices',q.choices,'correct_count',a.correct_count);
 end; $$;
 revoke all on function public.nova_quiz_current(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.nova_quiz_current(uuid,uuid) to service_role;

@@ -20,8 +20,21 @@ type Shipping = {
 };
 
 function checkoutBase() {
-  if (STAGING_CHECKOUT_CLOSED || CONFIGURED_BACKEND !== BACKEND) throw new Error(CLOSED);
-  return BACKEND;
+  if (STAGING_CHECKOUT_CLOSED) throw new Error(CLOSED);
+  // The build's trusted backend owns token verification and price calculation.
+  // Use it for both readiness and checkout, including isolated test services.
+  // Never send a bearer token to credentials embedded in a URL or an HTTP host.
+  try {
+    const url = new URL(CONFIGURED_BACKEND);
+    const loopback = url.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if ((!loopback && url.protocol !== "https:") || !url.hostname ||
+      url.username || url.password || url.search || url.hash ||
+      (url.pathname !== "" && url.pathname !== "/")) throw new Error();
+    return url.origin;
+  } catch {
+    throw new Error(CLOSED);
+  }
 }
 
 async function tokenFor(owner: string) {

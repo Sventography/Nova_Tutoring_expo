@@ -41,6 +41,8 @@ function exampleKeys(id) {
     '@nova/quizHistory.v1:' + id, '@nova/focusPractice.v1:' + id,
     '@nova/purchases/' + id, '@nova/themeId.user.' + id, '@nova/cursor.equipped.v1.user.' + id,
     '@nova/merchStartUntil.v1:' + id, '@nova/ask/pending-clear/' + id, '@nova/ask/pending-withdrawal/' + id,
+    '@nova/verified-quiz/v1/' + encodeURIComponent(id),
+    '@nova/verified-quiz-complete/v1/' + id + '/attempt-fixture',
     '@nova/companion.active/' + id, '@nova/active-companion/' + id,
     '@nova/companion.friendship.v1/' + id, '@nova/companion.friendship.daily.v1/' + id,
     '@nova/coins:user:' + id, '@nova/coins:user:' + id + ':meta:v2',

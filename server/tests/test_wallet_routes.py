@@ -11,7 +11,7 @@ B = "00000000-0000-4000-8000-000000000002"
 C = "00000000-0000-4000-8000-000000000003"
 START = {"topic_id":"math","request_id":B}
 ANSWER = {"attempt_id":B,"question_id":C,"choice":2}
-QUESTION = {"status":"question","attempt_id":B,"topic_id":"math","question_id":C,"step":1,"total":20,"prompt":"What is 2 + 2?","choices":["1","2","3","4"]}
+QUESTION = {"status":"question","attempt_id":B,"topic_id":"math","question_id":C,"step":1,"total":20,"correct_count":0,"prompt":"What is 2 + 2?","choices":["1","2","3","4"]}
 COMPLETE = {"status":"complete","attempt_id":B,"correct_count":20,"total":20}
 
 class WalletRoutesTests(unittest.TestCase):
