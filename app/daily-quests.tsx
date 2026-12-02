@@ -113,7 +113,11 @@ export default function DailyQuestsScreen() {
           showToast(
             `Daily Quest complete! +${reward} coins`
           );
+        } else {
+          showToast("This reward isn’t ready to claim. It may already have been claimed.");
         }
+      } catch {
+        showToast("Could not claim this reward. No reward was confirmed.");
       } finally {
         setClaiming(null);
       }
@@ -133,7 +137,11 @@ export default function DailyQuestsScreen() {
           showToast(
             `All Daily Quests complete! +${reward} bonus coins`
           );
+        } else {
+          showToast("This reward isn’t ready to claim. It may already have been claimed.");
         }
+      } catch {
+        showToast("Could not claim this reward. No reward was confirmed.");
       } finally {
         setClaiming(null);
       }

@@ -67,7 +67,7 @@ export function noteHtml(note: Pick<JournalNote, "title" | "body">): string {
     const text = escapeHtml(block.text);
     return block.kind === "heading" ? '<h2>' + text + '</h2>' : '<div>' +
       (block.kind === "check" ? (block.checked ? "☑ " : "☐ ") : block.kind === "bullet" ? "• " : "") +
-      (text || '<br>') + '</div>';
+      (text ? (block.kind === "check" && block.checked ? '<s>' + text + '</s>' : text) : '<br>') + '</div>';
   }).join("");
   return '<!doctype html><html><head><meta charset="UTF-8"><style>body{font:16px system-ui,sans-serif;color:#222;margin:42px}h1{font-size:25px}h2{font-size:20px;margin:.4em 0}article{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}</style></head><body><h1>' +
     escapeHtml(note.title) + '</h1><article>' + body + '</article></body></html>';

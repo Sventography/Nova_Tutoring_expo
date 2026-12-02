@@ -27,10 +27,16 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   const [reviews, setReviews] = useState<JournalReview[]>([]);
   const [recovered, setRecovered] = useState<RecoveredNote[]>([]);
   const [draft, setDraft] = useState<JournalDraft | null>(null);
+  const draftRef = useRef<JournalDraft | null>(null);
+  const showDraft = (next: JournalDraft | null) => {
+    draftRef.current = next;
+    setDraft(next);
+  };
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
+  const savePending = useRef(false);
   const [focusBlock, setFocusBlock] = useState<{ line: number } | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const togglePending = useRef(false);
@@ -60,7 +66,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     active.current = true;
     let live = true;
     void readJournalDraft(owner).then(n => {
-      if (live && !editing.current) setDraft(n);
+      if (live && !editing.current) showDraft(n);
     }).catch(() => { if (live) setStatus("Could not recover your saved draft."); });
     return () => { live = false; active.current = false; };
   }, [owner]);
@@ -123,13 +129,14 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   }
   function change(next: JournalDraft | null) {
     editing.current = true;
-    if (next?.id !== draft?.id) setFocusBlock(null);
-    setDraft(next);
+    if (next?.id !== draftRef.current?.id) setFocusBlock(null);
+    showDraft(next);
     void writeJournalDraft(owner, next).catch(() => { if (active.current) setStatus("Draft could not be saved on this device."); });
   }
-  function patch(p: Partial<JournalNote>) {
-    if (!draft) return;
-    change({ ...draft, ...p, updatedAt: new Date().toISOString() });
+  function patch(p: Partial<JournalNote> | ((current: JournalDraft) => Partial<JournalNote>)) {
+    const current = draftRef.current;
+    if (!current || current.id !== draft?.id || savePending.current) return;
+    change({ ...current, ...(typeof p === "function" ? p(current) : p), updatedAt: new Date().toISOString() });
   }
   async function refreshCloud() {
     const version = ++refreshVersion.current;
@@ -139,7 +146,9 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     } catch { if (active.current) setStatus("Could not sync; your local notes remain available."); }
   }
   async function save() {
-    if (!draft || saving || (!journalHasText(draft.body) && !draft.title.trim())) return;
+    const draft = draftRef.current;
+    if (!draft || savePending.current || (!journalHasText(draft.body) && !draft.title.trim())) return;
+    savePending.current = true;
     setSaving(true);
     ++refreshVersion.current;
     try {
@@ -150,18 +159,19 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       if (active.current) {
         if (Platform.OS !== "web") Keyboard.dismiss();
         setFocusBlock(null);
-        setDraft(null);
+        showDraft(null);
         showResultRef.current(r);
       }
       if (owner) void refreshCloud();
     } catch { if (active.current) setStatus("Could not save your note. Your editor remains open."); }
-    finally { if (active.current) setSaving(false); }
+    finally { savePending.current = false; if (active.current) setSaving(false); }
   }
   function addBlock(kind: JournalBlockKind) {
-    if (!draft) return;
-    const next = appendJournalBlock(draft.body, kind);
+    const current = draftRef.current;
+    if (!current || current.id !== draft?.id || savePending.current) return;
+    const next = appendJournalBlock(current.body, kind);
     if (!next) return;
-    if (next.body !== draft.body) patch({ body: next.body });
+    if (next.body !== current.body) patch({ body: next.body });
     setFocusBlock({ line: next.line });
   }
   async function toggleSaved(note: JournalNote, line: number) {
@@ -316,7 +326,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         <Text accessibilityRole="header" style={[s.heading, { color: tokens.text }]}>Edit note</Text>
         <TextInput accessibilityLabel="Note title" placeholder="Title" placeholderTextColor={tokens.text} value={draft.title} onChangeText={title => patch({ title })} maxLength={160} style={[s.input, palette]} editable={!saving} />
         <TextInput accessibilityLabel="Note subject" placeholder="Subject (optional)" placeholderTextColor={tokens.text} value={draft.subject} onChangeText={subject => patch({ subject })} maxLength={80} style={[s.input, palette]} editable={!saving} />
-        <JournalBodyBlocks body={draft.body} palette={palette} onEdit={body => patch({ body })}
+        <JournalBodyBlocks body={draft.body} palette={palette} onEdit={update => patch(current => ({ body: update(current.body) }))}
           disabled={saving} focusRequest={focusBlock} />
         <View style={s.actions}>
           {action(saving ? "Saving…" : "Save note", () => void save(), saving || (!draft.title.trim() && !journalHasText(draft.body)))}
@@ -329,12 +339,8 @@ function JournalBody({ owner }: { owner: JournalScope }) {
               return;
             }
             // Use current editor state, not a stale closure from the permission prompt.
-            setDraft(current => {
-              if (!current || current.id !== draft.id) return current;
-              const next = { ...current, body: (current.body + (current.body ? "\n" : "") + value).slice(0,60000), updatedAt: new Date().toISOString() };
-              void writeJournalDraft(owner,next).catch(() => { if (active.current) setStatus("Could not save the pasted draft."); });
-              return next;
-            });
+            if (draftRef.current?.id !== draft.id || savePending.current) return;
+            patch(current => ({ body: (current.body + (current.body ? "\n" : "") + value).slice(0,60000) }));
             setStatus("Pasted into this draft. Save the note to keep it in your journal.");
           }).catch(() => { if (active.current) setStatus("Paste is unavailable. Use the system edit menu."); }), saving)}
           {action("Heading", () => addBlock("heading"), saving)}
