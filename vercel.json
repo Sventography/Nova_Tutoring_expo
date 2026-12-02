@@ -5,7 +5,8 @@
       "repair/integrated-release-recovery": false,
       "repair/optional-services-local-learning": false,
       "fix/journal-ios-keyboard": false,
-      "release/testflight-105": false
+      "release/testflight-105": false,
+      "fix/testflight-105-qa": false
     }
   },
   "outputDirectory": "dist",

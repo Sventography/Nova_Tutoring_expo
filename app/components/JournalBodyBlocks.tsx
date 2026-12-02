@@ -1,9 +1,9 @@
 import React, { useEffect, useRef } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { editJournalBlock, journalBlocks, toggleJournalCheck } from "../_lib/journalFormatting";
+import { editCurrentJournalBlock, journalBlocks, toggleJournalCheck } from "../_lib/journalFormatting";
 
 type Palette = { color: string; borderColor: string; backgroundColor: string };
-type Props = { body: string; palette: Palette; onEdit?: (body: string) => void; onToggle?: (line: number) => void;
+type Props = { body: string; palette: Palette; onEdit?: (update: (current: string) => string) => void; onToggle?: (line: number) => void;
   disabled?: boolean; focusRequest?: { line: number } | null };
 
 export function JournalBodyBlocks({body, palette, onEdit, onToggle, disabled, focusRequest}: Props) {
@@ -16,8 +16,8 @@ export function JournalBodyBlocks({body, palette, onEdit, onToggle, disabled, fo
   return <View style={styles.stack}>{blocks.map(block => {
     const heading = block.kind === "heading";
     const check = block.kind === "check";
-    const toggle = onToggle || (onEdit && ((line: number) => onEdit(toggleJournalCheck(body, line))));
-    const textStyle = [styles.body, heading && styles.heading, { color: palette.color }];
+    const toggle = onToggle || (onEdit && ((line: number) => onEdit(current => toggleJournalCheck(current, line))));
+    const textStyle = [styles.body, heading && styles.heading, check && block.checked && styles.completed, { color: palette.color }];
     return <View key={block.line} style={styles.row}>
       {check && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: block.checked, disabled: !!disabled || !toggle }}
         accessibilityLabel={block.text.trim() || "Checklist item"} disabled={disabled || !toggle}
@@ -30,8 +30,8 @@ export function JournalBodyBlocks({body, palette, onEdit, onToggle, disabled, fo
         accessibilityLabel={heading ? "Note heading" : check ? "Checklist item text" : block.kind === "bullet" ? "Bullet text" : "Note body"}
         placeholder={heading ? "Heading" : check ? "Checklist item" : block.kind === "bullet" ? "Bullet" : "Write or paste your notes…"}
         placeholderTextColor={palette.color} value={block.text}
-        onChangeText={text => onEdit(editJournalBlock(body, block, text))}
-        multiline={block.kind === "paragraph"} textAlignVertical="top" editable={!disabled} maxLength={60000}
+        onChangeText={text => onEdit(current => editCurrentJournalBlock(current, block, text))}
+        autoComplete="off" importantForAutofill="no" multiline={block.kind === "paragraph"} textAlignVertical="top" editable={!disabled} maxLength={60000}
         style={[...textStyle, styles.input, palette, !formatted && styles.fullInput]}
       /> : <Text accessibilityRole={heading ? "header" : undefined} selectable style={[...textStyle, styles.saved]}>{block.text || " "}</Text>}
     </View>;
@@ -41,6 +41,7 @@ const styles = StyleSheet.create({
   stack: { gap: 6 },
   row: { flexDirection: "row", gap: 6, alignItems: "flex-start" },
   body: { fontSize: 16, lineHeight: 24 },
+  completed: { textDecorationLine: "line-through" },
   heading: { fontSize: 20, lineHeight: 28, fontWeight: "700" },
   input: { flex: 1, minWidth: 0, minHeight: 44, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 },
   fullInput: { minHeight: 180 },

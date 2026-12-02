@@ -30,6 +30,12 @@ export function editJournalBlock(body: string, block: JournalBlock, value: strin
   return lines.join("\n");
 }
 
+export function editCurrentJournalBlock(body: string, rendered: JournalBlock, value: string): string {
+  const current = journalBlocks(body).find(block => block.line === rendered.line);
+  if (!current || current.kind !== rendered.kind) return body;
+  return editJournalBlock(body, current, value);
+}
+
 export function appendJournalBlock(body: string, kind: JournalBlockKind) {
   if (kind === "paragraph") {
     const last = journalBlocks(body).at(-1);
@@ -40,11 +46,18 @@ export function appendJournalBlock(body: string, kind: JournalBlockKind) {
 }
 
 export function toggleJournalCheck(body: string, line: number): string {
-  const lines = linesOf(body);
-  const raw = lines[line];
-  if (!raw || !/^[☐☑](?:[ \t]|$)/.test(raw)) return body;
-  lines[line] = (raw[0] === "☑" ? "☐" : "☑") + raw.slice(1);
-  return lines.join("\n");
+  if (!Number.isSafeInteger(line) || line < 0) return body;
+  let offset = 0;
+  const breaks = /\r\n|\r|\n/g;
+  for (let index = 0; index < line; index++) {
+    if (!breaks.exec(body)) return body;
+    offset = breaks.lastIndex;
+  }
+  const marker = body[offset];
+  const next = body[offset + 1];
+  if ((marker !== "☐" && marker !== "☑") ||
+      (next !== undefined && !/[ \t\r\n]/.test(next))) return body;
+  return body.slice(0, offset) + (marker === "☑" ? "☐" : "☑") + body.slice(offset + 1);
 }
 
 export function journalHasText(body: string): boolean {
