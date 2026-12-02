@@ -54,10 +54,22 @@ function fixture({stage=false, origin=backend, store=new Map()}={}) {
 function reply(data, status=200) {return {ok:status>=200 && status<300,json:async () => data};}
 const sessionReply = () => reply({ok:true, orderId:'fixture-order', stripeSessionId:'fixture-session', checkoutUrl:checkout});
 async function main() {
-  for (const f of [fixture({stage:true}),fixture({origin:'https://unconfigured.invalid'})]) {
+  for (const f of [fixture({stage:true}),fixture({origin:'http://unconfigured.invalid'}),
+    fixture({origin:'https://user:secret@unconfigured.invalid'}),
+    fixture({origin:'https://unconfigured.invalid/api'}),
+    fixture({origin:'https://unconfigured.invalid?redirect=evil'})]) {
     await assert.rejects(f.checkMerchAvailability(owner), /unavailable/);
     await assert.rejects(f.open(), /unavailable/);
     assert.equal(f.calls.length,0);
+  }
+  for (const origin of ['https://isolated.example.invalid', 'http://127.0.0.1:4317']) {
+    const isolated = fixture({origin});
+    isolated.responses.push(reply({ok:true,app_checkout_enabled:true,configured:ready}), sessionReply());
+    await isolated.checkMerchAvailability(owner);
+    await isolated.open();
+    assert.equal(isolated.calls[0].url, origin + '/api/merch/config');
+    assert.equal(isolated.calls[1].url, origin + '/api/merch/checkout/start');
+    assert.equal(isolated.opened[0], checkout);
   }
   const guest = fixture();
   guest.setAuth(null, null);

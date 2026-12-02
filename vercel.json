@@ -6,12 +6,17 @@
       "repair/optional-services-local-learning": false,
       "fix/journal-ios-keyboard": false,
       "release/testflight-105": false,
-      "fix/testflight-105-qa": false
+      "fix/testflight-105-qa": false,
+      "fix/quest-merch-105": false
     }
   },
   "outputDirectory": "dist",
   "cleanUrls": true,
   "rewrites": [
+    {
+      "source": "/quiz/:topic((?!index$)[a-zA-Z0-9_-]+)",
+      "destination": "/quiz/[topic]"
+    },
     {
       "source": "/topics/:topic((?!customize$|index$)[a-zA-Z0-9_-]+)",
       "destination": "/topics/[id]"

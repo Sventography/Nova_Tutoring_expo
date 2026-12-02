@@ -36,4 +36,13 @@ for (const extension of additionalAssetExtensions) {
   }
 }
 
+// whatwg-url-without-unicode is CommonJS and reads punycode.ucs2. Metro's
+// default module-field preference chooses punycode.es6.js, whose namespace
+// exports ucs2decode/ucs2encode but only puts ucs2 on its default export.
+// Resolve this CJS dependency to its CJS entry on both web and native.
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const target = moduleName === "punycode" ? "punycode/punycode.js" : moduleName;
+  return context.resolveRequest(context, target, platform);
+};
+
 module.exports = config;

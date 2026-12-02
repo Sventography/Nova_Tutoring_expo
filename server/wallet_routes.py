@@ -19,7 +19,7 @@ MAX_BODY = 2048
 # Each status has its own public contract. In particular, a question must
 # never carry correctness, reward or answer-key fields from a future RPC change.
 QUIZ_FIELDS = {
-    "question": ("attempt_id", "topic_id", "question_id", "step", "total", "prompt", "choices"),
+    "question": ("attempt_id", "topic_id", "question_id", "step", "total", "prompt", "choices", "correct_count"),
     "complete": ("attempt_id", "correct_count", "total"),
     "active_attempt": ("attempt_id", "topic_id"),
     "answered": ("correct", "coins_awarded", "perfect_bonus", "balance", "next"),
@@ -116,8 +116,11 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
         return reply, code
 
     def run(flag, allowed_keys, required_keys, operation, params, sanitize):
-        # Even an accidentally enabled production flag cannot activate these routes.
-        if ((supabase_url or "").rstrip("/") != STAGING_URL or
+        # Production requires a deliberate matching project allowlist plus the
+        # feature flag. A copied flag alone cannot activate another project.
+        target = (supabase_url or "").rstrip("/")
+        allowed = os.getenv("NOVA_WALLET_SUPABASE_URL", STAGING_URL).rstrip("/")
+        if (target != allowed or not re.fullmatch(r"https://[a-z0-9]{20}\.supabase\.co", target) or
                 os.getenv(flag, "").strip().lower() != "true"):
             return response({"status": "closed"}, 503)
         if not request.is_json:
@@ -150,7 +153,7 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
             if not headers:
                 return response({"status": "unavailable"}, 503)
             result = requests.post(
-                STAGING_URL + "/rest/v1/rpc/" + operation,
+                target + "/rest/v1/rpc/" + operation,
                 headers=headers, json={"p_user_id": account, **arguments},
                 timeout=(3, 8), allow_redirects=False,
             )

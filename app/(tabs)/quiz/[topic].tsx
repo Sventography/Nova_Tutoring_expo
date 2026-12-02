@@ -14,10 +14,13 @@ import { LinearGradient } from "expo-linear-gradient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 
+import { useVerifiedQuizSession } from "../../hooks/useVerifiedQuizSession";
+import type { Question } from "../../../features/quiz/verifiedQuiz";
+import { withStorageLock } from "../../../features/storage/withStorageLock";
 import { awardGuestCertificate } from "../../../features/quiz/guestQuizRewards";
 import { buildQuiz } from "../../_lib/quiz";
 import { classifyTopic } from "../../_lib/topicTaxonomy";
-import { getCardsById, toQA } from "../../_lib/flashcards";
+import { getCardsById, getTopics, toQA } from "../../_lib/flashcards";
 import { add as addQuizHistory } from "../../_lib/quizHistory"; // ✅ direct history logger
 import {
   recordFocusCorrect,
@@ -97,15 +100,21 @@ function QuizShell({
 
 
 export default function TopicQuiz() {
+  const { id = "" } = useLocalSearchParams<{ id?: string }>();
   const { ready, session } = useUser();
   if (!ready) return null;
   const owner = session?.user.id ?? null;
-  return <TopicQuizBody key={owner ?? "guest"} owner={owner} />;
+  return <TopicQuizBody key={`${owner ?? "guest"}:${id}`} owner={owner} />;
 }
 function TopicQuizBody({ owner }: { owner: string | null }) {
   const { id = "", title = "" } =
     useLocalSearchParams<{ id?: string; title?: string }>();
   const router = useRouter();
+  const verifiedSession = useVerifiedQuizSession(owner);
+  const verifiedQuestion = useRef<Question | null>(null);
+  const [verifiedError, setVerifiedError] = useState("");
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [completionAuthorized, setCompletionAuthorized] = useState<string | null>(null);
   const ach = useAchievements();
   const { refreshCoins } = useCoins();
   const active = useRef(true);
@@ -267,7 +276,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     React.useCallback(() => {
       const onBack = () => {
         if (!done && !loading && !noData) {
-          Alert.alert("Exit quiz?", "Your progress will be lost.", [
+          Alert.alert("Exit quiz?", owner ? "Your verified quiz can be resumed when you return." : "Your progress will be lost.", [
             { text: "Cancel", style: "cancel" },
             {
               text: "Exit",
@@ -285,9 +294,53 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     }, [done, loading, noData, router])
   );
 
+  function serverQuestion(q: Question): QItem {
+    const local = getCardsById(q.topic_id).map(toQA).find(card => card?.question === q.prompt);
+    return { question: q.prompt, choices: q.choices, answer: local?.answer ?? "", explanation: local?.explanation };
+  }
+
+  async function loadVerified() {
+    setLoading(true); setVerifiedError("");
+    try {
+      const { state, receipt, topic } = await verifiedSession.resume(String(id));
+      if (!active.current) return;
+      if (topic !== String(id)) {
+        router.replace({ pathname: "/quiz/[topic]", params: { id: topic, title: getTopics().find(t => t.id === topic)?.title ?? topic } });
+        return;
+      }
+      attemptId.current = state.attempt_id;
+      loggedRef.current = false; notifiedRef.current = false;
+      certificateCreatedRef.current = false; astralBonusGivenRef.current = false;
+      setShowCongrats(false); setNeedHelpMode(null); setShowAnswerFeedback(false);
+      setSelected(null); answered.current = false; setLocked(false);
+      setNoData(false); setCorrect(state.correct_count); setDone(false);
+      const blank: QItem = { question: "", choices: [], answer: "" };
+      const nextItems = Array.from({ length: state.total }, () => ({ ...blank }));
+      if (state.status === "question") {
+        verifiedQuestion.current = state;
+        nextItems[state.step - 1] = serverQuestion(state);
+        setIdx(state.step - 1); setTotalLeft(quizTotalTime);
+      } else {
+        verifiedQuestion.current = null; setIdx(19);
+        studyXpEligibleRef.current = true;
+        // Completion side effects already recorded on this device must not replay.
+        loggedRef.current = !!(await AsyncStorage.getItem(`@nova/verified-quiz-complete/v1/${owner}/${state.attempt_id}`));
+        if (!active.current) return;
+        setDone(true);
+      }
+      setItems(nextItems);
+      if (receipt?.perfect_bonus) setPerfectBonusAward({ awarded: true, alreadyClaimed: false,
+        baseCoins: receipt.perfect_bonus, coinsAwarded: receipt.perfect_bonus, topicId: String(id) });
+      await refreshCoins();
+    } catch (error) {
+      if (active.current) setVerifiedError(error instanceof Error ? error.message : "Quiz could not load. Retry to resume.");
+    } finally { if (active.current) setLoading(false); }
+  }
+
   // Load questions
   useEffect(() => {
     let mounted = true;
+    if (owner) { void loadVerified(); return () => { mounted = false; }; }
 
     (async () => {
       try {
@@ -351,11 +404,13 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   }, [
     id,
     quizTotalTime,
+    reloadNonce,
   ]);
 
   // Total timer
   useEffect(() => {
     if (
+      owner ||
       loading ||
       done ||
       noData ||
@@ -409,7 +464,31 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     setLocked(true);
 
     const chosen = current.choices[i];
-    const isCorrect = chosen === current.answer;
+    let isCorrect = chosen === current.answer;
+    if (owner) {
+      if (!verifiedQuestion.current) return;
+      try {
+        const receipt = await verifiedSession.answer(verifiedQuestion.current, i + 1);
+        if (!active.current) return;
+        if (receipt.next.status === "question" && receipt.next.step !== idx + 2) {
+          await loadVerified(); return;
+        }
+        isCorrect = receipt.correct;
+        verifiedQuestion.current = receipt.next.status === "question" ? receipt.next : null;
+        if (receipt.next.status === "question") {
+          const nextQuestion = receipt.next;
+          setItems(prior => prior.map((item, n) => n === nextQuestion.step - 1 ? serverQuestion(nextQuestion) : item));
+        }
+        if (receipt.perfect_bonus) setPerfectBonusAward({ awarded: true, alreadyClaimed: false,
+          baseCoins: receipt.perfect_bonus, coinsAwarded: receipt.perfect_bonus, topicId: String(id) });
+        await refreshCoins();
+        showToast(receipt.coins_awarded > 0 ? `+${receipt.coins_awarded} Nova Coins • Correct answer!` :
+          receipt.correct ? "Correct! Your answer is saved." : "Your answer is saved.");
+      } catch (error) {
+        if (active.current) setVerifiedError(error instanceof Error ? error.message : "Answer could not save. Retry the saved quiz.");
+        return;
+      }
+    }
 
     if (isCorrect) {
       wrongStreakRef.current = 0;
@@ -470,7 +549,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
       // 🪙 Normal quiz coins are now protected by both a per-topic daily
       // allowance and an all-quiz daily allowance. Legendary bonuses still
       // apply on top of the base quota.
-      void awardCorrectAnswer({
+      if (!owner) void awardCorrectAnswer({
         attemptId: attemptId.current,
         topicId: String(id || headerTitle),
         questionIndex: idx,
@@ -587,6 +666,12 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   }
 
   function restart() {
+    if (owner) {
+      setLoading(true); setVerifiedError("");
+      void verifiedSession.restart().then(() => { if (active.current) setReloadNonce(n => n + 1); })
+        .catch(error => { if (active.current) { setLoading(false); setVerifiedError(error.message); } });
+      return;
+    }
     if (autoRef.current) clearTimeout(autoRef.current);
     autoRef.current = null;
 
@@ -651,13 +736,26 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     if (!done) return;
     if (!total) return;
     if (loggedRef.current) return;
+    if (owner && completionAuthorized !== attemptId.current) {
+      const attempt = attemptId.current;
+      const key = `@nova/verified-quiz-complete/v1/${owner}/${attempt}`;
+      void withStorageLock(key, async () => {
+        if (!active.current) return;
+        if (await AsyncStorage.getItem(key)) { loggedRef.current = true; return; }
+        if (!active.current) return;
+        // Coins are already committed by the server. This device checkpoint
+        // prevents re-running legacy local XP/history/certificate effects.
+        await AsyncStorage.setItem(key, "1");
+        if (active.current) setCompletionAuthorized(attempt);
+      }).catch(() => showToast("Quiz saved online; reopen to retry saving device progress."));
+      return;
+    }
 
     const pct = total ? Math.round((correct / total) * 100) : 0;
     const topicId = String(id);
 
     // The guarded direct certificate writer below is the single source of truth.
     loggedRef.current = true;
-
     if (studyXpEligibleRef.current) {
       emitDailyQuestProgress({
         type: "quiz_completed",
@@ -676,7 +774,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
 
     // 🏆 A perfect score gets the full Daily Perfect Bonus once per topic/day.
     // This bonus is intentionally separate from the normal correct-answer quota.
-    if (pct === 100) {
+    if (!owner && pct === 100) {
       void awardPerfectBonus({
         attemptId: attemptId.current,
         topicId,
@@ -932,6 +1030,7 @@ if (studyXpEligibleRef.current) {
       }
     }
   }, [
+    completionAuthorized,
     done,
     total,
     correct,
@@ -957,6 +1056,14 @@ if (studyXpEligibleRef.current) {
   ]);
 
   // Render states
+
+  if (owner && verifiedError) {
+    return <QuizShell><Text style={S.title}>Quiz connection</Text><Text style={{ color: "#fff", marginVertical: 16 }}>{verifiedError}</Text>
+      <Pressable accessibilityRole="button" style={[S.btn, S.solid]} onPress={() => { void loadVerified(); }}><Text style={S.btnTxt}>Retry saved quiz</Text></Pressable>
+      <Pressable accessibilityRole="button" style={[S.btn, S.outline]} onPress={restart}><Text style={S.btnTxt}>Start new quiz</Text></Pressable>
+      <Pressable accessibilityRole="button" style={[S.btn, S.outline]} onPress={() => router.replace("/(tabs)/quiz")}><Text style={S.btnTxt}>Topics</Text></Pressable>
+    </QuizShell>;
+  }
 
   if (loading) {
     return (
@@ -1181,7 +1288,7 @@ if (studyXpEligibleRef.current) {
       <View style={S.headerRow}>
         <Text style={S.title}>{headerTitle}</Text>
         <Text style={[S.meta, totalLeft <= 20 ? S.danger : undefined]}>
-          ⏳ {mm}:{ss}
+          {owner ? "Online quiz • progress saved" : `⏳ ${mm}:${ss}`}
         </Text>
       </View>
 
