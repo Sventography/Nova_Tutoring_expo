@@ -153,6 +153,7 @@ RESEND_FROM_EMAIL = (
 
 # SHOP_OWNER_EMAIL for owner notifications
 SHOP_OWNER_EMAIL = (os.getenv("SHOP_OWNER_EMAIL") or RESEND_FROM_EMAIL or "").strip()
+EMAIL_LOGO_URL = (os.getenv("EMAIL_LOGO_URL") or "").strip()
 
 print("[server] Order notifications configured:", bool(RESEND_API_KEY and RESEND_FROM_EMAIL and SHOP_OWNER_EMAIL))
 
