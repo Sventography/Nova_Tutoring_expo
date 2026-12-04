@@ -392,7 +392,7 @@ export function PurchasesProvider({
     askPersonality,
     setAskPersonality,
   } = useUser();
-  const authoritative = usesAuthoritativeIslandProgress(SUPABASE_URL, supabaseUserId);
+  const authoritative = Boolean(supabaseUserId);
   const ownerRef = useRef<string | null>(supabaseUserId);
   const loadEpochRef = useRef(0);
   const [stateOwner, setStateOwner] = useState<string | null>(supabaseUserId);

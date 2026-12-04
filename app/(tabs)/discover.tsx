@@ -71,6 +71,7 @@ const STUDY_TOOLS = [
   ["Quizzes", "/quiz"],
   ["Brainteasers", "/brainteasers"],
   ["My Journal", "/journal"],
+  ["Night Studio", "/night-studio"],
   ["My Island", "/island"],
 ] as const;
 
@@ -650,6 +651,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
               {adventure ? (
                 <LearningAdventure
                   key={adventure.id}
+                  owner={owner}
                   adventure={adventure}
                   onExit={() => setAdventure(null)}
                   completed={journey.completed.includes(adventure.id)}

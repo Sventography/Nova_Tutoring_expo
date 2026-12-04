@@ -25,6 +25,7 @@ import { RABBIT_LABEL, PENCIL_TRACE, LANTERN_TRACE } from "../_lib/archiveArtifa
 import { useCoins } from "../context/CoinsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useCursor } from "../context/CursorContext";
+import { verifiedWalletRequest } from "../../features/commerce/verifiedWalletRequest";
 import { verifyShopSession } from "../../features/privacy/eligibility";
 import { useUser } from "../context/UserContext";
 import { usePurchases } from "../context/PurchasesContext";
@@ -2097,7 +2098,8 @@ export default function Shop() {
 }
 
 function ShopCatalog() {
-  const { coins, setCoins } = useCoins();
+  const { coins, refreshCoins } = useCoins();
+  const redeeming = useRef(false);
   const { tokens, setThemeById, themeId } = useTheme();
   const { cursorId, setCursorById } = useCursor();
   const {
@@ -2111,7 +2113,7 @@ function ShopCatalog() {
     !!supabaseUserId &&
     session?.user?.id === supabaseUserId && !session.user.is_anonymous;
 
-  const { purchases, isOwned, grant } = usePurchases();
+  const { purchases, isOwned, grant, reload } = usePurchases();
   const { deal: dailyDeal } = useDailyDeal();
   const {
     activeCompanionId: equippedCompanionId,
@@ -3368,166 +3370,40 @@ function ShopCatalog() {
     return byCat;
   }, []);
 
-  async function buyWithCoins(
-    it: any,
-    meta?: { size?: string; dailyDeal?: boolean }
-  ) {
-    if (STAGING_CHECKOUT_CLOSED && supabaseUserId) { showStagingCheckoutClosed(); return; }
-    if (isRetiredNeonBundle(it?.id)) return;
+  async function buyWithCoins(it: CatalogItem, meta?: { size?: string; dailyDeal?: boolean }) {
+    if (redeeming.current || isRetiredNeonBundle(it?.id)) return;
     if (isPhysicalMerchItem(it)) {
-      alertMerch(
-        "Physical merchandise",
-        PHYSICAL_CHECKOUT_MESSAGE
-      );
-      track("shop_blocked_physical_coin_purchase", {
-        sku: it?.id,
-        category: it?.category,
-      });
+      alertMerch("Physical merchandise", PHYSICAL_CHECKOUT_MESSAGE);
       return;
     }
-
-    try {
-      await verifyShopSession(supabase.auth, supabaseUserId);
-    } catch {
+    if (!supabaseUserId) {
       alertMerch("Sign in required", "Use your signed-in Nova account to spend Nova Coins.");
       return;
     }
-    const basePrice = it.priceCoins ?? 0;
-    const price =
-      meta?.dailyDeal === true && dailyDeal?.itemId === it?.id
-        ? dailyDeal.discountedCoinPrice
-        : basePrice;
-    if (!price) return;
-
-    if (isComingSoon(it)) {
-      Alert.alert("Coming soon", COMING_SOON_TEXT);
-      track("shop_blocked_coins_coming_soon", {
-        sku: it?.id,
-        category: it?.category,
-      });
-      return;
-    }
-
-    if (it.category === "ask_memory" || it.category === "ask_personality") {
-      return;
-    }
-
-    const curCoins = coinsRef.current ?? coins ?? 0;
-    if (curCoins < price) {
-      setNeed(price - curCoins);
-      setShowInsufficient(true);
-      track("shop_modal_insufficient_shown", {
-        needed: price - curCoins,
-        sku: it.id,
-        via: "coins",
-      });
-      return;
-    }
-
-    const nextCoins = curCoins - price;
-    coinsRef.current = nextCoins;
-
-    if (it.category === "bundle") {
-      const grants: string[] =
-        (it as any)?.meta?.bundleGrants ||
-        (it as any)?.bundleGrants ||
-        [];
-
-      if (Array.isArray(grants) && grants.length) {
-        const normalized = grants.map((x) => canonId(x) || x);
-
-        void (async () => {
-          for (const gid of normalized) {
-            await grantAny(gid);
-          }
-
-          track("shop_purchase_complete", {
-            sku: it.id,
-            category: "bundle",
-            mode: "coins",
-            price,
-            grants: normalized,
-          });
-
-          emitShopPurchaseCompleted({
-            purchaseKey: makeLocalPurchaseKey("coins", it.id),
-            source: "coins",
-            sku: it.id,
-            category: "bundle",
-            inventoryBacked: true,
-            ownedCountBefore: Object.keys(purchases || {}).length,
-          });
-
-          const firstTheme = normalized.find((x) =>
-            String(x).startsWith("theme:")
-          );
-          const firstCursor = normalized.find((x) =>
-            String(x).startsWith("cursor:")
-          );
-
-          if (firstTheme)
-            equipThemeImmediate(firstTheme, { source: "coins_bundle" });
-          if (firstCursor)
-            await equipCursorImmediate(firstCursor, {
-              source: "coins_bundle",
-            });
-        })();
-
+    if (isComingSoon(it) || it.category === "ask_memory" || it.category === "ask_personality") return;
+    const price = meta?.dailyDeal && dailyDeal?.itemId === it.id ? dailyDeal.discountedCoinPrice : it.priceCoins ?? 0;
+    if (!Number.isSafeInteger(price) || price <= 0) return;
+    const owner = supabaseUserId;
+    const itemId = canonId(it.id);
+    redeeming.current = true;
+    try {
+      const receipt = await verifiedWalletRequest(owner, "purchase", { item_id: itemId, max_coins: price });
+      if (merchOwnerRef.current !== owner) return;
+      if (!Number.isSafeInteger(receipt.balance) || receipt.balance < 0) throw Error("Invalid wallet balance");
+      if (receipt.status === "insufficient") {
+        setNeed(Math.max(1, price - receipt.balance));
+        setShowInsufficient(true);
         return;
       }
-
-      const fallbackId = canonId(it.id) || it.id;
-      void grantAny(fallbackId);
-
-      track("shop_purchase_complete", {
-        sku: fallbackId,
-        category: "bundle",
-        mode: "coins",
-        price,
-        note: "bundleGrants missing",
-      });
-
-      emitShopPurchaseCompleted({
-        purchaseKey: makeLocalPurchaseKey("coins", fallbackId),
-        source: "coins",
-        sku: fallbackId,
-        category: "bundle",
-        inventoryBacked: true,
-        ownedCountBefore: Object.keys(purchases || {}).length,
-      });
-
-      return;
-    }
-
-    const grantIdRaw = (it as any)?.meta?.grantId || it.id;
-    const grantId = canonId(grantIdRaw) || grantIdRaw;
-
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    void setCoins(nextCoins);
-    void grantAny(grantId);
-
-    track("shop_purchase_complete", {
-      sku: grantId,
-      category: it.category,
-      mode: "coins",
-      price,
-    });
-
-    emitShopPurchaseCompleted({
-      purchaseKey: makeLocalPurchaseKey("coins", grantId),
-      source: "coins",
-      sku: grantId,
-      category: it.category,
-      inventoryBacked: true,
-      ownedCountBefore: Object.keys(purchases || {}).length,
-    });
-
-    if (it.category === "theme")
-      equipThemeImmediate(grantId, { source: "coins_purchase" });
-    if (it.category === "cursor")
-      void equipCursorImmediate(grantId, { source: "coins_purchase" });
-    if (it.category === "companions")
-      void equipCompanion(grantId).catch(() => {});
+      if (receipt.status === "price_changed") {
+        alertMerch("Price changed", "Reopen the Shop to refresh today's offer before trying again.");
+        return;
+      }
+      if (receipt.status !== "owned" && (receipt.status !== "applied" || receipt.item_id !== itemId)) throw Error("Unconfirmed purchase");
+      await Promise.all([refreshCoins(), reload()]);
+    } catch {
+      if (merchOwnerRef.current === owner) alertMerch("Purchase not confirmed", "Try again to check your ownership. The wallet will not charge twice.");
+    } finally { redeeming.current = false; }
   }
 
   async function handleAddressConfirm(addr: AddressPayload) {

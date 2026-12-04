@@ -13,7 +13,7 @@ const toolbar = screen.slice(screen.indexOf('return (\n    <View'), screen.index
 assert.match(toolbar, /Platform\.OS !== "web" && \(draft \|\| keyboardVisible\)/);
 assert.match(toolbar, /action\("Hide keyboard", \(\) => Keyboard\.dismiss\(\)\)/);
 assert.doesNotMatch(toolbar, /setDraft|change\(|writeJournalDraft/);
-assert.match(editor, /<JournalBodyBlocks[^>]*onEdit=\{body/);
+assert.match(editor, /<JournalBodyBlocks[^>]*onEdit=\{update => patch\(current/);
 for (const item of ['<JournalBodyBlocks', '"Save note"', '"Paste"', '"Discard draft"']) {
   assert.ok(editor.includes(item), 'Missing editor item: ' + item);
 }

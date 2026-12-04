@@ -19,7 +19,7 @@ export function JournalBodyBlocks({body, palette, onEdit, onToggle, disabled, fo
     const toggle = onToggle || (onEdit && ((line: number) => onEdit(current => toggleJournalCheck(current, line))));
     const textStyle = [styles.body, heading && styles.heading, check && block.checked && styles.completed, { color: palette.color }];
     return <View key={block.line} style={styles.row}>
-      {check && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: block.checked, disabled: !!disabled || !toggle }}
+      {check && <Pressable accessibilityRole="checkbox" aria-checked={block.checked} accessibilityState={{ checked: block.checked, disabled: !!disabled || !toggle }}
         accessibilityLabel={block.text.trim() || "Checklist item"} disabled={disabled || !toggle}
         onPress={() => toggle?.(block.line)} style={styles.check}>
         <Text style={[styles.marker, { color: palette.color }]}>{block.checked ? "☑" : "☐"}</Text>

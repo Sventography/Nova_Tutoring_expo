@@ -38,6 +38,8 @@ def check(browser, origin):
         def reply(data):
             return r.fulfill(status=200, content_type='application/json', headers=headers, body=json.dumps(data))
 
+        if url.path == '/api/wallet/offer':
+            return reply({'status': 'none'})
         if url.path == '/api/wallet/daily-quests':
             if req.method == 'OPTIONS':
                 return reply({})

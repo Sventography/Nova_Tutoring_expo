@@ -28,7 +28,7 @@ def check(browser, origin):
     attempt = '33333333-3333-4333-8333-333333333333'
     question = '44444444-4444-4444-8444-444444444444'
     topic = 'abstract-algebra-intro'
-    complete = {'status': 'complete', 'attempt_id': attempt, 'total': 20, 'correct_count': 20}
+    complete = {'status': 'complete', 'attempt_id': attempt, 'total': 20, 'correct_count': 20, 'island_quiz_xp': 90}
 
     def route(r):
         nonlocal balance, answered, lose_reply
@@ -63,6 +63,8 @@ def check(browser, origin):
             return reply({'status': 'question', 'attempt_id': attempt, 'topic_id': topic, 'question_id': question,
                           'step': 20, 'total': 20, 'correct_count': 19, 'prompt': 'Group definition',
                           'choices': ['A different relationship', 'Set with associative *, identity, inverses', 'None', 'The opposite']})
+        if url.path == '/api/wallet/offer':
+            return reply({'status': 'none'})
         if url.path == '/api/wallet/daily-quests':
             return reply({'status': 'status', 'dateKey': '2026-12-02', 'coins_awarded': 0, 'balance': balance,
                           'quests': [{'id': 'complete_quiz', 'target': 1, 'rewardCoins': 20, 'progress': int(answered), 'claimed': False},
@@ -71,7 +73,7 @@ def check(browser, origin):
                           'bonusClaimed': False, 'bonusRewardCoins': 40})
         if url.hostname == auth['STAGING_HOST']:
             if url.path == '/rest/v1/profiles':
-                profile = {'id': user['id'], 'username': 'QuestTester', 'coins': balance}
+                profile = {'id': user['id'], 'username': 'QuestTester', 'coins': balance, 'island_xp': 50 if answered else 148, 'island_level': 2 if answered else 1}
                 return reply(profile if 'object+' in req.headers.get('accept', '') else [profile])
             return fixture.route(r)
         forbidden.append(req.url)
@@ -81,6 +83,8 @@ def check(browser, origin):
         context.route('**/*', route)
         context.route_web_socket('**/*', lambda ws: ws.close())
         context.add_init_script('localStorage.setItem("nova.supabase.auth.v3", ' + json.dumps(json.dumps(session)) + ');')
+        context.add_init_script('localStorage.setItem(' + json.dumps('@nova/islandGuide.v2:' + user['id']) + ', "seen");')
+        context.add_init_script('localStorage.setItem(' + json.dumps('@nova/dailyGreeting.v1:' + user['id']) + ', new Date().toLocaleDateString("sv-SE"));')
         page = context.new_page()
         page.set_default_timeout(15000)
         later = page.get_by_text('Maybe Later', exact=True)
@@ -92,7 +96,12 @@ def check(browser, origin):
         assert balance == 105 and answered
         page.reload()
         expect(page.get_by_text('Quiz complete!', exact=False).first).to_be_visible()
+        expect(page.get_by_text('Island XP gained: +90', exact=True)).to_be_visible()
         assert balance == 105
+        page.goto(origin + '/island')
+        expect(page.get_by_text('50 / 200 XP', exact=True)).to_be_visible()
+        page.reload()
+        expect(page.get_by_text('50 / 200 XP', exact=True)).to_be_visible()
         replies = [body for path, body in calls if path.endswith('/answer')]
         assert len(replies) == 2 and replies[0] == replies[1], replies
         print('PASS actual signed-in quiz screen: 100 -> 105, lost response, checkpoint replay after reopening, completed score and no duplicate credit')
@@ -102,7 +111,7 @@ def check(browser, origin):
 
 if __name__ == '__main__':
     with exported_site() as origin, sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=os.environ['QA_CHROMIUM'], args=['--no-sandbox'])
+        browser = p.chromium.launch(executable_path=os.environ['QA_CHROMIUM'], args=['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'])
         try:
             check(browser, origin)
         finally:

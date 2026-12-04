@@ -140,7 +140,7 @@ export default function StudyExpeditionsScreen() {
   return (
     <LinearGradient colors={tokens.gradient} style={S.screen}>
       <ScrollView contentContainerStyle={S.content}>
-        <Pressable onPress={() => router.back()} accessibilityRole="button" style={S.back}>
+        <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace("/quiz")} accessibilityRole="button" style={S.back}>
           <Ionicons name="arrow-back" color={tokens.text} size={18} />
           <Text style={[S.backText, { color: tokens.text }]}>Back to learning</Text>
         </Pressable>

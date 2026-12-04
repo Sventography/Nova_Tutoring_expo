@@ -7,6 +7,7 @@ import json
 import os
 import re
 from uuid import UUID
+from pathlib import Path
 
 import requests
 from flask import jsonify, request
@@ -15,6 +16,7 @@ from flask import jsonify, request
 # Deliberate defense in depth until a reviewed production cutover.
 STAGING_URL = "https://gouhhltupxaycuysdtrw.supabase.co"
 MAX_BODY = 2048
+NIGHT_RECALL = json.loads(Path(__file__).with_name("night_studio_recall.json").read_text())
 
 # Each status has its own public contract. In particular, a question must
 # never carry correctness, reward or answer-key fields from a future RPC change.
@@ -31,6 +33,7 @@ BUY_FIELDS = {
     "owned": ("balance",),
     "insufficient": ("balance",),
     "unavailable": ("balance",),
+    "price_changed": ("balance",),
 }
 
 
@@ -95,6 +98,8 @@ def quiz_public(value, nested=False):
         if not out["correct"] and (out["coins_awarded"] or out.get("perfect_bonus", 0)):
             raise ValueError("Incorrect answer cannot award coins")
         out["next"] = quiz_public(out["next"], nested=True)
+    if "island_quiz_xp" in value and status in ("complete", "question"):
+        out["island_quiz_xp"] = _integer(value["island_quiz_xp"], 0, 90)
     return out
 
 
@@ -106,6 +111,21 @@ def buy_public(value):
         if not isinstance(out["item_id"], str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", out["item_id"]):
             raise ValueError("Unexpected purchase item")
     return out
+
+
+def night_public(value):
+    out = _public_fields(value, {
+        "applied": ("lesson_id", "balance"), "duplicate": ("lesson_id", "balance"), "note_pending": (),
+    })
+    if "balance" in out:
+        _integer(out["balance"])
+        if out["lesson_id"] not in NIGHT_RECALL:
+            raise ValueError("Unknown lesson receipt")
+    return out
+
+
+class IncorrectRecall(ValueError):
+    pass
 
 
 def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
@@ -146,6 +166,8 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
             if not isinstance(body, dict) or not required_keys <= body.keys() or not body.keys() <= allowed_keys:
                 return response({"status": "invalid"}, 400)
             arguments = params(body)
+        except IncorrectRecall:
+            return response({"status": "incorrect"})
         except (ValueError, TypeError, KeyError):
             return response({"status": "invalid"}, 400)
         try:
@@ -183,7 +205,7 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
         item = body["item_id"]
         if not isinstance(item, str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", item):
             raise ValueError("Invalid item")
-        return {"p_item_id": item}
+        return {"p_item_id": item, "p_max_coins": _integer(body["max_coins"], 1, 2147483647)}
 
     @app.post("/api/wallet/quiz/start")
     def verified_quiz_start():
@@ -202,5 +224,36 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
 
     @app.post("/api/wallet/purchase")
     def verified_wallet_purchase():
-        keys = {"item_id"}
+        keys = {"item_id", "max_coins"}
         return run("NOVA_VERIFIED_COIN_SHOP_ENABLED", keys, keys, "nova_wallet_buy", buy_params, buy_public)
+
+    def night_params(body):
+        lesson = body["lesson_id"]
+        choice = _integer(body["choice"], 0, 2)
+        if not isinstance(lesson, str) or lesson not in NIGHT_RECALL:
+            raise ValueError("Unknown lesson")
+        if NIGHT_RECALL[lesson] != choice:
+            raise IncorrectRecall()
+        return {"p_lesson_id": lesson}
+
+    @app.post("/api/wallet/night-studio")
+    def verified_night_studio():
+        keys = {"lesson_id", "choice"}
+        return run("NOVA_NIGHT_STUDIO_REWARDS_ENABLED", keys, keys, "nova_night_studio_reward", night_params, night_public)
+
+
+    def offer_public(value):
+        out = _public_fields(value, {
+            "offer": ("itemId", "originalCoinPrice", "discountedCoinPrice", "dateKey"), "none": (),
+        })
+        if out["status"] == "offer":
+            if not isinstance(out["itemId"], str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", out["itemId"]):
+                raise ValueError("Invalid offer ID")
+            if not isinstance(out["dateKey"], str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", out["dateKey"]):
+                raise ValueError("Invalid offer date")
+            _integer(out["discountedCoinPrice"], 1, _integer(out["originalCoinPrice"], 1))
+        return out
+
+    @app.post("/api/wallet/offer")
+    def verified_wallet_offer():
+        return run("NOVA_VERIFIED_COIN_SHOP_ENABLED", set(), set(), "nova_wallet_offer", lambda _: {}, offer_public)

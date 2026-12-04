@@ -19,7 +19,7 @@ import {
   LinearGradient,
 } from "expo-linear-gradient";
 import {
-  useRouter,
+  useRouter, useLocalSearchParams, type Href,
 } from "expo-router";
 import {
   useSafeAreaInsets,
@@ -40,6 +40,8 @@ const INTRO_PREFIX =
   "@nova/eventIntro.v1:";
 
 export default function EventsScreen() {
+  const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
+
   const router =
     useRouter();
   const insets =
@@ -237,7 +239,8 @@ export default function EventsScreen() {
         >
           <Pressable
             onPress={() =>
-              router.back()
+              typeof returnTo === "string" && /^\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/i.test(returnTo) && returnTo !== "/events"
+                ? router.replace(returnTo as Href) : router.canGoBack() ? router.back() : router.replace("/discover")
             }
             style={
               styles.back

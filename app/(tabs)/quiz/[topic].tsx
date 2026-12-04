@@ -121,7 +121,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   useLayoutEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   const { show: showToast } = useToast();
   const { user } = useUser() as any;
-  const { addIslandXp } = useIsland();
+  const { addIslandXp, refreshIsland } = useIsland();
   const { awardQuizStudyXp } = useStudyProgress();
   const {
     hasChronoFox,
@@ -331,7 +331,8 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
       setItems(nextItems);
       if (receipt?.perfect_bonus) setPerfectBonusAward({ awarded: true, alreadyClaimed: false,
         baseCoins: receipt.perfect_bonus, coinsAwarded: receipt.perfect_bonus, topicId: String(id) });
-      await refreshCoins();
+      setLastXp(state.island_quiz_xp ?? 0);
+      await Promise.all([refreshCoins(), refreshIsland()]);
     } catch (error) {
       if (active.current) setVerifiedError(error instanceof Error ? error.message : "Quiz could not load. Retry to resume.");
     } finally { if (active.current) setLoading(false); }
@@ -481,7 +482,8 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
         }
         if (receipt.perfect_bonus) setPerfectBonusAward({ awarded: true, alreadyClaimed: false,
           baseCoins: receipt.perfect_bonus, coinsAwarded: receipt.perfect_bonus, topicId: String(id) });
-        await refreshCoins();
+        setLastXp(receipt.next.island_quiz_xp ?? 0);
+        await Promise.all([refreshCoins(), refreshIsland()]);
         showToast(receipt.coins_awarded > 0 ? `+${receipt.coins_awarded} Nova Coins • Correct answer!` :
           receipt.correct ? "Correct! Your answer is saved." : "Your answer is saved.");
       } catch (error) {
@@ -583,7 +585,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
 
       // 🌴 Per-question Island XP (small drip, hard to farm)
       try {
-        if (addIslandXp) {
+        if (!owner && addIslandXp) {
           void addIslandXp(
             2,
             "quiz_correct",
@@ -899,7 +901,7 @@ if (studyXpEligibleRef.current) {
 
     // 🌴 Island XP: gentle, non-abusable scaling from quizzes
     try {
-      if (addIslandXp) {
+      if (!owner && addIslandXp) {
         const xpPerCorrect = 2; // matches the small drip from per-question events
         const baseXp = correct * xpPerCorrect;
 
@@ -931,7 +933,7 @@ if (studyXpEligibleRef.current) {
             }
           ).catch(() => {});
         }
-      } else {
+      } else if (!owner) {
         setLastXp(0);
       }
     } catch {

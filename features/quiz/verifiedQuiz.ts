@@ -1,7 +1,8 @@
 /** A checkpointed server quiz. Requests contain a choice, never correctness or coins. */
-export type Question = { status: "question"; attempt_id: string; topic_id: string;
+type IslandReceipt = { island_quiz_xp?: number };
+export type Question = IslandReceipt & { status: "question"; attempt_id: string; topic_id: string;
   question_id: string; step: number; total: number; correct_count: number; prompt: string; choices: string[] };
-export type Complete = { status: "complete"; attempt_id: string; correct_count: number; total: number };
+export type Complete = IslandReceipt & { status: "complete"; attempt_id: string; correct_count: number; total: number };
 export type QuizState = Question | Complete;
 export type AnswerReceipt = { status: "answered" | "duplicate"; correct: boolean;
   coins_awarded: number; perfect_bonus?: number; balance: number; next: QuizState };
@@ -13,7 +14,8 @@ const uuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{8}
 const integer = (v: unknown, min: number, max: number) => Number.isSafeInteger(v) && Number(v) >= min && Number(v) <= max;
 export function parseQuizState(raw: unknown): QuizState {
   const r = raw as Partial<Omit<Question, "status"> & Omit<Complete, "status">> & { status?: string };
-  if (!r || !uuid(r.attempt_id) || r.total !== 20) throw Error("Quiz response could not be verified.");
+  if (!r || !uuid(r.attempt_id) || r.total !== 20 ||
+      (r.island_quiz_xp !== undefined && !integer(r.island_quiz_xp, 0, 90))) throw Error("Quiz response could not be verified.");
   if (r.status === "complete" && integer(r.correct_count, 0, 20)) return r as Complete;
   if (r.status === "question" && uuid(r.question_id) && integer(r.step, 1, 20) && integer(r.correct_count, 0, 20) &&
       typeof r.topic_id === "string" && typeof r.prompt === "string" && r.prompt.trim() &&

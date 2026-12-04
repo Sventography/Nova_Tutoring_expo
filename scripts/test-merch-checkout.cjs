@@ -148,11 +148,11 @@ async function main() {
   }
   for (const id of [null,owner]) {
     const notices=[];
-    const env={STAGING_CHECKOUT_CLOSED:false,supabaseUserId:id, isRetiredNeonBundle:()=>false,
+    const env={redeeming:{current:false},STAGING_CHECKOUT_CLOSED:false,supabaseUserId:id, isRetiredNeonBundle:()=>false,
       isPhysicalMerchItem:i => i.category==='clothing',PHYSICAL_CHECKOUT_MESSAGE:'Physical merchandise',track(){},
       alertMerch:(...args) => notices.push(args)};
     const buy=vm.runInNewContext(fn('buyWithCoins'),env);
-    buy({id:'shirt-fixture',category:'clothing',priceCoins:100});
+    await buy({id:'shirt-fixture',category:'clothing',priceCoins:100});
     assert.equal(notices[0][0],'Physical merchandise');
     const sheet=[];
     Object.assign(env,{isComingSoon:()=>false,requestingMerch:{current:false},pendingMerch:null,

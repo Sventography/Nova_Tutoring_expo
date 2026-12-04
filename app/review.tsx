@@ -68,7 +68,7 @@ export default function SmartReview() {
   return (
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={S.wrap}>
-        <Pressable accessibilityRole="button" onPress={() => router.back()} style={S.back}>
+        <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace("/flashcards")} style={S.back}>
           <Text style={[S.backText, { color: tokens.accent }]}>‹ Back to Flashcards</Text>
         </Pressable>
         <Text style={[S.heading, { color: tokens.text }]}>Smart Review</Text>

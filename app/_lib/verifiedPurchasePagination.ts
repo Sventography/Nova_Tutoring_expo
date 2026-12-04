@@ -21,7 +21,7 @@ export async function readAllVerifiedPurchases(
     for (const row of batch) {
       if (!row || typeof row.item_id !== "string" ||
           !row.item_id.trim() || row.item_id.length > 160 ||
-          !["coins", "verified_iap", "verified_reward"].includes(row.source) ||
+          !["coins", "coin", "stripe", "iap", "verified_iap", "verified_reward"].includes(row.source) ||
           seen.has(row.item_id)) throw new Error("Invalid or repeated ownership record");
       seen.add(row.item_id);
       rows.push({ item_id: row.item_id, source: row.source });

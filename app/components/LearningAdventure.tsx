@@ -1,12 +1,47 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useTheme } from "../context/ThemeContext";
 import { choosePath, startAdventure, advanceAdventure, type Adventure } from "../_lib/adventureModel";
 
-export default function LearningAdventure({ adventure, onExit, onComplete, completed, saving, ready, saveStatus, onRetryLoad }: { adventure: Adventure; onExit: () => void; onComplete: () => void; completed: boolean; saving: boolean; ready: boolean; saveStatus: string; onRetryLoad: () => void }) {
+import { adventureKey, readAdventure, saveAdventure } from "../../features/discover/adventureCheckpoint";
+
+export default function LearningAdventure({ owner, adventure, onExit, onComplete, completed, saving, ready, saveStatus, onRetryLoad }: { owner: string | null; adventure: Adventure; onExit: () => void; onComplete: () => void; completed: boolean; saving: boolean; ready: boolean; saveStatus: string; onRetryLoad: () => void }) {
   const { tokens } = useTheme();
   const [run,setRun] = useState(()=>startAdventure(adventure));
   const [selected,setSelected] = useState<number | null>(null);
+  const key = adventureKey(owner, adventure.id);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [writing, setWriting] = useState(false);
+  const pending = useRef(false);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    let live = true;
+    setError("");
+    void readAdventure(adventure, key).then(next => {
+      if (!live) return;
+      setRun(next.run);
+      setSelected(next.selected);
+      setLoaded(true);
+    }).catch(() => { if (live) setError("Could not load this adventure."); });
+    return () => { live = false; active.current = false; };
+  }, [adventure, key, retry]);
+  async function checkpoint(next: typeof run, choice: number | null, finish = false) {
+    if (pending.current) return;
+    pending.current = true;
+    setWriting(true);
+    try {
+      await saveAdventure(key, next, choice);
+      if (!active.current) return;
+      setError("");
+      setRun(next);
+      setSelected(choice);
+      if (finish && !completed) onComplete();
+    } catch { if (active.current) setError("Could not save this choice. Try again."); }
+    finally { pending.current = false; if (active.current) setWriting(false); }
+  }
   const sceneId=run.sceneId;
   const scene = adventure.scenes[sceneId];
   const response=selected===null?undefined:choosePath(adventure,sceneId,selected);
@@ -16,14 +51,18 @@ export default function LearningAdventure({ adventure, onExit, onComplete, compl
       <Text style={[s.label,ink]}>{label}</Text>
     </Pressable>
   );
-  function reset() { setRun(startAdventure(adventure)); setSelected(null); }
+  function reset() { void checkpoint(startAdventure(adventure), null); }
   function continueStory() {
     if(selected===null)return;
     const next=advanceAdventure(adventure,run,selected);
     if(next===run)return;
-    setRun(next);setSelected(null);
-    if(!adventure.scenes[next.sceneId].choices.length&&!completed)onComplete();
+    void checkpoint(next, null, !adventure.scenes[next.sceneId].choices.length);
   }
+  if (!loaded) return <View style={s.panel}>
+    <Text style={ink}>{error || "Opening your saved adventure…"}</Text>
+    {!!error && action("Retry loading adventure", () => setRetry(n => n + 1))}
+    {action("Leave adventure", onExit)}
+  </View>;
   if (!scene) return <View>{action("Return to Discover",onExit)}</View>;
   return <View style={[s.panel,{borderColor:tokens.border,backgroundColor:tokens.card}]}>
     <Text style={[s.kicker,ink]}>LEARNING ADVENTURE · {adventure.title}</Text>
@@ -33,10 +72,10 @@ export default function LearningAdventure({ adventure, onExit, onComplete, compl
       <Text style={[s.kicker,ink]}>YOUR CHOICE</Text>
       <Text style={[s.label,ink]}>{response.label}</Text>
       <Text accessibilityLiveRegion="polite" style={[s.body,ink]}>{response.feedback}</Text>
-      {action("Continue the story",continueStory)}
-      {action("Try another choice",()=>setSelected(null))}
+      {action("Continue the story",continueStory,writing)}
+      {action("Try another choice",()=>void checkpoint(run,null),writing)}
     </View> : scene.choices.length ? scene.choices.map((choice,index)=>
-      <Pressable key={index} accessibilityRole="button" onPress={()=>{if(choosePath(adventure,sceneId,index))setSelected(index);}}
+      <Pressable key={index} accessibilityRole="button" disabled={writing} onPress={()=>void checkpoint(run,index)}
         style={[s.button,{borderColor:tokens.border,backgroundColor:tokens.bg}]}>
         <Text style={[s.label,ink]}>{choice.label}</Text>
       </Pressable>
@@ -51,10 +90,11 @@ export default function LearningAdventure({ adventure, onExit, onComplete, compl
         {!ready ? action("Retry loading journey",onRetryLoad) : action(saving ? "Saving…" : "Save this adventure to my journey",onComplete,saving)}
       </>}
       {completed && <Text style={ink}>Saved to your learning journey.</Text>}
-      {action("Replay and experiment",reset)}
+      {action("Replay and experiment",reset,writing)}
       {action("Back to Discover",onExit)}
     </>}
     {scene.choices.length > 0 && action("Leave adventure",onExit)}
+    {!!error && <Text accessibilityLiveRegion="polite" style={ink}>{error}</Text>}
     <Text style={[s.kicker,ink]}>Free to explore · no scores, timers or penalties</Text>
   </View>;
 }

@@ -17,6 +17,10 @@ import {
   usePurchases,
 } from "./PurchasesContext";
 
+import { useUser } from "./UserContext";
+import { verifiedWalletRequest } from "../../features/commerce/verifiedWalletRequest";
+import { canonId } from "../_lib/canonId";
+
 const DAILY_DEAL_DISCOUNT_PERCENT = 25;
 
 export type DailyDeal = {
@@ -167,7 +171,7 @@ export function DailyDealProvider({
   children: React.ReactNode;
 }) {
   const {
-    isOwned,
+    isOwned, purchases,
   } = usePurchases();
 
   const [dateKey, setDateKey] =
@@ -214,11 +218,26 @@ export function DailyDealProvider({
     };
   }, []);
 
-  const deal =
-    buildDailyDeal(
-      dateKey,
-      isOwned
-    );
+  const { supabaseUserId } = useUser();
+  const [remote, setRemote] = useState<{ owner: string; deal: DailyDeal | null } | null>(null);
+  useEffect(() => {
+    if (!supabaseUserId) return;
+    let active = true;
+    const owner = supabaseUserId;
+    setRemote(null);
+    void verifiedWalletRequest(owner, "offer", {}).then(reply => {
+      if (!active) return;
+      const item = catalog.find(candidate => canonId(candidate.id) === reply.itemId);
+      const deal = reply.status === "offer" && item && Number.isSafeInteger(reply.discountedCoinPrice) &&
+        reply.discountedCoinPrice > 0 && Number.isSafeInteger(reply.originalCoinPrice)
+        ? { ...reply, itemId: item.id, title: item.title, discountPercent: DAILY_DEAL_DISCOUNT_PERCENT } : null;
+      setRemote({ owner, deal });
+    }).catch(() => { if (active) setRemote({ owner, deal: null }); });
+    return () => { active = false; };
+  }, [supabaseUserId, dateKey, purchases]);
+  const deal = supabaseUserId
+    ? (remote?.owner === supabaseUserId ? remote.deal : null)
+    : buildDailyDeal(dateKey, isOwned);
 
   return (
     <DailyDealContext.Provider

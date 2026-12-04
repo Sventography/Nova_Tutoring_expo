@@ -94,7 +94,7 @@ export default function DailyQuestsScreen() {
         return;
       }
 
-      router.back();
+      router.canGoBack() ? router.back() : router.replace("/discover");
     };
 
   const onClaimQuest =

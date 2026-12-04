@@ -111,7 +111,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} style={styles.back}>
+          <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace("/quiz")} style={styles.back}>
             <Ionicons name="chevron-back" size={20} color={CYAN} />
           </Pressable>
 

@@ -9,6 +9,9 @@ import { profileKey } from "../adaptiveIsland/preferences";
 import { collectionKey } from "../collections/store";
 import { withStorageLock } from "../storage/withStorageLock";
 
+import { studioKey } from "../nightStudio/progress";
+import { clearAdventureOwner } from "../discover/adventureCheckpoint";
+
 const accountSessionKey = "nova.supabase.auth.v3";
 const cleanupPrefix = "@nova/deleted-account/v1/";
 
@@ -63,6 +66,7 @@ async function clearOwnerData(owner: string) {
   const owned = keys.filter(key => exact.has(key) || prefixes.some(prefix => key.startsWith(prefix)) ||
     (key.startsWith("@achieve/") && key.endsWith(".user." + owner)));
   await Promise.all([
+    withStorageLock(studioKey(owner), () => AsyncStorage.removeItem(studioKey(owner))), clearAdventureOwner(owner),
     clearJournalOwner(owner), clearLearningHistoryOwner(owner), clearArgOwner(owner), clearPersistedIdentity(owner),
     // An in-flight first save might not be present in getAllKeys yet.
     withStorageLock(interests, () => AsyncStorage.removeItem(interests)),

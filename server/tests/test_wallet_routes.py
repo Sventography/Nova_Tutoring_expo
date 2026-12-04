@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 import requests
 from flask import Flask
-from wallet_routes import STAGING_URL, register_wallet_routes, quiz_public, buy_public
+from wallet_routes import STAGING_URL, register_wallet_routes, quiz_public, buy_public, NIGHT_RECALL
 
 A = "00000000-0000-4000-8000-000000000001"
 B = "00000000-0000-4000-8000-000000000002"
@@ -16,7 +16,7 @@ COMPLETE = {"status":"complete","attempt_id":B,"correct_count":20,"total":20}
 
 class WalletRoutesTests(unittest.TestCase):
     def setUp(self):
-        self.env = patch.dict(os.environ, {"NOVA_VERIFIED_QUIZ_ENABLED":"true","NOVA_VERIFIED_COIN_SHOP_ENABLED":"true"})
+        self.env = patch.dict(os.environ, {"NOVA_VERIFIED_QUIZ_ENABLED":"true","NOVA_VERIFIED_COIN_SHOP_ENABLED":"true","NOVA_NIGHT_STUDIO_REWARDS_ENABLED":"true"})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.post = patch("wallet_routes.requests.post")
@@ -38,9 +38,23 @@ class WalletRoutesTests(unittest.TestCase):
         with patch.dict(os.environ, {"NOVA_VERIFIED_QUIZ_ENABLED":"","NOVA_VERIFIED_COIN_SHOP_ENABLED":""}):
             c=self.client()
             self.assertEqual(c.post("/api/wallet/quiz/start",json=START).status_code,503)
-            self.assertEqual(c.post("/api/wallet/purchase",json={"item_id":"lamp"}).status_code,503)
+            self.assertEqual(c.post("/api/wallet/purchase",json={"item_id":"lamp","max_coins":30}).status_code,503)
         self.rpc.assert_not_called()
         self.verify.assert_not_called()
+
+    def test_night_studio_checks_recalls_and_uses_verified_identity(self):
+        c = self.client()
+        path = "/api/wallet/night-studio"
+        lesson = "photo-1"
+        answer = NIGHT_RECALL[lesson]
+        self.assertEqual(c.post(path, json={"lesson_id": lesson, "choice": (answer + 1) % 3}).json, {"status": "incorrect"})
+        self.assertEqual(c.post(path, json={"lesson_id": lesson, "choice": answer, "amount": 80}).status_code, 400)
+        self.assertEqual(self.client(token=None).post(path, json={"lesson_id": lesson, "choice": answer}).status_code, 401)
+        self.rpc.assert_not_called()
+        for status in ("applied", "duplicate"):
+            self.rpc.return_value.json.return_value = {"status": status, "lesson_id": lesson, "balance": 45}
+            self.assertEqual(c.post(path, json={"lesson_id": lesson, "choice": answer}).json["status"], status)
+            self.assertEqual(self.rpc.call_args.kwargs["json"], {"p_user_id": A, "p_lesson_id": lesson})
 
     def test_nonstaging_blocked_even_if_enabled(self):
         self.assertEqual(self.client("https://production.example.invalid").post("/api/wallet/quiz/start",json=START).json["status"],"closed")
@@ -89,18 +103,18 @@ class WalletRoutesTests(unittest.TestCase):
 
     def test_purchase_uses_catalog_only(self):
         self.rpc.return_value.json.return_value={"status":"owned","balance":10,"internal":"secret"}
-        r=self.client().post("/api/wallet/purchase",json={"item_id":"lamp"})
+        r=self.client().post("/api/wallet/purchase",json={"item_id":"lamp","max_coins":30})
         self.assertEqual(r.json,{"status":"owned","balance":10})
-        self.assertEqual(self.rpc.call_args.kwargs["json"],{"p_user_id":A,"p_item_id":"lamp"})
+        self.assertEqual(self.rpc.call_args.kwargs["json"],{"p_user_id":A,"p_item_id":"lamp","p_max_coins":30})
 
     def test_purchase_does_not_require_shop_metadata_but_requires_account(self):
         self.rpc.return_value.json.return_value = {"status": "owned", "balance": 10}
         self.verify.return_value = {"id": A, "app_metadata": {"nova_ai_eligible": True}}
-        self.assertEqual(self.client().post("/api/wallet/purchase", json={"item_id": "lamp"}).status_code, 200)
+        self.assertEqual(self.client().post("/api/wallet/purchase", json={"item_id": "lamp", "max_coins": 30}).status_code, 200)
         self.rpc.reset_mock()
         self.verify.return_value = {"id": A, "is_anonymous": True}
-        self.assertEqual(self.client().post("/api/wallet/purchase", json={"item_id": "lamp"}).status_code, 401)
-        self.assertEqual(self.client(token=None).post("/api/wallet/purchase", json={"item_id": "lamp"}).status_code, 401)
+        self.assertEqual(self.client().post("/api/wallet/purchase", json={"item_id": "lamp", "max_coins": 30}).status_code, 401)
+        self.assertEqual(self.client(token=None).post("/api/wallet/purchase", json={"item_id": "lamp", "max_coins": 30}).status_code, 401)
         self.rpc.assert_not_called()
 
     def test_invalid_input(self):
@@ -186,7 +200,7 @@ class WalletRoutesTests(unittest.TestCase):
 
     def test_malformed_purchase_receipt_fails_closed(self):
         self.rpc.return_value.json.return_value={"status":"applied","balance":0}
-        self.assertEqual(self.client().post("/api/wallet/purchase",json={"item_id":"lamp"}).status_code,503)
+        self.assertEqual(self.client().post("/api/wallet/purchase",json={"item_id":"lamp","max_coins":30}).status_code,503)
         for fixture in [{"status":"owned","balance":True},{"status":"owned","balance":-1},
                         {"status":"applied","balance":0,"transaction_id":"bad","item_id":"lamp"}]:
             with self.assertRaises(ValueError):

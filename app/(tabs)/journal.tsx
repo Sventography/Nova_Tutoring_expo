@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useFonts } from "expo-font";
 import * as Print from "expo-print";
 import * as Clipboard from "expo-clipboard";
@@ -33,6 +33,11 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     setDraft(next);
   };
   const [query, setQuery] = useState("");
+  const { studioNote } = useLocalSearchParams<{ studioNote?: string }>();
+  const [onlyNote, setOnlyNote] = useState<string | null>(null);
+  useEffect(() => {
+    setOnlyNote(typeof studioNote === "string" && /^night-studio-[a-z0-9-]+$/.test(studioNote) ? studioNote : null);
+  }, [studioNote]);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
@@ -358,7 +363,9 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       <TextInput accessibilityLabel="Search personal notes" placeholder="Search your notes" placeholderTextColor={tokens.text} value={query} onChangeText={setQuery} style={[s.input, palette]} />
       {loading ? <ActivityIndicator color={tokens.accent} /> : null}
       {!loading && !visible.length ? <Text style={{ color: tokens.text, opacity: .75 }}>{query ? "No matching notes." : "Your notes will appear here."}</Text> : null}
-      {visible.map(note => <View key={note.id} style={[s.card, palette]}>
+      {onlyNote && action("Show all notes", () => setOnlyNote(null))}
+      {onlyNote && !loading && !notes.some(note => note.id === onlyNote) && <Text style={{ color: tokens.text }}>This lesson note is unavailable.</Text>}
+      {(onlyNote ? notes.filter(note => note.id === onlyNote) : visible).map(note => <View key={note.id} style={[s.card, palette]}>
         <Text style={[s.heading,{ color: tokens.text }]}>{note.pinned ? "★ " : ""}{note.title}</Text>
         <Text style={{ color: tokens.text, opacity: .65 }}>{[note.subject, new Date(note.updatedAt).toLocaleDateString()].filter(Boolean).join(" · ")}</Text>
         <JournalBodyBlocks body={note.body} palette={palette} onToggle={line => void toggleSaved(note, line)} disabled={!!draft || togglingId !== null} />

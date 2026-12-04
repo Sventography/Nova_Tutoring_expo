@@ -7,7 +7,7 @@ import {
   Text,
 } from "react-native";
 
-import { ThemeProvider, useTheme } from "./context/ThemeContext";
+import { ThemeProvider } from "./context/ThemeContext";
 import { CoinsProvider } from "./context/CoinsContext";
 import { PurchasesProvider } from "./context/PurchasesContext";
 import { CursorProvider } from "./context/CursorContext";
@@ -26,11 +26,6 @@ import { StudyProgressProvider } from "./context/StudyProgressContext";
 import { DailyDealProvider } from "./context/DailyDealContext";
 import { DailyQuestsProvider } from "./context/DailyQuestsContext";
 import { EventsProvider } from "./context/EventsContext";
-
-function ThemeGate({ children }: { children: React.ReactNode }) {
-  const { themeId } = useTheme();
-  return <React.Fragment key={themeId}>{children}</React.Fragment>;
-}
 
 function UserGate({ children }: { children: React.ReactNode }) {
   const { ready } = useUser();
@@ -66,7 +61,6 @@ export function AppProviders(props: any) {
                   <EventsProvider>
                   <StreakProvider>
                   <ThemeProvider>
-                    <ThemeGate>
                       <CursorProvider>
                         <CollectionsProvider>
                           <CertificatesProvider>
@@ -78,7 +72,6 @@ export function AppProviders(props: any) {
                           </CertificatesProvider>
                         </CollectionsProvider>
                       </CursorProvider>
-                    </ThemeGate>
                   </ThemeProvider>
                 </StreakProvider>
                   </EventsProvider>

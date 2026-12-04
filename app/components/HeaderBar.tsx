@@ -134,13 +134,7 @@ export default function HeaderBar() {
     }
   };
 
-  const goEvents = () => {
-    try {
-      (router as any).push?.("/events");
-    } catch {
-      (router as any).replace?.("/events");
-    }
-  };
+  const goEvents = () => router.push({ pathname: "/events", params: { returnTo: pathname } });
 
   const onShare = async () => {
     const url =
