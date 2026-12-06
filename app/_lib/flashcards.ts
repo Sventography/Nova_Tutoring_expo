@@ -4,22 +4,27 @@ export type Card = {
   front?: string;
   back?: string;
   explanation?: string;
+  type?: string;
+  steps?: string[];
 };
 export type TopicMeta = { id: string; title: string; count: number };
 
 // Expo/Metro supports importing JSON directly.
 import data from "./topics-data.json";
+import { orderSteps } from "./orderQuestion";
 
 function toQA(card: Card) {
   const q = (card.question ?? card.front)?.toString();
   const a = (card.answer ?? card.back)?.toString();
   const explanation = card.explanation?.toString().trim();
+  const order = card.type === "order" ? orderSteps(card.steps) : null;
 
   return q && a
     ? {
         question: q,
         answer: a,
         explanation: explanation || undefined,
+        ...(order ? { type: "order" as const, steps: order } : {}),
       }
     : null;
 }

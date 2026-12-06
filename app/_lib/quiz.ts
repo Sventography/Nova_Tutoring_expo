@@ -1,10 +1,15 @@
 // app/_lib/quiz.ts
 
+import { orderSteps } from "./orderQuestion";
+
 export type QuizItem = {
   question: string;
   answer: string;
   choices: string[];
   explanation?: string;
+  /** Present only for a drag-to-order item. Omitted on multiple choice. */
+  type?: "order";
+  steps?: string[];
 };
 
 type RawCard = {
@@ -17,6 +22,16 @@ type RawCard = {
   term?: unknown;
   definition?: unknown;
   explanation?: unknown;
+  type?: unknown;
+  steps?: unknown;
+};
+
+type Pair = {
+  question: string;
+  answer: string;
+  explanation?: string;
+  type?: "order";
+  steps?: string[];
 };
 
 const FALLBACK_DISTRACTORS = [
@@ -48,11 +63,7 @@ function normalized(value: unknown): string {
     .replace(/\s+/g, " ");
 }
 
-function toPair(card: RawCard): {
-  question: string;
-  answer: string;
-  explanation?: string;
-} | null {
+function toPair(card: RawCard): Pair | null {
   const question = clean(
     card?.question ??
       card?.front ??
@@ -68,14 +79,17 @@ function toPair(card: RawCard): {
   );
 
   const explanation = clean(card?.explanation);
+  const steps =
+    clean(card?.type) === "order" ? orderSteps(card?.steps) : null;
 
-  return question && answer
-    ? {
-        question,
-        answer,
-        explanation: explanation || undefined,
-      }
-    : null;
+  if (!question || !answer) return null;
+
+  return {
+    question,
+    answer,
+    explanation: explanation || undefined,
+    ...(steps ? { type: "order" as const, steps } : {}),
+  };
 }
 
 function shuffle<T>(items: readonly T[]): T[] {
@@ -121,13 +135,7 @@ export function buildQuiz(
     : []
   )
     .map(toPair)
-    .filter(
-      (pair): pair is {
-        question: string;
-        answer: string;
-        explanation?: string;
-      } => !!pair
-    );
+    .filter((pair): pair is Pair => !!pair);
 
   if (!pairs.length) return [];
 
@@ -139,10 +147,16 @@ export function buildQuiz(
     )
   );
 
-  const selectedQuestions = shuffle(pairs).slice(
-    0,
-    questionCount
-  );
+  // Keep a single order item in the quiz when the topic has one. Every
+  // other card stays a shuffled multiple-choice question.
+  const orderIndex = pairs.findIndex((pair) => pair.type === "order");
+  const pinned = orderIndex >= 0 ? [pairs[orderIndex]] : [];
+  const rest = pairs.filter((_, index) => index !== orderIndex);
+  const room = Math.max(0, questionCount - pinned.length);
+  const selectedQuestions = shuffle([
+    ...pinned,
+    ...shuffle(rest).slice(0, room),
+  ]);
 
   const allTopicAnswers = uniqueStrings(
     pairs.map((pair) => pair.answer)
@@ -184,6 +198,9 @@ export function buildQuiz(
       answer: pair.answer,
       choices,
       explanation: pair.explanation,
+      ...(pair.steps
+        ? { type: "order" as const, steps: pair.steps }
+        : {}),
     };
   });
 }

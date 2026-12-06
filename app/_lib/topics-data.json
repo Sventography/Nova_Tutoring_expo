@@ -8224,6 +8224,8 @@
         {
           "question": "Water cycle",
           "answer": "Evaporation, condensation, precipitation, runoff",
+          "type": "order",
+          "steps": ["Evaporation", "Condensation", "Precipitation"],
           "explanation": "The water cycle describes the continuous movement of water through evaporation (liquid to vapor), condensation (vapor to liquid), precipitation (water falling to the ground), and runoff (water flowing back into bodies of water)."
         },
         {
