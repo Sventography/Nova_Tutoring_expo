@@ -180,6 +180,8 @@ def save_failure_retry(browser, origin, width, touch):
         pending = panel.get_by_role("button", name="Saving…", exact=True)
         expect(pending).to_be_disabled()
         expect(panel.get_by_text("Saving your journey…", exact=True)).to_be_visible()
+        # The saving label can paint before the held localStorage write is recorded.
+        page.wait_for_function("__journeyQA.pending.length === 1")
         assert evidence(page)["pending"] == 1
         pending.evaluate("node => { for (let i=0; i<5; i++) node.click(); }")
         assert len(evidence(page)["attempts"]) == 2
@@ -193,7 +195,7 @@ def save_failure_retry(browser, origin, width, touch):
         page.reload()
         dismiss(page)
         panel = open_adventure(page)
-        finish_adventure(panel)
+        # The adventure checkpoint restores the ending, so the choice buttons are not shown again.
         expect(panel.get_by_text("Saved to your learning journey.", exact=True)).to_be_visible()
         assert not evidence(page)["attempts"], evidence(page)
         assert not errors, errors
@@ -260,6 +262,7 @@ def owner_switch(browser, origin):
         page.evaluate("__journeyQA.holdWrites = true")
         finish_adventure(panel)
         expect(panel.get_by_role("button", name="Saving…", exact=True)).to_be_disabled()
+        page.wait_for_function("__journeyQA.pending.length === 1")
         first = evidence(page)
         assert first["pending"] == 1
         owner_a_key = first["attempts"][0]["key"]
@@ -293,7 +296,7 @@ def owner_switch(browser, origin):
         sign_in(0)
         visit("/discover")
         panel = open_adventure(page)
-        finish_adventure(panel)
+        # Account A's checkpoint restores the finished adventure, so the saved ending is already on screen.
         expect(panel.get_by_text("Saved to your learning journey.", exact=True)).to_be_visible()
         assert not evidence(page)["attempts"]
         # The shared deliberately minimal auth fixture rejects unsupported

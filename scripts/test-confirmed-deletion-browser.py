@@ -9,7 +9,9 @@ accounts = runpy.run_path(str(Path(__file__).with_name('test-account-switch-brow
 with exported_site() as site, sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.environ['QA_CHROMIUM'])
     try:
-        ctx = browser.new_context(viewport={'width': 390, 'height':844},service_workers='block')
+        # The isolated preview document allows connections only to its Supabase host.
+        # Account deletion is answered by a different fixture host.
+        ctx = browser.new_context(viewport={'width': 390, 'height':844},service_workers='block', bypass_csp=True)
         fixture = accounts['LocalAuth'](site)
         reauth, erased = [], []
         def request(route):
@@ -17,7 +19,8 @@ with exported_site() as site, sync_playwright() as pw:
             url = urlsplit(req.url)
             if req.method == 'POST' and url.hostname == accounts['STAGING_HOST'] and url.path == '/auth/v1/token':
                 reauth.append(req.post_data_json['email'])
-            if url.hostname == 'nova-fixture.invalid' and url.path == '/api/account/delete':
+            # The staging export calls the disabled backend. Older fixtures used nova-fixture.invalid.
+            if url.path == '/api/account/delete' and url.hostname in ('nova-fixture.invalid', 'nova-backend-disabled.invalid'):
                 cors = {'Access-Control-Allow-Origin':site,'Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'POST,OPTIONS'}
                 if req.method == 'OPTIONS':
                     return route.fulfill(status=200,headers=cors,json={})

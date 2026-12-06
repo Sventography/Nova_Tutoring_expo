@@ -4,7 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const read = name => fs.readFileSync(path.join(__dirname,"..",name),"utf8");
 const shop=read("app/(tabs)/shop.tsx");
-for(const name of ["processCompletedAiSubscriptionPurchase","restoreAvailableIapPurchases","buyAiSubscription","startIap","handleAddressConfirm","moneyBuy","buyWithCoins"]){
+// buyWithCoins spends earned Nova Coins through the verified wallet. It does not
+// start an Apple, Stripe, or cash payment, so the staging payment gate does not apply.
+for(const name of ["processCompletedAiSubscriptionPurchase","restoreAvailableIapPurchases","buyAiSubscription","startIap","handleAddressConfirm","moneyBuy"]){
   const declaration=new RegExp("(?:const|(?:async )?function) "+name+"\\b");
   const i=shop.search(declaration);
   assert.ok(i>=0 && shop.slice(i,i+550).includes("if (STAGING_CHECKOUT_CLOSED"),name);

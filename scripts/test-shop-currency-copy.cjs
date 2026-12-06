@@ -22,5 +22,5 @@ assert.ok(activeCatalog.includes('id: "theme_neon"'));
 assert.ok(activeCatalog.includes('id: "cursor_orb"'));
 assert.ok(catalogSource.includes("export const RETIRED_NEON_BUNDLE: CatalogItem"));
 assert.ok(catalogSource.includes('bundleGrants: ["theme_neon", "cursor_orb"]'));
-assert.ok(source.includes("if (isRetiredNeonBundle(it?.id)) return;"));
+assert.ok(source.includes("if (redeeming.current || isRetiredNeonBundle(it?.id)) return;"));
 console.log("PASS: retired Neon bundle excluded from sale, historical catalog metadata retained.");
