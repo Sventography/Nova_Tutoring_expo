@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nova sandbox checkout</title>
+<style>body{background:#101827;color:#f4f4fa;font:18px system-ui;max-width:680px;margin:48px auto;padding:24px}input,button{font:inherit;padding:12px;margin:10px 0;display:block;max-width:100%;box-sizing:border-box}button{background:#b9a4ff;color:#101827;border:0;border-radius:8px;cursor:pointer}a{color:#c7b7ff}#status{white-space:pre-wrap}label{display:block}</style>
+<h1>Nova sandbox checkout</h1>
+<p>Test payments only. No real money, email, or physical fulfillment. Notifications are captured privately in staging.</p>
+<form id="signin"><label>Disposable test password<input id="password" type="password" autocomplete="off" required></label><button>Sign in to test account</button></form>
+<section id="checkout" hidden><h2>Sandbox plush test</h2><p>Test item: $8.50 + $6.95 shipping + Stripe-calculated tax. No goods will be shipped.</p><button id="start">Open Stripe test checkout</button><a id="pay" hidden>Continue to Stripe test checkout</a><button id="refresh">Check order status</button></section>
+<p id="status" role="status"></p>
+<script nonce="NONCE_VALUE">
+let token='', order='';
+const status=document.querySelector('#status');
+const show=x=>status.textContent=typeof x==='string'?x:JSON.stringify(x,null,2);
+async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});const data=await r.json();if(!r.ok||data.ok!==true)throw Error(data.error||'Request failed');return data;}
+document.querySelector('#signin').onsubmit=async e=>{e.preventDefault();try{const x=await api('/staging-checkout/session',{password:document.querySelector('#password').value});token=x.access_token;document.querySelector('#password').value='';document.querySelector('#signin').hidden=true;document.querySelector('#checkout').hidden=false;show('Signed in. Sandbox only.');}catch(e){show(e.message);}};
+document.querySelector('#start').onclick=async()=>{const b=document.querySelector('#start');b.disabled=true;try{const x=await api('/api/merch/checkout/start',{sku:'nova-sandbox-plush',shipping:{name:'Nova Sandbox Tester',address1:'354 Oyster Point Blvd',city:'South San Francisco',state:'CA',postalCode:'94080',country:'US'}});if(!x.stripeSessionId.startsWith('cs_test_')||new URL(x.checkoutUrl).origin!=='https://checkout.stripe.com')throw Error('Unexpected checkout destination');order=x.orderId;const a=document.querySelector('#pay');a.href=x.checkoutUrl;a.rel='noreferrer';a.hidden=false;show('Sandbox order created: '+order);}catch(e){show(e.message);b.disabled=false;}};
+document.querySelector('#refresh').onclick=async()=>{try{if(!order)throw Error('Start a test order first');show(await api('/api/merch/order/'+order));}catch(e){show(e.message);}};
+</script></html>
