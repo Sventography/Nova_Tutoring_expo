@@ -29,6 +29,8 @@ def exercise(browser, origin):
     granted = False
     mutations = []
     questions = []
+    ask_attempts = []
+    isolated = os.environ.get("QA_EXPECT_ISOLATED_PREVIEW") == "true"
     clear_attempts = []
     failed_history_read = False
     clear_intent = {"revision": str(uuid.uuid4()), "request_id": str(uuid.uuid4())}
@@ -37,6 +39,8 @@ def exercise(browser, origin):
         nonlocal granted, failed_history_read
         request = route.request
         url = urlsplit(request.url)
+        if url.path == "/api/ask" and request.method == "POST":
+            ask_attempts.append(request.url)
         if url.hostname != "nova-fixture.invalid":
             return auth.route(route)
 
@@ -104,9 +108,38 @@ def exercise(browser, origin):
         denied = page.get_by_text("Online tutoring requires an eligible account and current AI permission.", exact=False).last
         field.fill(question)
         button("Send message").click()
+        if isolated:
+            # This is Ask Nova's preview switch, not a separate tutoring surface.
+            expect(page.get_by_text("Live tutoring is unavailable in this preview.", exact=False).last).to_be_visible()
+            expect(field).to_have_value(question)
+            button("AI privacy").click()
+            expect(page.get_by_text("Optional online tutoring sends your question", exact=False)).to_be_visible()
+            button("Keep learning locally").click()
+            button("Send message").click()
+            expect(page.get_by_text("Live tutoring is unavailable in this preview.", exact=False).last).to_be_visible()
+            assert ask_attempts == [] and mutations == []
+            assert not errors, errors
+            return
+
         expect(denied).to_be_visible()
         expect(field).to_have_value(question)
-        assert questions == []
+        assert ask_attempts == []
+
+        # Dismissing the disclosure must not opt the account in.
+        button("AI privacy").click()
+        button("Keep learning locally").click()
+        button("Send message").click()
+        expect(denied).to_be_visible()
+        assert ask_attempts == [] and mutations == []
+
+        # Explicitly decline using the existing withdrawal control, still unset.
+        button("AI privacy").click()
+        button("Withdraw AI permission").click()
+        expect(page.get_by_text("Study locally with Discover, practice tools and story clues.", exact=True)).to_be_visible()
+        button("Keep learning locally").click()
+        button("Send message").click()
+        expect(denied).to_be_visible()
+        assert ask_attempts == [] and mutations == ["withdraw"]
 
         button("AI privacy").click()
         expect(page.get_by_text("Optional online tutoring sends your question", exact=False)).to_be_visible()
@@ -132,7 +165,8 @@ def exercise(browser, origin):
         button("Send message").click()
         expect(denied).to_be_visible()
         assert questions == [question]
-        assert mutations == ["allow", "withdraw"]
+        assert mutations == ["withdraw", "allow", "withdraw"]
+        assert len(ask_attempts) == 2
 
         button("AI privacy").click()
         button("Clear tutoring history and memory").click()
@@ -145,7 +179,7 @@ def exercise(browser, origin):
         button("Confirm deletion of tutoring history and memory").click()
         expect(page.get_by_text("Tutoring history and saved memory cleared.", exact=False)).to_be_visible()
         assert clear_attempts == ["prepare", "apply", "apply"], clear_attempts
-        assert mutations == ["allow", "withdraw", "erase"]
+        assert mutations == ["withdraw", "allow", "withdraw", "erase"]
         assert not errors, errors
     finally:
         context.close()
@@ -158,4 +192,4 @@ if __name__ == "__main__":
             exercise(browser, origin)
         finally:
             browser.close()
-    print("PASS signed-in local fixture consent, one authorized request, withdrawal and confirmed erasure")
+    print("PASS Ask preview disabled with no request" if os.environ.get("QA_EXPECT_ISOLATED_PREVIEW") == "true" else "PASS Ask consent, dismissal, decline, authorized requests, withdrawal and confirmed erasure")
