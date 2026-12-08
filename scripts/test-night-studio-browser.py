@@ -20,7 +20,9 @@ def check(browser, origin):
     peer_session = fixture.session(peer)
     balance = 40
     calls = 0
-    context = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
+    # The isolated preview document allows connections only to its Supabase host.
+    # The wallet fixture is a different host, so the test browser must not enforce that policy.
+    context = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block", bypass_csp=True)
     context.route_web_socket("**/*", lambda socket: socket.close())
 
     def route(r):

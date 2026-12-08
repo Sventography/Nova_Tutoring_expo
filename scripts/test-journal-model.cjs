@@ -63,5 +63,6 @@ console.log('PASS: recovered-note gates, late heading, unique records, account k
 
 const formatted = m.noteHtml({title:'Study plan',body:'## Read <chapter>\n☑ First item\n☐ Second item'});
 assert.match(formatted, /<h2>Read &lt;chapter&gt;<\/h2>/);
-assert.ok(formatted.includes('☑ First item') && formatted.includes('☐ Second item'));
+assert.match(formatted, /<div>☑ <s>First item<\/s><\/div>/);
+assert.match(formatted, /<div>☐ Second item<\/div>/);
 assert.ok(!formatted.includes('## Read'));

@@ -263,6 +263,7 @@ async function shop() {
     ({productId, transactionId: 'fixture-' + productId}));
   const env = {
     STAGING_CHECKOUT_CLOSED:false, isAuthenticated:true, supabaseUserId:'synthetic', restoringIapPurchases:false,
+    supabase:{auth:{}}, verifyShopSession:async () => ({access_token:'fixture', user:{id:'synthetic'}}),
     storeSession:{current:{open:async () => true}}, isIapAvailable:async () => true,
     getStoreKit: () => ({
       getAvailablePurchases:async () => purchases,

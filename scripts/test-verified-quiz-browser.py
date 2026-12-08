@@ -16,7 +16,9 @@ auth = runpy.run_path(str(Path(__file__).with_name('test-account-switch-browser.
 
 
 def check(browser, origin):
-    context = browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block')
+    # The isolated preview document allows connections only to its Supabase host.
+    # The quiz fixture is a different host, so the test browser must not enforce that policy.
+    context = browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block', bypass_csp=True)
     fixture = auth['LocalAuth'](origin)
     user = fixture.add_user('quest@example.invalid', 'QuestTester')
     session = fixture.session(user)
