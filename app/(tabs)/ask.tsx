@@ -39,6 +39,19 @@ import { useIsland } from "../context/IslandContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useAiPlan } from "../context/AiPlanContext";
 import { ASK_DISCLOSURE, clearAskMemory } from "../_lib/askPrivacy";
+import {
+  beginRecording,
+  discardRecording,
+  finishRecording,
+  loadSpokenReplies,
+  MAX_VOICE_MS,
+  requestMicrophoneAccess,
+  saveSpokenReplies,
+  speakAnswer,
+  stopSpeaking,
+  type VoiceClip,
+} from "../_lib/askVoice";
+import type { Audio } from "expo-av";
 import { BACKEND_URL } from "../utils/ask";
 import {
   type ArgDiscoveryState,
@@ -194,6 +207,7 @@ type AskApiResponse = {
   ai_questions_remaining?: number | null;
   ai_period_end?: string | null;
   nova_intrusion?: boolean;
+  transcript?: string | null;
 };
 
 function normalizeArgPrompt(value: string): string {
@@ -848,7 +862,8 @@ export type PersonalityKey =
 async function callAskApi(
   question: string,
   personality: PersonalityKey,
-  accessToken: string
+  accessToken: string,
+  voice?: VoiceClip
 ): Promise<{
   ok: boolean;
   data?: AskApiResponse;
@@ -857,21 +872,42 @@ async function callAskApi(
 }> {
   try {
     if (typeof accessToken !== "string" || !accessToken) return { ok: false, error: "Online tutoring is unavailable." };
-    const headers = {
-      "Content-Type": "application/json", Authorization: "Bearer " + accessToken,
+    const headers: Record<string, string> = {
+      Authorization: "Bearer " + accessToken,
       "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
     };
+    let requestBody: BodyInit;
+    let url = `${BACKEND_BASE}/api/ask`;
+    if (voice) {
+      const form = new FormData();
+      if (voice.blob) {
+        form.append("audio", voice.blob, voice.name);
+      } else if (voice.uri) {
+        form.append("audio", {
+          uri: voice.uri,
+          name: voice.name,
+          type: voice.type,
+        } as any);
+      } else {
+        return { ok: false, error: "We couldn't hear a question. Try again, or type it." };
+      }
+      form.append("personality", personality);
+      form.append("archive_client_managed", "true");
+      requestBody = form;
+      url = `${BACKEND_BASE}/api/ask/voice`;
+    } else {
+      headers["Content-Type"] = "application/json";
+      requestBody = JSON.stringify({
+        question,
+        personality,
+        archive_client_managed: true,
+      });
+    }
 
-    const body = {
-      question,
-      personality,
-      archive_client_managed: true,
-    };
-
-    const res = await fetch(`${BACKEND_BASE}/api/ask`, {
+    const res = await fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify(body),
+      body: requestBody,
     });
 
     const responseText = await res.text();
@@ -943,6 +979,10 @@ async function callAskApi(
             typeof json?.ai_period_end === "string"
               ? json.ai_period_end
               : null,
+          transcript:
+            typeof json?.transcript === "string"
+              ? json.transcript
+              : null,
         },
       };
     }
@@ -993,6 +1033,10 @@ async function callAskApi(
             : null,
         nova_intrusion:
           json.nova_intrusion === true,
+        transcript:
+          typeof json.transcript === "string"
+            ? json.transcript
+            : null,
       },
     };
   } catch (e: any) {
@@ -1705,6 +1749,9 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [usageExpanded, setUsageExpanded] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [spokenReplies, setSpokenReplies] = useState(true);
+  const [speaking, setSpeaking] = useState(false);
 
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [eraseState, setEraseState] = useState<"idle" | "confirm" | "working" | "done" | "failed">("idle");
@@ -1715,6 +1762,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const listRef = useRef<FlatList<Msg>>(null);
   const sendLock = useRef(false);
+  const recordingRef = useRef<Audio.Recording | null>(null);
+  const recordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submitRecordingRef = useRef<() => Promise<void>>(async () => {});
+  const spokenRepliesRef = useRef(true);
   const archiveChallenge = useRef<string | null>(null);
   const currentAccount = useRef<string | null>(null);
   const accountId = isAiGuest ? null : session?.user?.id ?? null;
@@ -1726,6 +1777,16 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   useEffect(() => {
     void removeLegacyLocalAskCounts();
+    void loadSpokenReplies().then((enabled) => {
+      spokenRepliesRef.current = enabled;
+      setSpokenReplies(enabled);
+    });
+    return () => {
+      if (recordTimer.current) clearTimeout(recordTimer.current);
+      void discardRecording(recordingRef.current);
+      recordingRef.current = null;
+      stopSpeaking();
+    };
   }, []);
 
   useEffect(() => {
@@ -1794,6 +1855,104 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const lastMessage = messages[messages.length - 1];
   const inArchiveEnding = lastMessage?.archiveFramed === true && lastMessage.text.endsWith(CHAPTER_PROMPT);
 
+  const presentMeteredAsk = useCallback(async (
+    apiRes: { ok: boolean; data?: AskApiResponse; error?: string },
+    fallbackText: string,
+    existingMessageId: string | null,
+  ) => {
+    if (currentAccount.current !== accountId) return;
+    if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
+      setError(apiRes.error || "Something went wrong.");
+      setErrorCode(apiRes.data?.code ?? null);
+      const heard = apiRes.data?.transcript?.trim();
+      if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId) {
+        setMessages(current => current.filter(message => message.id !== existingMessageId));
+        setInput(current => current || fallbackText);
+      } else if (heard && apiRes.data?.code !== "AI_MONTHLY_LIMIT_REACHED") {
+        setInput(current => current || heard);
+      }
+      if (apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED") {
+        await refreshAiPlan();
+      }
+      return;
+    }
+
+    setErrorCode(null);
+    const answer = apiRes.data.answer;
+    if (apiRes.data.memory_saved === false) {
+      setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
+    }
+    const responsePersonality =
+      apiRes.data.ask_personality && validKeys.includes(apiRes.data.ask_personality)
+        ? apiRes.data.ask_personality
+        : activePersonality;
+    const userText = (apiRes.data.transcript || fallbackText).trim();
+    setMessages((current) => {
+      const withUser = existingMessageId
+        ? current
+        : [...current, { id: `${Date.now()}`, role: "user" as const, text: userText }];
+      return [
+        ...withUser,
+        {
+          id: `${Date.now() + 1}`,
+          role: "assistant" as const,
+          text: answer,
+          personality: responsePersonality,
+          novaIntrusion: false,
+        },
+      ];
+    });
+
+    if (apiRes.data.ask_memory_tier != null) setMemoryTier(apiRes.data.ask_memory_tier);
+    if (apiRes.data.ask_memory_limit != null) setMemoryLimit(apiRes.data.ask_memory_limit);
+
+    if (!askAchievementsServerBacked) {
+      console.warn("[AskAchievements] signed-in Ask returned without a server-backed user identity");
+    } else {
+      try {
+        const askStatus = await refreshServerAskAchievements();
+        if (askStatus.achievementIds.length) {
+          onServerQuizAchievementsEligible?.(askStatus.achievementIds);
+        }
+      } catch (achievementError) {
+        console.warn("[AskAchievements] eligibility refresh failed", achievementError);
+      }
+    }
+
+    await refreshAiPlan();
+    const responseQuestionsUsed = Number(apiRes.data.ai_questions_used);
+    const responseQuestionsReserved = Number(apiRes.data.ai_questions_reserved);
+    if (Number.isFinite(responseQuestionsUsed) && Number.isFinite(responseQuestionsReserved)) {
+      applyAiUsageSnapshot({
+        questionsUsed: Math.max(0, Math.trunc(responseQuestionsUsed)),
+        questionsReserved: Math.max(0, Math.trunc(responseQuestionsReserved)),
+        periodEnd: apiRes.data.ai_period_end ?? aiPeriodEnd ?? null,
+      });
+    }
+
+    try {
+      await addIslandXp(2, "ask_answer", { source: "ask", length: answer.length });
+    } catch (xpError) {
+      console.warn("[Island] addIslandXp from Ask failed", xpError);
+    }
+
+    if (spokenRepliesRef.current && answer.trim()) {
+      setSpeaking(true);
+      speakAnswer(answer, () => setSpeaking(false));
+    }
+  }, [
+    accountId,
+    activePersonality,
+    addIslandXp,
+    aiPeriodEnd,
+    applyAiUsageSnapshot,
+    askAchievementsServerBacked,
+    onServerQuizAchievementsEligible,
+    refreshAiPlan,
+    refreshServerAskAchievements,
+    validKeys,
+  ]);
+
   const send = useCallback(
     async () => {
       const trimmed = input.trim();
@@ -1812,6 +1971,18 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       };
 
       try {
+        if (recordingRef.current) {
+          const active = recordingRef.current;
+          recordingRef.current = null;
+          if (recordTimer.current) {
+            clearTimeout(recordTimer.current);
+            recordTimer.current = null;
+          }
+          setRecording(false);
+          void discardRecording(active);
+        }
+        stopSpeaking();
+        setSpeaking(false);
         // Explicit, free archive replies never enter the tutoring API or earn repeatable XP.
         if (/^archive\s*:/i.test(trimmed)) {
           const evidence = trimmed.replace(/^archive\s*:/i, "").trim();
@@ -1899,6 +2070,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         }
         if (aiLimitReached) {
           setError("You've reached the Nova AI question limit for this period.");
+          setErrorCode("AI_MONTHLY_LIMIT_REACHED");
           return;
         }
 
@@ -1909,163 +2081,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           activePersonality,
           accountToken
         );
-
-        if (currentAccount.current !== accountId) return;
-        if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
-          setError(apiRes.error || "Something went wrong.");
-          setErrorCode(apiRes.data?.code ?? null);
-          if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE") {
-            setMessages(current => current.filter(message => message.id !== userMsg.id));
-            setInput(current => current || trimmed);
-          }
-
-          if (
-            apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED"
-          ) {
-            await refreshAiPlan();
-          }
-        } else {
-          setErrorCode(null);
-
-          // All canonical ARG dialogue was resolved above the metered API.
-          const answer = apiRes.data.answer;
-          if (apiRes.data.memory_saved === false) {
-            setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
-          }
-          const isArgReply = false;
-
-          const responsePersonality =
-            apiRes.data.ask_personality &&
-            validKeys.includes(apiRes.data.ask_personality)
-              ? apiRes.data.ask_personality
-              : activePersonality;
-
-          setMessages((m) => [
-            ...m,
-            {
-              id: `${Date.now() + 1}`,
-              role: "assistant",
-              text: answer,
-              personality: responsePersonality,
-              novaIntrusion: isArgReply,
-            },
-          ]);
-
-          if (apiRes.data.ask_memory_tier != null) {
-            setMemoryTier(apiRes.data.ask_memory_tier);
-          }
-
-          if (apiRes.data.ask_memory_limit != null) {
-            setMemoryLimit(apiRes.data.ask_memory_limit);
-          }
-
-          /*
-           * Signed-in Ask achievement progress is now server-owned.
-           * The trusted backend finalizes ai_usage_events before it
-           * returns a successful answer. We only fetch eligibility here;
-           * the client never increments the signed-in Ask counter.
-           */
-          if (!askAchievementsServerBacked) {
-            console.warn(
-              "[AskAchievements] signed-in Ask returned without a server-backed user identity"
-            );
-          } else {
-            try {
-              const askStatus =
-                await refreshServerAskAchievements();
-
-              if (
-                askStatus.achievementIds.length
-              ) {
-                onServerQuizAchievementsEligible?.(
-                  askStatus.achievementIds
-                );
-              }
-
-              if (__DEV__) {
-                console.log(
-                  "[AskAchievements] server progress",
-                  {
-                    successfulQuestions:
-                      askStatus.successfulQuestions,
-                    achievements:
-                      askStatus.achievementIds,
-                  }
-                );
-              }
-            } catch (achievementError) {
-              /*
-               * Keep a valid AI answer even if the immediate achievement
-               * refresh fails. The server already recorded progress, and
-               * Phase 3D pending-eligibility recovery can surface it after
-               * reconnect/restart.
-               */
-              console.warn(
-                "[AskAchievements] eligibility refresh failed",
-                achievementError
-              );
-            }
-          }
-
-          // Supabase remains authoritative for signed-in Nova AI usage.
-          await refreshAiPlan();
-
-          /*
-           * /api/ask returns the post-finalization usage counters from the
-           * trusted backend. Apply them after the broader refresh so the UI
-           * cannot remain one successful request behind.
-           */
-          const responseQuestionsUsed =
-            Number(
-              apiRes.data
-                .ai_questions_used
-            );
-
-          const responseQuestionsReserved =
-            Number(
-              apiRes.data
-                .ai_questions_reserved
-            );
-
-          if (
-            Number.isFinite(
-              responseQuestionsUsed
-            ) &&
-            Number.isFinite(
-              responseQuestionsReserved
-            )
-          ) {
-            applyAiUsageSnapshot({
-              questionsUsed:
-                Math.max(
-                  0,
-                  Math.trunc(
-                    responseQuestionsUsed
-                  )
-                ),
-              questionsReserved:
-                Math.max(
-                  0,
-                  Math.trunc(
-                    responseQuestionsReserved
-                  )
-                ),
-              periodEnd:
-                apiRes.data
-                  .ai_period_end ??
-                aiPeriodEnd ??
-                null,
-            });
-          }
-
-          // XP drip is okay to keep (Island bar will be greyed in v1 anyway)
-          try {
-            await addIslandXp(2, "ask_answer", { source: "ask", length: answer.length });
-          } catch (e) {
-            console.warn("[Island] addIslandXp from Ask failed", e);
-          }
-
-        }
+        await presentMeteredAsk(apiRes, trimmed, userMsg.id);
       } catch (e: any) {
         setErrorCode(null);
         setError(e?.message || "Something went wrong.");
@@ -2098,8 +2114,110 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       refreshAiPlan,
       applyAiUsageSnapshot,
       aiPeriodEnd,
+      presentMeteredAsk,
     ]
   );
+
+  const stopRecordingTimer = () => {
+    if (recordTimer.current) {
+      clearTimeout(recordTimer.current);
+      recordTimer.current = null;
+    }
+  };
+
+  const submitRecording = async () => {
+    const active = recordingRef.current;
+    recordingRef.current = null;
+    stopRecordingTimer();
+    setRecording(false);
+    if (!active) return;
+    let clip: VoiceClip | null = null;
+    try {
+      clip = await finishRecording(active);
+    } catch {
+      clip = null;
+    }
+    if (!clip) {
+      setErrorCode(null);
+      setError("We couldn't hear a question. Try again, or type it.");
+      return;
+    }
+    if (sendLock.current) return;
+    if (!accountToken || !privacy.granted || !(await privacy.authorize()) || currentAccount.current !== accountId) {
+      setError("Online tutoring requires an eligible account and current AI permission. You can still explore clues and curated lessons.");
+      return;
+    }
+    if (aiLimitReached) {
+      setError("You've reached the Nova AI question limit for this period.");
+      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+      return;
+    }
+    sendLock.current = true;
+    setLoading(true);
+    setError(null);
+    setErrorCode(null);
+    stopSpeaking();
+    setSpeaking(false);
+    try {
+      const apiRes = await callAskApi("", activePersonality, accountToken, clip);
+      if (currentAccount.current !== accountId) return;
+      await presentMeteredAsk(apiRes, "", null);
+    } catch (voiceError: any) {
+      setErrorCode(null);
+      setError(voiceError?.message || "Something went wrong.");
+    } finally {
+      sendLock.current = false;
+      setLoading(false);
+    }
+  };
+
+  submitRecordingRef.current = submitRecording;
+
+  const onMic = async () => {
+    if (loading || eraseState === "working") return;
+    if (recordingRef.current) {
+      await submitRecording();
+      return;
+    }
+    if (isolatedPreview) {
+      setError("Live tutoring is unavailable in this preview. Your question is still here.");
+      return;
+    }
+    if (!accountToken || !privacy.granted || !(await privacy.authorize()) || currentAccount.current !== accountId) {
+      setError("Online tutoring requires an eligible account and current AI permission. You can still explore clues and curated lessons.");
+      return;
+    }
+    if (aiLimitReached) {
+      setError("You've reached the Nova AI question limit for this period.");
+      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+      return;
+    }
+    const access = await requestMicrophoneAccess();
+    if (access !== "granted") {
+      setErrorCode("MIC_DENIED");
+      setError(access === "denied"
+        ? "Microphone access is off. You can still type your question."
+        : "Voice recording isn't available here. You can still type your question.");
+      return;
+    }
+    try {
+      stopSpeaking();
+      setSpeaking(false);
+      const next = await beginRecording();
+      recordingRef.current = next;
+      setRecording(true);
+      setError(null);
+      setErrorCode(null);
+      recordTimer.current = setTimeout(() => {
+        void submitRecordingRef.current();
+      }, MAX_VOICE_MS);
+    } catch {
+      recordingRef.current = null;
+      setRecording(false);
+      setErrorCode("MIC_DENIED");
+      setError("Voice recording isn't available here. You can still type your question.");
+    }
+  };
 
   const renderItem = ({ item }: { item: Msg }) => {
     const isUser = item.role === "user";
@@ -2386,7 +2504,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               </Pressable>
               {showPrivacy && <View style={{ gap: 6 }}>
                 <Text style={{ color: tokens.text }}>
-                  Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
+                  Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. If you ask by voice, that recording is sent so it can be transcribed into your question. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
                 </Text>
                 {privacy.eligible && !privacy.granted && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("PUT")}>
                   <Text style={{ color: tokens.accent }}>Allow sharing with OpenAI</Text>
@@ -2624,6 +2742,46 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
             />
 
             <View style={{ padding: 10 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8, gap: 12 }}>
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: spokenReplies }}
+                  accessibilityLabel="Read answers aloud"
+                  onPress={() => {
+                    const next = !spokenRepliesRef.current;
+                    spokenRepliesRef.current = next;
+                    setSpokenReplies(next);
+                    void saveSpokenReplies(next);
+                    if (!next) {
+                      stopSpeaking();
+                      setSpeaking(false);
+                    }
+                  }}
+                  style={{ minHeight: 44, justifyContent: "center", flex: 1 }}
+                >
+                  <Text style={{ color: tokens.text, fontWeight: "700" }}>
+                    {spokenReplies ? "Read answers aloud" : "Answers stay as text"}
+                  </Text>
+                </Pressable>
+                {speaking ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop reading"
+                    onPress={() => {
+                      stopSpeaking();
+                      setSpeaking(false);
+                    }}
+                    style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}
+                  >
+                    <Text style={{ color: tokens.accent, fontWeight: "800" }}>Stop</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              {recording ? (
+                <Text style={{ color: tokens.text, marginBottom: 8 }}>
+                  Listening… tap the microphone again to send. Recording stops after one minute.
+                </Text>
+              ) : null}
               {discoveryPrompt && (
                 <View style={{ borderWidth: 1, borderColor: tokens.border, borderRadius: 12, padding: 10, marginBottom: 8, gap: 6 }}>
                   <Text style={{ color: tokens.text, fontWeight: "700" }}>Continue discovering: {discoveryPrompt.title}</Text>
@@ -2648,6 +2806,19 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   paddingHorizontal: 8,
                 }}
               >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={recording ? "Stop and send voice question" : "Ask by voice"}
+                  onPress={() => { void onMic(); }}
+                  disabled={loading || eraseState === "working"}
+                  style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+                >
+                  <Ionicons
+                    name={recording ? "stop" : "mic"}
+                    size={24}
+                    color={recording ? "#FB7185" : activeExperience.accent}
+                  />
+                </Pressable>
                 <TextInput
                   placeholder={
                     !privacy.granted ? "Explore a local clue" : aiLimitReached
@@ -2723,6 +2894,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                         ? "Your guest Nova AI trial is complete."
                         : errorCode === "AI_MONTHLY_LIMIT_REACHED"
                         ? "You've reached this period's Nova AI limit."
+                        : errorCode === "MIC_DENIED"
+                        ? "Voice input is unavailable."
                         : "Nova could not answer that just now."}
                     </Text>
 
@@ -2735,6 +2908,17 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                     >
                       {visibleError}
                     </Text>
+                    {errorCode === "AI_MONTHLY_LIMIT_REACHED" ? (
+                      <Pressable
+                        accessibilityRole="link"
+                        onPress={() => router.push("/(tabs)/shop")}
+                        style={{ marginTop: 8, minHeight: 44, justifyContent: "center" }}
+                      >
+                        <Text style={{ color: "#FDE68A", fontWeight: "800", textDecorationLine: "underline" }}>
+                          See Nova AI plans in the Shop
+                        </Text>
+                      </Pressable>
+                    ) : null}
                   </View>
 
                   <Pressable

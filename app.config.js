@@ -72,6 +72,11 @@ export default ({ config }) => {
       supportsTablet: true,
       bundleIdentifier: "com.sventography.novatutoring.ios",
       buildNumber: "106",
+      infoPlist: {
+        ...(config.ios?.infoPlist || {}),
+        NSMicrophoneUsageDescription:
+          "Nova uses the microphone so you can ask a question out loud. You can still type questions if you decline.",
+      },
     },
 
     android: {
@@ -94,6 +99,13 @@ export default ({ config }) => {
 
     plugins: [
       "./plugins/withPrivateDatabaseBackup",
+      [
+        "expo-av",
+        {
+          microphonePermission:
+            "Nova uses the microphone so you can ask a question out loud. You can still type questions if you decline.",
+        },
+      ],
       "expo-asset",
       "expo-mail-composer",
       "expo-router",

@@ -34,6 +34,11 @@ from apple_subscriptions import (
   register_apple_subscription_routes,
 )
 from ask_privacy import AskPrivacy
+from ask_voice import (
+  ask_turn_cost_usd,
+  parse_voice_upload,
+  transcribe_question_audio,
+)
 from archive_completion import register_archive_routes
 from wallet_routes import register_wallet_routes
 from daily_quest_routes import register_daily_quest_routes
@@ -2418,6 +2423,27 @@ def _require_current_ai_permission(user_id):
     raise _AiPermissionChanged()
 
 
+def _release_reserved_ask(quota_is_guest, request_id, error_code):
+  if not request_id:
+    return
+  try:
+    release_kwargs = {
+      "supabase_url": SUPABASE_URL,
+      "service_role_key": SUPABASE_SERVICE_ROLE_KEY,
+      "request_id": request_id,
+      "error_code": error_code,
+    }
+    if quota_is_guest:
+      release_guest_ai_question(**release_kwargs)
+    else:
+      release_ai_question(**release_kwargs)
+  except Exception as release_error:
+    print(
+      "[ask] reservation release failed:",
+      type(release_error).__name__,
+    )
+
+
 def _ask_logic():
   user_id, failure = ask_privacy.permitted_account()
   if failure:
@@ -2428,48 +2454,68 @@ def _ask_logic():
       error="OpenAI not configured on server",
     ), 500
 
-  if not request.is_json:
-    return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 415
-  if request.content_length is not None and request.content_length > 160_000:
-    return jsonify(ok=False, error="Ask text is too long."), 413
-  raw = request.stream.read(160_001)
-  if len(raw) > 160_000:
-    return jsonify(ok=False, error="Ask text is too long."), 413
-  try:
-    body = json.loads(raw)
-  except (ValueError, UnicodeError, RecursionError):
-    return jsonify(ok=False, error="Invalid tutoring request."), 400
-  allowed_fields = {"question", "prompt", "q", "history", "personality", "archive_client_managed"}
-  if not isinstance(body, dict) or set(body) - allowed_fields:
-    return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 400
-  question = body.get("question") or body.get("prompt") or body.get("q") or ""
-  if not isinstance(question, str):
-    return jsonify(ok=False, error="Ask accepts text questions only."), 400
-  question = question.strip()
-  history = body.get("history", [])
-  if not isinstance(history, list) or any(
-    not isinstance(item, dict) or set(item) - {"role", "content"} or
-    item.get("role") not in ("user", "assistant") or not isinstance(item.get("content"), str)
-    for item in history
-  ):
-    return jsonify(ok=False, error="Invalid tutoring history."), 400
+  voice_turn = request.path.rstrip("/").endswith("/voice")
+  voice_extra_cost = 0.0
+  voice_audio = None
 
-  if len(question) > 12_000 or len(history) > 100 or any(len(item["content"]) > 12_000 for item in history):
-    return jsonify(ok=False, error="Ask text is too long."), 413
-  if not question:
-    return jsonify(
-      ok=False,
-      error="missing question",
-    ), 400
+  if voice_turn:
+    voice_audio, voice_failure = parse_voice_upload(request)
+    if voice_failure:
+      body, status = voice_failure
+      return jsonify(body), status
+    question = ""
+    history = []
+    body = {
+      "personality": voice_audio.personality,
+      "archive_client_managed": voice_audio.archive_client_managed,
+      "history": [],
+    }
+    requested_personality = voice_audio.personality
+  else:
+    if not request.is_json:
+      return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 415
+    if request.content_length is not None and request.content_length > 160_000:
+      return jsonify(ok=False, error="Ask text is too long."), 413
+    raw = request.stream.read(160_001)
+    if len(raw) > 160_000:
+      return jsonify(ok=False, error="Ask text is too long."), 413
+    try:
+      body = json.loads(raw)
+    except (ValueError, UnicodeError, RecursionError):
+      return jsonify(ok=False, error="Invalid tutoring request."), 400
+    allowed_fields = {"question", "prompt", "q", "history", "personality", "archive_client_managed"}
+    if not isinstance(body, dict) or set(body) - allowed_fields:
+      return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 400
+    question = body.get("question") or body.get("prompt") or body.get("q") or ""
+    if not isinstance(question, str):
+      return jsonify(ok=False, error="Ask accepts text questions only."), 400
+    question = question.strip()
+    history = body.get("history", [])
+    if not isinstance(history, list) or any(
+      not isinstance(item, dict) or set(item) - {"role", "content"} or
+      item.get("role") not in ("user", "assistant") or not isinstance(item.get("content"), str)
+      for item in history
+    ):
+      return jsonify(ok=False, error="Invalid tutoring history."), 400
 
-  requested_personality = body.get("personality")
-  if requested_personality is not None and (not isinstance(requested_personality, str) or len(requested_personality) > 80):
-    return jsonify(ok=False, error="Invalid tutoring style."), 400
+    if len(question) > 12_000 or len(history) > 100 or any(len(item["content"]) > 12_000 for item in history):
+      return jsonify(ok=False, error="Ask text is too long."), 413
+    if not question:
+      return jsonify(
+        ok=False,
+        error="missing question",
+      ), 400
+
+    requested_personality = body.get("personality")
+    if requested_personality is not None and (not isinstance(requested_personality, str) or len(requested_personality) > 80):
+      return jsonify(ok=False, error="Invalid tutoring style."), 400
 
   print(
     "[server] /ask request:",
     {
       "has_question": bool(question),
+      "voice": voice_turn,
+      "voice_bytes": len(voice_audio.payload) if voice_audio else 0,
       "history_count": (
         len(history)
         if isinstance(history, list)
@@ -2662,11 +2708,6 @@ def _ask_logic():
         "content": content,
       })
 
-  messages.append({
-    "role": "user",
-    "content": question,
-  })
-
   quota_request_id = None
   quota_reservation = None
   quota_is_guest = False
@@ -2803,6 +2844,31 @@ def _ask_logic():
       ), 429
 
   try:
+    if voice_turn:
+      if user_id:
+        _require_current_ai_permission(user_id)
+      question, voice_extra_cost = transcribe_question_audio(
+        openai_client,
+        voice_audio,
+      )
+      if len(question) > 12_000:
+        question = question[:12_000]
+      if not question:
+        _release_reserved_ask(
+          quota_is_guest,
+          quota_request_id,
+          "empty_transcript",
+        )
+        return jsonify(
+          ok=False,
+          error="We couldn't hear a question. Try again, or type it.",
+        ), 400
+
+    messages.append({
+      "role": "user",
+      "content": question,
+    })
+
     nova_archive_reply = {}
     if body.get("archive_client_managed") is not True:
       _require_current_ai_permission(user_id)
@@ -2930,8 +2996,11 @@ def _ask_logic():
           "completion_tokens": token_usage[
             "completion_tokens"
           ],
-          "cost_usd_snapshot": estimate_openai_cost_usd(
-            token_usage
+          "cost_usd_snapshot": ask_turn_cost_usd(
+            estimate_openai_cost_usd(
+              token_usage
+            ),
+            voice_extra_cost,
           ),
         }
 
@@ -3096,6 +3165,14 @@ def _ask_logic():
         if user_id
         else None
       ),
+      **(
+        {
+          "transcript": question,
+          "input_channel": "voice",
+        }
+        if voice_turn
+        else {}
+      ),
     )
 
   except Exception as error:
@@ -3153,14 +3230,17 @@ def _ask_logic():
 
     # Never expose provider messages, API links,
     # keys, quota details, or raw JSON to users.
-    return jsonify(
-      ok=False,
-      code="AI_SERVICE_UNAVAILABLE",
-      error=(
+    error_body = {
+      "ok": False,
+      "code": "AI_SERVICE_UNAVAILABLE",
+      "error": (
         "Nova is temporarily unavailable. "
         "Please try again in a few moments."
       ),
-    ), 503
+    }
+    if voice_turn and question:
+      error_body["transcript"] = question
+    return jsonify(error_body), 503
 
 
 # -------------------------------------------------
@@ -3189,6 +3269,13 @@ def ask():
 
 @app.post("/api/ask")
 def ask_api():
+  return _ask_logic()
+
+
+@app.post("/ask/voice")
+@app.post("/api/ask/voice")
+def ask_voice():
+  # Same consent, eligibility, reservation, and finalization as typed Ask.
   return _ask_logic()
 
 # -------------------------------------------------
