@@ -39,6 +39,7 @@ import { useIsland } from "../context/IslandContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useAiPlan } from "../context/AiPlanContext";
 import { ASK_DISCLOSURE, clearAskMemory } from "../_lib/askPrivacy";
+import { clearAskTranscript, loadAskTranscript, saveAskTranscript } from "../_lib/askTranscript";
 import { BACKEND_URL } from "../utils/ask";
 import {
   type ArgDiscoveryState,
@@ -1728,6 +1729,23 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     void removeLegacyLocalAskCounts();
   }, []);
 
+  const transcriptReady = useRef(false);
+  const transcriptOwner = accountId ?? "guest";
+  useEffect(() => {
+    let live = true;
+    transcriptReady.current = false;
+    void loadAskTranscript(transcriptOwner).then(saved => {
+      if (!live) return;
+      if (saved?.length) setMessages(saved as Msg[]);
+      transcriptReady.current = true;
+    }).catch(() => { transcriptReady.current = true; });
+    return () => { live = false; };
+  }, [transcriptOwner]);
+  useEffect(() => {
+    if (!transcriptReady.current) return;
+    void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
+  }, [messages, transcriptOwner]);
+
   useEffect(() => {
     setMemoryTier(askMemoryTier || "free");
     setMemoryLimit(typeof askMemoryLimit === "number" ? askMemoryLimit : null);
@@ -2401,6 +2419,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                     setEraseState("working");
                     try {
                       await clearAskMemory(accountToken, accountId);
+                      await clearAskTranscript(accountId);
                       if (currentAccount.current !== accountId) return;
                       setMessages([]); setEraseState("done");
                     } catch { setEraseState("failed"); }

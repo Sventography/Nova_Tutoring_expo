@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { clearJournalOwner } from "../../app/_lib/journalStorage";
+import { clearOwnerContentCache, contentCacheOwnerPrefix } from "../../app/_lib/deviceCache";
 import { clearLearningHistoryOwner } from "../learning/historyStore";
 import { clearArgOwner } from "../../app/utils/argState";
 import { discoveryStorageKey } from "../../app/_lib/discoveryModel";
@@ -63,11 +64,14 @@ async function clearOwnerData(owner: string) {
   const prefixes = ["@nova/study-expedition:completed:v1:", "@nova/spaced-review:v1:",
     "@nova/eventIntro.v1:", "@nova/astral-topic-certificate-bonus:v1:"].map(base => base + owner + ":");
   prefixes.push("@nova/verified-quiz-complete/v1/" + owner + "/");
+  prefixes.push(contentCacheOwnerPrefix(owner));
+  prefixes.push("@nova/dailyQuests.v1:" + owner + ":");
   const owned = keys.filter(key => exact.has(key) || prefixes.some(prefix => key.startsWith(prefix)) ||
     (key.startsWith("@achieve/") && key.endsWith(".user." + owner)));
   await Promise.all([
     withStorageLock(studioKey(owner), () => AsyncStorage.removeItem(studioKey(owner))), clearAdventureOwner(owner),
     clearJournalOwner(owner), clearLearningHistoryOwner(owner), clearArgOwner(owner), clearPersistedIdentity(owner),
+    clearOwnerContentCache(owner),
     // An in-flight first save might not be present in getAllKeys yet.
     withStorageLock(interests, () => AsyncStorage.removeItem(interests)),
     withStorageLock(journey, () => AsyncStorage.removeItem(journey)),
@@ -76,6 +80,8 @@ async function clearOwnerData(owner: string) {
     withStorageLock(streak, () => AsyncStorage.multiRemove([streak, discoveryOpenedKey(owner)])),
     AsyncStorage.multiRemove(owned),
   ]);
+  // A display-cache write that began before deletion can land during the first pass.
+  await clearOwnerContentCache(owner);
 }
 
 export async function cleanDeletedAccount(owner: string) {
