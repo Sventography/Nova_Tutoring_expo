@@ -8,6 +8,7 @@ import { useTheme } from "./context/ThemeContext";
 import { useUser } from "./context/UserContext";
 import { buildJournalCopy } from "./_lib/journalModel";
 import { saveJournalCopy, syncJournal } from "./_lib/journalStorage";
+import { recordPractice } from "../features/parentCorner/activityStore";
 import { readStory } from "./_lib/nightStory";
 import { harmonyWave, waveBase64 } from "./_lib/harmonyAudio";
 import {
@@ -80,6 +81,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       const copy = buildJournalCopy("night-studio", challenge.id, challenge.title, challenge.lesson, "Night Studio");
       const saved = await saveJournalCopy(owner, copy);
       const next = await updateStudio(key, current => ({ ...current, done: [...new Set([...current.done, challenge.id])] }));
+      void recordPractice(owner, { kind: "night_studio", topic: challenge.title, outcome: "completed", durationSeconds: 0 });
       if (active.current) {
         setSave(next);
         setStatus(saved.syncFailed ? "Lesson saved on this device. Journal sync can retry." : "Lesson filed in your Journal.");

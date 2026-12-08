@@ -25,6 +25,7 @@ import { completeArchive, archiveReceiptText } from "../_lib/archiveReward";
 import { CHAPTER_PROMPT } from "../_lib/archiveArtifacts";
 import { makeJournalNote } from "../_lib/journalModel";
 import { commitJournalNote } from "../_lib/journalStorage";
+import { recordPractice } from "../../features/parentCorner/activityStore";
 import { showToast } from "../utils/toast";
 
 import { LinearGradient } from "expo-linear-gradient";
@@ -1904,6 +1905,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
         setMessages(current => [...current, userMsg]);
         setInput("");
+        const askedAt = Date.now();
         const apiRes = await callAskApi(
           trimmed,
           activePersonality,
@@ -1958,6 +1960,13 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           if (apiRes.data.ask_memory_limit != null) {
             setMemoryLimit(apiRes.data.ask_memory_limit);
           }
+
+          void recordPractice(accountId, {
+            kind: "ask",
+            topic: null,
+            outcome: "completed",
+            durationSeconds: Math.max(0, Math.round((Date.now() - askedAt) / 1000)),
+          });
 
           /*
            * Signed-in Ask achievement progress is now server-owned.

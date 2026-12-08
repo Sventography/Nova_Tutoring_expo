@@ -22,6 +22,8 @@ import { useLegendaryCompanions } from "../hooks/useLegendaryCompanions";
 import { useIsland } from "../context/IslandContext";
 import { useAchievements } from "../context/AchievementsContext";
 import { useServerBrainteaserEconomy } from "../hooks/useServerBrainteaserEconomy";
+import { useUser } from "../context/UserContext";
+import { recordPractice } from "../../features/parentCorner/activityStore";
 
 function norm(s: string) {
   return (s ?? "")
@@ -287,13 +289,16 @@ export default function BrainteasersTab() {
 
   const serverBrainteaser =
     useServerBrainteaserEconomy();
-
+  const { session } = useUser();
+  const practiceOwner = session?.user?.id ?? null;
+  const shownAt = useRef(Date.now());
 
   const [pair, setPair] =
     useState<Riddle[]>(() => todayPair());
 
 
   const [idx, setIdx] = useState(0);
+  useEffect(() => { shownAt.current = Date.now(); }, [idx]);
   const [answer, setAnswer] = useState("");
   const [results, setResults] = useState<boolean[]>([]);
   const [banner, setBanner] = useState("");
@@ -524,6 +529,15 @@ export default function BrainteasersTab() {
           );
         }
 
+        if (award.newlySubmitted) {
+          void recordPractice(practiceOwner, {
+            kind: "riddle",
+            topic: cur.q,
+            outcome: award.isCorrect ? "correct" : "incorrect",
+            durationSeconds: Math.max(0, Math.round((Date.now() - shownAt.current) / 1000)),
+          });
+        }
+
         if (
           award.newlySubmitted &&
           award.isCorrect
@@ -621,6 +635,12 @@ export default function BrainteasersTab() {
     setLocked(true);
     const alreadyCorrect = !!correctMap[cur.q];
     const ok = alreadyCorrect || isFuzzyCorrect(answer, cur.a);
+    void recordPractice(practiceOwner, {
+      kind: "riddle",
+      topic: cur.q,
+      outcome: ok ? "correct" : "incorrect",
+      durationSeconds: Math.max(0, Math.round((Date.now() - shownAt.current) / 1000)),
+    });
     const newUsed = await incrCount();
     setLeftToday(Math.max(0, 2 - newUsed));
 
