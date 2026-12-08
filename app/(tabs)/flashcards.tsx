@@ -22,6 +22,8 @@ import {
 import { useCollections } from "../context/CollectionsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useAchievements } from "../context/AchievementsContext";
+import { useUser } from "../context/UserContext";
+import { usePracticeSession } from "../parentCorner/usePracticeSession";
 
 type Topic = { id: string; title: string; count?: number };
 
@@ -137,6 +139,7 @@ export default function Flashcards() {
   const collectionTopics = (coll.topics as any) ?? [];
 
   const { onFlashcardSaved } = useAchievements();
+  const { session } = useUser();
 
   const allTopics = useMemo(getTopics, []);
 
@@ -149,6 +152,8 @@ export default function Flashcards() {
   );
 
   const [showSavedModal, setShowSavedModal] = useState(false);
+  const practiceTopic = allTopics.find(topic => topic.id === activeId)?.title ?? null;
+  usePracticeSession(session?.user?.id ?? null, "flashcards", practiceTopic, Boolean(activeId));
 
   // 🔢 Build a map: topic title -> saved card count from Collections
   const savedCountsByTitle = useMemo(() => {

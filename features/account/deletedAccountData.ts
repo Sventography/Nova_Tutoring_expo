@@ -11,6 +11,7 @@ import { withStorageLock } from "../storage/withStorageLock";
 
 import { studioKey } from "../nightStudio/progress";
 import { clearAdventureOwner } from "../discover/adventureCheckpoint";
+import { parentCornerStorageKeys } from "../parentCorner/activity";
 
 const accountSessionKey = "nova.supabase.auth.v3";
 const cleanupPrefix = "@nova/deleted-account/v1/";
@@ -59,6 +60,7 @@ async function clearOwnerData(owner: string) {
     "@nova/islandAliveSignal.v1:" + owner, "@nova/islandAliveSeen.v1:" + owner,
     "@nova/dailyQuestCelebration.v1:" + owner, "@nova/achievements.quizVariety.v1:" + owner,
     ...["meta", "logs", "axolotlLastUsed"].map(name => "@nova/streak." + name + ".user." + owner + ".v1"),
+    ...parentCornerStorageKeys(owner),
   ]);
   const prefixes = ["@nova/study-expedition:completed:v1:", "@nova/spaced-review:v1:",
     "@nova/eventIntro.v1:", "@nova/astral-topic-certificate-bonus:v1:"].map(base => base + owner + ":");
