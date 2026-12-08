@@ -493,6 +493,12 @@ register_apple_subscription_routes(
 )
 
 # NOVA_MERCH_REWARDS_PHASE3B1
+from staging_checkout import configure_staging_checkout
+_merch_staging_capture = configure_staging_checkout(
+  app, base=SUPABASE_URL, service_key=SUPABASE_SERVICE_ROLE_KEY,
+  stripe_module=stripe, stripe_key=STRIPE_SECRET_KEY,
+  origin=os.getenv("MERCH_PUBLIC_ORIGIN") or os.getenv("RENDER_EXTERNAL_URL") or "",
+)
 register_merch_checkout_routes(
   app,
   supabase_url=SUPABASE_URL,
@@ -504,6 +510,7 @@ register_merch_checkout_routes(
   resend_from_email=RESEND_FROM_EMAIL,
   shop_owner_email=SHOP_OWNER_EMAIL,
   checkout_enabled=MERCH_CHECKOUT_ENABLED,
+  staging_capture=_merch_staging_capture,
   public_origin=os.getenv("MERCH_PUBLIC_ORIGIN") or os.getenv("RENDER_EXTERNAL_URL")
     or "https://nove-tutoring-backend.onrender.com",
   extract_bearer_token=_extract_bearer_token,

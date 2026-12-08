@@ -51,6 +51,7 @@ def register_merch_checkout_routes(
     public_origin: str = "https://nove-tutoring-backend.onrender.com",
     extract_bearer_token: Callable[[], str | None],
     verify_access_token: Callable[[str], dict | None],
+    staging_capture: bool = False,
 ):
     """
     Register Nova's hardened physical-merch checkout routes.
@@ -71,6 +72,16 @@ def register_merch_checkout_routes(
     resend_from = (resend_from_email or "").strip()
     owner_email = (shop_owner_email or "").strip()
 
+    # Explicit, isolated test sink. Never silently replace production delivery.
+    if staging_capture:
+        if (base != "https://gouhhltupxaycuysdtrw.supabase.co"
+                or public_origin.rstrip("/") != "https://nova106-wallet-staging.onrender.com"
+                or not stripe_key.startswith("sk_test_") or resend_key):
+            raise RuntimeError("Staging capture requires the isolated database, origin and test key, with no email key.")
+        resend_from = "nova-sandbox@example.invalid"
+        owner_email = "fulfillment-sink@example.invalid"
+    notifications_ready = bool(staging_capture or (resend_key and resend_from and owner_email))
+
     origin = urlsplit(public_origin.rstrip("/"))
     checkout_requested = bool(checkout_enabled)
     public_origin_valid = bool(
@@ -84,9 +95,7 @@ def register_merch_checkout_routes(
         stripe=bool(stripe_module and stripe_key),
         webhook_secret=bool(webhook_key),
         supabase=bool(base and service_key),
-        notifications=bool(
-            resend_key and resend_from and owner_email
-        ),
+        notifications=notifications_ready,
         checkout_enabled=bool(checkout_enabled),
         checkout_requested=checkout_requested,
         public_origin=public_origin_valid,
@@ -228,6 +237,9 @@ def register_merch_checkout_routes(
                 ),
                 401,
             )
+
+        if staging_capture and (user.get("app_metadata") or {}).get("nova_checkout_sandbox") is not True:
+            return None, (jsonify(ok=False, code="SHOP_INELIGIBLE", error="Use a disposable staging checkout account."), 403)
 
         return user, None
 
@@ -556,7 +568,7 @@ def register_merch_checkout_routes(
             raise RuntimeError(
                 "Merchandise notification is missing order/recipient."
             )
-        if not (resend_key and resend_from):
+        if not (staging_capture or (resend_key and resend_from)):
             raise RuntimeError(
                 "Resend merchandise notifications are not configured."
             )
@@ -615,30 +627,31 @@ def register_merch_checkout_routes(
             )
 
         try:
-            response = requests.post(
-                "https://api.resend.com/emails",
-                headers={
-                    "Authorization": f"Bearer {resend_key}",
-                    "Content-Type": "application/json",
-                    "Idempotency-Key": frozen_key,
-                },
-                json=frozen_payload,
-                timeout=15,
-            )
-            if response.status_code >= 400:
-                raise RuntimeError(
-                    f"Resend HTTP {response.status_code}"
+            if staging_capture:
+                # The claimed row already durably freezes the entire message.
+                # Recording a capture receipt is the only side effect: no email,
+                # owner dispatch, or external fulfillment call can occur here.
+                provider_id = "staging_capture:" + frozen_key
+            else:
+                response = requests.post(
+                    "https://api.resend.com/emails",
+                    headers={
+                        "Authorization": f"Bearer {resend_key}",
+                        "Content-Type": "application/json",
+                        "Idempotency-Key": frozen_key,
+                    },
+                    json=frozen_payload,
+                    timeout=15,
                 )
-
-            provider_id = ""
-            try:
-                response_data = response.json()
-                if isinstance(response_data, dict):
-                    provider_id = str(
-                        response_data.get("id") or ""
-                    ).strip()
-            except Exception:
-                pass
+                if response.status_code >= 400:
+                    raise RuntimeError(f"Resend HTTP {response.status_code}")
+                provider_id = ""
+                try:
+                    response_data = response.json()
+                    if isinstance(response_data, dict):
+                        provider_id = str(response_data.get("id") or "").strip()
+                except Exception:
+                    pass
 
             completed = _rpc(
                 "nova_complete_merch_notification",
@@ -675,11 +688,7 @@ def register_merch_checkout_routes(
     def _deliver_paid_order_notifications(
         order_id: str,
     ) -> dict:
-        if not (
-            resend_key
-            and resend_from
-            and owner_email
-        ):
+        if not notifications_ready:
             raise RuntimeError(
                 "Paid merchandise notifications are not configured."
             )
@@ -932,6 +941,7 @@ def register_merch_checkout_routes(
             max_discount_percent=25,
             flat_shipping_cents=FLAT_SHIPPING_CENTS,
             automatic_tax=True,
+            notification_mode="staging_capture" if staging_capture else "email",
             allowed_shipping_countries=list(
                 ALLOWED_SHIPPING_COUNTRIES
             ),
@@ -948,10 +958,7 @@ def register_merch_checkout_routes(
             ), 503
 
         if not (
-            webhook_key
-            and resend_key
-            and resend_from
-            and owner_email
+            webhook_key and notifications_ready
         ):
             return jsonify(
                 ok=False,
