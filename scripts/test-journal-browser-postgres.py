@@ -330,6 +330,13 @@ def run():
             assert body(OTHER, offline_id) == "Other account text"
             page.get_by_role("button", name="Save as a separate note", exact=True).click()
             page.wait_for_function("key => JSON.parse(localStorage.getItem(key))?.pending.length === 0", arg=KEY)
+            # The pending queue is already empty before the click is processed, so the wait
+            # above can pass before the copy is queued. Poll with page.wait_for_timeout so the
+            # Playwright route handler (which executes the SQL) keeps running in the meantime.
+            deadline = time.monotonic() + 15
+            while observer.execute("select count(*) from journal_notes where user_id=%s and body='Local offline edit'",
+                                   (OWNER,)).fetchone()[0] != 1 and time.monotonic() < deadline:
+                page.wait_for_timeout(100)
             assert observer.execute("select count(*) from journal_notes where user_id=%s and body='Local offline edit'",
                                     (OWNER,)).fetchone()[0] == 1
             assert body(OWNER, offline_id) == "Different edit during disconnection"

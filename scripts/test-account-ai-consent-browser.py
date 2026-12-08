@@ -3,6 +3,20 @@
 Use the local public fixture key, the staging host used by test-account-switch-browser,
 EXPO_PUBLIC_BACKEND_URL=https://nova-fixture.invalid and QA_EXPORT. All HTTP calls
 outside the static export are intercepted. This exercises the UI and SDK only.
+
+The isolated Vercel preview export (VERCEL_ENV=preview) intentionally disables live
+tutoring, so it cannot reach the consent flow. Build a separate regular-mode export
+without VERCEL_ENV, for example:
+
+    EXPO_NO_DOTENV=1 CI=1 \
+    EXPO_PUBLIC_SUPABASE_URL=https://gouhhltupxaycuysdtrw.supabase.co \
+    EXPO_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_test \
+    EXPO_PUBLIC_BACKEND_URL=https://nova-fixture.invalid \
+    EXPO_PUBLIC_API_URL=https://nova-fixture.invalid \
+    EXPO_PUBLIC_API_BASE=https://nova-fixture.invalid \
+    node scripts/export-vercel.cjs --output-dir /tmp/nova-qa-regular --clear
+
+Then run this test with QA_AI_EXPORT=/tmp/nova-qa-regular (falls back to QA_EXPORT).
 """
 import os
 import runpy
@@ -151,7 +165,20 @@ def exercise(browser, origin):
         context.close()
 
 
+def require_regular_export():
+    """Point QA_EXPORT at the regular-mode fixture export and refuse an isolated preview."""
+    root = Path(os.environ.get("QA_AI_EXPORT") or os.environ["QA_EXPORT"])
+    os.environ["QA_EXPORT"] = str(root)
+    bundles = list((root / "_expo" / "static" / "js" / "web").glob("*.js"))
+    if not any(b"nova-fixture.invalid" in path.read_bytes() for path in bundles):
+        raise SystemExit(
+            f"{root} is not a regular-mode fixture export (no nova-fixture.invalid backend). "
+            "Build one as described in this file's docstring and set QA_AI_EXPORT."
+        )
+
+
 if __name__ == "__main__":
+    require_regular_export()
     with exported_site() as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ["QA_CHROMIUM"])
         try:
