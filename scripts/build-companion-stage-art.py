@@ -11,6 +11,7 @@ checker or a white fringe.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections import deque
 from pathlib import Path
@@ -193,6 +194,21 @@ def build(path: Path) -> dict:
     }
 
 
+def shop_card_assets() -> list[Path]:
+    """PNG files actually shown on shop and companion cards."""
+    found: set[Path] = set()
+    catalog = ROOT / "app" / "_lib" / "companionsCatalog.ts"
+    for match in re.findall(r'require\("(\.\./assets/companions/[^"]+\.png)"\)', catalog.read_text()):
+        found.add((catalog.parent / match).resolve())
+    manifest = SRC / "manifest.ts"
+    for match in re.findall(r'require\("(\./[^"]+\.png)"\)', manifest.read_text()):
+        found.add((manifest.parent / match).resolve())
+    legacy = ROOT / "app" / "companions" / "companions.ts"
+    for match in re.findall(r'require\("(\.\./assets/companions/[^"]+\.png)"\)', legacy.read_text()):
+        found.add((legacy.parent / match).resolve())
+    return sorted(found)
+
+
 def output_problems(path: Path) -> list[str]:
     image = Image.open(path).convert("RGBA")
     rgb, alpha, saturation, luminance = _channels(image)
@@ -233,10 +249,23 @@ def main() -> int:
         problems = output_problems(path)
         if problems:
             failures.append(f"DIRTY {path.name}: {', '.join(problems)}")
+    shop_failures = []
+    shop_paths = shop_card_assets()
+    if not shop_paths:
+        shop_failures.append("MISSING shop card assets: no companion PNGs are referenced")
+    for path in shop_paths:
+        if not path.is_file():
+            shop_failures.append(f"MISSING shop card {path}")
+            continue
+        reason = flag_baked_checker(path)
+        if reason:
+            shop_failures.append(f"SHOP {path.relative_to(ROOT)}: {reason}")
+    failures.extend(shop_failures)
     if failures:
         print("\n".join(failures))
         return 1
     print(f"Stage cutouts are clean ({len(list(OUT.glob('*.png')))} files).")
+    print(f"Shop companion cards are checker-free ({len(shop_paths)} files).")
     return 0
 
 
