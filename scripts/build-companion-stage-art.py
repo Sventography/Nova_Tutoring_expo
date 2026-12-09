@@ -10,6 +10,7 @@ checker or a white fringe.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import sys
@@ -260,6 +261,26 @@ def main() -> int:
         reason = flag_baked_checker(path)
         if reason:
             shop_failures.append(f"SHOP {path.relative_to(ROOT)}: {reason}")
+    shop_spec = importlib.util.spec_from_file_location(
+        "shop_card_art",
+        ROOT / "scripts" / "build-shop-card-art.py",
+    )
+    shop_art = importlib.util.module_from_spec(shop_spec)
+    shop_spec.loader.exec_module(shop_art)
+    for path in shop_art.shop_item_assets():
+        if not path.is_file():
+            continue
+        image = Image.open(path).convert("RGBA")
+        pixels = np.array(image)
+        reason = shop_art.needs_cutout(
+            pixels[:, :, :3].astype(np.int16),
+            pixels[:, :, 3].astype(np.int16),
+        )
+        if reason:
+            shop_failures.append(f"SHOP {path.relative_to(ROOT)}: {reason}")
+        checker = flag_baked_checker(path)
+        if checker:
+            shop_failures.append(f"SHOP {path.relative_to(ROOT)}: {checker}")
     failures.extend(shop_failures)
     if failures:
         print("\n".join(failures))
