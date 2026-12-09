@@ -32,6 +32,11 @@ import { usePurchases } from "../context/PurchasesContext";
 import { useDailyDeal } from "../context/DailyDealContext";
 import { useCompanion } from "../context/CompanionContext";
 import CompanionShopExtras from "../components/CompanionShopExtras";
+import CompanionPresence from "../components/CompanionPresence";
+import {
+  legendaryVisualForId,
+  type PresenceMotion,
+} from "../components/companionStageArt";
 import { useAiPlan } from "../context/AiPlanContext";
 
 import {
@@ -2219,6 +2224,10 @@ function ShopCatalog() {
 
   const [activeEffect, setActiveEffect] = useState<CompanionEffectType>(null);
   const [effectKey, setEffectKey] = useState(0);
+  const [shopCue, setShopCue] = useState<{
+    kind: PresenceMotion;
+    token: number;
+  }>({ kind: "idle", token: 0 });
 
   const pinchDistanceRef = useRef<number | null>(null);
   const pinchBaseScaleRef = useRef<number>(1);
@@ -3600,26 +3609,14 @@ function ShopCatalog() {
 
     track("companion_click", { mode, id: floatingCompanion?.id });
 
-    switch (mode) {
-      case 0:
-        wiggleAction();
-        break;
-      case 1:
-        hopAction();
-        break;
-      case 2:
-        spinAction();
-        break;
-      case 3:
-        shimmyAction();
-        break;
-      case 4:
-      default:
-        swirlAction();
-        break;
-    }
-
-    if (activeEffect) setEffectKey((k) => k + 1);
+    const kinds: PresenceMotion[] = [
+      "hop",
+      "delight",
+      "lean",
+      "settle",
+      "delight",
+    ];
+    setShopCue({ kind: kinds[mode], token: Date.now() });
   }
 
   async function unequipCompanionNow(
@@ -3665,8 +3662,7 @@ function ShopCatalog() {
       pinchScaleRef.current = 1;
       pinchBaseScaleRef.current = 1;
       floatScale.setValue(1);
-
-      wiggleAction();
+      setShopCue({ kind: "delight", token: Date.now() });
     }
 
     setStripActiveId(id);
@@ -5425,67 +5421,6 @@ function ShopCatalog() {
         />
       )}
       {merchFeedback}
-
-      {floatingCompanion && (
-        <Animated.View
-          {...panResponder.panHandlers}
-          style={{
-            position: "absolute",
-            left: floatPos.x,
-            top: floatPos.y,
-            width: FLOAT_SIZE,
-            height: FLOAT_SIZE,
-            borderRadius: FLOAT_BORDER_RADIUS,
-            borderWidth: 2,
-            borderColor: NEON_BORDER,
-            backgroundColor: FLOAT_BG_COLOR,
-            overflow: "hidden",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 9998,
-            transform: [
-              { translateY: floatHop },
-              { translateX: shakeX },
-              { scale: floatScale },
-              { rotate: floatRotation },
-            ],
-          }}
-        >
-          <Pressable
-            style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
-            onPress={handleFloatingPress}
-          >
-            {floatingCompanion.image ? (
-              <Image
-                source={floatingCompanion.image}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  opacity: isWhiteLegendId(
-                    floatingCompanion.canonId || floatingCompanion.id
-                  )
-                    ? 0.9
-                    : 1,
-                }}
-                resizeMode="contain"
-              />
-            ) : (
-              <Text
-                style={{
-                  color: tokens.text as any,
-                  fontSize: 12,
-                  fontWeight: "700",
-                  textAlign: "center",
-                  paddingHorizontal: 4,
-                }}
-              >
-                {floatingCompanion.title}
-              </Text>
-            )}
-            <CompanionEffectOverlay type={activeEffect} effectKey={effectKey} />
-          </Pressable>
-        </Animated.View>
-      )}
     </LinearGradient>
   );
 }
