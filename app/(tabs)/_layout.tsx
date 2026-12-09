@@ -40,6 +40,7 @@ import FxOverlay from "../components/FxOverlay";
 import GlobalTextDefaults from "../components/GlobalTextDefaults";
 import CompanionMoments from "../components/CompanionMoments";
 import CompanionPresence from "../components/CompanionPresence";
+import CompanionDock from "../components/CompanionDock";
 import {
   presenceMotionFor,
   stageFrameFor,
@@ -1691,7 +1692,11 @@ function FriendshipProgressModal({
  * commonCompanionFriendship.ts. Legendary companions therefore keep their
  * previous interaction cycle and are not included in this system.
  */
-function FloatingCompanionOverlay() {
+function FloatingCompanionOverlay({
+  headerHeight,
+}: {
+  headerHeight: number;
+}) {
   const pathname = usePathname();
   const {
     activeCompanion,
@@ -2710,128 +2715,6 @@ function FloatingCompanionOverlay() {
     };
   }, []);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder:
-        () => true,
-      onMoveShouldSetPanResponder:
-        () => true,
-
-      onPanResponderGrant: () => {
-        tapCandidateRef.current = true;
-        draggingRef.current = false;
-        longPressTriggeredRef.current =
-          false;
-
-        if (longPressTimerRef.current) {
-          clearTimeout(
-            longPressTimerRef.current
-          );
-        }
-
-        if (profileRef.current) {
-          longPressTimerRef.current =
-            setTimeout(() => {
-              longPressTriggeredRef.current =
-                true;
-              tapCandidateRef.current = false;
-              void handlePet();
-            }, 560);
-        }
-      },
-
-      onPanResponderMove: (
-        _event,
-        gesture
-      ) => {
-        if (
-          Math.abs(gesture.dx) > 8 ||
-          Math.abs(gesture.dy) > 8
-        ) {
-          tapCandidateRef.current = false;
-          draggingRef.current = true;
-
-          if (
-            longPressTimerRef.current
-          ) {
-            clearTimeout(
-              longPressTimerRef.current
-            );
-            longPressTimerRef.current =
-              null;
-          }
-        }
-
-        pan.setValue({
-          x:
-            offsetRef.current.x +
-            gesture.dx,
-          y:
-            offsetRef.current.y +
-            gesture.dy,
-        });
-      },
-
-      onPanResponderRelease: () => {
-        if (longPressTimerRef.current) {
-          clearTimeout(
-            longPressTimerRef.current
-          );
-          longPressTimerRef.current = null;
-        }
-
-        if (
-          tapCandidateRef.current &&
-          !longPressTriggeredRef.current
-        ) {
-          try {
-            if (Platform.OS !== "web") {
-              void Haptics.impactAsync(
-                Haptics
-                  .ImpactFeedbackStyle
-                  .Light
-              );
-            }
-          } catch {}
-
-          queueTap();
-        } else if (
-          draggingRef.current
-        ) {
-          const current:
-            | { x: number; y: number }
-            | undefined = (
-            pan as any
-          ).__getValue?.();
-
-          if (current) {
-            offsetRef.current = current;
-          }
-        }
-
-        draggingRef.current = false;
-        longPressTriggeredRef.current =
-          false;
-      },
-
-      onPanResponderTerminate: () => {
-        if (longPressTimerRef.current) {
-          clearTimeout(
-            longPressTimerRef.current
-          );
-          longPressTimerRef.current = null;
-        }
-
-        draggingRef.current = false;
-        longPressTriggeredRef.current =
-          false;
-      },
-
-      onPanResponderTerminationRequest:
-        () => false,
-    })
-  ).current;
-
   if (!activeCompanion) return null;
 
   const speechAccent =
@@ -2849,11 +2732,8 @@ function FloatingCompanionOverlay() {
     isLegendary
   );
 
-  const legendaryEntranceScale =
-    legendaryEntrance.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0.94, 1],
-    });
+  const stackHeight =
+    frame.height + (isLegendary ? 46 : 0);
 
   const legendaryEntranceOpacity =
     legendaryEntrance.interpolate({
@@ -2863,26 +2743,43 @@ function FloatingCompanionOverlay() {
 
   return (
     <>
+      <CompanionDock
+        screenKey={pathname || "/"}
+        ownerKey={supabaseUserId || "guest"}
+        baseWidth={frame.width}
+        baseHeight={stackHeight}
+        topInset={headerHeight}
+        bottomExtra={
+          String(pathname || "").includes("ask")
+            ? 78
+            : 8
+        }
+        onTap={() => {
+          try {
+            if (Platform.OS !== "web") {
+              void Haptics.impactAsync(
+                Haptics.ImpactFeedbackStyle.Light
+              );
+            }
+          } catch {}
+          queueTap();
+        }}
+        onLongPress={
+          profile
+            ? () => {
+                void handlePet();
+              }
+            : undefined
+        }
+      >
       <Animated.View
-        style={[
-          S.companionWrap,
-          isLegendary &&
-            S.legendaryCompanionWrap,
-          {
-            opacity: isLegendary
-              ? legendaryEntranceOpacity
-              : 1,
-            transform: [
-              { translateX: pan.x },
-              { translateY: pan.y },
-              {
-                scale: isLegendary
-                  ? legendaryEntranceScale
-                  : 1,
-              },
-            ],
-          },
-        ]}
+        style={{
+          width: frame.width,
+          height: stackHeight,
+          opacity: isLegendary
+            ? legendaryEntranceOpacity
+            : 1,
+        }}
       >
         {speech ? (
           <View
@@ -2896,7 +2793,7 @@ function FloatingCompanionOverlay() {
                   speechAccent,
                 shadowColor:
                   speechAccent,
-                bottom: frame.height + 12,
+                bottom: stackHeight + 8,
               },
             ]}
           >
@@ -2936,11 +2833,10 @@ function FloatingCompanionOverlay() {
         ) : null}
 
         <View
-          {...panResponder.panHandlers}
           accessibilityRole="button"
           accessibilityLabel={`${
             activeCompanion.title || "Companion"
-          }. Tap for a hello.`}
+          }. Tap for a reaction. Drag to move. Pinch to resize.`}
           style={{
             width: frame.width,
             height: frame.height,
@@ -2983,11 +2879,15 @@ function FloatingCompanionOverlay() {
                 backgroundColor:
                   legendaryPresentation
                     .background,
-                top: frame.height + 6,
+                top: frame.height + 4,
+                width: frame.width,
+                minWidth: 0,
+                maxWidth: frame.width,
               },
             ]}
           >
             <Text
+              numberOfLines={2}
               style={[
                 S.legendaryStatusTitle,
                 {
@@ -3007,7 +2907,7 @@ function FloatingCompanionOverlay() {
               style={
                 S.legendaryStatusAbility
               }
-              numberOfLines={1}
+              numberOfLines={2}
             >
               {
                 legendaryPresentation
@@ -3045,6 +2945,7 @@ function FloatingCompanionOverlay() {
           </Pressable>
         ) : null}
       </Animated.View>
+      </CompanionDock>
 
       {profile ? (
         <FriendshipProgressModal
@@ -3451,7 +3352,7 @@ function InnerTabsLayout() {
         {Platform.OS !== "web" ? (
           <TouchCursorOverlay p={p} down={down} />
         ) : null}
-        <FloatingCompanionOverlay />
+        <FloatingCompanionOverlay headerHeight={headerHeight} />
         <CompanionMoments />
       </View>
     </View>

@@ -17,22 +17,22 @@ export type StageArt = {
 const ART: Record<string, StageArt> = {
   mechaowl: {
     source: require("../assets/companions/stage/mecha_owl.png"),
-    aspect: 1.0691,
+    aspect: 1.0603,
     kind: "cutout",
   },
   chronofox: {
     source: require("../assets/companions/stage/chrono_fox.png"),
-    aspect: 1.002,
+    aspect: 1.0039,
     kind: "cutout",
   },
   celestra: {
     source: require("../assets/companions/stage/celestra.png"),
-    aspect: 1.0753,
+    aspect: 1.0778,
     kind: "cutout",
   },
   axolotloracle: {
     source: require("../assets/companions/stage/axolotl_oracle.png"),
-    aspect: 1.1308,
+    aspect: 1.1068,
     kind: "cutout",
   },
   astralnova: {
@@ -47,12 +47,12 @@ const ART: Record<string, StageArt> = {
   },
   novabunnycoin: {
     source: require("../assets/companions/stage/nova_bunny_coin.png"),
-    aspect: 0.7625,
+    aspect: 0.7609,
     kind: "cutout",
   },
   novabunny: {
     source: require("../assets/companions/stage/nova_bunny_coin.png"),
-    aspect: 0.7625,
+    aspect: 0.7609,
     kind: "cutout",
   },
   balloons: {
@@ -67,7 +67,7 @@ const ART: Record<string, StageArt> = {
   },
   sleepymoon: {
     source: require("../assets/companions/stage/sleepy_moon.png"),
-    aspect: 0.7681,
+    aspect: 0.7653,
     kind: "cutout",
   },
   starblow: {
@@ -82,7 +82,7 @@ const ART: Record<string, StageArt> = {
   },
   starthrow: {
     source: require("../assets/companions/stage/star_throw.png"),
-    aspect: 0.7544,
+    aspect: 0.7548,
     kind: "cutout",
   },
   party3d2: {
@@ -122,7 +122,7 @@ const ART: Record<string, StageArt> = {
   },
   read: {
     source: require("../assets/companions/stage/read.png"),
-    aspect: 0.8351,
+    aspect: 0.8324,
     kind: "cutout",
   },
 };
@@ -168,8 +168,8 @@ export function stageArtForCompanion(
 }
 
 const FRAME = {
-  legendary: { width: 176, height: 198 },
-  common: { width: 142, height: 170 },
+  legendary: { width: 104, height: 116 },
+  common: { width: 88, height: 100 },
 };
 
 export function stageFrameFor(

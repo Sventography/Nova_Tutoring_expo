@@ -5421,39 +5421,6 @@ function ShopCatalog() {
         />
       )}
       {merchFeedback}
-
-      {floatingCompanion && (
-        <Animated.View
-          {...panResponder.panHandlers}
-          style={{
-            position: "absolute",
-            left: floatPos.x,
-            top: floatPos.y,
-            zIndex: 9998,
-            alignItems: "center",
-            justifyContent: "center",
-            transform: [{ scale: floatScale }],
-          }}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${floatingCompanion.title || "Companion"}. Tap for a hello.`}
-            onPress={handleFloatingPress}
-          >
-            <CompanionPresence
-              companionId={
-                floatingCompanion.canonId || floatingCompanion.id
-              }
-              image={floatingCompanion.image}
-              legendary={legendaryVisualForId(
-                floatingCompanion.canonId || floatingCompanion.id
-              )}
-              motion={shopCue.kind}
-              motionToken={shopCue.token}
-            />
-          </Pressable>
-        </Animated.View>
-      )}
     </LinearGradient>
   );
 }
