@@ -55,6 +55,7 @@ async function clearOwnerData(owner: string) {
     "@nova/ask/pending-withdrawal/" + encodeURIComponent(owner),
     ...["@nova/companion.active/", "@nova/active-companion/", "@nova/companion.friendship.v1/",
       "@nova/companion.friendship.daily.v1/"].map(prefix => prefix + owner),
+    "@nova/companion.pinnedCard.v1/" + owner,
     "@nova/coins:user:" + owner, "@nova/coins:user:" + owner + ":meta:v2",
     "@island/state.v2:" + owner, "@island/daily_login_xp_date.v2:" + owner,
     "@nova/dailyGreeting.v1:" + owner, "@nova/islandGuide.v2:" + owner,
@@ -68,6 +69,8 @@ async function clearOwnerData(owner: string) {
   prefixes.push("@nova/verified-quiz-complete/v1/" + owner + "/");
   prefixes.push(contentCacheOwnerPrefix(owner));
   prefixes.push("@nova/dailyQuests.v1:" + owner + ":");
+  prefixes.push("@nova/companion.dailyCheckIn.v1/" + owner + "/");
+  prefixes.push("@nova/companion.bondAction.v1/" + owner + "/");
   const owned = keys.filter(key => exact.has(key) || prefixes.some(prefix => key.startsWith(prefix)) ||
     (key.startsWith("@achieve/") && key.endsWith(".user." + owner)));
   await Promise.all([
