@@ -28,6 +28,7 @@ const chain = [
   '20261201081000_require_registration_eligibility.sql',
   '20261208120000_parent_corner.sql',
   '20261209040000_companion_interactions.sql',
+  '20261209180000_evening_build.sql',
 ];
 
 const kept = '00000000-0000-4000-8000-000000000001';
@@ -139,6 +140,14 @@ async function check() {
       db.query(`update public.profiles set companion_shield_charges = 0 where id = $1`, [kept]),
       /server-owned/
     );
+    await assert.rejects(
+      db.query(`insert into public.nova_campfire(user_id, logs_held) values ($1, 1)`, [kept]),
+      /permission denied|row-level security/
+    );
+    await assert.rejects(
+      db.query(`select public.nova_campfire($1, 'buy-log')`, [kept]),
+      /permission denied/
+    );
     await db.exec('reset role');
     assert.equal(Number((await db.query(`select companion_shield_charges as shield from public.profiles where id = $1`, [kept])).rows[0].shield), 1);
 
@@ -149,7 +158,11 @@ async function check() {
     ], 'a second apply does not reset shields or real names');
 
     await db.exec('set role service_role');
+    await db.exec(`insert into public.nova_campfire(user_id, logs_held) values ('${kept}', 0)`);
+    await db.exec(`insert into public.nova_adventure_bosses(user_id, adventure_id, cosmetic_id) values ('${kept}', 'silent-film', 'cosmetic:boss-film-slate')`);
     assert.equal((await db.query(`select public.nova_erase_account_data($1) as erased`, [kept])).rows[0].erased, true);
+    assert.equal((await db.query('select count(*)::int as n from public.nova_campfire where user_id = $1', [kept])).rows[0].n, 0);
+    assert.equal((await db.query('select count(*)::int as n from public.nova_adventure_bosses where user_id = $1', [kept])).rows[0].n, 0);
     assert.equal((await db.query('select count(*)::int as n from public.profiles where id = $1', [kept])).rows[0].n, 0);
     assert.equal((await db.query('select count(*)::int as n from public.transactions where user_id = $1', [realName])).rows[0].n, 1);
     assert.equal((await db.query('select count(*)::int as n from public.profiles where id = $1', [realName])).rows[0].n, 1);
@@ -170,7 +183,8 @@ async function check() {
       grant select, update on public.profiles to service_role;
       grant select, insert on public.purchases to service_role;
     `);
-    await duplicates.exec(fs.readFileSync(path.join(root, chain.at(-1)), 'utf8'));
+    await duplicates.exec(fs.readFileSync(path.join(root, '20261209040000_companion_interactions.sql'), 'utf8'));
+    await duplicates.exec(fs.readFileSync(path.join(root, '20261209180000_evening_build.sql'), 'utf8'));
     assert.equal((await duplicates.query(`select indexname from pg_indexes where indexname = 'purchases_user_item_uidx'`)).rows.length, 0);
     await duplicates.exec('set role service_role');
     const bought = await duplicates.query(`select public.nova_buy_companion_cosmetic($1, 'cosmetic:night-keepsake') as result`, [kept]);

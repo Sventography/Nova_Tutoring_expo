@@ -4,6 +4,8 @@ import { useTheme } from "../context/ThemeContext";
 import { choosePath, startAdventure, advanceAdventure, type Adventure } from "../_lib/adventureModel";
 
 import { adventureKey, readAdventure, saveAdventure } from "../../features/discover/adventureCheckpoint";
+import { isChapterGate, parseBoss, type BossQuiz } from "../../features/discover/bossGate";
+import { verifiedWalletRequest } from "../../features/commerce/verifiedWalletRequest";
 import { emitCompanionActivity } from "../_lib/companionActivity";
 
 export default function LearningAdventure({ owner, adventure, onExit, onComplete, completed, saving, ready, saveStatus, onRetryLoad }: { owner: string | null; adventure: Adventure; onExit: () => void; onComplete: () => void; completed: boolean; saving: boolean; ready: boolean; saveStatus: string; onRetryLoad: () => void }) {
@@ -15,7 +17,13 @@ export default function LearningAdventure({ owner, adventure, onExit, onComplete
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [writing, setWriting] = useState(false);
+  const [bossCleared, setBossCleared] = useState(false);
+  const [bossOff, setBossOff] = useState(false);
+  const [bossQuiz, setBossQuiz] = useState<BossQuiz | null>(null);
+  const [bossPicks, setBossPicks] = useState<[number | null, number | null]>([null, null]);
+  const [bossNote, setBossNote] = useState("");
   const pending = useRef(false);
+  const pendingNext = useRef<{ next: ReturnType<typeof startAdventure>; finish: boolean } | null>(null);
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
@@ -25,6 +33,7 @@ export default function LearningAdventure({ owner, adventure, onExit, onComplete
       if (!live) return;
       setRun(next.run);
       setSelected(next.selected);
+      setBossCleared(next.bossCleared);
       setLoaded(true);
     }).catch(() => { if (live) setError("Could not load this adventure."); });
     return () => { live = false; active.current = false; };
@@ -56,11 +65,72 @@ export default function LearningAdventure({ owner, adventure, onExit, onComplete
     </Pressable>
   );
   function reset() { void checkpoint(startAdventure(adventure), null); }
-  function continueStory() {
-    if(selected===null)return;
-    const next=advanceAdventure(adventure,run,selected);
-    if(next===run)return;
-    void checkpoint(next, null, !adventure.scenes[next.sceneId].choices.length);
+  async function openBoss(next: ReturnType<typeof startAdventure>, finish: boolean) {
+    if (!owner) return false;
+    try {
+      const gate = parseBoss(await verifiedWalletRequest(owner, "boss", { adventure_id: adventure.id }));
+      if (!active.current) return true;
+      if (gate.status === "closed") { setBossOff(true); return false; }
+      if (gate.status === "cleared" || gate.status === "applied" || gate.status === "duplicate") {
+        setBossCleared(true);
+        await saveAdventure(key, run, selected, true);
+        return false;
+      }
+      if (gate.status === "quiz") {
+        pendingNext.current = { next, finish };
+        setBossQuiz(gate);
+        setBossPicks([null, null]);
+        return true;
+      }
+    } catch {
+      if (bossCleared) return false;
+      if (active.current) setError("The chapter checkpoint needs a connection. Try again.");
+      return true;
+    }
+    return false;
+  }
+  async function answerBoss() {
+    if (!owner || !bossQuiz || bossPicks[0] === null || bossPicks[1] === null || writing || pending.current) return;
+    setWriting(true);
+    setBossNote("");
+    try {
+      const gate = parseBoss(await verifiedWalletRequest(owner, "boss", {
+        adventure_id: adventure.id, choices: [bossPicks[0], bossPicks[1]],
+      }));
+      if (!active.current) return;
+      if (gate.status === "incorrect") {
+        setBossNote("Those answers keep this chapter closed.");
+        return;
+      }
+      if (gate.status === "applied" || gate.status === "duplicate" || gate.status === "cleared") {
+        const pendingGate = pendingNext.current;
+        setBossCleared(true);
+        setBossQuiz(null);
+        setBossNote(gate.status === "applied" ? "Chapter 2 is open, and a rare keepsake is yours." : "Chapter 2 is open.");
+        if (pendingGate) {
+          await saveAdventure(key, run, selected, true);
+          setWriting(false);
+          void checkpoint(pendingGate.next, null, pendingGate.finish);
+        }
+      }
+    } catch {
+      if (active.current) setBossNote("The checkpoint could not be confirmed. Try again.");
+    } finally {
+      if (active.current) setWriting(false);
+    }
+  }
+  async function continueStory() {
+    if (selected === null || writing || pending.current) return;
+    const next = advanceAdventure(adventure, run, selected);
+    if (next === run) return;
+    const finish = !adventure.scenes[next.sceneId].choices.length;
+    if (owner && !bossOff && isChapterGate(adventure.id, run.sceneId, adventure.start)) {
+      setWriting(true);
+      const waiting = await openBoss(next, finish);
+      if (active.current) setWriting(false);
+      if (waiting) return;
+    }
+    void checkpoint(next, null, finish);
   }
   if (!loaded) return <View style={s.panel}>
     <Text style={ink}>{error || "Opening your saved adventure…"}</Text>
@@ -76,7 +146,19 @@ export default function LearningAdventure({ owner, adventure, onExit, onComplete
       <Text style={[s.kicker,ink]}>YOUR CHOICE</Text>
       <Text style={[s.label,ink]}>{response.label}</Text>
       <Text accessibilityLiveRegion="polite" style={[s.body,ink]}>{response.feedback}</Text>
-      {action("Continue the story",continueStory,writing)}
+      {bossQuiz ? <View style={s.feedback}>
+        <Text style={[s.kicker,ink]}>CHAPTER CHECK</Text>
+        {bossQuiz.prompts.map((item, index) => <View key={item.prompt} style={s.feedback}>
+          <Text style={[s.label,ink]}>{item.prompt}</Text>
+          {item.choices.map((choice, choiceIndex) => action((bossPicks[index] === choiceIndex ? "• " : "") + choice, () => setBossPicks(current => {
+            const picks: [number | null, number | null] = [current[0], current[1]];
+            picks[index] = choiceIndex;
+            return picks;
+          }), writing))}
+        </View>)}
+        {action(writing ? "Checking…" : "Open the next chapter", () => void answerBoss(), writing || bossPicks[0] === null || bossPicks[1] === null)}
+        {!!bossNote && <Text accessibilityLiveRegion="polite" style={ink}>{bossNote}</Text>}
+      </View> : action("Continue the story",() => void continueStory(),writing)}
       {action("Try another choice",()=>void checkpoint(run,null),writing)}
     </View> : scene.choices.length ? scene.choices.map((choice,index)=>
       <Pressable key={index} accessibilityRole="button" disabled={writing} onPress={()=>void checkpoint(run,index)}

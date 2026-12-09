@@ -28,6 +28,8 @@ import {
 } from "../features/parentCorner/pin";
 import { formatDuration, formatWeekRange, type WeeklySummary } from "../features/parentCorner/summary";
 import { loadWeeklySummary } from "./parentCorner/loadWeeklySummary";
+import { duelSummary, type DuelResult } from "../features/riddles/duel";
+import { readDuels } from "../features/riddles/duelStore";
 
 async function readLocalPin(accountId: string): Promise<PinRecord | null> {
   const raw = await AsyncStorage.getItem(parentCornerPinKey(accountId));
@@ -91,6 +93,7 @@ export default function ParentCornerScreen() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<WeeklySummary | null>(null);
+  const [duels, setDuels] = useState<DuelResult[]>([]);
   const [summaryError, setSummaryError] = useState("");
 
   useEffect(() => {
@@ -126,6 +129,7 @@ export default function ParentCornerScreen() {
     setSummaryError("");
     try {
       setSummary(await loadWeeklySummary(accountId));
+      setDuels(await readDuels(accountId));
     } catch {
       setSummaryError("Weekly progress could not be read on this device.");
     }
@@ -264,6 +268,16 @@ export default function ParentCornerScreen() {
 
       {ready && loaded && gate === "unlocked" && !summary && !summaryError ? <ActivityIndicator color={tokens.accent} /> : null}
       {ready && loaded && gate === "unlocked" && summary ? <SummaryCard summary={summary} /> : null}
+      {ready && loaded && gate === "unlocked" && duels.length > 0 ? (
+        <View style={card}>
+          <Text style={[S.section, ink]}>Riddle duels</Text>
+          {duels.slice(0, 6).map(duel => (
+            <Text key={duel.playedAt + duel.opponent} style={[S.body, ink]}>
+              {duelSummary(duel)}
+            </Text>
+          ))}
+        </View>
+      ) : null}
       {ready && loaded && gate === "unlocked" && summaryError ? <Text style={[S.body, ink]}>{summaryError}</Text> : null}
     </ScrollView>
   );

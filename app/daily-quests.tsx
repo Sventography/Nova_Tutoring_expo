@@ -31,6 +31,7 @@ import {
 import {
   useToast,
 } from "./context/ToastContext";
+import QuestCampfire from "./components/QuestCampfire";
 
 export default function DailyQuestsScreen() {
   const router =
@@ -272,6 +273,7 @@ export default function DailyQuestsScreen() {
                   %
                 </Text>
               </View>
+              <QuestCampfire />
             </View>
 
             {quests.map(
@@ -610,6 +612,7 @@ const styles =
       borderRadius: 18,
       padding: 16,
       flexDirection: "row",
+      flexWrap: "wrap",
       alignItems: "center",
       justifyContent:
         "space-between",
