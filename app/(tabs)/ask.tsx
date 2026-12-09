@@ -49,6 +49,7 @@ import {
   clearAskMemory,
 } from "../_lib/askPrivacy";
 import { clearAskTranscript, loadAskTranscript, saveAskTranscript } from "../_lib/askTranscript";
+import { bubblePersonality, reconcileExperienceThread } from "../_lib/askExperience";
 import { emitCompanionActivity, emitCompanionStudyContext } from "../_lib/companionActivity";
 import {
   beginRecording,
@@ -1206,7 +1207,7 @@ const PERSONALITY_OPTIONS: PersonalityOption[] = [
 ];
 
 function getPersonalityOption(
-  key: PersonalityKey | null | undefined
+  key: string | null | undefined
 ): PersonalityOption {
   return (
     PERSONALITY_OPTIONS.find((option) => option.key === key) ??
@@ -1748,14 +1749,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const activeExperience = getPersonalityOption(activePersonality);
 
-  const [messages, setMessages] = useState<Msg[]>([
-    {
-      id: "sys1",
-      role: "assistant",
-      text: getPersonalityOption("encouraging").greeting,
-      personality: "encouraging",
-    },
-  ]);
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [transcriptLoaded, setTranscriptLoaded] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1784,9 +1779,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const accountId = isAiGuest ? null : session?.user?.id ?? null;
   const accountToken = accountId ? session?.access_token ?? null : null;
   currentAccount.current = accountId;
-  const initializedExperienceRef = useRef(false);
-  const previousExperienceRef =
-    useRef<PersonalityKey>("encouraging");
+  const appliedPersonalityRef = useRef<PersonalityKey | null>(null);
+  const experienceGreetings = useMemo(
+    () => Object.fromEntries(PERSONALITY_OPTIONS.map((option) => [option.key, option.greeting])),
+    []
+  );
 
   useEffect(() => {
     void removeLegacyLocalAskCounts();
@@ -1806,22 +1803,18 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     };
   }, []);
 
-  const transcriptReady = useRef(false);
   const transcriptOwner = accountId ?? "guest";
   useEffect(() => {
     let live = true;
-    transcriptReady.current = false;
+    setTranscriptLoaded(false);
+    appliedPersonalityRef.current = null;
     void loadAskTranscript(transcriptOwner).then(saved => {
       if (!live) return;
-      if (saved?.length) setMessages(saved as Msg[]);
-      transcriptReady.current = true;
-    }).catch(() => { transcriptReady.current = true; });
+      setMessages(saved?.length ? saved as Msg[] : []);
+      setTranscriptLoaded(true);
+    }).catch(() => { if (live) setTranscriptLoaded(true); });
     return () => { live = false; };
   }, [transcriptOwner]);
-  useEffect(() => {
-    if (!transcriptReady.current) return;
-    void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
-  }, [messages, transcriptOwner]);
 
   useEffect(() => {
     setMemoryTier(askMemoryTier || "free");
@@ -1829,48 +1822,33 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   }, [askMemoryTier, askMemoryLimit]);
 
   useEffect(() => {
-    const experience = getPersonalityOption(activePersonality);
-
-    if (!initializedExperienceRef.current) {
-      initializedExperienceRef.current = true;
-      previousExperienceRef.current = activePersonality;
-
-      setMessages((current) => {
-        const hasConversation = current.some(
-          (message) => message.role === "user"
-        );
-
-        if (hasConversation) return current;
-
-        return [
-          {
-            id: "sys1",
-            role: "assistant",
-            text: experience.greeting,
-            personality: activePersonality,
-          },
-        ];
-      });
-
+    // Wait until the saved transcript and purchase ownership have both landed.
+    // Committing the first personality (often the encouraging fallback, or a
+    // cached experience) and then treating the real selection as a switch left
+    // the previous greeting on screen.
+    if (!transcriptLoaded || purchasesReady === false) return;
+    const result = reconcileExperienceThread(
+      messages,
+      activePersonality,
+      appliedPersonalityRef.current,
+      experienceGreetings
+    );
+    appliedPersonalityRef.current = result.previousPersonality as PersonalityKey;
+    if (result.messages !== messages) {
+      setMessages(result.messages);
       return;
     }
+    void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
+  }, [messages, transcriptLoaded, purchasesReady, activePersonality, transcriptOwner, experienceGreetings]);
 
-    if (previousExperienceRef.current === activePersonality) {
-      return;
-    }
-
-    previousExperienceRef.current = activePersonality;
-
-    setMessages((current) => [
-      ...current,
-      {
-        id: `mode-${Date.now()}`,
-        role: "system",
-        text: `${experience.label} Nova activated — ${experience.switchMessage}`,
-        personality: activePersonality,
-      },
-    ]);
-  }, [activePersonality]);
+  const visibleMessages = (!transcriptLoaded || purchasesReady === false)
+    ? []
+    : reconcileExperienceThread(
+        messages,
+        activePersonality,
+        appliedPersonalityRef.current,
+        experienceGreetings
+      ).messages;
 
   useEffect(() => {
     const showSub = Keyboard.addListener("keyboardDidShow", () => {
@@ -1881,12 +1859,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   useEffect(() => {
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
-  }, [messages]);
+  }, [visibleMessages]);
 
   const visibleError = error;
   const aiLimitReached = !aiPlanLoading && questionsRemaining <= 0;
 
-  const lastMessage = messages[messages.length - 1];
+  const lastMessage = visibleMessages[visibleMessages.length - 1];
   const inArchiveEnding = lastMessage?.archiveFramed === true && lastMessage.text.endsWith(CHAPTER_PROMPT);
 
   const presentMeteredAsk = useCallback(async (
@@ -2116,7 +2094,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           const followingArchive = lastMessage?.role === "assistant" && lastMessage.novaIntrusion === true;
           archive = await resolveArchiveReply(trimmed, inArchiveEnding, followingArchive, archiveOwner);
           if (!archive && isLegacyArchiveQuestion(trimmed, followingArchive)) {
-            localReply = await resolveLocalArgReply(trimmed, messages, archiveOwner);
+            localReply = await resolveLocalArgReply(trimmed, visibleMessages, archiveOwner);
           }
           if (localReply) {
             archive = localReply === ARG_ACT1_FINALE_REPLY
@@ -2199,7 +2177,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       lastMessage,
       refreshCoins,
       refreshArchiveOwnership,
-      messages,
+      visibleMessages,
         onServerQuizAchievementsEligible,
       askAchievementsServerBacked,
       refreshServerAskAchievements,
@@ -2323,7 +2301,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
     if (item.role === "system") {
       const systemExperience = getPersonalityOption(
-        item.personality ?? activePersonality
+        bubblePersonality(item.personality)
       );
 
       return (
@@ -2358,7 +2336,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     }
 
     const bubbleExperience = getPersonalityOption(
-      item.personality ?? activePersonality
+      bubblePersonality(item.personality)
     );
     const align = isUser ? "flex-end" : "flex-start";
 
@@ -2839,7 +2817,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 flex: 1,
                 minHeight: 0,
               }}
-              data={messages}
+              data={visibleMessages}
               keyExtractor={(m) => m.id}
               renderItem={renderItem}
               contentContainerStyle={{

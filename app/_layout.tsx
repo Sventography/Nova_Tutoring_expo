@@ -5,7 +5,7 @@ import "react-native-reanimated";
 
 import React, { useEffect } from "react";
 
-import { Slot } from "expo-router";
+import { Stack } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import AppProviders from "./AppProviders";
@@ -26,7 +26,16 @@ export default function RootLayout() {
           <AiPlanProvider>
             <FxProvider>
                 <ThemeOverlay />
-                <Slot />
+                <Stack
+                  screenOptions={{
+                    headerShown: false,
+                    gestureEnabled: true,
+                    contentStyle: { backgroundColor: "#06121a" },
+                  }}
+                >
+                  <Stack.Screen name="index" options={{ gestureEnabled: false }} />
+                  <Stack.Screen name="(tabs)" options={{ gestureEnabled: false }} />
+                </Stack>
               </FxProvider>
           </AiPlanProvider>
         </AppProviders>

@@ -3,6 +3,8 @@ import {
   ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "../_lib/screenChrome";
 import { useUser } from "../context/UserContext";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import {
@@ -37,6 +39,7 @@ const emptyCertificate = (accountLink: AccountLink | null): CertificateState => 
 /** Unlinked QR destination. The opaque code is never displayed or used as a grant. */
 export default function CollectorCertificate() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ code?: string | string[] }>();
   const [linkCode, setLinkCode] = useState<string | null>(null);
   // On web a query string could leak through requests/referrers; ignore it.
@@ -160,7 +163,7 @@ export default function CollectorCertificate() {
   const castleWaitingToPlace = isOwner && getInventoryCount(COLLECTOR_REWARD_ID) > 0;
 
   return (
-    <ScrollView style={styles.page} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.page} contentContainerStyle={[styles.content, { paddingTop: topSafePadding(insets.top, 22) }]}>
       <Text style={styles.kicker}>NOVA // ARCHIVE</Text>
       <Text style={styles.title}>Nora's Last Lantern</Text>
       <Text style={styles.stars}>✦  ·  ✦  ·  ✦</Text>
@@ -295,7 +298,7 @@ function errorMessage(error: unknown): string {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: "#120d22" },
-  content: { flexGrow: 1, alignItems: "center", paddingHorizontal: 22, paddingTop: 56, paddingBottom: 50 },
+  content: { flexGrow: 1, alignItems: "center", paddingHorizontal: 22, paddingBottom: 50 },
   kicker: { color: "#bfa6df", letterSpacing: 4, fontSize: 11, fontWeight: "700" },
   title: { color: "#f8e8bb", fontSize: 30, fontWeight: "700", textAlign: "center", marginTop: 18 },
   stars: { color: "#e9bd65", fontSize: 21, letterSpacing: 6, marginTop: 23, marginBottom: 30 },
@@ -314,7 +317,7 @@ const styles = StyleSheet.create({
   guideTitle: { color: "#f5d58e", fontSize: 16, fontWeight: "800", textAlign: "center" },
   guideBody: { color: "#e8dcef", fontSize: 14, lineHeight: 23, marginTop: 12, textAlign: "left" },
   loader: { alignItems: "center", marginTop: 24 },
-  button: { backgroundColor: "#f0cb81", borderRadius: 14, paddingVertical: 16, paddingHorizontal: 25, marginTop: 28 },
+  button: { backgroundColor: "#f0cb81", borderRadius: 14, minHeight: BACK_TAP_TARGET, paddingVertical: 16, paddingHorizontal: 25, marginTop: 28 },
   disabled: { opacity: 0.6 },
   buttonLabel: { color: "#1b1231", fontSize: 15, fontWeight: "800", textAlign: "center" },
   footer: { color: "#86759c", fontSize: 10, letterSpacing: 2, marginTop: 48 },

@@ -2,6 +2,8 @@ import FooterDonate from "@/components/FooterDonate";
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, FlatList, Pressable } from "react-native";
 import { useLocalSearchParams, Link } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "../_lib/screenChrome";
 import { getTopicById } from "../constants/flashcards";
 import { getTopics, getCardsById, toQA } from "../_lib/flashcards";
 import { useCollections } from "../context/CollectionsContext";
@@ -49,6 +51,7 @@ function CardView({
 }
 
 export default function TopicScreen() {
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { addCard, topics } = useCollections();
   const topic = useMemo(() => {
@@ -66,14 +69,14 @@ export default function TopicScreen() {
   const savedCards = topics.find(t => t.id === id)?.cards ?? [];
   if (!topic)
     return (
-      <View style={s.c}>
+      <View style={[s.c, { paddingTop: topSafePadding(insets.top, 12) }]}>
         <Text style={s.tt}>Topic not found</Text>
         <Link style={s.backT} href="/topics">Browse flashcards</Link>
         <FooterDonate />
       </View>
     );
   return (
-    <View style={s.c}>
+    <View style={[s.c, { paddingTop: topSafePadding(insets.top, 12) }]}>
       <Link href="/topics" asChild>
         <Pressable style={s.back}>
           <Text style={s.backT}>← Topics</Text>
@@ -103,7 +106,6 @@ const s = StyleSheet.create({
   c: {
     flex: 1,
     backgroundColor: "#0b0b16",
-    paddingTop: 12,
     paddingHorizontal: 12,
   },
   tt: {
@@ -118,8 +120,9 @@ const s = StyleSheet.create({
     left: 16,
     bottom: 16,
     zIndex: 10,
+    minHeight: BACK_TAP_TARGET,
+    justifyContent: "center",
     paddingHorizontal: 12,
-    paddingVertical: 8,
     borderWidth: 2,
     borderColor: "#0ff",
     borderRadius: 10,

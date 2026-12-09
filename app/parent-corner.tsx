@@ -10,6 +10,8 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { useTheme } from "./context/ThemeContext";
@@ -77,6 +79,7 @@ async function clearRemotePin(accountId: string): Promise<boolean> {
 
 export default function ParentCornerScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { tokens } = useTheme();
   const { ready, session } = useUser();
   const accountId = session?.user?.id ?? null;
@@ -208,7 +211,7 @@ export default function ParentCornerScreen() {
   const card = [S.card, { borderColor: tokens.border, backgroundColor: tokens.card }];
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: tokens.bg || tokens.gradient?.[0] || "#000" }} contentContainerStyle={S.page}>
+    <ScrollView style={{ flex: 1, backgroundColor: tokens.bg || tokens.gradient?.[0] || "#000" }} contentContainerStyle={[S.page, { paddingTop: topSafePadding(insets.top, 20) }]}>
       <Pressable onPress={() => router.push("/account")} style={S.back}>
         <Text style={{ color: tokens.accent, fontWeight: "700" }}>Account</Text>
       </Pressable>
@@ -318,7 +321,7 @@ export default function ParentCornerScreen() {
 
 const S = StyleSheet.create({
   page: { padding: 20, paddingBottom: 48, gap: 12 },
-  back: { alignSelf: "flex-start", paddingVertical: 4 },
+  back: { alignSelf: "flex-start", minHeight: BACK_TAP_TARGET, justifyContent: "center" },
   title: { fontSize: 28, fontWeight: "800" },
   lead: { fontSize: 16, lineHeight: 22 },
   card: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 10 },
