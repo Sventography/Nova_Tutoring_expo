@@ -66,6 +66,12 @@ import {
   stopSpeaking,
   type VoiceClip,
 } from "../_lib/askVoice";
+import {
+  planVoiceTurn,
+  VOICE_RECORDING_STATUS,
+  VOICE_RETRY_MESSAGE,
+  VOICE_TRANSCRIBING_STATUS,
+} from "../_lib/voiceTurn";
 import { isOnline, subscribeConnectivity } from "../_lib/connectivity";
 import type { Audio } from "expo-av";
 import { BACKEND_URL } from "../utils/ask";
@@ -1782,6 +1788,9 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const recordingRef = useRef<Audio.Recording | null>(null);
   const recordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submitRecordingRef = useRef<() => Promise<void>>(async () => {});
+  const heldVoiceRef = useRef<VoiceClip | null>(null);
+  const [transcribing, setTranscribing] = useState(false);
+  const [voiceRetryReady, setVoiceRetryReady] = useState(false);
   const spokenRepliesRef = useRef(true);
   const archiveChallenge = useRef<string | null>(null);
   const currentAccount = useRef<string | null>(null);
@@ -1898,10 +1907,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       setError(apiRes.error || "Something went wrong.");
       setErrorCode(apiRes.data?.code ?? null);
       const heard = apiRes.data?.transcript?.trim();
-      if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId) {
+      if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId && !heard) {
         setMessages(current => current.filter(message => message.id !== existingMessageId));
         setInput(current => current || fallbackText);
-      } else if (heard && apiRes.data?.code !== "AI_MONTHLY_LIMIT_REACHED") {
+      } else if (!existingMessageId && heard && apiRes.data?.code !== "AI_MONTHLY_LIMIT_REACHED") {
         setInput(current => current || heard);
       }
       if (apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED") {
@@ -2223,6 +2232,79 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     }
   };
 
+  const holdVoiceClip = (clip: VoiceClip) => {
+    heldVoiceRef.current = clip;
+    setVoiceRetryReady(true);
+  };
+
+  const clearHeldVoice = () => {
+    heldVoiceRef.current = null;
+    setVoiceRetryReady(false);
+  };
+
+  const sendVoiceClip = async (clip: VoiceClip) => {
+    if (sendLock.current) {
+      holdVoiceClip(clip);
+      return;
+    }
+    if (await blockLiveTutoring()) {
+      holdVoiceClip(clip);
+      return;
+    }
+    if (aiLimitReached) {
+      holdVoiceClip(clip);
+      setError("You've reached the Nova AI question limit for this period.");
+      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+      return;
+    }
+    if (!isOnline()) {
+      holdVoiceClip(clip);
+      setErrorCode("VOICE_TRANSCRIPT_FAILED");
+      setError("You're offline. This recording is still here. Tap Retry when Nova reconnects.");
+      return;
+    }
+    sendLock.current = true;
+    setLoading(true);
+    setTranscribing(true);
+    setVoiceRetryReady(false);
+    setError(null);
+    setErrorCode(null);
+    stopSpeaking();
+    setSpeaking(false);
+    try {
+      const askedAt = Date.now();
+      const apiRes = await callAskApi("", activePersonality, accountToken, clip);
+      if (currentAccount.current !== accountId) return;
+      const plan = planVoiceTurn({
+        ok: apiRes.ok,
+        transcript: apiRes.data?.transcript,
+        answer: apiRes.data?.answer,
+      });
+      if (plan.retry || !plan.transcript) {
+        holdVoiceClip(clip);
+        setErrorCode("VOICE_TRANSCRIPT_FAILED");
+        setError(VOICE_RETRY_MESSAGE);
+        return;
+      }
+      clearHeldVoice();
+      const userId = `voice-${askedAt}`;
+      setMessages((current) => (
+        current.some((message) => message.id === userId)
+          ? current
+          : [...current, { id: userId, role: "user" as const, text: plan.transcript }]
+      ));
+      await presentMeteredAsk(apiRes, plan.transcript, userId, askedAt);
+    } catch {
+      holdVoiceClip(clip);
+      setErrorCode("VOICE_TRANSCRIPT_FAILED");
+      setError(VOICE_RETRY_MESSAGE);
+    } finally {
+      sendLock.current = false;
+      setLoading(false);
+      setTranscribing(false);
+    }
+  };
+
   const submitRecording = async () => {
     const active = recordingRef.current;
     recordingRef.current = null;
@@ -2240,35 +2322,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       setError("We couldn't hear a question. Try again, or type it.");
       return;
     }
-    if (sendLock.current) return;
-    if (await blockLiveTutoring()) return;
-    if (aiLimitReached) {
-      setError("You've reached the Nova AI question limit for this period.");
-      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
-      return;
-    }
-    if (!isOnline()) {
-      setError("You're offline. This recording was not sent. Ask again when Nova reconnects.");
-      return;
-    }
-    sendLock.current = true;
-    setLoading(true);
-    setError(null);
-    setErrorCode(null);
-    stopSpeaking();
-    setSpeaking(false);
-    try {
-      const askedAt = Date.now();
-      const apiRes = await callAskApi("", activePersonality, accountToken, clip);
-      if (currentAccount.current !== accountId) return;
-      await presentMeteredAsk(apiRes, "", null, askedAt);
-    } catch (voiceError: any) {
-      setErrorCode(null);
-      setError(voiceError?.message || "Something went wrong.");
-    } finally {
-      sendLock.current = false;
-      setLoading(false);
-    }
+    await sendVoiceClip(clip);
   };
 
   submitRecordingRef.current = submitRecording;
@@ -2302,6 +2356,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       setSpeaking(false);
       const next = await beginRecording();
       recordingRef.current = next;
+      clearHeldVoice();
       setRecording(true);
       setError(null);
       setErrorCode(null);
@@ -2850,7 +2905,26 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               }
               onScrollBeginDrag={Keyboard.dismiss}
               ListFooterComponent={
-                loading ? (
+                recording || transcribing ? (
+                  <View style={{ alignItems: "flex-end", paddingHorizontal: 12, marginVertical: 6 }}>
+                    <View
+                      accessibilityLiveRegion="polite"
+                      style={{
+                        maxWidth: "88%",
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        borderColor: tokens.border,
+                        paddingHorizontal: 12,
+                        paddingVertical: 11,
+                        backgroundColor: tokens.isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.06)",
+                      }}
+                    >
+                      <Text style={{ color: tokens.text, fontWeight: "700" }}>
+                        {recording ? VOICE_RECORDING_STATUS : VOICE_TRANSCRIBING_STATUS}
+                      </Text>
+                    </View>
+                  </View>
+                ) : loading ? (
                   <NovaThinking
                     key={activeExperience.key}
                     experience={activeExperience}
@@ -2881,7 +2955,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               ) : null}
               {recording ? (
                 <Text style={{ color: tokens.text, marginBottom: 8 }}>
-                  Listening… tap the microphone again to send. Recording stops after one minute.
+                  {VOICE_RECORDING_STATUS} Recording stops after one minute.
                 </Text>
               ) : null}
               {discoveryPrompt && (
@@ -2996,6 +3070,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                         ? "Your guest Nova AI trial is complete."
                         : errorCode === "AI_MONTHLY_LIMIT_REACHED"
                         ? "You've reached this period's Nova AI limit."
+                        : errorCode === "VOICE_TRANSCRIPT_FAILED"
+                        ? "We couldn't transcribe that recording."
                         : errorCode === "MIC_DENIED"
                         ? "Voice input is unavailable."
                         : "Nova could not answer that just now."}
@@ -3021,12 +3097,26 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                         </Text>
                       </Pressable>
                     ) : null}
+                    {voiceRetryReady ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry recording"
+                        onPress={() => {
+                          const clip = heldVoiceRef.current;
+                          if (clip) void sendVoiceClip(clip);
+                        }}
+                        style={{ marginTop: 8, minHeight: 44, justifyContent: "center" }}
+                      >
+                        <Text style={{ color: "#FDE68A", fontWeight: "800" }}>Retry</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
 
                   <Pressable
                     onPress={() => {
                       setError(null);
                       setErrorCode(null);
+                      clearHeldVoice();
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Dismiss error"

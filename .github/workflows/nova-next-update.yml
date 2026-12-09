@@ -36,6 +36,7 @@ jobs:
           node scripts/test-screen-chrome.cjs
           node scripts/test-ask-experience.cjs
           node scripts/test-ask-chrome.cjs
+          node scripts/test-voice-turn.cjs
       - name: Validate ARG Act I sequential finale
         run: node scripts/test-arg-act1-finale.cjs
       - name: Validate earned ARG evidence index
