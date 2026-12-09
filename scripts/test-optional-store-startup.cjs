@@ -165,6 +165,7 @@ async function plans() {
     '../_lib/askPrivacy': {useAskPrivacy: () => ({granted: permission})},
     './UserContext': {useUser: () => ({supabaseUserId: owner, ready: true})},
     '../_lib/aiSubscriptionIap': {refreshNovaAiSubscriptionOnServer: () => {reconciliations++;}},
+    '../_lib/profileReadBatch': {batchProfileRead: (_user, columns, run) => run(columns)},
   }));
   const render = async () => (await rendererState.render(() => AiPlanProvider({children: 'lessons'}))).props.value;
   assert.equal((await render()).subscriptionStatus, 'guest');

@@ -22,6 +22,9 @@ import { useLegendaryCompanions } from "../hooks/useLegendaryCompanions";
 import { useIsland } from "../context/IslandContext";
 import { useAchievements } from "../context/AchievementsContext";
 import { useServerBrainteaserEconomy } from "../hooks/useServerBrainteaserEconomy";
+import { useUser } from "../context/UserContext";
+import { contentCacheKey, readContent, ttlUntilLocalMidnight, writeContent } from "../_lib/deviceCache";
+import { isOnline, noteTransportFailure, noteTransportSuccess, subscribeConnectivity } from "../_lib/connectivity";
 
 function norm(s: string) {
   return (s ?? "")
@@ -287,6 +290,9 @@ export default function BrainteasersTab() {
 
   const serverBrainteaser =
     useServerBrainteaserEconomy();
+  const { supabaseUserId } = useUser();
+  const [reconnects, setReconnects] = useState(0);
+  useEffect(() => subscribeConnectivity(next => { if (next) setReconnects(n => n + 1); }), []);
 
 
   const [pair, setPair] =
@@ -313,6 +319,7 @@ export default function BrainteasersTab() {
     void (async () => {
       if (serverBrainteaser.serverBacked) {
         setLocked(true);
+        const owner = String(supabaseUserId || "");
 
         try {
           const localDone =
@@ -331,10 +338,27 @@ export default function BrainteasersTab() {
             return;
           }
 
+          if (owner) {
+            const saved = await readContent<{
+              dayKey: string; question0: string; question1: string; answeredCount: number;
+              slot0Answered: boolean; slot0Correct: boolean; slot1Answered: boolean; slot1Correct: boolean;
+            }>(contentCacheKey(owner, "riddle-pair", todayISO()));
+            if (!cancelled && saved?.fresh && saved.value.question0 && saved.value.question1) {
+              setPair([{ q: saved.value.question0, a: "" }, { q: saved.value.question1, a: "" }]);
+              setLeftToday(Math.max(0, 2 - saved.value.answeredCount));
+              setResults([saved.value.slot0Answered ? saved.value.slot0Correct : null, saved.value.slot1Answered ? saved.value.slot1Correct : null].filter((value): value is boolean => value !== null));
+              setBanner(saved.value.answeredCount >= 2
+                ? "You’ve done today’s 2 riddles. Come back tomorrow ✨"
+                : "Saved riddles are on this device. Nova is checking them.");
+              if (saved.value.answeredCount >= 1) setIdx(Math.min(1, saved.value.answeredCount));
+            }
+          }
+
           const status =
             await serverBrainteaser.loadStatus();
 
           if (cancelled) return;
+          noteTransportSuccess();
 
           setPair([
             { q: status.question0, a: "" },
@@ -377,6 +401,19 @@ export default function BrainteasersTab() {
             );
           }
 
+          if (owner) {
+            void writeContent(contentCacheKey(owner, "riddle-pair", todayISO()), {
+              dayKey: status.dayKey || todayISO(),
+              question0: status.question0,
+              question1: status.question1,
+              answeredCount: status.answeredCount,
+              slot0Answered: status.slot0Answered,
+              slot0Correct: status.slot0Correct,
+              slot1Answered: status.slot1Answered,
+              slot1Correct: status.slot1Correct,
+            }, ttlUntilLocalMidnight()).catch(() => undefined);
+          }
+
           if (status.answeredCount >= 2) {
             setIdx(1);
             setBanner(
@@ -391,6 +428,7 @@ export default function BrainteasersTab() {
             );
             setAnswer("");
             setLocked(false);
+            setBanner("");
           }
         } catch (error) {
           console.warn(
@@ -398,10 +436,10 @@ export default function BrainteasersTab() {
             error
           );
 
+          noteTransportFailure();
           if (!cancelled) {
-            setLeftToday(0);
             setBanner(
-              "Couldn’t verify today’s Brainteasers. Try again when Nova reconnects."
+              "You're offline. Saved riddles stay on this screen. Answers are checked when Nova reconnects."
             );
             setLocked(true);
           }
@@ -448,6 +486,8 @@ export default function BrainteasersTab() {
     onServerAchievementsEligible,
     serverBrainteaser.loadStatus,
     serverBrainteaser.serverBacked,
+    supabaseUserId,
+    reconnects,
   ]);
 
   function show(msg: string, ms = 1400) {
@@ -471,6 +511,10 @@ export default function BrainteasersTab() {
     if (!cur) return;
 
     if (serverBrainteaser.serverBacked) {
+      if (!isOnline()) {
+        show("You're offline. This riddle stays here. Nova checks the answer when you reconnect.", 2400);
+        return;
+      }
       setLocked(true);
 
       try {

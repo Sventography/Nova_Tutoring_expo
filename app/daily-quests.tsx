@@ -44,6 +44,7 @@ export default function DailyQuestsScreen() {
     useSafeAreaInsets();
   const {
     ready,
+    questSync,
     quests,
     completedCount,
     allComplete,
@@ -203,6 +204,13 @@ export default function DailyQuestsScreen() {
               earn a little today.
               New quests arrive at midnight.
             </Text>
+            {questSync === "offline" || questSync === "cached" ? (
+              <Text accessibilityLiveRegion="polite" style={styles.muted}>
+                {questSync === "offline"
+                  ? "You're offline. These are your saved quests. Rewards confirm when Nova reconnects."
+                  : "Showing saved quests while Nova checks today's progress."}
+              </Text>
+            ) : null}
           </View>
         </View>
 

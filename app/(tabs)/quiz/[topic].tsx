@@ -21,6 +21,7 @@ import { awardGuestCertificate } from "../../../features/quiz/guestQuizRewards";
 import { buildQuiz } from "../../_lib/quiz";
 import { classifyTopic } from "../../_lib/topicTaxonomy";
 import { getCardsById, getTopics, toQA } from "../../_lib/flashcards";
+import { contentCacheKey, deleteContent, readContent, writeContent } from "../../_lib/deviceCache";
 import { add as addQuizHistory } from "../../_lib/quizHistory"; // ✅ direct history logger
 import {
   recordFocusCorrect,
@@ -112,7 +113,9 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   const router = useRouter();
   const verifiedSession = useVerifiedQuizSession(owner);
   const verifiedQuestion = useRef<Question | null>(null);
+  const quizLive = useRef(false);
   const [verifiedError, setVerifiedError] = useState("");
+  const [connectionNote, setConnectionNote] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [completionAuthorized, setCompletionAuthorized] = useState<string | null>(null);
   const ach = useAchievements();
@@ -301,7 +304,24 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
 
   async function loadVerified() {
     setLoading(true); setVerifiedError("");
+    quizLive.current = false;
+    let showedCache = false;
     try {
+      if (owner) {
+        const saved = await readContent<Question>(contentCacheKey(owner, "quiz-question", String(id)));
+        if (active.current && saved?.value.status === "question" && saved.value.topic_id === String(id) && saved.value.prompt) {
+          const blank: QItem = { question: "", choices: [], answer: "" };
+          const nextItems = Array.from({ length: saved.value.total }, () => ({ ...blank }));
+          nextItems[saved.value.step - 1] = serverQuestion(saved.value);
+          setItems(nextItems);
+          setIdx(saved.value.step - 1);
+          setNoData(false);
+          setDone(false);
+          setLoading(false);
+          setConnectionNote("Saved question is on this device. Nova is checking it.");
+          showedCache = true;
+        }
+      }
       const { state, receipt, topic } = await verifiedSession.resume(String(id));
       if (!active.current) return;
       if (topic !== String(id)) {
@@ -329,12 +349,23 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
         setDone(true);
       }
       setItems(nextItems);
+      quizLive.current = true;
+      setConnectionNote("");
+      if (owner && state.status === "question") {
+        void writeContent(contentCacheKey(owner, "quiz-question", String(id)), state, 6 * 60 * 60 * 1000).catch(() => undefined);
+      } else if (owner) {
+        void deleteContent(contentCacheKey(owner, "quiz-question", String(id))).catch(() => undefined);
+      }
       if (receipt?.perfect_bonus) setPerfectBonusAward({ awarded: true, alreadyClaimed: false,
         baseCoins: receipt.perfect_bonus, coinsAwarded: receipt.perfect_bonus, topicId: String(id) });
       setLastXp(state.island_quiz_xp ?? 0);
       await Promise.all([refreshCoins(), refreshIsland()]);
     } catch (error) {
-      if (active.current) setVerifiedError(error instanceof Error ? error.message : "Quiz could not load. Retry to resume.");
+      if (active.current) {
+        const message = error instanceof Error ? error.message : "Quiz could not load. Retry to resume.";
+        if (showedCache) setConnectionNote("You're offline. This question stays here. Answers send when Nova reconnects.");
+        else setVerifiedError(message);
+      }
     } finally { if (active.current) setLoading(false); }
   }
 
@@ -458,6 +489,10 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   }
 
   async function onPick(i: number) {
+    if (owner && !quizLive.current) {
+      setConnectionNote("Nova has not confirmed this quiz yet. The answer was not sent.");
+      return;
+    }
     if (answered.current || locked || !current) return;
     answered.current = true;
 
@@ -670,6 +705,8 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   function restart() {
     if (owner) {
       setLoading(true); setVerifiedError("");
+      quizLive.current = false;
+      void deleteContent(contentCacheKey(owner, "quiz-question", String(id))).catch(() => undefined);
       void verifiedSession.restart().then(() => { if (active.current) setReloadNonce(n => n + 1); })
         .catch(error => { if (active.current) { setLoading(false); setVerifiedError(error.message); } });
       return;
@@ -1387,6 +1424,7 @@ if (studyXpEligibleRef.current) {
         </View>
       ) : null}
 
+      {!!connectionNote && <Text accessibilityLiveRegion="polite" style={S.dim}>{connectionNote}</Text>}
       <Text style={S.qText}>{current.question}</Text>
 
       <View style={{ height: 10 }} />
