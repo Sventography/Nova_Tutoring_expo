@@ -80,7 +80,7 @@ function requireMapped(modules) {
 
 async function privacyChoices() {
   const values = new Map(), methods = [];
-  let session = null, granted = false, offline = false, failIdRemoval = true;
+  let session = null, granted = false, offline = false, failIdRemoval = true, forceServerEligible = false;
   function device() {
     const r = renderer();
     const {useAskPrivacy} = load('app/_lib/askPrivacy.ts', requireMapped({
@@ -97,6 +97,10 @@ async function privacyChoices() {
       assert.ok(url.endsWith('/api/ask/consent'));
       methods.push(options.method);
       if (offline) throw Error('offline');
+      const claim = session?.user?.app_metadata?.nova_ai_eligible === true || forceServerEligible;
+      if ((options.method === 'GET' || options.method === 'PUT') && !claim) {
+        return {ok:false, status:403, json:async () => ({ok:false, code:'AI_INELIGIBLE'})};
+      }
       if (options.method === 'PUT') granted = true;
       if (options.method === 'DELETE') granted = false;
       return {ok:true, json:async () => ({ok:true, disclosure_version:'ask-openai-v1', granted})};
@@ -115,10 +119,23 @@ async function privacyChoices() {
   assert.equal((await app.render()).granted, false);
   assert.equal(values.has(guestId), false, 'removal retries on the next launch');
   for (const key of survivorKeys) assert.equal(values.get(key), 'synthetic');
-  session = {access_token:'fixture', user:{id:'fixture',user_metadata:{nova_ai_eligible:true}}};
+  session = {access_token:'fixture', user:{id:'fixture', is_anonymous:true, app_metadata:{nova_ai_eligible:true}}};
   assert.equal((await app.render()).eligible, false);
-  assert.deepEqual(methods, []);
+  assert.deepEqual(methods, [], 'anonymous sessions do not ask the tutoring service');
+  session = {access_token:'fixture', user:{id:'fixture', user_metadata:{nova_ai_eligible:true}}};
+  let blocked = await app.render();
+  assert.equal(blocked.eligible, false);
+  assert.equal(blocked.failure, 'ineligible');
+  assert.deepEqual(methods, ['GET'], 'a signed-in account still asks the server');
+  forceServerEligible = true;
+  await blocked.change('GET');
+  blocked = await app.render();
+  assert.equal(blocked.eligible, true, 'a server grant counts even when the cached token is old');
+  assert.equal(blocked.granted, false);
+  assert.equal(blocked.failure, '');
+  forceServerEligible = false;
   session.user.app_metadata = {nova_ai_eligible:true};
+  methods.length = 0;
   let choice = await app.render();
   assert.equal(choice.granted, false);
   assert.deepEqual(methods, ['GET']);

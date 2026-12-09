@@ -190,15 +190,22 @@ function IslandFrameDriver() {
     const interval =
       1000 / targetFps;
 
+    let stopped = false;
     const tick = (
       now: number
     ) => {
+      if (stopped) return;
       if (
         now - lastPaint >=
         interval
       ) {
         lastPaint = now;
-        invalidate();
+        try {
+          invalidate();
+        } catch {
+          stopped = true;
+          return;
+        }
       }
 
       frame =
@@ -213,6 +220,7 @@ function IslandFrameDriver() {
       );
 
     return () => {
+      stopped = true;
       cancelAnimationFrame(
         frame
       );

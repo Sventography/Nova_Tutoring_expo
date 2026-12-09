@@ -1,11 +1,16 @@
 // app/overlays/TouchCursorOverlay.tsx
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { View, StyleSheet, Animated, Easing } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useCursor } from "../context/CursorContext";
 import { useTheme } from "../context/ThemeContext";
 
 export type Pt = { x: number; y: number };
+
+export type TouchCursorHandle = {
+  setDown: (down: boolean) => void;
+  move: (x: number, y: number) => void;
+};
 
 type Props = {
   p?: Pt | null; // current touch point (page coords)
@@ -135,9 +140,29 @@ function pickStyle(cursorIdRaw: string | null | undefined, tokens: any) {
  * Hooks are **never** called conditionally to avoid
  * "Rendered more hooks than during the previous render".
  */
-export default function TouchCursorOverlay({ p, down }: Props) {
+const TouchCursorOverlay = forwardRef<TouchCursorHandle, Props>(function TouchCursorOverlay({ p: pProp, down: downProp }, ref) {
   const { cursorId } = useCursor();
   const { tokens } = useTheme();
+  const [tracked, setTracked] = useState<Pt>({ x: -1, y: -1 });
+  const [trackedDown, setTrackedDown] = useState(false);
+  const frame = useRef(0);
+  const pending = useRef<Pt | null>(null);
+  useImperativeHandle(ref, () => ({
+    setDown(next) { setTrackedDown(next); },
+    move(x, y) {
+      pending.current = { x, y };
+      if (frame.current) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0;
+        if (pending.current) setTracked(pending.current);
+      });
+    },
+  }), []);
+  useEffect(() => () => {
+    if (frame.current) cancelAnimationFrame(frame.current);
+  }, []);
+  const p = pProp ?? tracked;
+  const down = downProp ?? trackedDown;
 
   // Decide what visual mode we're in
   const style = useMemo(() => pickStyle(cursorId, tokens), [cursorId, tokens]);
@@ -335,7 +360,9 @@ export default function TouchCursorOverlay({ p, down }: Props) {
       })}
     </View>
   );
-}
+});
+
+export default TouchCursorOverlay;
 
 const S = StyleSheet.create({
   sparkWrap: {
