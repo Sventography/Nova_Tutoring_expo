@@ -6,10 +6,10 @@ import {
   Pressable,
   ActivityIndicator,
   StyleSheet,
-  ScrollView,
   Alert,
   BackHandler,
 } from "react-native";
+import { ScrollView } from "react-native-gesture-handler";
 import { LinearGradient } from "expo-linear-gradient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
@@ -19,6 +19,7 @@ import type { Question } from "../../../features/quiz/verifiedQuiz";
 import { withStorageLock } from "../../../features/storage/withStorageLock";
 import { awardGuestCertificate } from "../../../features/quiz/guestQuizRewards";
 import { buildQuiz } from "../../_lib/quiz";
+import OrderQuestion from "../../components/OrderQuestion";
 import { classifyTopic } from "../../_lib/topicTaxonomy";
 import { getCardsById, getTopics, toQA } from "../../_lib/flashcards";
 import { add as addQuizHistory } from "../../_lib/quizHistory"; // ✅ direct history logger
@@ -52,6 +53,8 @@ type QItem = {
   choices: string[];
   answer: string;
   explanation?: string;
+  type?: "order";
+  steps?: string[];
 };
 
 const QUIZ_LEN = 20;
@@ -78,8 +81,10 @@ const NEON = "#39FF14"; // neon green
 
 function QuizShell({
   children,
+  scrollEnabled = true,
 }: {
   children: React.ReactNode;
+  scrollEnabled?: boolean;
 }) {
   return (
     <LinearGradient
@@ -91,6 +96,8 @@ function QuizShell({
         contentContainerStyle={
           S.container
         }
+        scrollEnabled={scrollEnabled}
+        keyboardShouldPersistTaps="handled"
       >
         {children}
       </ScrollView>
@@ -158,6 +165,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   const [selected, setSelected] = useState<number | null>(null);
   const answered = useRef(false);
   const [locked, setLocked] = useState(false);
+  const [orderDragActive, setOrderDragActive] = useState(false);
   const [noData, setNoData] = useState(false);
 
   const [totalLeft, setTotalLeft] = useState(quizTotalTime);
@@ -192,6 +200,15 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
 
   const current = items[idx];
   const total = items.length;
+  const orderChoiceIndex =
+    current?.type === "order" && current.steps?.length === 3
+      ? current.choices.findIndex((choice) => choice === current.answer)
+      : -1;
+  const showOrder = orderChoiceIndex >= 0 && !!current?.steps;
+
+  useEffect(() => {
+    setOrderDragActive(false);
+  }, [idx]);
 
   const headerTitle = useMemo(
     () => (title ? String(title) : "Quiz"),
@@ -296,7 +313,15 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
 
   function serverQuestion(q: Question): QItem {
     const local = getCardsById(q.topic_id).map(toQA).find(card => card?.question === q.prompt);
-    return { question: q.prompt, choices: q.choices, answer: local?.answer ?? "", explanation: local?.explanation };
+    return {
+      question: q.prompt,
+      choices: q.choices,
+      answer: local?.answer ?? "",
+      explanation: local?.explanation,
+      ...(local?.type === "order" && local.steps?.length === 3
+        ? { type: "order" as const, steps: local.steps }
+        : {}),
+    };
   }
 
   async function loadVerified() {
@@ -1286,7 +1311,7 @@ if (studyXpEligibleRef.current) {
 
   // Active quiz view
   return (
-    <QuizShell>
+    <QuizShell scrollEnabled={!orderDragActive}>
       <View style={S.headerRow}>
         <Text style={S.title}>{headerTitle}</Text>
         <Text style={[S.meta, totalLeft <= 20 ? S.danger : undefined]}>
@@ -1391,7 +1416,15 @@ if (studyXpEligibleRef.current) {
 
       <View style={{ height: 10 }} />
 
-      {current.choices.map((opt, i) => {
+      {showOrder && current.steps ? (
+        <OrderQuestion
+          key={`${idx}-${current.question}`}
+          steps={current.steps}
+          onDragActive={setOrderDragActive}
+          onSolved={() => onPick(orderChoiceIndex)}
+        />
+      ) : (
+      current.choices.map((opt, i) => {
         const isPicked = selected === i;
         const isRight = locked && opt === current.answer;
         const isWrong = locked && isPicked && !isRight;
@@ -1413,7 +1446,8 @@ if (studyXpEligibleRef.current) {
             </Text>
           </Pressable>
         );
-      })}
+      })
+      )}
 
       <View style={{ height: 12 }} />
       <View style={S.headerRow}>
