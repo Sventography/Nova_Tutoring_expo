@@ -28,7 +28,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 
 import CursorOverlay from "../overlays/CursorOverlay";
-import TouchCursorOverlay from "../overlays/TouchCursorOverlay";
+import TouchCursorOverlay, { type TouchCursorHandle } from "../overlays/TouchCursorOverlay";
 import ScrollableTabBar from "../components/ScrollableTabBar";
 import HeaderBar from "../components/HeaderBar";
 import StarTrailOverlay from "../components/StarTrailOverlay";
@@ -62,8 +62,6 @@ import type {
   CompanionInteractionResult,
 } from "../context/CompanionContext";
 
-
-type Pt = { x: number; y: number };
 
 // use a namespaced key so it doesn't collide with anything else
 const CURSOR_EQUIPPED_KEY = "@nova/cursor.equipped.v1";
@@ -3411,6 +3409,7 @@ function FloatingCompanionOverlay() {
 function AchievementCelebrationOverlay() {
   const [visible, setVisible] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!AchieveEmitter) return;
@@ -3432,18 +3431,18 @@ function AchievementCelebrationOverlay() {
 
       setMessage(msg);
       setVisible(true);
-
-      const timeout = setTimeout(() => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      hideTimer.current = setTimeout(() => {
+        hideTimer.current = null;
         setVisible(false);
       }, 2600);
-
-      return () => clearTimeout(timeout);
     };
 
     (AchieveEmitter as any).on?.("celebrate", handler);
     (AchieveEmitter as any).addListener?.("celebrate", handler);
 
     return () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
       (AchieveEmitter as any).off?.("celebrate", handler);
       (AchieveEmitter as any).removeListener?.("celebrate", handler);
     };
@@ -3503,8 +3502,7 @@ function InnerTabsLayout() {
     );
   }, [estimatedHeaderHeight]);
 
-  const [p, setP] = useState<Pt>({ x: -1, y: -1 });
-  const [down, setDown] = useState(false);
+  const cursorRef = useRef<TouchCursorHandle | null>(null);
 
   const { ready } = useUser();
 
@@ -3547,28 +3545,22 @@ function InnerTabsLayout() {
         Platform.OS === "web"
           ? undefined
           : (e) => {
-              setDown(true);
-              setP({
-                x: e.nativeEvent.pageX,
-                y: e.nativeEvent.pageY,
-              });
+              cursorRef.current?.setDown(true);
+              cursorRef.current?.move(e.nativeEvent.pageX, e.nativeEvent.pageY);
             }
       }
       onTouchMove={
         Platform.OS === "web"
           ? undefined
           : (e) => {
-              setP({
-                x: e.nativeEvent.pageX,
-                y: e.nativeEvent.pageY,
-              });
+              cursorRef.current?.move(e.nativeEvent.pageX, e.nativeEvent.pageY);
             }
       }
       onTouchEnd={
-        Platform.OS === "web" ? undefined : () => setDown(false)
+        Platform.OS === "web" ? undefined : () => cursorRef.current?.setDown(false)
       }
       onTouchCancel={
-        Platform.OS === "web" ? undefined : () => setDown(false)
+        Platform.OS === "web" ? undefined : () => cursorRef.current?.setDown(false)
       }
     >
       <AchievementCelebrationOverlay />
@@ -3635,7 +3627,11 @@ function InnerTabsLayout() {
               {...props}
               onPress={(e) => {
                 if (Platform.OS !== "web") {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                  try {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                  } catch {
+                    // A missing haptics engine should not take down the tab press.
+                  }
                 }
                 props.onPress?.(e);
               }}
@@ -3792,7 +3788,7 @@ function InnerTabsLayout() {
         <FxOverlay />
         {Platform.OS === "web" ? <StarTrailOverlay /> : null}
         {Platform.OS !== "web" ? (
-          <TouchCursorOverlay p={p} down={down} />
+          <TouchCursorOverlay ref={cursorRef} />
         ) : null}
         <FloatingCompanionOverlay />
         <CompanionMoments />

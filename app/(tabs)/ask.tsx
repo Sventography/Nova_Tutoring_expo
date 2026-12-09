@@ -39,7 +39,15 @@ import { useUser } from "../context/UserContext";
 import { useIsland } from "../context/IslandContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useAiPlan } from "../context/AiPlanContext";
-import { ASK_DISCLOSURE, clearAskMemory } from "../_lib/askPrivacy";
+import {
+  ASK_ACCOUNT_REQUIRED,
+  ASK_CONSENT_OFF,
+  ASK_DISCLOSURE,
+  ASK_NOT_ENABLED,
+  ASK_NOT_ENABLED_NEXT,
+  ASK_PRIVACY_UNAVAILABLE,
+  clearAskMemory,
+} from "../_lib/askPrivacy";
 import { clearAskTranscript, loadAskTranscript, saveAskTranscript } from "../_lib/askTranscript";
 import { emitCompanionActivity, emitCompanionStudyContext } from "../_lib/companionActivity";
 import {
@@ -1989,6 +1997,64 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     validKeys,
   ]);
 
+  const blockLiveTutoring = useCallback(async () => {
+    if (isolatedPreview) {
+      setErrorCode(null);
+      setError("Live tutoring is unavailable in this preview. Your question is still here.");
+      return true;
+    }
+    if (!accountToken || currentAccount.current !== accountId) {
+      setErrorCode("AI_ACCOUNT_REQUIRED");
+      setError(ASK_ACCOUNT_REQUIRED);
+      return true;
+    }
+    if (!privacy.checked) {
+      setErrorCode(null);
+      setError("Checking whether online tutoring is turned on for this account.");
+      return true;
+    }
+    if (privacy.failure === "ineligible") {
+      setErrorCode("AI_INELIGIBLE");
+      setError(ASK_NOT_ENABLED + " " + ASK_NOT_ENABLED_NEXT);
+      return true;
+    }
+    if (!privacy.eligible) {
+      setErrorCode("AI_ACCOUNT_REQUIRED");
+      setError(ASK_ACCOUNT_REQUIRED);
+      return true;
+    }
+    if (privacy.failure === "unavailable") {
+      setErrorCode("AI_PRIVACY_UNAVAILABLE");
+      setError(ASK_PRIVACY_UNAVAILABLE);
+      return true;
+    }
+    if (!privacy.granted) {
+      setErrorCode("AI_CONSENT_REQUIRED");
+      setError(ASK_CONSENT_OFF);
+      return true;
+    }
+    const decision = await privacy.confirm();
+    if (currentAccount.current !== accountId) {
+      setErrorCode("AI_ACCOUNT_REQUIRED");
+      setError(ASK_ACCOUNT_REQUIRED);
+      return true;
+    }
+    if (decision === "ok") return false;
+    if (decision === "consent") {
+      setErrorCode("AI_CONSENT_REQUIRED");
+      setError(ASK_CONSENT_OFF);
+      return true;
+    }
+    if (decision === "unavailable") {
+      setErrorCode("AI_PRIVACY_UNAVAILABLE");
+      setError(ASK_PRIVACY_UNAVAILABLE);
+      return true;
+    }
+    setErrorCode("AI_INELIGIBLE");
+    setError(ASK_NOT_ENABLED + " " + ASK_NOT_ENABLED_NEXT);
+    return true;
+  }, [accountId, accountToken, privacy]);
+
   const send = useCallback(
     async () => {
       const trimmed = input.trim();
@@ -2095,15 +2161,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           return;
         }
 
-        if (isolatedPreview) {
-          setError("Live tutoring is unavailable in this preview. Your question is still here.");
-          return;
-        }
-
-        if (!accountToken || !privacy.granted || !(await privacy.authorize()) || currentAccount.current !== accountId) {
-          setError("Online tutoring requires an eligible account and current AI permission. You can still explore clues and curated lessons.");
-          return;
-        }
+        if (await blockLiveTutoring()) return;
         if (aiLimitReached) {
           setError("You've reached the Nova AI question limit for this period.");
           setErrorCode("AI_MONTHLY_LIMIT_REACHED");
@@ -2152,6 +2210,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       effectiveMemoryMessageLimit,
       aiLimitReached,
       privacy,
+      blockLiveTutoring,
       refreshAiPlan,
       applyAiUsageSnapshot,
       aiPeriodEnd,
@@ -2184,10 +2243,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       return;
     }
     if (sendLock.current) return;
-    if (!accountToken || !privacy.granted || !(await privacy.authorize()) || currentAccount.current !== accountId) {
-      setError("Online tutoring requires an eligible account and current AI permission. You can still explore clues and curated lessons.");
-      return;
-    }
+    if (await blockLiveTutoring()) return;
     if (aiLimitReached) {
       setError("You've reached the Nova AI question limit for this period.");
       setErrorCode("AI_MONTHLY_LIMIT_REACHED");
@@ -2225,14 +2281,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       await submitRecording();
       return;
     }
-    if (isolatedPreview) {
-      setError("Live tutoring is unavailable in this preview. Your question is still here.");
-      return;
-    }
-    if (!accountToken || !privacy.granted || !(await privacy.authorize()) || currentAccount.current !== accountId) {
-      setError("Online tutoring requires an eligible account and current AI permission. You can still explore clues and curated lessons.");
-      return;
-    }
+    if (await blockLiveTutoring()) return;
     if (aiLimitReached) {
       setError("You've reached the Nova AI question limit for this period.");
       setErrorCode("AI_MONTHLY_LIMIT_REACHED");
@@ -2552,6 +2601,31 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               <Pressable accessibilityRole="button" onPress={() => setShowPrivacy(open => !open)}>
                 <Text style={{ color: tokens.accent }}>AI privacy</Text>
               </Pressable>
+              {accountToken && privacy.eligible && !privacy.granted && privacy.failure !== "ineligible" ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Turn on online tutoring"
+                  disabled={privacy.busy}
+                  onPress={() => setShowPrivacy(true)}
+                >
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Turn on online tutoring</Text>
+                </Pressable>
+              ) : null}
+              {accountToken && privacy.failure === "unavailable" ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Try AI privacy again"
+                  disabled={privacy.busy}
+                  onPress={() => void privacy.change("GET")}
+                >
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Try AI privacy again</Text>
+                </Pressable>
+              ) : null}
+              {accountToken && privacy.failure === "ineligible" ? (
+                <Text style={{ color: tokens.text }}>
+                  {ASK_NOT_ENABLED} {ASK_NOT_ENABLED_NEXT}
+                </Text>
+              ) : null}
               {showPrivacy && <View style={{ gap: 6 }}>
                 <Text style={{ color: tokens.text }}>
                   Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. If you ask by voice, that recording is sent so it can be transcribed into your question. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
