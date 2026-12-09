@@ -13,6 +13,8 @@ from uuid import UUID
 import requests
 from flask import Response, jsonify, request
 
+import printful_fulfillment
+
 
 
 FLAT_SHIPPING_CENTS = 695
@@ -524,6 +526,79 @@ def register_merch_checkout_routes(
                     "is actually shipped/handled."
                 ),
             ]
+        elif kind == "owner_manual_fulfillment":
+            subject = (
+                "MANUAL Nova merchandise order — "
+                f"{title} — {order_id[:8]}"
+            )
+            reason = str(
+                order.get("fulfillment_error") or "manual"
+            ).strip()
+            lines = [
+                (
+                    "This paid Nova merchandise order was NOT sent "
+                    "to Printful. Fulfill it manually."
+                ),
+                "",
+                *common,
+                "",
+                f"Reason: {reason}",
+                f"Customer email: {email_address or '(not available)'}",
+                f"Customer phone: {phone or '(not available)'}",
+                f"Stripe reference: {stripe_ref}",
+            ]
+        elif kind == "owner_printful_failure":
+            subject = (
+                "Printful fulfillment failed — "
+                f"{title} — {order_id[:8]}"
+            )
+            reason = str(
+                order.get("fulfillment_error") or "unknown"
+            ).strip()
+            lines = [
+                (
+                    "Nova could not complete Printful fulfillment "
+                    "for this paid order. The Stripe payment is still confirmed."
+                ),
+                "",
+                f"Order ID: {order_id}",
+                f"Item: {title}",
+                f"SKU: {sku}",
+            ]
+            if size:
+                lines.append(f"Option: {size}")
+            lines.extend([
+                "",
+                f"Printful error: {reason}",
+                f"Stripe reference: {stripe_ref}",
+            ])
+        elif kind == "customer_tracking":
+            carrier = str(order.get("carrier") or "").strip()
+            tracking_number = str(
+                order.get("tracking_number") or ""
+            ).strip()
+            tracking_url = str(order.get("tracking_url") or "").strip()
+            subject = f"Your Nova Tutoring order has shipped — {title}"
+            lines = [
+                f"Hi {name},",
+                "",
+                "Your Nova Tutoring merchandise order has shipped.",
+                "",
+                f"Order ID: {order_id}",
+                f"Item: {title}",
+            ]
+            if size:
+                lines.append(f"Option: {size}")
+            if carrier:
+                lines.append(f"Carrier: {carrier}")
+            if tracking_number:
+                lines.append(f"Tracking number: {tracking_number}")
+            if tracking_url.startswith("https://"):
+                lines.append(f"Tracking link: {tracking_url}")
+            lines.extend([
+                "",
+                "Thank you for supporting Nova Tutoring.",
+            ])
         else:
             raise RuntimeError("Unknown merchandise notification kind.")
 
@@ -727,6 +802,128 @@ def register_merch_checkout_routes(
             "customer": customer_result,
         }
 
+    fulfillment_columns = (
+        "id,user_id,sku,title_snapshot,category_snapshot,"
+        "currency,size,shipping,status,payment_reference,metadata,"
+        "printful_order_id,fulfillment_status,tracking_number,"
+        "tracking_url,carrier,fulfillment_error"
+    )
+
+    def _get_fulfillment_order(order_id: str) -> dict | None:
+        parsed = str(UUID(str(order_id)))
+        rows = _rest_get(
+            "merch_orders",
+            {
+                "id": f"eq.{parsed}",
+                "select": fulfillment_columns,
+                "limit": 1,
+            },
+        )
+        return rows[0] if rows else None
+
+    def _get_printful_variants(sku: str) -> list:
+        safe = printful_fulfillment.safe_sku(sku)
+        if not safe:
+            return []
+        return _rest_get(
+            "merch_printful_variants",
+            {
+                "sku": f"eq.{safe}",
+                "active": "eq.true",
+                "select": (
+                    "sku,option,printful_variant_id,"
+                    "printful_files,active"
+                ),
+                "limit": 50,
+            },
+        )
+
+    def _customer_email_for(order: dict) -> str:
+        shipping = (
+            order.get("shipping")
+            if isinstance(order.get("shipping"), dict)
+            else {}
+        )
+        email = str(shipping.get("email") or "").strip()
+        if email:
+            return email
+        return _lookup_auth_email(
+            str(order.get("user_id") or "").strip()
+        )
+
+    def _notify_printful_owner(kind: str, order: dict) -> None:
+        if not owner_email:
+            return
+        _send_notification(
+            kind=kind,
+            order=order,
+            recipient=owner_email,
+        )
+
+    def _attempt_printful_fulfillment(order_id: str) -> None:
+        # Printful must never change the Stripe webhook status code.
+        if not printful_fulfillment.fulfillment_enabled():
+            return
+        try:
+            order = _get_fulfillment_order(order_id)
+            if not order:
+                print("[merch] printful skipped: order unavailable")
+                return
+            variants: list = []
+            if not printful_fulfillment.manual_sku(order):
+                variants = _get_printful_variants(
+                    str(order.get("sku") or "")
+                )
+            printful_fulfillment.fulfill_paid_order(
+                order,
+                variants=variants,
+                client=printful_fulfillment.client_from_env(),
+                confirm=printful_fulfillment.auto_confirm_enabled(),
+                update_order=lambda patch: _rest_patch(
+                    "merch_orders",
+                    {"id": f"eq.{order['id']}"},
+                    patch,
+                ),
+                notify_owner=_notify_printful_owner,
+                customer_email=_customer_email_for(order),
+            )
+        except Exception as error:
+            print(
+                "[merch] printful fulfillment warning:",
+                type(error).__name__,
+            )
+            try:
+                parsed = str(UUID(str(order_id)))
+            except ValueError:
+                return
+            try:
+                _rest_patch(
+                    "merch_orders",
+                    {"id": f"eq.{parsed}"},
+                    {
+                        "fulfillment_status": "failed",
+                        "fulfillment_error": "fulfillment_unavailable",
+                    },
+                )
+            except Exception as patch_error:
+                print(
+                    "[merch] printful status warning:",
+                    type(patch_error).__name__,
+                )
+            try:
+                _notify_printful_owner(
+                    "owner_printful_failure",
+                    {
+                        "id": parsed,
+                        "sku": "",
+                        "fulfillment_error": "fulfillment_unavailable",
+                    },
+                )
+            except Exception as mail_error:
+                print(
+                    "[merch] printful notification warning:",
+                    type(mail_error).__name__,
+                )
 
     def _finalize_session(session: Any):
         metadata = _stripe_mapping(_stripe_value(session, "metadata", {}))
@@ -907,6 +1104,9 @@ def register_merch_checkout_routes(
             )
         )
 
+        if payment_status == "paid":
+            _attempt_printful_fulfillment(order_id)
+
         return {
             "finalized": bool(result.get("finalized")),
             "order_id": order_id,
@@ -936,6 +1136,9 @@ def register_merch_checkout_routes(
                 ALLOWED_SHIPPING_COUNTRIES
             ),
             app_checkout_enabled=bool(checkout_enabled),
+            printful_fulfillment=(
+                printful_fulfillment.configuration_status()
+            ),
         )
 
     @app.post("/api/merch/checkout/start")
@@ -1455,6 +1658,109 @@ def register_merch_checkout_routes(
             return jsonify(ok=False, error="Webhook processing failed."), 500
 
         return jsonify(ok=True)
+
+    @app.post("/api/merch/printful/webhook")
+    def merch_printful_webhook():
+        if not printful_fulfillment.fulfillment_enabled():
+            return jsonify(
+                ok=False,
+                error="Printful fulfillment is not enabled.",
+            ), 503
+
+        expected = printful_fulfillment.webhook_secret()
+        if not expected:
+            return jsonify(
+                ok=False,
+                error="Printful webhook is not configured.",
+            ), 503
+
+        presented = printful_fulfillment.presented_webhook_secrets(
+            request.args,
+            request.headers,
+        )
+        if not printful_fulfillment.webhook_secret_matches(
+            presented,
+            expected,
+        ):
+            print("[merch] invalid Printful webhook")
+            return jsonify(ok=False, error="Invalid webhook."), 401
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(ok=False, error="Invalid webhook."), 400
+
+        def find_order(external_id: str, printful_order_id: str):
+            nova_order_id = printful_fulfillment.order_id_from_external(
+                external_id
+            )
+            if nova_order_id:
+                found = _get_fulfillment_order(nova_order_id)
+                if found:
+                    return found
+            token = str(printful_order_id or "").strip()
+            if token.isdigit() and 1 <= len(token) <= 20:
+                rows = _rest_get(
+                    "merch_orders",
+                    {
+                        "printful_order_id": f"eq.{token}",
+                        "select": fulfillment_columns,
+                        "limit": 1,
+                    },
+                )
+                return rows[0] if rows else None
+            return None
+
+        def update_order(row_id: str, patch: dict) -> None:
+            parsed = str(UUID(str(row_id)))
+            _rest_patch(
+                "merch_orders",
+                {"id": f"eq.{parsed}"},
+                patch,
+            )
+
+        def email_tracking(order: dict) -> None:
+            recipient = _customer_email_for(order)
+            if not recipient:
+                return
+            _send_notification(
+                kind="customer_tracking",
+                order=order,
+                recipient=recipient,
+            )
+
+        def email_owner(order: dict) -> None:
+            _notify_printful_owner(
+                "owner_printful_failure",
+                order,
+            )
+
+        try:
+            result = printful_fulfillment.apply_webhook(
+                payload,
+                find_order=find_order,
+                update_order=update_order,
+                email_tracking=email_tracking,
+                email_owner=email_owner,
+            )
+        except printful_fulfillment.WebhookRetry:
+            return jsonify(
+                ok=False,
+                error="Webhook processing failed.",
+            ), 500
+        except Exception as error:
+            print(
+                "[merch] printful webhook failed:",
+                type(error).__name__,
+            )
+            return jsonify(
+                ok=False,
+                error="Webhook processing failed.",
+            ), 500
+
+        return jsonify(
+            ok=True,
+            ignored=bool(result.get("ignored")),
+        )
 
     def _landing_page(title: str, message: str) -> str:
         safe_title = html.escape(title)

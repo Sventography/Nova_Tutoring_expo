@@ -1,0 +1,284 @@
+{
+  "instructions": "Template only. Do not load this file as-is. After you build each product in Printful, replace printful_variant_id with the catalog variant id and printful_files with the public HTTPS design file (or a Printful file id). Set active to true only for rows you have checked. option must be the exact clothing size or phone model the app stores on the order size field; matching is case-insensitive. Apply supabase/migrations/20261209220000_merch_printful_fulfillment.sql before inserting rows. Leave plushies and keychains out of this table.",
+  "do_not_map": [
+    "plushie_nova_pajamas",
+    "plushie_bunny_classic",
+    "plushie_bunny_white",
+    "plushie_star",
+    "plushie_bunny_book",
+    "plushie_devil",
+    "plushie_purple",
+    "plushie_nova_standard",
+    "keychain_nova",
+    "lantern_keychain"
+  ],
+  "phone_model_note": "The phone-case options below are placeholders. Replace them with the exact model labels the app picker sends on the order size/variant option before activating those rows.",
+  "variants": [
+    {
+      "sku": "tee_nova_glow",
+      "option": "XS",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "active": false
+    },
+    {
+      "sku": "tee_nova_glow",
+      "option": "S",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "active": false
+    },
+    {
+      "sku": "tee_nova_glow",
+      "option": "M",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "active": false
+    },
+    {
+      "sku": "tee_nova_glow",
+      "option": "L",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "active": false
+    },
+    {
+      "sku": "tee_nova_glow",
+      "option": "XL",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "active": false
+    },
+    {
+      "sku": "tee_nova_glow",
+      "option": "XXL",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "active": false
+    },
+    {
+      "sku": "hoodie_nova",
+      "option": "S",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "active": false
+    },
+    {
+      "sku": "hoodie_nova",
+      "option": "M",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "active": false
+    },
+    {
+      "sku": "hoodie_nova",
+      "option": "L",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "active": false
+    },
+    {
+      "sku": "hoodie_nova",
+      "option": "XL",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "active": false
+    },
+    {
+      "sku": "hoodie_nova",
+      "option": "XXL",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "active": false
+    },
+    {
+      "sku": "beanie_nova",
+      "option": "S",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/beanie_nova.png"}],
+      "active": false
+    },
+    {
+      "sku": "beanie_nova",
+      "option": "M",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/beanie_nova.png"}],
+      "active": false
+    },
+    {
+      "sku": "beanie_nova",
+      "option": "L",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/beanie_nova.png"}],
+      "active": false
+    },
+    {
+      "sku": "beanie_nova",
+      "option": "XL",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/beanie_nova.png"}],
+      "active": false
+    },
+    {
+      "sku": "pajamas",
+      "option": "XS",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
+      "active": false
+    },
+    {
+      "sku": "pajamas",
+      "option": "S",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
+      "active": false
+    },
+    {
+      "sku": "pajamas",
+      "option": "M",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
+      "active": false
+    },
+    {
+      "sku": "pajamas",
+      "option": "L",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
+      "active": false
+    },
+    {
+      "sku": "pajamas",
+      "option": "XL",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
+      "active": false
+    },
+    {
+      "sku": "pajama_bottoms",
+      "option": "S",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"}],
+      "active": false
+    },
+    {
+      "sku": "pajama_bottoms",
+      "option": "M",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"}],
+      "active": false
+    },
+    {
+      "sku": "pajama_bottoms",
+      "option": "L",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"}],
+      "active": false
+    },
+    {
+      "sku": "pajama_bottoms",
+      "option": "XL",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"}],
+      "active": false
+    },
+    {
+      "sku": "sweat_bottoms",
+      "option": "S",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"}],
+      "active": false
+    },
+    {
+      "sku": "sweat_bottoms",
+      "option": "M",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"}],
+      "active": false
+    },
+    {
+      "sku": "sweat_bottoms",
+      "option": "L",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"}],
+      "active": false
+    },
+    {
+      "sku": "sweat_bottoms",
+      "option": "XL",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"}],
+      "active": false
+    },
+    {
+      "sku": "hat",
+      "option": "S",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hat.png"}],
+      "active": false
+    },
+    {
+      "sku": "hat",
+      "option": "M",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hat.png"}],
+      "active": false
+    },
+    {
+      "sku": "hat",
+      "option": "L",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hat.png"}],
+      "active": false
+    },
+    {
+      "sku": "hat",
+      "option": "XL",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hat.png"}],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 15",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 15 Pro",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 16",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 16 Pro",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 16 Pro Max",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S24",
+      "printful_variant_id": null,
+      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "active": false
+    }
+  ]
+}
