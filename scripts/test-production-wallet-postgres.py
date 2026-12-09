@@ -94,8 +94,9 @@ def run():
         # Legacy append-only "replace" syncs: 3 copies of theme:neon, 2 of cursor:orb.
         db.execute("""insert into purchases(user_id,item_id,source,created_at) values
           (%s,'theme:neon','coins','2026-07-01'),(%s,'theme:neon','coins','2026-07-02'),(%s,'theme:neon','coins','2026-07-03'),
-          (%s,'cursor:orb','coins','2026-07-05'),(%s,'cursor:orb','coins','2026-07-05'),(%s,'theme:pink','coins','2026-08-01')""",
-                   (OWNER, OWNER, OWNER, OWNER, OWNER, PEER))
+          (%s,'cursor:orb','coins','2026-07-05'),(%s,'cursor:orb','coins','2026-07-05'),(%s,'theme:pink','coins','2026-08-01'),
+          (%s,'theme:pink','stripe','2026-09-01')""",
+                   (OWNER, OWNER, OWNER, OWNER, OWNER, PEER, PEER))
         assert allowed(options, OWNER, "update profiles set coins=coins+999999 where id=auth.uid()") == 1  # the hole
 
         for _ in range(2):
@@ -104,18 +105,31 @@ def run():
 
         assert db.execute("select count(*) from purchases").fetchone()[0] == 3
         assert db.execute("select created_at::date::text from purchases where user_id=%s and item_id='theme:neon'", (OWNER,)).fetchone()[0] == "2026-07-01"
-        assert db.execute("select count(*) from backup_20261209.purchases_dedupe_removed").fetchone()[0] == 3
+        assert db.execute("select count(*) from backup_20261209.purchases_dedupe_removed").fetchone()[0] == 4
+        # Stripe-plus-coins dupe: the (later) Stripe row is the one kept.
+        assert db.execute("select source from purchases where user_id=%s and item_id='theme:pink'", (PEER,)).fetchone()[0] == "stripe"
+        assert db.execute("select count(*) from pg_policies where tablename in ('purchases','transactions') and cmd<>'SELECT'").fetchone()[0] == 0
+        assert db.execute("select count(*) from backup_20261209.wallet_dropped_policies").fetchone()[0] == 2
+        assert db.execute("select count(*) from pg_policies where policyname in ('own_purchases_read','own_tx_read') and cmd='SELECT'").fetchone()[0] == 2
         assert db.execute("select indisunique from pg_index where indexrelid='public.purchases_user_item_uidx'::regclass").fetchone()[0]
 
         assert denied(options, OWNER, "update profiles set coins=coins+999999 where id=auth.uid()")
         assert denied(options, OWNER, "update profiles set purchases='{\"theme:x\":true}' where id=auth.uid()")
-        assert denied(options, OWNER, "update profiles set island_xp=99 where id=auth.uid()")
+        # Island trigger deliberately not attached yet (legacy clients still save island_xp).
+        assert allowed(options, OWNER, "update profiles set island_xp=99 where id=auth.uid()") == 1
         assert denied(options, OWNER, "insert into purchases(user_id,item_id,source) values (auth.uid(),'theme:x','coins')")
         assert denied(options, OWNER, "delete from purchases where user_id=auth.uid()")
         assert denied(options, OWNER, "insert into transactions(user_id,amount,kind) values (auth.uid(),5,'add_coins')")
         assert allowed(options, OWNER, "update profiles set username='nova1', avatar_url='https://x.test/a.png', coins=coins where id=auth.uid()") == 1
         assert allowed(options, OWNER, "select * from purchases") == 2
 
+        # Daily login: client-callable, once per day.
+        with psycopg.connect(**options, autocommit=True) as login:
+            login.execute("select set_config('request.jwt.claims',%s,false)", (json.dumps({"sub": OWNER, "role": "authenticated"}),))
+            login.execute("set role authenticated")
+            first, second = rpc(login, "nova_claim_daily_login"), rpc(login, "nova_claim_daily_login")
+        assert first["awarded"] and first["coins_awarded"] == 5 and not second["awarded"]
+        db.execute("update profiles set coins=13000, island_level=0, island_xp=-7 where id=%s", (OWNER,))
         db.execute("set role service_role")
         assert rpc(db, "nova_wallet_buy", OWNER, "theme:neon", 100000)["status"] == "owned"
         assert rpc(db, "nova_wallet_buy", OWNER, "theme:mint", 6000)["status"] == "applied"
@@ -129,12 +143,20 @@ def run():
         choice = db.execute("select correct_index from nova_verified_quiz_questions where id=%s", (reply["question_id"],)).fetchone()[0]
         answer = rpc(db, "nova_claim_quiz_reward", OWNER, reply["attempt_id"], reply["question_id"], choice)
         assert answer["status"] == "answered" and answer["coins_awarded"] == 5 and answer["balance"] == 7005
+        # Out-of-range legacy Island values are repaired (level 0 / xp -7 -> 1 / 0, then +2).
+        assert db.execute("select island_level,island_xp from profiles where id=%s", (OWNER,)).fetchone() == (1, 2)
+        db.execute("update profiles set island_xp=1000, island_level=1 where id=%s", (OWNER,))
+        step = answer["next"]
+        choice = db.execute("select correct_index from nova_verified_quiz_questions where id=%s", (step["question_id"],)).fetchone()[0]
+        assert rpc(db, "nova_claim_quiz_reward", OWNER, step["attempt_id"], step["question_id"], choice)["status"] == "answered"
+        # 1002 XP from level 1: 150+200+250+300 = 900 consumed -> level 5, 102 XP.
+        assert db.execute("select island_level,island_xp from profiles where id=%s", (OWNER,)).fetchone() == (5, 102)
         assert rpc(db, "nova_daily_quests", OWNER, None)["status"] == "status"
         assert rpc(db, "nova_night_studio_reward", OWNER, "photo-1")["status"] == "note_pending"
         db.execute("reset role")
         db.execute("insert into journal_notes values (%s,'night-studio-photo-1','Portrait')", (OWNER,))
         db.execute("set role service_role")
-        assert rpc(db, "nova_night_studio_reward", OWNER, "photo-1")["balance"] == 7013
+        assert rpc(db, "nova_night_studio_reward", OWNER, "photo-1")["balance"] == 7018
         assert rpc(db, "nova_night_studio_reward", OWNER, "photo-1")["status"] == "duplicate"
         db.execute("reset role")
         for fn in ("nova_wallet_buy(uuid,text,bigint)", "nova_wallet_offer(uuid)", "nova_daily_quests(uuid,text)",
@@ -144,8 +166,8 @@ def run():
             assert not db.execute("select has_function_privilege('authenticated',%s,'execute') or has_function_privilege('anon',%s,'execute')", (fn, fn)).fetchone()[0], fn
         assert db.execute("select has_function_privilege('authenticated','profile_username_is_placeholder(text)','execute')").fetchone()[0]
         db.execute(WALLET.read_text())  # third run after activity
-        assert db.execute("select coins from profiles where id=%s", (OWNER,)).fetchone()[0] == 7013
-        print("PASS production wallet migration: lockdown, dedupe 6->3 (+3 backed up), buy/offer/quiz/quests/night studio, idempotent x3")
+        assert db.execute("select coins from profiles where id=%s", (OWNER,)).fetchone()[0] == 7018
+        print("PASS production wallet migration: lockdown, policies dropped, dedupe 7->3 (Stripe kept, 4 backed up), daily login, Island repair + multi-level, buy/offer/quiz/quests/night studio, idempotent x3")
 
 
 if __name__ == "__main__":

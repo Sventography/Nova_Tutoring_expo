@@ -13,21 +13,32 @@
 -- Idempotent: every statement can run again on an already-migrated database.
 -- The verified quiz question bank ships separately in
 -- 20261209120100_verified_quiz_bank.sql (data only, ~4,060 rows).
+-- Down script: supabase/rollback/20261209120000_production_wallet_down.sql
 begin;
+-- Fail fast instead of queueing behind live traffic; everything rolls back.
+set local lock_timeout = '5s';
+set local statement_timeout = '120s';
 
 -- ---------------------------------------------------------------------------
 -- 0. Hotfix (was applied by hand, untracked): protect_profile_identity() is
 --    SECURITY INVOKER and calls these pure helpers. 20261129130000 revoked
 --    EXECUTE from authenticated, which broke every signed-in profile UPDATE.
 -- ---------------------------------------------------------------------------
-grant execute on function public.profile_username_is_placeholder(text),
-  public.profile_avatar_url_is_durable(text) to authenticated;
+do $$ begin
+  if to_regprocedure('public.profile_username_is_placeholder(text)') is not null then
+    grant execute on function public.profile_username_is_placeholder(text) to authenticated;
+  end if;
+  if to_regprocedure('public.profile_avatar_url_is_durable(text)') is not null then
+    grant execute on function public.profile_avatar_url_is_durable(text) to authenticated;
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 1. Purchases dedupe: one ownership row per (user_id, item_id).
 --    Legacy clients "replaced" rows with delete+insert, but there is no
---    DELETE policy, so each sync only appended copies. Keep the earliest row
---    per pair, back up every removed row first, then enforce uniqueness.
+--    DELETE policy, so each sync only appended copies. Keep one row per pair
+--    (a Stripe-sourced row wins, then the earliest), back up every removed
+--    row first, verify the backup, then enforce uniqueness.
 -- ---------------------------------------------------------------------------
 lock table public.purchases in share row exclusive mode;
 create schema if not exists backup_20261209;
@@ -48,7 +59,8 @@ revoke all on backup_20261209.purchases_dedupe_removed from public, anon, authen
 
 create temporary table nova_purchase_dupes on commit drop as
 select id from (
-  select id, row_number() over (partition by user_id, item_id order by created_at, id) as n
+  select id, row_number() over (partition by user_id, item_id
+                              order by (source = 'stripe') desc, created_at, id) as n
   from public.purchases
 ) ranked where n > 1;
 
@@ -57,9 +69,47 @@ select p.id, p.user_id, p.item_id, p.source, p.stripe_session_id, p.created_at
 from public.purchases p join nova_purchase_dupes d on d.id = p.id
 on conflict (id) do nothing;
 
+do $$ begin
+  if exists (select 1 from nova_purchase_dupes d
+             where not exists (select 1 from backup_20261209.purchases_dedupe_removed b where b.id = d.id)) then
+    raise exception 'Purchases dedupe aborted: a duplicate row is missing from the backup';
+  end if;
+end $$;
+
 delete from public.purchases p using nova_purchase_dupes d where p.id = d.id;
 
+do $$ begin
+  if (select count(*) from public.purchases)
+     <> (select count(*) from (select distinct user_id, item_id from public.purchases) pairs) then
+    raise exception 'Purchases dedupe aborted: duplicate (user_id, item_id) rows remain';
+  end if;
+end $$;
+
 create unique index if not exists purchases_user_item_uidx on public.purchases (user_id, item_id);
+
+-- Leftover client write policies (INSERT/UPDATE/DELETE/ALL) on the ledgers.
+-- Grants are revoked below too; dropping the policies removes the second key.
+-- Names are recorded first so the down script can recreate them.
+create table if not exists backup_20261209.wallet_dropped_policies (
+  tablename text not null, policyname text not null, definition jsonb not null,
+  dropped_at timestamptz not null default now(), primary key (tablename, policyname));
+revoke all on backup_20261209.wallet_dropped_policies from public, anon, authenticated;
+do $$ declare r record; begin
+  for r in select * from pg_policies
+           where schemaname = 'public' and tablename in ('purchases', 'transactions') and cmd <> 'SELECT' loop
+    insert into backup_20261209.wallet_dropped_policies (tablename, policyname, definition)
+    values (r.tablename, r.policyname, to_jsonb(r)) on conflict do nothing;
+    execute format('drop policy %I on public.%I', r.policyname, r.tablename);
+    -- A FOR ALL policy also granted reads; keep exactly that part as SELECT.
+    if r.cmd = 'ALL' and r.qual is not null and not exists (select 1 from pg_policies
+         where schemaname = 'public' and tablename = r.tablename and policyname = left(r.policyname, 58) || '_read') then
+      execute format('create policy %I on public.%I as %s for select to %s using (%s)',
+        left(r.policyname, 58) || '_read', r.tablename, r.permissive,
+        (select string_agg(case when x = 'public' then 'public' else quote_ident(x) end, ', ') from unnest(r.roles) x),
+        r.qual);
+    end if;
+  end loop;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- 2. Existing-wallet adapter + coin lockdown (scripts/daily-quest-existing-wallet.sql).
@@ -327,7 +377,7 @@ begin
     v_amount := case when p_claim='bonus' then round(40*v_multiplier)::integer else v_rewards[v_index] end;
     v_result := public.nova_wallet_record(p_user_id,'daily-quest:'||p_user_id::text||':'||v_day::text||':'||p_claim,'verified_reward',v_amount);
     if v_result->>'status'<>'applied' then raise exception 'Quest wallet conflict'; end if;
-    insert into public.nova_daily_quest_claims values(p_user_id,v_day,p_claim,v_amount);
+    insert into public.nova_daily_quest_claims(user_id,day_key,quest_id,coins_awarded) values(p_user_id,v_day,p_claim,v_amount);
     v_balance := (v_result->>'balance')::bigint; v_applied := v_amount; v_status := 'applied';
    else v_status := 'incomplete'; end if;
   end if;
@@ -373,7 +423,8 @@ returns jsonb language plpgsql security invoker set search_path='' as $$
 declare c public.nova_wallet_catalog%rowtype; balance bigint; price bigint; offer jsonb; receipt jsonb; grant_id text;
 begin
  if p_user_id is null or p_max_coins is null or p_max_coins not between 1 and 2147483647 then raise exception 'Invalid purchase'; end if;
- select coalesce(coins,0) into strict balance from public.profiles where id=p_user_id for update;
+ select coalesce(coins,0) into balance from public.profiles where id=p_user_id for update;
+ if not found then raise exception 'Profile required'; end if;
  select * into c from public.nova_wallet_catalog where item_id=p_item_id and enabled;
  if not found then return jsonb_build_object('status','unavailable','balance',balance); end if;
  if exists(select 1 from public.purchases where user_id=p_user_id and item_id=any(c.aliases||array[c.item_id])) then
@@ -384,7 +435,7 @@ begin
  if price>p_max_coins then return jsonb_build_object('status','price_changed','balance',balance); end if;
  receipt:=public.nova_wallet_record(p_user_id,'coin_shop:'||p_user_id::text||':'||p_item_id,'coin_shop',-price);
  if receipt->>'status'='insufficient' then return receipt; end if;
- if receipt->>'status'<>'applied' then raise exception 'Missing purchase inventory'; end if;
+ if receipt->>'status'<>'applied' then raise exception 'Coin shop ledger conflict'; end if;
  for grant_id in select distinct unnest(c.grant_ids||array[c.item_id]) loop
   insert into public.purchases(user_id,item_id,source) values(p_user_id,grant_id,'coins') on conflict do nothing;
  end loop;
@@ -448,9 +499,14 @@ begin
  return new;
 end; $$;
 revoke all on function public.nova_protect_quiz_island_xp() from public,anon,authenticated;
+-- NOT attached in production yet: builds 105, 106 and 107 decide Island
+-- authority with usesAuthoritativeIslandProgress(), which is true only for the
+-- staging project, so against production they still write island_xp/level
+-- directly and this trigger would make every Island save fail with 42501.
+-- Attach it after a client that treats production as authoritative ships:
+--   create trigger nova_protect_quiz_island_xp before insert or update on public.profiles
+--     for each row execute function public.nova_protect_quiz_island_xp();
 drop trigger if exists nova_protect_quiz_island_xp on public.profiles;
-create trigger nova_protect_quiz_island_xp before insert or update on public.profiles
- for each row execute function public.nova_protect_quiz_island_xp();
 
 create table if not exists public.nova_quiz_island_xp (
  attempt_id uuid primary key references public.nova_verified_quiz_attempts(id) on delete cascade,
@@ -475,7 +531,13 @@ create or replace function public.nova_claim_quiz_reward(p_user_id uuid,p_attemp
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare reply jsonb; xp bigint; island_level_value integer; threshold bigint; earned integer:=0; correct integer; total integer;
 begin
- select coalesce(island_xp,0),coalesce(island_level,1) into xp,island_level_value
+ -- Legacy clients wrote Island progress directly; repair out-of-range values
+ -- instead of failing the learner's quiz answer.
+ update public.profiles
+    set island_level=greatest(coalesce(island_level,1),1), island_xp=greatest(coalesce(island_xp,0),0)
+  where id=p_user_id
+    and (island_level is null or island_level<1 or island_xp is null or island_xp<0);
+ select island_xp,island_level into xp,island_level_value
  from public.profiles where id=p_user_id for update;
  if not found then return jsonb_build_object('status','unavailable'); end if;
  reply:=public.nova_quiz_answer_before_island(p_user_id,p_attempt_id,p_question_id,p_choice);
@@ -487,10 +549,12 @@ begin
    earned:=earned+2*correct+case when correct=20 then 10 when correct>=18 then 6 when correct>=16 then 4 else 0 end;
   end if;
   if earned>0 then
-   threshold:=150::bigint + (island_level_value::bigint-1)*50;
-   if island_level_value<1 or xp<0 or xp>=threshold then raise exception 'Invalid saved Island progress'; end if;
    xp:=xp+earned;
-   if xp>=threshold then xp:=xp-threshold; island_level_value:=island_level_value+1; end if;
+   threshold:=150::bigint + (island_level_value::bigint-1)*50;
+   while xp>=threshold loop
+    xp:=xp-threshold; island_level_value:=island_level_value+1;
+    threshold:=150::bigint + (island_level_value::bigint-1)*50;
+   end loop;
    update public.profiles set island_xp=xp,island_level=island_level_value,updated_at=now() where id=p_user_id;
    insert into public.nova_quiz_island_xp(attempt_id,xp) values(p_attempt_id,earned)
     on conflict(attempt_id) do update set xp=nova_quiz_island_xp.xp+excluded.xp;

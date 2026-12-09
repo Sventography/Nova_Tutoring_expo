@@ -4062,5 +4062,6 @@ insert into public.nova_verified_quiz_bank(id,topic_id,prompt,choices,correct_in
 ('2838ce2c-8aca-a398-2339-a760b6c38ab4'::uuid,'world-religions-core','Secularism meaning',ARRAY['Separation of religion from civic affairs','Vedas, Upanishads, Bhagavad Gita','Suffering, origin, cessation, path','View, intention, speech, action, livelihood, effort, mindfulness, concentration'],1,true),
 ('a15f110c-ad60-71d9-8c3f-152078030ffc'::uuid,'world-religions-core','Pilgrimage example',ARRAY['Hajj to Mecca; Kumbh Mela in India','Vedas, Upanishads, Bhagavad Gita','Suffering, origin, cessation, path','View, intention, speech, action, livelihood, effort, mindfulness, concentration'],1,true),
 ('5bcbc1a5-7a56-0313-193d-7f1d11a512c8'::uuid,'world-religions-core','Religious tolerance concept',ARRAY['Allowing diverse beliefs and practices','Vedas, Upanishads, Bhagavad Gita','Suffering, origin, cessation, path','View, intention, speech, action, livelihood, effort, mindfulness, concentration'],1,true)
-on conflict(id) do update set topic_id=excluded.topic_id,prompt=excluded.prompt,choices=excluded.choices,correct_index=excluded.correct_index,enabled=excluded.enabled;
+-- Re-runs refresh content but never re-enable a question someone disabled.
+on conflict(id) do update set topic_id=excluded.topic_id,prompt=excluded.prompt,choices=excluded.choices,correct_index=excluded.correct_index;
 commit;
