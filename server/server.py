@@ -2453,6 +2453,22 @@ def _release_reserved_ask(quota_is_guest, request_id, error_code):
     )
 
 
+_PROVIDER_SECRET = re.compile(
+  r"sk-[A-Za-z0-9*_\-]{8,}|\bBearer\s+[A-Za-z0-9._\-]+",
+  re.IGNORECASE,
+)
+
+
+def _provider_error_message(error):
+  # The type alone hid the client-side file rejection. Keep the message,
+  # and keep audio bytes and credentials out of the log line.
+  raw = getattr(error, "message", None)
+  text = raw if isinstance(raw, str) and raw.strip() else str(error)
+  text = "".join(ch if ch.isprintable() else " " for ch in text)
+  text = _PROVIDER_SECRET.sub("[redacted]", text)
+  return " ".join(text.split())[:300]
+
+
 def _ask_logic():
   user_id, failure = ask_privacy.permitted_account()
   if failure:
@@ -3203,7 +3219,7 @@ def _ask_logic():
         "type": error_type,
         "status": status_code,
         "code": error_code,
-
+        "message": _provider_error_message(error),
       },
     )
 
