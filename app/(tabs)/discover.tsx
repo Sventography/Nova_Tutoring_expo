@@ -35,7 +35,7 @@ import { updateStoredJourney } from "../../features/discover/journeyStorage";
 import { withStorageLock } from "../../features/storage/withStorageLock";
 import LearningAdventure from "../components/LearningAdventure";
 import DiscoveryLabs from "../components/DiscoveryLabs";
-import { DiscoverySteps, LessonArt } from "../components/DiscoverySteps";
+import { DiscoverySteps, LessonArt, PaceSlider, ShotArrange, discoveryHasHandsOn } from "../components/DiscoverySteps";
 import { browseDiscoveries } from "../_lib/discoveryBrowse";
 import { districts } from "../../features/adaptiveIsland/districts";
 import { ADVENTURES, orderedAdventures, type Adventure } from "../_lib/adventureModel";
@@ -129,7 +129,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const arrival = useRef(false);
   const { tokens } = useTheme();
   const router = useRouter();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const listRef = useRef<ScrollView>(null);
   const anchors = useRef<Record<string, number>>({});
   const scrollLesson = useRef(false);
@@ -147,6 +147,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const [day, setDay] = useState(localDay);
   const [chosen, setChosen] = useState<Discovery | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [entryStep, setEntryStep] = useState(0);
   const [adventure, setAdventure] = useState<Adventure | null>(null);
   const [journey, setJourney] = useState<Journey>(emptyJourney);
   const [journeyReady, setJourneyReady] = useState(false);
@@ -375,6 +376,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const openDiscovery = useCallback((discovery: Discovery) => {
     scrollLesson.current = true;
     setChosen(discovery);
+    setEntryStep(discoveryHasHandsOn(discovery.id) ? 2 : 0);
     setExpanded(true);
     recordVisit(discovery.id);
   }, [recordVisit]);
@@ -417,10 +419,60 @@ function DiscoverBody({ owner }: { owner: string | null }) {
             {fromShore === "1" && (
               <ActionButton title="Return to my district view" tokens={tokens} onPress={() => router.navigate("/island" as never)} />
             )}
-            <Text style={[s.eyebrow, { color: tokens.accent }]}>NOVA DISCOVER</Text>
-            <Text accessibilityRole="header" style={[s.title, ink]}>What are you curious about?</Text>
-            <Text style={[s.body, muted]}>Explore something unexpected, follow your interests, or get straight to your schoolwork.</Text>
-            <View style={s.streakRow}>
+            {!expanded ? (
+              <View onLayout={place("featured")} style={[s.card, s.featured, s.focus, { backgroundColor: tokens.card, borderColor: tokens.accent, minHeight: Math.max(560, windowHeight - 210) }]}>
+                <View accessibilityLabel="Step 1 of 3" style={s.progress}>
+                  <View style={[s.progressBar, { backgroundColor: tokens.accent }]} />
+                  <View style={[s.progressBar, { backgroundColor: tokens.border }]} />
+                  <View style={[s.progressBar, { backgroundColor: tokens.border }]} />
+                </View>
+                <LessonArt discovery={current} step={0} accent={tokens.accent} />
+                <Text style={[s.eyebrow, { color: tokens.accent }]}>
+                  {chosen ? "EXPLORE" : "TODAY’S DISCOVERY"} · {interestLabel(current.interest)}
+                </Text>
+                <Text accessibilityRole="header" style={[s.featuredTitle, ink]}>{current.title}</Text>
+                <Text style={[s.body, muted]}>{current.hook}</Text>
+                <ActionButton
+                  primary
+                  tokens={tokens}
+                  title="Start this lesson"
+                  onPress={() => {
+                    scrollLesson.current = true;
+                    setEntryStep(1);
+                    setExpanded(true);
+                    recordVisit(current.id);
+                  }}
+                />
+              </View>
+            ) : (
+              <View onLayout={place("lesson")}>
+                <DiscoverySteps
+                  key={`${current.id}-${entryStep}`}
+                  discovery={current}
+                  startAt={entryStep}
+                  tokens={tokens}
+                  showBack={!!chosen}
+                  handsOn={<>
+                    {current.id === "space-gravity" && <GravityLab />}
+                    {current.id === "art-color" && <ColorLab />}
+                    {current.id === "film-cut" && <ShotArrange />}
+                    {current.id === "writing-pacing" && <PaceSlider />}
+                    <DiscoveryLabs key={`lab-${current.id}`} discoveryId={current.id} />
+                  </>}
+                  saved={savedCurrent}
+                  saveDisabled={!journeyReady || journeyBusy}
+                  onToggleSave={() => updateJourney(old => setDiscoverySaved(old, current.id, !savedCurrent))}
+                  onGarden={() => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never)}
+                  onAsk={() => router.push({ pathname: "/ask", params: { discovery: current.id } } as never)}
+                  onBack={backToday}
+                  reflection={<DiscoveryReflection discoveryId={current.id} owner={owner} onOpenJournal={openJournal} />}
+                  related={relatedDiscoveries(current.id)[0] ?? null}
+                  onOpenRelated={openDiscovery}
+                />
+              </View>
+            )}
+
+            <View onLayout={place("library")} style={s.streakRow}>
               <View style={[s.streakPill, { borderColor: tokens.border, backgroundColor: tokens.card, flex: 1 }]}>
                 {retryVisit && <Pressable accessibilityRole="button" onPress={() => recordVisit(retryVisit)}>
                   <Text style={{ color: tokens.accent }}>Retry saving streak</Text>
@@ -435,60 +487,12 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                 <Text style={[s.streakLabel, { color: ON_ACCENT }]}>Surprise me</Text>
               </Pressable>
             </View>
-
-            {!expanded ? (
-              <View onLayout={place("featured")} style={[s.card, s.featured, { backgroundColor: tokens.card, borderColor: tokens.accent }]}>
-                <LessonArt interest={current.interest} accent={tokens.accent} />
-                <Text style={[s.eyebrow, { color: tokens.accent }]}>
-                  {chosen ? "EXPLORE" : "TODAY’S DISCOVERY"} · {interestLabel(current.interest)}
-                </Text>
-                <Text accessibilityRole="header" style={[s.featuredTitle, ink]}>{current.title}</Text>
-                <Text style={[s.body, muted]}>{current.hook}</Text>
-                <ActionButton
-                  primary
-                  tokens={tokens}
-                  title="Start this lesson"
-                  onPress={() => {
-                    scrollLesson.current = true;
-                    setExpanded(true);
-                    recordVisit(current.id);
-                  }}
-                />
-                <ActionButton
-                  tokens={tokens}
-                  disabled={!journeyReady || journeyBusy}
-                  title={savedCurrent ? "Remove from my saved discoveries" : "Save to my discoveries"}
-                  onPress={() => updateJourney(old => setDiscoverySaved(old, current.id, !savedCurrent))}
-                />
-                <ActionButton
-                  tokens={tokens}
-                  title="Visit my Island interest garden"
-                  onPress={() => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never)}
-                />
-              </View>
-            ) : (
-              <View onLayout={place("lesson")}>
-                <DiscoverySteps
-                  key={current.id}
-                  discovery={current}
-                  tokens={tokens}
-                  showBack={!!chosen}
-                  handsOn={<>
-                    {current.id === "space-gravity" && <GravityLab />}
-                    {current.id === "art-color" && <ColorLab />}
-                    <DiscoveryLabs key={`lab-${current.id}`} discoveryId={current.id} />
-                  </>}
-                  saved={savedCurrent}
-                  saveDisabled={!journeyReady || journeyBusy}
-                  onToggleSave={() => updateJourney(old => setDiscoverySaved(old, current.id, !savedCurrent))}
-                  onGarden={() => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never)}
-                  onAsk={() => router.push({ pathname: "/ask", params: { discovery: current.id } } as never)}
-                  onBack={backToday}
-                  reflection={<DiscoveryReflection discoveryId={current.id} owner={owner} onOpenJournal={openJournal} />}
-                  related={relatedDiscoveries(current.id)[0] ?? null}
-                  onOpenRelated={openDiscovery}
-                />
-              </View>
+            {!expanded && (
+              <ActionButton
+                tokens={tokens}
+                title="Visit my Island interest garden"
+                onPress={() => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never)}
+              />
             )}
 
             <TextInput
@@ -658,7 +662,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
               )}
             </View>
 
-            <View onLayout={place("library")} style={s.block}>
+            <View style={s.block}>
               <Text accessibilityRole="header" style={[s.heading, ink]}>Follow another rabbit hole</Text>
               <Text style={[s.small, muted]}>Explore any subject, even outside your interests. No missed-day penalties.</Text>
             </View>
@@ -1004,6 +1008,7 @@ const s = StyleSheet.create({
   splitWide: { flexDirection: "row", alignItems: "stretch" },
   card: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 10 },
   featured: { borderWidth: 1.5 },
+  focus: { justifyContent: "space-between", paddingBottom: 150 },
   title: { fontSize: 28, fontWeight: "800", letterSpacing: -0.4 },
   featuredTitle: { fontSize: 22, fontWeight: "800", letterSpacing: -0.2 },
   heading: { fontSize: 18, fontWeight: "700" },
@@ -1023,6 +1028,8 @@ const s = StyleSheet.create({
   button: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 44, justifyContent: "center" },
   buttonText: { fontWeight: "700", fontSize: 15 },
   search: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, minHeight: 48, fontSize: 16 },
+  progress: { flexDirection: "row", gap: 6 },
+  progressBar: { flex: 1, height: 6, borderRadius: 3 },
   streakRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   streakPill: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, minHeight: 44, justifyContent: "center" },
   streakLabel: { fontSize: 14, fontWeight: "700" },

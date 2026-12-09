@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import Svg, { Circle, Path, Rect } from "react-native-svg";
 import { useTheme, type Tokens } from "../context/ThemeContext";
+import { useUser } from "../context/UserContext";
 import { INTERESTS, type Discovery, type Interest } from "../_lib/discoveryModel";
-import { writingFeedback } from "../_lib/discoveryWriting";
+import { writingFeedback, type WritingNotes } from "../_lib/discoveryWriting";
+import { readAskPreference } from "../_lib/askPrivacy";
+import { BACKEND_URL } from "../utils/ask";
 import DiscoveryPractice from "./DiscoveryPractice";
+import { LessonScene } from "./LessonScenes";
 
 const HANDS_ON = new Set([
   "tech-algorithm", "space-orbit", "film-light", "music-mood", "writing-pov", "writing-payoff",
   "math-chance", "tech-pixels", "film-cut", "math-scale", "art-depth", "space-gravity", "art-color",
+  "writing-pacing",
 ]);
 
 export function discoveryHasHandsOn(id: string) {
@@ -19,29 +23,15 @@ function interestLabel(interest: Interest) {
   return INTERESTS.find(([id]) => id === interest)?.[1] ?? interest;
 }
 
-export function LessonArt({ interest, accent }: { interest: Interest; accent: string }) {
-  const common = { fill: "none", stroke: accent, strokeWidth: 3, strokeLinecap: "round" as const };
-  return (
-    <Svg width="100%" height={168} viewBox="0 0 320 168" accessibilityRole="image" accessibilityLabel={`${interestLabel(interest)} illustration`}>
-      <Rect x="1" y="1" width="318" height="166" rx="20" fill={accent} fillOpacity={0.12} stroke={accent} strokeOpacity={0.35} />
-      {interest === "film" && <><Rect x="78" y="36" width="164" height="96" rx="8" {...common} /><Path d="M148 64 L184 84 L148 104 Z" fill={accent} /></>}
-      {interest === "art" && <><Circle cx="128" cy="84" r="28" {...common} /><Circle cx="168" cy="70" r="18" {...common} /><Circle cx="176" cy="104" r="16" {...common} /></>}
-      {interest === "music" && <><Path d="M110 118 V58 L196 46 V108" {...common} /><Circle cx="98" cy="118" r="14" {...common} /><Circle cx="184" cy="108" r="14" {...common} /></>}
-      {interest === "space" && <><Circle cx="160" cy="84" r="28" {...common} /><Path d="M96 84 H224" {...common} /><Path d="M118 56 Q160 84 202 112" {...common} /></>}
-      {interest === "astrology" && <Path d="M184 40 A48 48 0 1 0 184 128 A32 32 0 1 1 184 40 Z" fill={accent} fillOpacity={0.85} />}
-      {interest === "science" && <Path d="M132 36 H188 M146 36 V78 L110 128 H210 L174 78 V36" {...common} />}
-      {interest === "math" && <Path d="M160 40 L214 128 H106 Z" {...common} />}
-      {interest === "history" && <Path d="M108 44 H212 V124 H108 Z M108 44 Q160 68 212 44" {...common} />}
-      {interest === "technology" && <><Rect x="104" y="48" width="112" height="72" rx="8" {...common} />{[0, 1, 2].flatMap((row) => [0, 1, 2].map((col) => <Circle key={`${row}${col}`} cx={132 + col * 28} cy={68 + row * 18} r="4" fill={accent} />))}</>}
-      {interest === "writing" && <><Path d="M108 52 H220 M108 78 H200 M108 104 H214 M108 130 H168" {...common} /></>}
-    </Svg>
-  );
+export function LessonArt({ discovery, step, accent }: { discovery: Discovery; step: 0 | 1 | 2; accent: string }) {
+  return <LessonScene discovery={discovery} step={step} accent={accent} />;
 }
 
 export function DiscoverySteps({
   discovery,
   tokens,
   showBack,
+  startAt = 0,
   handsOn,
   saved,
   saveDisabled,
@@ -56,6 +46,7 @@ export function DiscoverySteps({
   discovery: Discovery;
   tokens: Tokens;
   showBack: boolean;
+  startAt?: number;
   handsOn: React.ReactNode;
   saved: boolean;
   saveDisabled: boolean;
@@ -68,13 +59,13 @@ export function DiscoverySteps({
   onOpenRelated?: (discovery: Discovery) => void;
 }) {
   const handsOnLesson = discoveryHasHandsOn(discovery.id);
-  const [step, setStep] = useState(handsOnLesson ? 2 : 0);
+  const [step, setStep] = useState(startAt);
   const [draft, setDraft] = useState("");
-  const [feedback, setFeedback] = useState("");
+  const [notes, setNotes] = useState<WritingNotes | null>(null);
   useEffect(() => {
-    setStep(discoveryHasHandsOn(discovery.id) ? 2 : 0);
+    setStep(startAt);
     setDraft("");
-    setFeedback("");
+    setNotes(null);
   }, [discovery.id]);
 
   const ink = { color: tokens.text };
@@ -83,7 +74,8 @@ export function DiscoverySteps({
 
   return (
     <View style={[styles.card, { backgroundColor: tokens.card, borderColor: tokens.accent }]}>
-      <LessonArt interest={discovery.interest} accent={tokens.accent} />
+      <Progress step={step} accent={tokens.accent} />
+      {!(step === 2 && handsOnLesson) && <LessonArt discovery={discovery} step={step as 0 | 1 | 2} accent={tokens.accent} />}
       <Text style={[styles.eyebrow, { color: tokens.accent }]}>Step {step + 1} of 3 · {names[step]} · {interestLabel(discovery.interest)}</Text>
       <Text accessibilityRole="header" style={[styles.title, ink]}>{discovery.title}</Text>
       {step === 0 && <Text style={[styles.body, muted]}>{discovery.hook}</Text>}
@@ -91,27 +83,14 @@ export function DiscoverySteps({
       {step === 2 && (
         <View style={styles.block}>
           {handsOnLesson ? handsOn : (
-            <View style={styles.block}>
-              <Text style={[styles.body, muted]}>{discovery.activity}</Text>
-              <TextInput
-                accessibilityLabel="Write your response"
-                placeholder="Write a few sentences…"
-                placeholderTextColor={tokens.cardText}
-                value={draft}
-                onChangeText={setDraft}
-                multiline
-                maxLength={600}
-                style={[styles.input, ink, { borderColor: tokens.border, backgroundColor: tokens.bg }]}
-              />
-              <StepButton
-                title="See what I wrote"
-                primary
-                tokens={tokens}
-                onPress={() => setFeedback(writingFeedback(draft, discovery))}
-              />
-              {!!feedback && <Text accessibilityLiveRegion="polite" style={[styles.body, ink]}>{feedback}</Text>}
-              <Text style={[styles.small, muted]}>This note stays on screen. Ask Nova is separate and only runs if you choose it.</Text>
-            </View>
+            <WritingStep
+              discovery={discovery}
+              tokens={tokens}
+              draft={draft}
+              notes={notes}
+              onChange={setDraft}
+              onReview={() => setNotes(writingFeedback(draft, discovery))}
+            />
           )}
           <DiscoveryPractice discoveryId={discovery.id} />
         </View>
@@ -135,6 +114,93 @@ export function DiscoverySteps({
       {showBack && <StepButton title="Back to today's discovery" tokens={tokens} onPress={onBack} />}
     </View>
   );
+}
+
+function Progress({ step, accent }: { step: number; accent: string }) {
+  return (
+    <View accessibilityLabel={`Step ${step + 1} of 3`} style={styles.progress}>
+      {[0, 1, 2].map((index) => (
+        <View key={index} style={[styles.progressBar, { backgroundColor: index <= step ? accent : "#24384C" }]} />
+      ))}
+    </View>
+  );
+}
+
+function WritingStep({
+  discovery, tokens, draft, notes, onChange, onReview,
+}: {
+  discovery: Discovery;
+  tokens: Tokens;
+  draft: string;
+  notes: WritingNotes | null;
+  onChange: (value: string) => void;
+  onReview: () => void;
+}) {
+  const { session } = useUser();
+  const [novaNote, setNovaNote] = useState("");
+  const [novaBusy, setNovaBusy] = useState(false);
+  const ink = { color: tokens.text };
+  const muted = { color: tokens.cardText };
+  return (
+    <View style={styles.block}>
+      <Text style={[styles.body, muted]}>{discovery.activity}</Text>
+      <TextInput
+        accessibilityLabel="Write your response"
+        placeholder="Write a few sentences…"
+        placeholderTextColor={tokens.cardText}
+        value={draft}
+        onChangeText={onChange}
+        multiline
+        maxLength={600}
+        style={[styles.input, ink, { borderColor: tokens.border, backgroundColor: tokens.bg }]}
+      />
+      <StepButton title="See what I wrote" primary tokens={tokens} onPress={onReview} />
+      {notes && (
+        <View accessibilityLiveRegion="polite" style={[styles.note, { borderColor: tokens.border }]}>
+          <Text style={[styles.body, ink]}>{notes.praise}</Text>
+          <Text style={[styles.body, ink]}>Try this: {notes.suggestion}</Text>
+        </View>
+      )}
+      {notes && (
+        <StepButton title={novaBusy ? "Asking Nova…" : "Nova's take"} tokens={tokens} disabled={novaBusy} onPress={() => {
+          setNovaBusy(true);
+          void requestNovaTake(draft, discovery, session?.access_token).then((message) => {
+            setNovaNote(message);
+            setNovaBusy(false);
+          });
+        }} />
+      )}
+      {!!novaNote && <Text accessibilityLiveRegion="polite" style={[styles.body, muted]}>{novaNote}</Text>}
+    </View>
+  );
+}
+
+async function requestNovaTake(entry: string, discovery: Discovery, token?: string): Promise<string> {
+  const fallback = "Nova's take isn't available right now. The note above still stands.";
+  if (!token || process.env.EXPO_PUBLIC_ISOLATED_PREVIEW === "true") return fallback;
+  try {
+    const granted = await readAskPreference(token, "GET");
+    if (!granted) return "Nova's take stays off until you allow tutoring in Ask Nova. The note above still stands.";
+    const response = await fetch(`${BACKEND_URL}/api/ask`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        "X-Nova-AI-Disclosure": "ask-openai-v1",
+      },
+      body: JSON.stringify({
+        question: `A learner is working on “${discovery.title}”. The task was: ${discovery.activity} They wrote: ${entry.slice(0, 600)} Give one encouraging note and one suggestion. Do not grade them.`,
+        personality: "encouraging",
+        archive_client_managed: true,
+      }),
+    });
+    if (!response.ok) return fallback;
+    const json = await response.json();
+    const text = json?.answer ?? json?.reply ?? json?.text;
+    return typeof text === "string" && text.trim() ? text.trim() : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function StepButton({
@@ -167,4 +233,71 @@ const styles = StyleSheet.create({
   small: { fontSize: 12, lineHeight: 18 },
   input: { borderWidth: 1, borderRadius: 14, minHeight: 96, padding: 12, fontSize: 16, textAlignVertical: "top" },
   button: { borderWidth: 1, borderRadius: 12, minHeight: 44, paddingHorizontal: 14, paddingVertical: 12, justifyContent: "center", flexGrow: 1 },
+  progress: { flexDirection: "row", gap: 6 },
+  progressBar: { flex: 1, height: 6, borderRadius: 3 },
+  note: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 8 },
 });
+
+export function PaceSlider() {
+  const { tokens } = useTheme();
+  const [pace, setPace] = useState(1);
+  const lines = pace === 0 ? ["The door opened slowly, and the room beyond it stayed quiet for a long breath."] : pace === 1
+    ? ["The door opened.", "She waited.", "Nothing answered."]
+    : ["Door.", "Wait.", "Nothing."];
+  const note = pace === 0 ? "Long lines ask the reader to linger." : pace === 1 ? "A mix of lengths changes the speed." : "Short lines feel quick, almost breathless.";
+  return (
+    <View style={{ gap: 10 }}>
+      <Text style={{ color: tokens.text, fontWeight: "700" }}>Sentence pace</Text>
+      <View style={{ gap: 6 }}>
+        {lines.map((line) => <Text key={line} style={{ color: tokens.text, fontSize: pace === 2 ? 20 : 16, lineHeight: pace === 0 ? 28 : 22 }}>{line}</Text>)}
+      </View>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        {["Slow", "Mixed", "Brisk"].map((label, index) => (
+          <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: pace === index }} onPress={() => setPace(index)}
+            style={{ flex: 1, minHeight: 44, borderWidth: 1, borderRadius: 10, alignItems: "center", justifyContent: "center", borderColor: pace === index ? tokens.accent : tokens.border }}>
+            <Text style={{ color: tokens.text, fontWeight: "700" }}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{note}</Text>
+    </View>
+  );
+}
+
+const SHOTS = ["A neutral face", "A bowl of soup", "An empty room"];
+
+export function ShotArrange() {
+  const { tokens } = useTheme();
+  const [order, setOrder] = useState([0, 1, 2]);
+  function move(index: number, direction: -1 | 1) {
+    const next = index + direction;
+    if (next < 0 || next >= order.length) return;
+    const copy = order.slice();
+    const [item] = copy.splice(index, 1);
+    copy.splice(next, 0, item);
+    setOrder(copy);
+  }
+  const middle = SHOTS[order[1]];
+  const feedback = middle.includes("soup")
+    ? "Soup in the middle makes the face read as hunger."
+    : middle.includes("empty")
+      ? "The empty room in the middle makes the face read as loneliness."
+      : "The face in the middle is reacting to whatever frame you placed first.";
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={{ color: tokens.text, fontWeight: "700" }}>Arrange the shots</Text>
+      {order.map((shot, index) => (
+        <View key={shot} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ color: tokens.text, flex: 1 }}>{index + 1}. {SHOTS[shot]}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Move shot ${index + 1} earlier`} onPress={() => move(index, -1)} style={{ minHeight: 44, justifyContent: "center" }}>
+            <Text style={{ color: tokens.accent, fontWeight: "700" }}>Earlier</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Move shot ${index + 1} later`} onPress={() => move(index, 1)} style={{ minHeight: 44, justifyContent: "center" }}>
+            <Text style={{ color: tokens.accent, fontWeight: "700" }}>Later</Text>
+          </Pressable>
+        </View>
+      ))}
+      <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{feedback}</Text>
+    </View>
+  );
+}
