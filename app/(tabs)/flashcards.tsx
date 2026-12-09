@@ -22,6 +22,7 @@ import {
 import { useCollections } from "../context/CollectionsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useAchievements } from "../context/AchievementsContext";
+import { emitCompanionStudyContext } from "../_lib/companionActivity";
 import { useUser } from "../context/UserContext";
 import { usePracticeSession } from "../parentCorner/usePracticeSession";
 
@@ -83,7 +84,10 @@ function CardRow({
 
   const handleFlip = () => {
     Haptics.selectionAsync();
-    setFlip((v) => !v);
+    setFlip((v) => {
+      if (!v) emitCompanionStudyContext({ type: "flashcard", front: c.front || "", back: c.back || "" });
+      return !v;
+    });
   };
 
   const handleSavePress = () => {

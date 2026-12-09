@@ -31,6 +31,7 @@ import { useUser } from "../context/UserContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useDailyDeal } from "../context/DailyDealContext";
 import { useCompanion } from "../context/CompanionContext";
+import CompanionShopExtras from "../components/CompanionShopExtras";
 import { useAiPlan } from "../context/AiPlanContext";
 
 import {
@@ -4451,6 +4452,8 @@ function ShopCatalog() {
                 </Text>
               )}
             </View>
+
+            <CompanionShopExtras />
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {ownedCompanions.map((it: any) => {

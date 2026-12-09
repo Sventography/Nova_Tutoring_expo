@@ -624,7 +624,15 @@ export function IslandProvider({ children }: { children: ReactNode }) {
       };
 
       if (!current()) return;
+      const previousLevel = progressRef.current.level;
       progressRef.current = snapshot;
+      if (snapshot.level > previousLevel) {
+        DeviceEventEmitter.emit(COMPANION_ACTIVITY_EVENT, {
+          activity: "island_level_up",
+          summary: "The island reached a new level.",
+          award: false,
+        });
+      }
       gainRef.current = gain;
 
       setXp(snapshot.xp);

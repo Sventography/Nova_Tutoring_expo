@@ -26,6 +26,7 @@ import { useUser } from "../context/UserContext";
 import { contentCacheKey, readContent, ttlUntilLocalMidnight, writeContent } from "../_lib/deviceCache";
 import { isOnline, noteTransportFailure, noteTransportSuccess, subscribeConnectivity } from "../_lib/connectivity";
 import { recordPractice } from "../../features/parentCorner/activityStore";
+import { emitCompanionActivity } from "../_lib/companionActivity";
 
 function norm(s: string) {
   return (s ?? "")
@@ -282,9 +283,19 @@ export default function BrainteasersTab() {
   const { tokens } = useTheme();
   const {
     calculateCoinReward,
+    hasAstralNova,
+    hasAetherwyrm,
   } = useLegendaryCompanions();
   const { addIslandXp } =
     useIsland();
+  const riddleHeard = (label: string) => {
+    const notes = [
+      label,
+      hasAstralNova ? "Astral Nova boosted this riddle." : "",
+      hasAetherwyrm ? "Includes Aetherwyrm +20%." : "",
+    ].filter(Boolean);
+    emitCompanionActivity({ activity: "brainteasers", summary: notes.join(" "), award: true });
+  };
   const achievements = useAchievements();
   const onServerAchievementsEligible =
     achievements.onServerQuizAchievementsEligible;
@@ -589,6 +600,7 @@ export default function BrainteasersTab() {
 
           toast.success(label);
           show(label);
+          riddleHeard(label);
 
           if (addIslandXp) {
             void addIslandXp(
@@ -636,6 +648,7 @@ export default function BrainteasersTab() {
 
             toast.success(label);
             show(`${label} ✨`, 1800);
+            riddleHeard(label);
 
             if (addIslandXp) {
               void addIslandXp(
@@ -701,6 +714,7 @@ export default function BrainteasersTab() {
         `Correct! +${reward.totalCoins} coins`;
       toast.success(label);
       show(label);
+      riddleHeard(label);
 
       // 🌴 Nova Island XP: +5 XP per correct riddle
       if (addIslandXp) {
@@ -759,6 +773,7 @@ export default function BrainteasersTab() {
             `Perfect! +${reward.totalCoins} bonus`;
           toast.success(label);
           show(`${label} ✨`, 1800);
+          riddleHeard(label);
 
           // 🌴 Extra Nova Island XP: +5 XP for solving both
           if (addIslandXp) {

@@ -41,6 +41,7 @@ import { usePurchases } from "../context/PurchasesContext";
 import { useAiPlan } from "../context/AiPlanContext";
 import { ASK_DISCLOSURE, clearAskMemory } from "../_lib/askPrivacy";
 import { clearAskTranscript, loadAskTranscript, saveAskTranscript } from "../_lib/askTranscript";
+import { emitCompanionActivity, emitCompanionStudyContext } from "../_lib/companionActivity";
 import {
   beginRecording,
   discardRecording,
@@ -1961,6 +1962,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     } catch (xpError) {
       console.warn("[Island] addIslandXp from Ask failed", xpError);
     }
+    emitCompanionActivity({ activity: "ask", summary: "Ask Nova answered.", award: true });
+    emitCompanionStudyContext({ type: "ask-answer", text: answer });
 
     void recordPractice(accountId, {
       kind: "ask",

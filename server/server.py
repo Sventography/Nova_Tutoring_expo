@@ -42,6 +42,7 @@ from ask_voice import (
 from archive_completion import register_archive_routes
 from wallet_routes import register_wallet_routes
 from daily_quest_routes import register_daily_quest_routes
+from companion_routes import register_companion_routes
 from collector_redemption import register_collector_routes
 from merch_checkout import (
   merch_checkout_configuration_status,
@@ -468,6 +469,14 @@ register_archive_routes(
 )
 
 register_daily_quest_routes(
+  app,
+  supabase_url=SUPABASE_URL,
+  extract_bearer_token=_extract_bearer_token,
+  verify_access_token=_verify_supabase_access_token,
+  headers_for_service=supabase_headers,
+)
+
+register_companion_routes(
   app,
   supabase_url=SUPABASE_URL,
   extract_bearer_token=_extract_bearer_token,

@@ -11,6 +11,7 @@ import {
   expeditionForDate,
   localExpeditionDateKey,
 } from "./_lib/studyExpeditions";
+import { emitCompanionActivity } from "./_lib/companionActivity";
 
 const DAILY_REWARD_XP = 5;
 const STATE_PREFIX = "@nova/study-expedition:completed:v1:";
@@ -103,12 +104,20 @@ export default function StudyExpeditionsScreen() {
       // This is a small, local-only beta reward; cross-device grants need a
       // server-side idempotency key before the feature is promoted.
       const already = await AsyncStorage.getItem(storageKey);
+      let xpWarning = false;
       if (already !== expedition.id) {
         await AsyncStorage.setItem(storageKey, expedition.id);
-        await addIslandXp(DAILY_REWARD_XP, "study_expedition", { dateKey, expeditionId: expedition.id });
+        try {
+          await addIslandXp(DAILY_REWARD_XP, "study_expedition", { dateKey, expeditionId: expedition.id });
+        } catch (xpError) {
+          console.warn("[StudyExpeditions] island XP was not credited", xpError);
+          xpWarning = true;
+        }
       }
       setCompleted(true);
       setReviewing(false);
+      emitCompanionActivity({ activity: "expedition", summary: "Today's expedition is done.", award: true });
+      if (xpWarning) setError("Your expedition was saved. The Island XP may not have been credited.");
     } catch (cause) {
       console.warn("[StudyExpeditions] could not finish", cause);
       const marked = await AsyncStorage.getItem(storageKey).catch(() => null);

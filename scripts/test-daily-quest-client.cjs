@@ -29,7 +29,7 @@ const exported={};vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/con
  support,
  exports:exported,console:{warn(){}},setInterval:()=>1,clearInterval(){},Date,require(n){
  if(n==='react')return React;if(n==='react/jsx-runtime')return {jsx:(_t,p)=>p};
- if(n==='react-native')return {AppState:{addEventListener:()=>({remove(){}})},DeviceEventEmitter:{addListener:(name,f)=>{events.set(name,[...(events.get(name)||[]),f]);return {remove(){}}}}};
+ if(n==='react-native')return {AppState:{addEventListener:()=>({remove(){}})},DeviceEventEmitter:{emit(){},addListener:(name,f)=>{events.set(name,[...(events.get(name)||[]),f]);return {remove(){}}}}};
  if(n==='@react-native-async-storage/async-storage')return {default:{getItem:async k=>storage.get(k)||null,setItem:async(k,v)=>storage.set(k,v)}};
  if(n==='./UserContext')return {useUser:()=>({supabaseUserId:currentOwner,session:currentOwner?{user:{id:currentOwner},access_token:'token-'+currentOwner}:null})};
  if(n==='./CoinsContext')return {useCoins:()=>({addCoins:async()=>{local++},refreshCoins:async()=>{refreshes++}})};
