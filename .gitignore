@@ -60,3 +60,6 @@ __pycache__/
 
 # Local Nova development backups
 backups/
+
+# Kept test evidence for PR #44 (overrides *.log above).
+!scripts/prod-copy/harness-output.log

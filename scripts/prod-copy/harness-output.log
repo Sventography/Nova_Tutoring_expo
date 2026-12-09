@@ -1,0 +1,84 @@
+PASS before: authenticated CAN edit own coins on the copy (reproduces prod)
+PASS before: authenticated CAN insert own purchases on the copy
+PASS apply wallet migration run 1
+PASS apply quiz bank run 1
+PASS apply wallet migration run 2
+PASS apply quiz bank run 2
+PASS purchases deduped to one row per pair :: 101
+PASS entitlement set unchanged by dedupe
+PASS every removed row backed up :: (50601, 50702)
+PASS kept row per pair: Stripe first, then earliest
+PASS Stripe+coins dupe keeps the Stripe row
+PASS client write policies on purchases/transactions dropped
+PASS dropped policies recorded for the down script :: 3
+PASS island trigger intentionally NOT attached (105-107 still write island_xp on prod)
+PASS unique index purchases_user_item_uidx present
+PASS balances unchanged by migration
+PASS legacy transactions untouched
+PASS nova_wallet_record(uuid,text,text,bigint): service_role only
+PASS nova_wallet_buy(uuid,text,bigint): service_role only
+PASS nova_wallet_offer(uuid): service_role only
+PASS nova_begin_verified_quiz(uuid,text,uuid): service_role only
+PASS nova_quiz_current(uuid,uuid): service_role only
+PASS nova_claim_quiz_reward(uuid,uuid,uuid,integer): service_role only
+PASS nova_daily_quests(uuid,text): service_role only
+PASS nova_night_studio_reward(uuid,text): service_role only
+PASS nova_claim_daily_login(): authenticated execute
+PASS hotfix grant: authenticated can execute profile helpers
+PASS after: authenticated cannot change own coins :: ('42501', 'Server financial operation required')
+PASS after: authenticated cannot zero own coins :: ('42501', 'Server financial operation required')
+PASS after: authenticated cannot edit profiles.purchases map :: ('42501', 'Server financial operation required')
+PASS after: legacy client island_xp save still works (no island trigger yet) :: (1, None)
+PASS after: authenticated CAN update photo + personality :: (1, [('https://example.com/a.png', 'playful')])
+PASS after: update with unchanged coins/purchases in payload still OK :: (1, None)
+PASS after: authenticated CAN change username via change_username RPC :: (1, [({'username': 'Nova_T1', 'changed_at': '2026-12-09T06:39:09.112626-05:00', 'next_change_at': '2027-01-08T06:39:09.112626-05:00'},)])
+PASS after: direct username UPDATE still blocked by pre-existing guard (unchanged behavior) :: ('P0001', 'USERNAME_CHANGE_REQUIRES_RPC')
+PASS after: authenticated cannot insert purchases :: ('42501', 'permission denied for table purchases')
+PASS after: authenticated cannot delete purchases :: ('42501', 'permission denied for table purchases')
+PASS after: authenticated cannot insert transactions :: ('42501', 'permission denied for table transactions')
+PASS after: authenticated can still read own purchases :: (1, [(30,)])
+PASS after: authenticated can still read own coins
+PASS after: authenticated cannot call nova_wallet_buy directly :: ('42501', 'permission denied for function nova_wallet_buy')
+PASS after: new-account profile seed insert (2.0 client shape) still OK :: (1, None)
+PASS after: profile insert with coins blocked :: ('42501', 'Server financial operation required')
+PASS service_role CAN set coins (trusted path)
+PASS nova_wallet_offer runs :: {'itemId': 'theme:crimson', 'status': 'offer', 'dateKey': '2026-12-09', 'originalCoinPrice': 6000, 'discountedCoinPrice': 4500}
+PASS buy below price -> price_changed :: {'status': 'price_changed', 'balance': 20000}
+PASS 6 concurrent buys -> 1 applied + 5 owned :: ['owned', 'applied', 'owned', 'owned', 'owned', 'owned']
+PASS balance debited exactly once
+PASS one purchases row + one ledger row
+PASS buy already-owned legacy item (alias match) -> owned, no charge :: {'status': 'owned', 'balance': 2543782}
+PASS buy unknown item -> unavailable :: {'status': 'unavailable', 'balance': 15500}
+PASS buy with too few coins -> insufficient :: {'status': 'insufficient', 'balance': 10}
+PASS nova_begin_verified_quiz -> question :: {'status': 'question', 'step': 1, 'total': 20}
+PASS nova_quiz_current -> same question + island_quiz_xp
+PASS second begin while active -> active_attempt
+PASS other user can't read attempt
+PASS final answer raced x6 -> 1 answered + 5 duplicate
+PASS perfect quiz: 20x5 + 50 bonus = 150 coins :: 150
+PASS quiz complete with island_quiz_xp=90 :: {'total': 20, 'status': 'complete', 'attempt_id': 'bbd1ad26-e6ee-405d-aba3-c951bdda7d10', 'correct_count': 20, 'island_quiz_xp': 90}
+PASS unknown topic -> unavailable
+PASS out-of-range Island (level 0, xp -5) normalised, then +90 XP
+PASS saved xp far above threshold: multi-level-up loop, no raise :: (61, 2502)
+PASS quiz ledger rows :: (21, 150)
+PASS nova_daily_quests list :: [('complete_quiz', 1, 1), ('quiz_correct_10', 5, 5), ('quiz_score_80', 1, 1)]
+PASS claim completed quest -> applied :: applied
+PASS re-claim -> duplicate
+PASS night studio without note -> note_pending
+PASS night studio raced x6 -> 1 applied (+8) + 5 duplicate :: ['duplicate', 'duplicate', 'duplicate', 'duplicate', 'duplicate', 'applied']
+PASS existing nova_buy_companion_cosmetic still works :: {'status': 'applied', 'balance': 750, 'item_id': 'cosmetic:aurora-burst'}
+PASS existing cosmetic re-buy -> owned :: {'status': 'owned', 'balance': 750, 'item_id': 'cosmetic:aurora-burst'}
+PASS daily login: first awarded 5, second not :: ({'awarded': True, 'balance': 755, 'coins_awarded': 5}, {'awarded': False, 'balance': 755, 'coins_awarded': 0})
+PASS island closed form == reference on 213 cases (113 also checked against the old loop), incl. xp near bigint max and level near int max
+PASS 3rd apply after live activity: no errors, no data change ::  already exists, skipping
+PASS down script runs :: psql:/workspace/nova-wallet-migration/repo/supabase/rollback/20261209120000_production_wallet_down.sql:19: NOTICE: (skipped objects already exist; harmless)
+PASS down: duplicate rows restored
+PASS down: table AND column-level ACLs identical to pre-migration
+PASS down: full pg_policies set identical to pre-migration (no leftover _read policies)
+PASS down: no generated _read policies remain
+PASS down: wallet RPCs and financial trigger removed
+PASS down: unique index removed
+PASS down: old behaviour back (client coin write allowed) :: (1, None)
+PASS re-apply after down :: supabase/migrations/20261209120000_production_wallet.sql:515: NOTICE: (skipped objects already exist; harmless)
+PASS re-apply: deduped again
+83/83 passed
