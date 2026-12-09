@@ -18,6 +18,7 @@ import {
   View,
 } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
+import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -28,6 +29,8 @@ import {
 import ShoreClearance from "../../../features/adaptiveIsland/ShoreClearance";
 import DistrictShore from "../../../features/adaptiveIsland/DistrictShore";
 import {districts,DISTRICT_SHORE_X,stageAt,stageNames} from "../../../features/adaptiveIsland/districts";
+import { habitatComment, HABITAT_LEVEL, HABITAT_WALKS, LEGENDARY_VISITS } from "../../_lib/habitatVisit";
+import { useStreak } from "../../context/StreakContext";
 import type {Interest} from "../../_lib/discoveryModel";
 import * as THREE from "three";
 import ChibiResidentBody from "../../../components/island3d/ChibiResidentBody";
@@ -13667,6 +13670,7 @@ function IslandWorld({
   selectedDecorationPlacementId,
   discoveries,
   legendaryCompanionIds,
+  shieldCharges = null,
   builderPlacements,
   onBuilderDragStart,
   selectedLegendaryId,
@@ -13700,6 +13704,7 @@ function IslandWorld({
   selectedDecorationPlacementId: string | null;
   discoveries: Island3DDiscovery[];
   legendaryCompanionIds: string[];
+  shieldCharges?: number | null;
   builderPlacements?: IslandPlacement[];
   onBuilderDragStart: (
     milestoneId: string
@@ -13997,6 +14002,11 @@ function IslandWorld({
           selectedLegendaryId={
             selectedLegendaryId
           }
+          shieldArmed={
+            shieldCharges === null
+              ? undefined
+              : shieldCharges === 1
+          }
           onSelectLegendary={
             onSelectLegendary
           }
@@ -14157,6 +14167,8 @@ export default function NovaIsland3DScene({
   onSelectDecoration,
   onInteractionChange,
 }: Props) {
+  const router = useRouter();
+  const { shieldCharges } = useStreak();
   const {
     isEditing: builderEditing,
     movePlacement,
@@ -15285,6 +15297,7 @@ const selectLegendary =
           legendaryCompanionIds={
             legendaryCompanionIds
           }
+          shieldCharges={shieldCharges}
           builderPlacements={
             builderPlacements
           }
@@ -15479,7 +15492,31 @@ const selectLegendary =
             }
           >
             {visitingShore?(shoreClear?districtIds.map(id=>districts[id].name).join(" · "):"This space is occupied. Your Island layout has been preserved."):selectedLore}
+            {selectedLegendary?.id === "axolotlOracle" && shieldCharges === 1 ? " The reflection pool is lit: the shield is charged." : ""}
+            {selectedLegendary?.id === "axolotlOracle" && shieldCharges === 0 ? " The reflection pool is still: the shield is spent." : ""}
+            {level >= HABITAT_LEVEL && (selectedMilestone.id === "companion_habitat" || selectedDiscovery?.kind === "resident")
+              ? " " + (habitatComment({
+                  islandLevel: level,
+                  milestoneTitle: selectedMilestone.title,
+                  districtName: districtIds[0] ? districts[districtIds[0]].name : null,
+                  residentTitle: selectedDiscovery?.kind === "resident" ? selectedDiscovery.title : null,
+                }) || "")
+              : ""}
           </Text>
+          {selectedLegendary && LEGENDARY_VISITS[selectedLegendary.id] ? (
+            <Pressable accessibilityRole="button" onPress={() => router.push(LEGENDARY_VISITS[selectedLegendary.id].href as never)} style={{ marginTop: 8 }}>
+              <Text style={{ color: selectedLegendary.accent, fontWeight: "700" }}>{LEGENDARY_VISITS[selectedLegendary.id].label}</Text>
+            </Pressable>
+          ) : null}
+          {level >= HABITAT_LEVEL && (selectedMilestone.id === "companion_habitat" || selectedDiscovery?.kind === "resident") ? (
+            <View style={{ marginTop: 8, gap: 6 }}>
+              {HABITAT_WALKS.map((walk) => (
+                <Pressable key={walk.id} accessibilityRole="button" onPress={() => router.push(walk.href as never)}>
+                  <Text style={{ color: "#d7ecff", fontWeight: "700" }}>{walk.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
         </View>
 
         <View
