@@ -71,7 +71,7 @@ export default ({ config }) => {
       ...(config.ios || {}),
       supportsTablet: true,
       bundleIdentifier: "com.sventography.novatutoring.ios",
-      buildNumber: "106",
+      buildNumber: "107",
       infoPlist: {
         ...(config.ios?.infoPlist || {}),
         NSMicrophoneUsageDescription:
