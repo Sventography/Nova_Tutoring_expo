@@ -211,10 +211,22 @@ export default function ParentCornerScreen() {
   const card = [S.card, { borderColor: tokens.border, backgroundColor: tokens.card }];
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: tokens.bg || tokens.gradient?.[0] || "#000" }} contentContainerStyle={[S.page, { paddingTop: topSafePadding(insets.top, 20) }]}>
-      <Pressable onPress={() => router.push("/account")} style={S.back}>
-        <Text style={{ color: tokens.accent, fontWeight: "700" }}>Account</Text>
-      </Pressable>
+    <View style={{ flex: 1, backgroundColor: tokens.bg || tokens.gradient?.[0] || "#000", paddingTop: topSafePadding(insets.top, 12) }}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Back"
+      onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/account"))}
+      style={S.back}
+      hitSlop={8}
+    >
+      <Text style={{ color: tokens.accent, fontWeight: "800", fontSize: 17 }}>‹ Back</Text>
+    </Pressable>
+    <ScrollView
+      style={{ flex: 1 }}
+      contentContainerStyle={S.page}
+      contentInsetAdjustmentBehavior="never"
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={[S.title, { color: tokens.accent }]}>Parent Corner</Text>
       <Text style={[S.lead, ink]}>Weekly progress for this account. A PIN keeps it private on a shared device.</Text>
 
@@ -269,6 +281,7 @@ export default function ParentCornerScreen() {
       {ready && loaded && gate === "unlocked" && summary ? <SummaryCard summary={summary} /> : null}
       {ready && loaded && gate === "unlocked" && summaryError ? <Text style={[S.body, ink]}>{summaryError}</Text> : null}
     </ScrollView>
+    </View>
   );
 
   function SummaryCard({ summary: week }: { summary: WeeklySummary }) {
@@ -321,7 +334,7 @@ export default function ParentCornerScreen() {
 
 const S = StyleSheet.create({
   page: { padding: 20, paddingBottom: 48, gap: 12 },
-  back: { alignSelf: "flex-start", minHeight: BACK_TAP_TARGET, justifyContent: "center" },
+  back: { alignSelf: "flex-start", minHeight: BACK_TAP_TARGET, justifyContent: "center", paddingHorizontal: 20 },
   title: { fontSize: 28, fontWeight: "800" },
   lead: { fontSize: 16, lineHeight: 22 },
   card: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 10 },

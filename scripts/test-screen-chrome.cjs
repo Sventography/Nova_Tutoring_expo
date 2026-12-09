@@ -56,9 +56,19 @@ for (const file of pushed) {
 const layout = source("app/_layout.tsx");
 assert.match(layout, /<Stack/);
 assert.match(layout, /gestureEnabled:\s*true/);
+assert.match(layout, /fullScreenGestureEnabled:\s*true/);
 assert.match(layout, /name="\(tabs\)" options=\{\{ gestureEnabled: false \}\}/);
 assert.match(layout, /headerShown:\s*false/);
 assert.doesNotMatch(layout, /<Slot\s*\/>/);
+
+const parentCorner = source("app/parent-corner.tsx");
+assert.match(parentCorner, /accessibilityLabel="Back"/);
+assert.match(parentCorner, /router\.canGoBack\(\) \? router\.back\(\) : router\.replace\("\/\(tabs\)\/account"\)/);
+assert.ok(parentCorner.indexOf("‹ Back") < parentCorner.indexOf("<ScrollView"));
+
+const collector = source("app/collector/index.tsx");
+assert.match(collector, /accessibilityLabel="Back"/);
+assert.match(collector, /‹ Back/);
 
 const quiz = source("app/(tabs)/quiz/[topic].tsx");
 assert.match(quiz, /useSegments\(\)\.includes\("\(tabs\)"\)/);

@@ -163,7 +163,15 @@ export default function CollectorCertificate() {
   const castleWaitingToPlace = isOwner && getInventoryCount(COLLECTOR_REWARD_ID) > 0;
 
   return (
-    <ScrollView style={styles.page} contentContainerStyle={[styles.content, { paddingTop: topSafePadding(insets.top, 22) }]}>
+    <ScrollView style={styles.page} contentContainerStyle={[styles.content, { paddingTop: topSafePadding(insets.top, 22) }]} contentInsetAdjustmentBehavior="never">
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+        onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/account"))}
+        style={styles.back}
+      >
+        <Text style={styles.backText}>‹ Back</Text>
+      </TouchableOpacity>
       <Text style={styles.kicker}>NOVA // ARCHIVE</Text>
       <Text style={styles.title}>Nora's Last Lantern</Text>
       <Text style={styles.stars}>✦  ·  ✦  ·  ✦</Text>
@@ -299,6 +307,8 @@ function errorMessage(error: unknown): string {
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: "#120d22" },
   content: { flexGrow: 1, alignItems: "center", paddingHorizontal: 22, paddingBottom: 50 },
+  back: { alignSelf: "flex-start", minHeight: BACK_TAP_TARGET, justifyContent: "center", marginBottom: 8 },
+  backText: { color: "#f0cb81", fontSize: 17, fontWeight: "800" },
   kicker: { color: "#bfa6df", letterSpacing: 4, fontSize: 11, fontWeight: "700" },
   title: { color: "#f8e8bb", fontSize: 30, fontWeight: "700", textAlign: "center", marginTop: 18 },
   stars: { color: "#e9bd65", fontSize: 21, letterSpacing: 6, marginTop: 23, marginBottom: 30 },
