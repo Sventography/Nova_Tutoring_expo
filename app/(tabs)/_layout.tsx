@@ -39,6 +39,11 @@ import AchievementsCoinsBridge from "../context/AchievementsCoinsBridge";
 import FxOverlay from "../components/FxOverlay";
 import GlobalTextDefaults from "../components/GlobalTextDefaults";
 import CompanionMoments from "../components/CompanionMoments";
+import CompanionPresence from "../components/CompanionPresence";
+import {
+  presenceMotionFor,
+  stageFrameFor,
+} from "../components/companionStageArt";
 import { useUser } from "../context/UserContext";
 import { useCompanion } from "../context/CompanionContext";
 import { usePurchases } from "../context/PurchasesContext";
@@ -1747,6 +1752,12 @@ function FloatingCompanionOverlay() {
     );
   const [burstKey, setBurstKey] =
     useState(0);
+  const [presenceCue, setPresenceCue] =
+    useState<{
+      kind: ReturnType<typeof presenceMotionFor>;
+      token: number;
+    }>({ kind: "idle", token: 0 });
+  const presenceTokenRef = useRef(0);
   const [speech, setSpeech] =
     useState<string | null>(null);
   const [speechKind, setSpeechKind] =
@@ -1937,259 +1948,11 @@ function FloatingCompanionOverlay() {
     animation: CompanionAnimationKey
   ) => {
     resetTransforms();
-
-    const timing = (
-      value: Animated.Value,
-      toValue: number,
-      duration: number
-    ) =>
-      Animated.timing(value, {
-        toValue,
-        duration,
-        easing: Easing.inOut(Easing.quad),
-        useNativeDriver: false,
-      });
-
-    const hopSequence = (
-      height: number,
-      repeats = 1
-    ) =>
-      Animated.sequence(
-        Array.from(
-          { length: repeats },
-          () => [
-            timing(hop, -height, 125),
-            Animated.spring(hop, {
-              toValue: 0,
-              friction: 4,
-              useNativeDriver: false,
-            }),
-          ]
-        ).flat()
-      );
-
-    const wiggle = (
-      amount = 7,
-      repeats = 2
-    ) =>
-      Animated.sequence(
-        Array.from(
-          { length: repeats },
-          () => [
-            timing(shake, amount, 70),
-            timing(shake, -amount, 70),
-          ]
-        )
-          .flat()
-          .concat([timing(shake, 0, 70)])
-      );
-
-    const pulse = (
-      low = 0.9,
-      high = 1.16
-    ) =>
-      Animated.sequence([
-        timing(scale, low, 110),
-        timing(scale, high, 150),
-        timing(scale, 1, 180),
-      ]);
-
-    const spin = (duration = 420) =>
-      Animated.sequence([
-        timing(rotate, 1, duration),
-        timing(rotate, 0, 0),
-      ]);
-
-    const tiltSequence = (
-      amount = 0.75
-    ) =>
-      Animated.sequence([
-        timing(tilt, amount, 150),
-        timing(tilt, -amount, 150),
-        timing(tilt, 0, 130),
-      ]);
-
-    switch (animation) {
-      case "gentle_bob":
-        pulse(0.97, 1.04).start();
-        break;
-      case "happy_bounce":
-        hopSequence(15).start();
-        break;
-      case "big_hop":
-        hopSequence(29).start();
-        break;
-      case "double_hop":
-        hopSequence(20, 2).start();
-        break;
-      case "ear_wiggle":
-      case "page_turn":
-        wiggle(5, 3).start();
-        break;
-      case "paw_wave":
-      case "book_nod":
-        tiltSequence(0.7).start();
-        break;
-      case "float_up":
-        Animated.sequence([
-          timing(hop, -34, 330),
-          timing(hop, 0, 430),
-        ]).start();
-        break;
-      case "balloon_sway":
-        Animated.parallel([
-          tiltSequence(0.85),
-          Animated.sequence([
-            timing(hop, -12, 280),
-            timing(hop, 0, 320),
-          ]),
-        ]).start();
-        break;
-      case "balloon_spin":
-      case "party_spin":
-      case "streamer_spin":
-      case "coin_flip":
-        spin(
-          animation === "coin_flip"
-            ? 320
-            : 460
-        ).start();
-        break;
-      case "heart_pulse":
-      case "star_breath":
-        pulse(0.9, 1.18).start();
-        break;
-      case "heart_twirl":
-        Animated.parallel([
-          pulse(0.92, 1.13),
-          spin(480),
-        ]).start();
-        break;
-      case "heart_trail":
-      case "star_gust":
-        Animated.parallel([
-          timing(driftX, -20, 360),
-          pulse(0.94, 1.1),
-        ]).start(() =>
-          driftX.setValue(0)
-        );
-        break;
-      case "sleepy_tilt":
-        Animated.sequence([
-          timing(tilt, 0.8, 260),
-          Animated.delay(220),
-          timing(tilt, 0, 260),
-        ]).start();
-        break;
-      case "yawn":
-        Animated.sequence([
-          timing(scale, 0.84, 240),
-          timing(scale, 1.12, 260),
-          timing(scale, 1, 220),
-        ]).start();
-        break;
-      case "curl_up":
-        Animated.parallel([
-          Animated.sequence([
-            timing(scale, 0.72, 260),
-            Animated.delay(330),
-            timing(scale, 1, 280),
-          ]),
-          Animated.sequence([
-            timing(tilt, 0.85, 260),
-            Animated.delay(330),
-            timing(tilt, 0, 280),
-          ]),
-        ]).start();
-        break;
-      case "star_puff":
-        pulse(0.78, 1.24).start();
-        break;
-      case "compress":
-        pulse(0.67, 1.2).start();
-        break;
-      case "shake":
-        wiggle(9, 4).start();
-        break;
-      case "star_burst":
-        Animated.parallel([
-          pulse(0.64, 1.28),
-          wiggle(8, 3),
-        ]).start();
-        break;
-      case "star_arc":
-        Animated.parallel([
-          timing(driftX, -25, 400),
-          hopSequence(14),
-        ]).start(() =>
-          driftX.setValue(0)
-        );
-        break;
-      case "star_toss":
-      case "target_toss":
-        Animated.parallel([
-          spin(350),
-          timing(
-            driftX,
-            animation === "target_toss"
-              ? -34
-              : -24,
-            360
-          ),
-          hopSequence(
-            animation === "target_toss"
-              ? 20
-              : 13
-          ),
-        ]).start(() =>
-          driftX.setValue(0)
-        );
-        break;
-      case "party_shimmy":
-        wiggle(10, 4).start();
-        break;
-      case "victory_dance":
-        Animated.parallel([
-          hopSequence(18, 2),
-          wiggle(7, 4),
-          pulse(0.92, 1.12),
-        ]).start();
-        break;
-      case "neon_dance":
-        Animated.parallel([
-          wiggle(8, 3),
-          pulse(0.88, 1.16),
-        ]).start();
-        break;
-      case "light_show":
-        Animated.parallel([
-          spin(700),
-          pulse(0.82, 1.24),
-          wiggle(5, 4),
-        ]).start();
-        break;
-      case "coin_toss":
-        hopSequence(23).start();
-        break;
-      case "coin_rain":
-        Animated.parallel([
-          hopSequence(18),
-          spin(420),
-        ]).start();
-        break;
-      case "reading_pose":
-        Animated.sequence([
-          timing(scale, 0.9, 220),
-          timing(tilt, 0.35, 180),
-          Animated.delay(420),
-          timing(tilt, 0, 180),
-          timing(scale, 1, 200),
-        ]).start();
-        break;
-      default:
-        pulse().start();
-        break;
-    }
+    presenceTokenRef.current += 1;
+    setPresenceCue({
+      kind: presenceMotionFor(animation),
+      token: presenceTokenRef.current,
+    });
   };
 
   const friendshipResultText = (
@@ -2280,9 +2043,18 @@ function FloatingCompanionOverlay() {
         performAnimation("heart_twirl");
       }
 
-      setLegendEffectKey(
-        (key) => key + 1
-      );
+      if (!legendary) {
+        const quietLines = [
+          "I'm right here.",
+          "One thing at a time.",
+          "That was a nice tap.",
+        ];
+        showSpeech(
+          quietLines[mode % quietLines.length],
+          "tap",
+          2200
+        );
+      }
       return;
     }
 
@@ -2574,9 +2346,6 @@ function FloatingCompanionOverlay() {
     performAnimation(
       presentation.powerAnimation
     );
-    setLegendEffectKey(
-      (key) => key + 1
-    );
     showSpeech(
       presentation.activationLine,
       "activity",
@@ -2661,42 +2430,6 @@ function FloatingCompanionOverlay() {
   };
 
   useEffect(() => {
-    bob.stopAnimation();
-    bob.setValue(0);
-
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(bob, {
-          toValue: isLegendary
-            ? -10
-            : -6,
-          duration: isLegendary
-            ? 1450
-            : 900,
-          easing: Easing.inOut(
-            Easing.sin
-          ),
-          useNativeDriver: false,
-        }),
-        Animated.timing(bob, {
-          toValue: 0,
-          duration: isLegendary
-            ? 1450
-            : 900,
-          easing: Easing.inOut(
-            Easing.sin
-          ),
-          useNativeDriver: false,
-        }),
-      ])
-    );
-
-    loop.start();
-
-    return () => loop.stop();
-  }, [bob, isLegendary]);
-
-  useEffect(() => {
     if (!activeCompanion) {
       setSpeech(null);
       setFriendshipOpen(false);
@@ -2704,12 +2437,7 @@ function FloatingCompanionOverlay() {
       return;
     }
 
-    const effect =
-      getCompanionEffect(activeId);
-    setLegendEffect(effect);
-    setLegendEffectKey(
-      (key) => key + 1
-    );
+    setLegendEffect(getCompanionEffect(activeId));
     setSpeech(null);
     setFriendshipOpen(false);
     speechVisibleRef.current = false;
@@ -2731,9 +2459,6 @@ function FloatingCompanionOverlay() {
         performAnimation(
           legendaryPresentation
             .powerAnimation
-        );
-        setLegendEffectKey(
-          (key) => key + 1
         );
         showSpeech(
           legendaryPresentation
@@ -3119,10 +2844,15 @@ function FloatingCompanionOverlay() {
       ? "#a78bfa"
       : profile?.accent || "#22d3ee");
 
+  const frame = stageFrameFor(
+    activeId,
+    isLegendary
+  );
+
   const legendaryEntranceScale =
     legendaryEntrance.interpolate({
       inputRange: [0, 1],
-      outputRange: [0.34, 1],
+      outputRange: [0.94, 1],
     });
 
   const legendaryEntranceOpacity =
@@ -3143,40 +2873,18 @@ function FloatingCompanionOverlay() {
               ? legendaryEntranceOpacity
               : 1,
             transform: [
-              {
-                translateX: Animated.add(
-                  Animated.add(
-                    pan.x,
-                    shake
-                  ),
-                  driftX
-                ),
-              },
-              {
-                translateY: Animated.add(
-                  Animated.add(
-                    bob,
-                    pan.y
-                  ),
-                  hop
-                ),
-              },
-              { scale },
+              { translateX: pan.x },
+              { translateY: pan.y },
               {
                 scale: isLegendary
                   ? legendaryEntranceScale
                   : 1,
               },
-              { rotate: rotation },
-              {
-                rotate: tiltRotation,
-              },
             ],
           },
         ]}
       >
-        {(profile || isLegendary) &&
-        speech ? (
+        {speech ? (
           <View
             pointerEvents="none"
             style={[
@@ -3188,6 +2896,7 @@ function FloatingCompanionOverlay() {
                   speechAccent,
                 shadowColor:
                   speechAccent,
+                bottom: frame.height + 12,
               },
             ]}
           >
@@ -3228,88 +2937,35 @@ function FloatingCompanionOverlay() {
 
         <View
           {...panResponder.panHandlers}
-          style={[
-            S.companionDragTarget,
-            isLegendary &&
-              S.legendaryDragTarget,
-          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`${
+            activeCompanion.title || "Companion"
+          }. Tap for a hello.`}
+          style={{
+            width: frame.width,
+            height: frame.height,
+          }}
         >
-          <View
-            style={[
-              S.companionBadge,
-              isLegendary &&
-                S.legendaryCompanionBadge,
+          <CompanionPresence
+            companionId={activeId}
+            image={
+              (activeCompanion as any).image
+            }
+            legendary={
               legendaryPresentation
                 ? {
-                    borderColor:
-                      legendaryPresentation
-                        .accent,
-                    backgroundColor:
-                      legendaryPresentation
-                        .background,
-                    shadowColor:
-                      legendaryPresentation
-                        .accent,
+                    accent:
+                      legendaryPresentation.accent,
+                    accentSoft:
+                      legendaryPresentation.accentSoft,
+                    secondary:
+                      legendaryPresentation.secondary,
                   }
-                : null,
-            ]}
-          >
-            {legendaryPresentation ? (
-              <LegendaryAura
-                presentation={
-                  legendaryPresentation
-                }
-                activationKey={
-                  legendEffectKey
-                }
-              />
-            ) : null}
-
-            <View
-              pointerEvents="none"
-              style={
-                StyleSheet.absoluteFillObject
-              }
-            >
-              {profile ? (
-                <CompanionIconBurst
-                  icons={burstIcons}
-                  burstKey={burstKey}
-                  animation={
-                    burstAnimation
-                  }
-                />
-              ) : (
-                <CompanionEffectOverlay
-                  type={legendEffect}
-                  effectKey={
-                    legendEffectKey
-                  }
-                />
-              )}
-            </View>
-
-            <View
-              style={[
-                S.companionPortraitMask,
-                isLegendary &&
-                  S.legendaryCompanionPortraitMask,
-              ]}
-            >
-              <Image
-                source={
-                  (activeCompanion as any)
-                    .image
-                }
-                style={[
-                  S.companionImage,
-                  isLegendary &&
-                    S.legendaryCompanionImage,
-                ]}
-                resizeMode="contain"
-              />
-            </View>
-          </View>
+                : null
+            }
+            motion={presenceCue.kind}
+            motionToken={presenceCue.token}
+          />
         </View>
 
         {legendaryPresentation ? (
@@ -3327,6 +2983,7 @@ function FloatingCompanionOverlay() {
                 backgroundColor:
                   legendaryPresentation
                     .background,
+                top: frame.height + 6,
               },
             ]}
           >
@@ -3845,8 +3502,8 @@ export const S = StyleSheet.create({
     right: 18,
     bottom:
       Platform.OS === "web"
-        ? 132
-        : 122,
+        ? 156
+        : 148,
   },
   companionBadge: {
     width: 64,
