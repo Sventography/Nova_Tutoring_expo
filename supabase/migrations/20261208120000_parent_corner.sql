@@ -5,7 +5,7 @@ begin;
 -- Deleting the auth user cascades this row, and account erasure deletes it
 -- before that final auth step.
 
-create table public.parent_corner_pins (
+create table if not exists public.parent_corner_pins (
   user_id uuid primary key references auth.users (id) on delete cascade,
   pin_hash text not null,
   pin_salt text not null,
@@ -47,19 +47,44 @@ create policy parent_corner_pins_delete_own on public.parent_corner_pins
   using ((select auth.uid()) = user_id);
 
 -- Keep every previous account-data delete, and remove the progress PIN too.
+-- Missing tables are skipped so this replacement can run before a partial install.
 create or replace function public.nova_erase_account_data(p_owner uuid) returns boolean
 language plpgsql security invoker set search_path = '' as $$
 begin
   if p_owner is null then raise exception 'Account owner required'; end if;
-  delete from public.nova_ai_consents where user_id = p_owner;
-  delete from public.ai_memory_summaries where user_id = p_owner;
-  delete from public.ask_messages where user_id = p_owner;
-  delete from public.transactions where user_id = p_owner;
+  if pg_catalog.to_regclass('public.nova_ask_write_receipts') is not null then
+    delete from public.nova_ask_write_receipts where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.nova_ai_consents') is not null then
+    delete from public.nova_ai_consents where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.ai_memory_summaries') is not null then
+    delete from public.ai_memory_summaries where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.ask_messages') is not null then
+    delete from public.ask_messages where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.transactions') is not null then
+    delete from public.transactions where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.journal_notes') is not null then
+    delete from public.journal_notes where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.journal_mutation_cursors') is not null then
+    delete from public.journal_mutation_cursors where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.nova_archive_verification') is not null then
+    delete from public.nova_archive_verification where user_id = p_owner;
+  end if;
   if pg_catalog.to_regclass('public.username_change_history') is not null then
     delete from public.username_change_history where user_id = p_owner;
   end if;
-  delete from public.parent_corner_pins where user_id = p_owner;
-  delete from public.profiles where id = p_owner;
+  if pg_catalog.to_regclass('public.parent_corner_pins') is not null then
+    delete from public.parent_corner_pins where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.profiles') is not null then
+    delete from public.profiles where id = p_owner;
+  end if;
   return true;
 end;
 $$;

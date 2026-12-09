@@ -39,13 +39,17 @@ async function check() {
       insert into transactions values ('${owner}'), ('${peer}');
       insert into economy_streak_state(user_id, axolotl_last_used) values ('${owner}', null);
       grant select, update, delete on profiles, nova_ai_consents, ai_memory_summaries, ask_messages, transactions to service_role;
+      grant select, delete on economy_streak_state to service_role;
     `);
     const sql = fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261209040000_companion_interactions.sql'), 'utf8');
     await db.exec(sql);
 
-    await db.exec(`grant update on profiles to authenticated`);
-    await db.exec(`select set_config('request.jwt.claims', '{"sub":"${owner}"}', false); set role authenticated`);
-    await assert.rejects(db.query(`update profiles set companion_hint_tokens = 1 where id = $1`, [owner]), /server-owned|permission denied/);
+    await db.exec(`grant select, update on profiles to authenticated`);
+    await db.exec(`select set_config('request.jwt.claims', '{"sub":"${owner}","role":"authenticated"}', false); set role authenticated`);
+    await assert.rejects(db.query(`update profiles set companion_hint_tokens = 1 where id = $1`, [owner]), /server-owned/);
+    await db.exec('reset role');
+    assert.equal(Number((await db.query(`select companion_hint_tokens as tokens from profiles where id = $1`, [owner])).rows[0].tokens), 0);
+    await db.exec(`select set_config('request.jwt.claims', '{"sub":"${owner}","role":"authenticated"}', false); set role authenticated`);
     await assert.rejects(db.query(`select public.nova_companion_claim_hint($1, 'best_friend')`, [owner]), /permission denied/);
     await assert.rejects(db.query(`insert into companion_friendship(user_id, companion_id, points) values ($1, 'companion:nova_bunny', 120)`, [owner]), /permission denied|row-level security/);
     await db.exec('reset role');

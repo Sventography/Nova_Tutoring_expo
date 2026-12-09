@@ -5,9 +5,14 @@
 
 begin;
 
-alter table public.profiles add column if not exists companion_shield_charges smallint not null default 0;
-alter table public.profiles add column if not exists companion_hint_tokens smallint not null default 0;
+-- Production already stores these as integers (shield default 1, hint default 0).
+-- IF NOT EXISTS leaves an existing column, its default, and current values alone.
+-- companion_hint_day is the only one of these that production does not have yet.
+alter table public.profiles add column if not exists companion_shield_charges integer not null default 1;
+alter table public.profiles add column if not exists companion_hint_tokens integer not null default 0;
 alter table public.profiles add column if not exists companion_hint_day date;
+alter table public.profiles add column if not exists companion_shield_last_used_at timestamptz;
+alter table public.profiles add column if not exists companion_hint_last_grant_at timestamptz;
 
 do $$
 begin
@@ -37,19 +42,30 @@ comment on column public.profiles.companion_shield_charges is
 comment on column public.profiles.companion_hint_tokens is
   'Server-owned daily hint. At most one. Clients cannot update it or choose the hint text.';
 
-revoke update (companion_shield_charges, companion_hint_tokens, companion_hint_day)
-  on public.profiles from public, anon, authenticated;
-grant select (companion_shield_charges, companion_hint_tokens, companion_hint_day) on public.profiles to authenticated;
+revoke update (
+  companion_shield_charges, companion_hint_tokens, companion_hint_day,
+  companion_shield_last_used_at, companion_hint_last_grant_at
+) on public.profiles from public, anon, authenticated;
+grant select (
+  companion_shield_charges, companion_hint_tokens, companion_hint_day,
+  companion_shield_last_used_at, companion_hint_last_grant_at
+) on public.profiles to authenticated;
 grant select, update on public.profiles to service_role;
 
+-- Security invoker so current_user is the role that issued the UPDATE.
+-- A security definer function would see its owner here and the check would never fire.
+-- Server functions that are security definer still run as their owner, so they can
+-- change these columns. Direct authenticated and anon updates cannot.
 create or replace function public.protect_companion_authority()
 returns trigger
-language plpgsql security definer set search_path = '' as $$
+language plpgsql security invoker set search_path = '' as $$
 begin
-  if current_user in ('authenticated', 'anon', 'public') then
+  if current_user in ('authenticated', 'anon') then
     if new.companion_hint_tokens is distinct from old.companion_hint_tokens
        or new.companion_shield_charges is distinct from old.companion_shield_charges
-       or new.companion_hint_day is distinct from old.companion_hint_day then
+       or new.companion_hint_day is distinct from old.companion_hint_day
+       or new.companion_shield_last_used_at is distinct from old.companion_shield_last_used_at
+       or new.companion_hint_last_grant_at is distinct from old.companion_hint_last_grant_at then
       raise exception 'Companion rewards are server-owned';
     end if;
   end if;
@@ -101,23 +117,54 @@ create policy companion_friendship_daily_owner_read on public.companion_friendsh
   for select to authenticated
   using ((select auth.uid()) = user_id);
 
+-- Final account erasure. Archive finish numbers stay occupied. Every delete is
+-- skipped when that table is absent, and runs once the chain has created it.
 create or replace function public.nova_erase_account_data(p_owner uuid) returns boolean
 language plpgsql security invoker set search_path = '' as $$
 begin
   if p_owner is null then raise exception 'Account owner required'; end if;
-  delete from public.nova_ai_consents where user_id = p_owner;
-  delete from public.ai_memory_summaries where user_id = p_owner;
-  delete from public.ask_messages where user_id = p_owner;
-  delete from public.transactions where user_id = p_owner;
-  delete from public.companion_friendship where user_id = p_owner;
-  delete from public.companion_friendship_daily where user_id = p_owner;
+  if pg_catalog.to_regclass('public.nova_ask_write_receipts') is not null then
+    delete from public.nova_ask_write_receipts where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.nova_ai_consents') is not null then
+    delete from public.nova_ai_consents where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.ai_memory_summaries') is not null then
+    delete from public.ai_memory_summaries where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.ask_messages') is not null then
+    delete from public.ask_messages where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.transactions') is not null then
+    delete from public.transactions where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.companion_friendship_daily') is not null then
+    delete from public.companion_friendship_daily where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.companion_friendship') is not null then
+    delete from public.companion_friendship where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.journal_notes') is not null then
+    delete from public.journal_notes where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.journal_mutation_cursors') is not null then
+    delete from public.journal_mutation_cursors where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.nova_archive_verification') is not null then
+    delete from public.nova_archive_verification where user_id = p_owner;
+  end if;
   if pg_catalog.to_regclass('public.username_change_history') is not null then
     delete from public.username_change_history where user_id = p_owner;
   end if;
   if pg_catalog.to_regclass('public.parent_corner_pins') is not null then
     delete from public.parent_corner_pins where user_id = p_owner;
   end if;
-  delete from public.profiles where id = p_owner;
+  if pg_catalog.to_regclass('public.economy_streak_state') is not null then
+    delete from public.economy_streak_state where user_id = p_owner;
+  end if;
+  if pg_catalog.to_regclass('public.profiles') is not null then
+    delete from public.profiles where id = p_owner;
+  end if;
   return true;
 end;
 $$;
@@ -283,7 +330,6 @@ declare
   v_tokens smallint := 0;
   v_day date := (timezone('America/New_York', now()))::date;
   v_hint text;
-  v_quest text;
 begin
   if p_user_id is null or p_kind not in ('riddle', 'quest', 'quiz') then
     raise exception 'Invalid hint';
@@ -300,24 +346,9 @@ begin
   elsif p_kind = 'quiz' then
     v_hint := 'Reread the question before the choices. This hint does not remove or reveal a choice.';
   else
+    -- Quest claims live in the staging daily-quest script, not in production.
+    -- The hint stays generic so this migration does not require that table.
     v_hint := 'Finish the Daily Quest that is closest to done. This hint does not reveal an answer.';
-    if pg_catalog.to_regclass('public.nova_daily_quest_claims') is not null then
-      execute $q$
-        select id from (values ('complete_quiz'), ('quiz_correct_10'), ('quiz_score_80')) as quest(id)
-        where not exists (
-          select 1 from public.nova_daily_quest_claims c
-          where c.user_id = $1 and c.day_key = $2 and c.quest_id = quest.id
-        )
-        limit 1
-      $q$ into v_quest using p_user_id, v_day;
-      if v_quest = 'complete_quiz' then
-        v_hint := 'The open Daily Quest is to complete a quiz. This hint does not reveal an answer.';
-      elsif v_quest = 'quiz_correct_10' then
-        v_hint := 'The open Daily Quest is correct quiz answers. This hint does not reveal an answer.';
-      elsif v_quest = 'quiz_score_80' then
-        v_hint := 'The open Daily Quest is a strong quiz score. This hint does not reveal an answer.';
-      end if;
-    end if;
   end if;
 
   update public.profiles
@@ -329,6 +360,35 @@ $$;
 
 revoke all on function public.nova_companion_spend_hint(uuid, text) from public, anon, authenticated;
 grant execute on function public.nova_companion_spend_hint(uuid, text) to service_role;
+
+-- Add the cosmetic uniqueness guard only when production has no duplicate pairs.
+-- The purchase write below does not require the index.
+do $$
+begin
+  if pg_catalog.to_regclass('public.purchases') is null then
+    return;
+  end if;
+  if exists (
+    select 1
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relname = 'purchases_user_item_uidx'
+  ) then
+    return;
+  end if;
+  if exists (
+    select 1 from public.purchases
+    group by user_id, item_id
+    having count(*) > 1
+  ) then
+    raise notice 'purchases_user_item_uidx skipped: duplicate (user_id, item_id) rows exist';
+    return;
+  end if;
+  execute 'create unique index purchases_user_item_uidx on public.purchases (user_id, item_id)';
+exception
+  when undefined_column then
+    raise notice 'purchases_user_item_uidx skipped: purchases has no user_id and item_id';
+end $$;
 
 create or replace function public.nova_buy_companion_cosmetic(p_user_id uuid, p_item_id text)
 returns jsonb
@@ -364,9 +424,14 @@ begin
       purchases = v_purchases || jsonb_build_object(p_item_id, true)
   where id = p_user_id;
   if pg_catalog.to_regclass('public.purchases') is not null then
-    insert into public.purchases(user_id, item_id, source)
-    values (p_user_id, p_item_id, 'coins')
-    on conflict (user_id, item_id) do nothing;
+    execute $q$
+      insert into public.purchases(user_id, item_id, source)
+      select $1, $2, 'coins'
+      where not exists (
+        select 1 from public.purchases existing
+        where existing.user_id = $1 and existing.item_id = $2
+      )
+    $q$ using p_user_id, p_item_id;
   end if;
   return jsonb_build_object('status', 'applied', 'balance', v_balance - v_price, 'item_id', p_item_id);
 exception
@@ -397,6 +462,8 @@ $$;
 
 revoke all on function public.sync_companion_shield_from_streak() from public, anon, authenticated, service_role;
 
+-- Create the trigger only. Do not update existing streak rows: that would
+-- rewrite every account's shield through sync_companion_shield_from_streak.
 do $$
 begin
   if pg_catalog.to_regclass('public.economy_streak_state') is not null
