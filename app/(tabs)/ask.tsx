@@ -881,6 +881,48 @@ export type PersonalityKey =
   | "playful"
   | "storyteller";
 
+async function callTranscribeApi(
+  accessToken: string,
+  voice: VoiceClip
+): Promise<{ ok: boolean; transcript: string; code: string | null }> {
+  try {
+    if (typeof accessToken !== "string" || !accessToken) {
+      return { ok: false, transcript: "", code: null };
+    }
+    const form = new FormData();
+    if (voice.blob) {
+      form.append("audio", voice.blob, voice.name);
+    } else if (voice.uri) {
+      form.append("audio", { uri: voice.uri, name: voice.name, type: voice.type } as any);
+    } else {
+      return { ok: false, transcript: "", code: null };
+    }
+    const res = await fetch(`${BACKEND_BASE}/api/ask/transcribe`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + accessToken,
+        "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
+      },
+      body: form,
+    });
+    const responseText = await res.text();
+    let json: any = {};
+    try {
+      json = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      json = {};
+    }
+    const transcript = typeof json?.transcript === "string" ? json.transcript.trim() : "";
+    return {
+      ok: res.ok && json?.ok !== false && transcript.length > 0,
+      transcript,
+      code: typeof json?.code === "string" ? json.code : null,
+    };
+  } catch {
+    return { ok: false, transcript: "", code: null };
+  }
+}
+
 async function callAskApi(
   question: string,
   personality: PersonalityKey,
@@ -2273,12 +2315,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     setSpeaking(false);
     try {
       const askedAt = Date.now();
-      const apiRes = await callAskApi("", activePersonality, accountToken, clip);
+      const transcribed = await callTranscribeApi(accountToken, clip);
       if (currentAccount.current !== accountId) return;
       const plan = planVoiceTurn({
-        ok: apiRes.ok,
-        transcript: apiRes.data?.transcript,
-        answer: apiRes.data?.answer,
+        ok: transcribed.ok,
+        transcript: transcribed.transcript,
       });
       if (plan.retry || !plan.transcript) {
         holdVoiceClip(clip);
@@ -2293,6 +2334,9 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           ? current
           : [...current, { id: userId, role: "user" as const, text: plan.transcript }]
       ));
+      setTranscribing(false);
+      const apiRes = await callAskApi(plan.transcript, activePersonality, accountToken);
+      if (currentAccount.current !== accountId) return;
       await presentMeteredAsk(apiRes, plan.transcript, userId, askedAt);
     } catch {
       holdVoiceClip(clip);
@@ -2859,7 +2903,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
             <Pressable
               accessibilityRole="switch"
               accessibilityState={{ checked: spokenReplies }}
-              accessibilityLabel="Read answers aloud"
+              accessibilityLabel={spokenReplies ? "Read answers aloud, on" : "Read answers aloud, off"}
               onPress={() => {
                 const next = !spokenRepliesRef.current;
                 spokenRepliesRef.current = next;
@@ -2868,12 +2912,27 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 if (!next) {
                   stopSpeaking();
                   setSpeaking(false);
+                  return;
+                }
+                const latest = [...visibleMessages].reverse().find(
+                  (message) => message.role === "assistant" && message.text.trim()
+                );
+                if (latest) {
+                  setSpeaking(true);
+                  void speakAnswer(latest.text, () => setSpeaking(false));
                 }
               }}
-              style={{ minHeight: 44, justifyContent: "center", marginHorizontal: 12 }}
+              style={{
+                minHeight: 44,
+                marginHorizontal: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
             >
-              <Text style={{ color: tokens.text, fontWeight: "700" }}>
-                {spokenReplies ? "Read answers aloud" : "Answers stay as text"}
+              <Text style={{ color: tokens.text, fontWeight: "700" }}>Read answers aloud</Text>
+              <Text style={{ color: spokenReplies ? tokens.accent : tokens.cardText, fontWeight: "800" }}>
+                {spokenReplies ? "On" : "Off"}
               </Text>
             </Pressable>
             <Text style={{ color: tokens.cardText, fontSize: 12, marginHorizontal: 12, marginBottom: 8 }}>

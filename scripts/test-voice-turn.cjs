@@ -36,10 +36,15 @@ assert.equal(/temporarily unavailable/i.test(VOICE_RETRY_MESSAGE), false);
 
 const ask = fs.readFileSync(path.join(__dirname, "..", "app/(tabs)/ask.tsx"), "utf8");
 const voiceSend = ask.slice(ask.indexOf("const sendVoiceClip"), ask.indexOf("const submitRecording ="));
-assert.ok(voiceSend.includes("planVoiceTurn"));
+assert.ok(voiceSend.includes("callTranscribeApi"));
+assert.ok(voiceSend.indexOf("callTranscribeApi") < voiceSend.indexOf('role: "user"'));
+assert.ok(voiceSend.indexOf('role: "user"') < voiceSend.indexOf("callAskApi("));
+assert.equal(voiceSend.includes("callAskApi(\"\""), false);
 assert.ok(voiceSend.includes("VOICE_RETRY_MESSAGE"));
-assert.ok(voiceSend.includes('role: "user"'));
 assert.equal(/temporarily unavailable/i.test(voiceSend), false);
+assert.ok(ask.includes("Read answers aloud, on"));
+assert.equal(ask.includes("Answers stay as text"), false);
+assert.ok(ask.includes("speakAnswer(latest.text"));
 assert.ok(ask.includes("VOICE_RECORDING_STATUS"));
 assert.ok(ask.includes("VOICE_TRANSCRIBING_STATUS"));
 assert.ok(ask.includes('accessibilityLabel="Retry recording"'));
