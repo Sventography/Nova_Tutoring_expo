@@ -67,7 +67,7 @@ const InsufficientCoinsModal =
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { canonId } from "../_lib/canonId";
 
-import { checkMerchAvailability, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
+import { MERCH_CHECKOUT_UNAVAILABLE, checkMerchAvailability, merchAppCheckoutEnabled, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { showToast } from "../utils/toast";
 import { getArgDiscoveryState, markWhiteRabbitDiscovered, markArchiveFlag } from "../utils/argState";
@@ -229,6 +229,15 @@ function characterArt(it: any, label: string | null | undefined) {
   if (images && label && images[label]) return images[label];
   const first = characterChoices(it)[0];
   return images && first ? images[first] : it?.image;
+}
+
+function sizesForShopItem(it: any): string[] {
+  for (const key of [it?.id, it?.stripeProductId, it?.productId, it?.stripe?.productId]) {
+    if (!key) continue;
+    const sizes = getSizesFor(String(key));
+    if (sizes.length) return sizes;
+  }
+  return [];
 }
 
 function isAskUpgradeItem(it: any): boolean {
@@ -2260,12 +2269,20 @@ function ShopCatalog() {
   const [need, setNeed] = useState<number>(0);
   const [showInsufficient, setShowInsufficient] = useState(false);
   const [pendingMerch, setPendingMerch] = useState<MerchSelection | null>(null);
+  const [merchCheckoutEnabled, setMerchCheckoutEnabled] = useState<boolean | null>(null);
   const [addressSubmitting, setAddressSubmitting] = useState(false);
   const requestingMerch = useRef(false);
   const merchOwner = isAuthenticated && session.user.id === supabaseUserId ? String(supabaseUserId) : "";
   const merchOwnerRef = useRef(merchOwner);
   merchOwnerRef.current = merchOwner;
   useEffect(() => { setPendingMerch(null); }, [merchOwner]);
+  useEffect(() => {
+    let live = true;
+    merchAppCheckoutEnabled().then((enabled) => {
+      if (live) setMerchCheckoutEnabled(enabled);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   const { alert: alertMerch, feedback: merchFeedback } = useAuthAlert();
 
   const [detailItem, setDetailItem] = useState<any | null>(null);
@@ -3561,6 +3578,13 @@ function ShopCatalog() {
       Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
       return;
     }
+    if (merchCheckoutEnabled === false) return;
+    const sizes = sizesForShopItem(it);
+    const pickedSize = meta?.size || sizeCtl.get(it.id) || null;
+    if (sizes.length && (!pickedSize || !sizes.includes(pickedSize))) {
+      alertMerch("Choose a size", "Pick a size before checkout.");
+      return;
+    }
     if (requestingMerch.current || pendingMerch) return;
     requestingMerch.current = true;
     try {
@@ -3572,13 +3596,15 @@ function ShopCatalog() {
         setPendingMerch({ sku: characterSku(it, choice), owner: merchOwner });
         return;
       }
-      const sizeKey = it.stripeProductId || it.productId || it.stripe?.productId || it.id;
-      const size = meta?.size || sizeCtl.get(sizeKey) || getSizesFor(sizeKey)[0];
-      setPendingMerch({ sku: it.id, size, owner: merchOwner });
+      setPendingMerch({ sku: it.id, size: pickedSize || undefined, owner: merchOwner });
     } catch (error) {
-      if (merchOwner === merchOwnerRef.current) {
-        alertMerch("Physical merchandise", error instanceof Error ? error.message : "Checkout is unavailable.");
+      if (merchOwner !== merchOwnerRef.current) return;
+      const message = error instanceof Error ? error.message : "";
+      if (message === MERCH_CHECKOUT_UNAVAILABLE) {
+        setMerchCheckoutEnabled(false);
+        return;
       }
+      alertMerch("Physical merchandise", message || "Checkout is unavailable.");
     } finally {
       requestingMerch.current = false;
     }
@@ -3824,15 +3850,14 @@ function ShopCatalog() {
       ? characterArt(it, choice)
       : it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
 
-    const sizeKey =
-      (it as any).stripeProductId ||
-      (it as any).productId ||
-      ((it as any).stripe && (it as any).stripe.productId) ||
-      it.id;
-
-    let sizes = getSizesFor(sizeKey);
-    if (!sizes.length && it.category === "clothing") sizes = ["S", "M", "L", "XL"];
-    const selected = sizes.length ? sizeCtl.get(sizeKey) || sizes[0] : null;
+    const sizeKey = it.id;
+    const sizes = sizesForShopItem(it);
+    const storedSize = sizeCtl.get(sizeKey);
+    const selected = sizes.includes(storedSize) ? storedSize : null;
+    const checkoutClosed =
+      merchCheckoutEnabled === false &&
+      isPhysicalMerchItem(it) &&
+      !comingLater;
 
     const cid = canonId(it.id);
     const eqTheme = canonId(themeId ?? "");
@@ -3868,7 +3893,7 @@ function ShopCatalog() {
           };
 
     return (
-      <Card key={it.id} color={color} comingSoon={locked}>
+      <Card key={it.id} color={color} comingSoon={locked || checkoutClosed}>
         {src ? (
           <Pressable
             onPress={() => onOpenDetail?.(detailItemForDisplay)}
@@ -4026,8 +4051,8 @@ function ShopCatalog() {
               sizes={sizes}
               value={selected}
               onChange={async (s: any) => {
-                sizeCtl.set(sizeKey, s);
-                track("shop_size_change", { sku: it.id, sizeKey, size: s });
+                sizeCtl.set(it.id, s);
+                track("shop_size_change", { sku: it.id, sizeKey: it.id, size: s });
 
                 if (it.category === "clothing") {
                   try {
@@ -4282,7 +4307,7 @@ function ShopCatalog() {
               </Text>
             </Pressable>
           )
-        ) : comingLater ? (
+        ) : comingLater || checkoutClosed ? (
           <View
             style={{
               alignItems: "center",
@@ -4294,7 +4319,7 @@ function ShopCatalog() {
             }}
           >
             <Text style={{ color: "#e2e8f0", fontWeight: "800" }}>
-              {COMING_LATER_TEXT}
+              {comingLater ? COMING_LATER_TEXT : "Coming soon"}
             </Text>
           </View>
         ) : isPhysicalMerchItem(it) ? (
@@ -4302,9 +4327,7 @@ function ShopCatalog() {
             <Pressable
               disabled={locked}
               onPress={() => {
-                const chosen = choices.length
-                  ? choice
-                  : sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
+                const chosen = choices.length ? choice : selected;
                 void moneyBuy(it, { size: chosen as any });
               }}
               style={({ pressed }) => ({
@@ -4334,9 +4357,7 @@ function ShopCatalog() {
           >
             <Pressable
               onPress={() => {
-                const chosen =
-                  sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
-                buyWithCoins(it, { size: chosen as any });
+                buyWithCoins(it, { size: selected as any });
               }}
               style={({ pressed }) => ({
                 flex: 1,
@@ -4356,9 +4377,7 @@ function ShopCatalog() {
 
             <Pressable
               onPress={() => {
-                const chosen =
-                  sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
-                void moneyBuy(it, { size: chosen as any });
+                void moneyBuy(it, { size: selected as any });
               }}
               style={({ pressed }) => ({
                 flex: 1,
