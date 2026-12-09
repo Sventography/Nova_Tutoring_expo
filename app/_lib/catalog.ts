@@ -1,6 +1,11 @@
 export const COINS_PER_DOLLAR = 1000;
 export const dollarsToCoins = (usd: number) => Math.round(usd * COINS_PER_DOLLAR);
 
+// Placeholder retail price for the shaped pillow. Printful's base cost is
+// about $15–19, so $59 leaves roughly $40 before payment fees. Change this
+// one number when the real price is set.
+export const PILLOW_PRICE_USD = 59;
+
 export type Category =
   | "plushies"
   | "clothing"
@@ -81,6 +86,8 @@ const img = {
   lantern_keychain: require("../assets/shop/lantern_keychain.png"),
   stationery: require("../assets/shop/stationery.png"),
   case: require("../assets/shop/case.png"),
+  pillow_nova: require("../assets/shop/pillow_nova.png"),
+  pillow_lunis: require("../assets/shop/pillow_lunis.png"),
 
   glow_cursor: require("../assets/shop/glow_cursor.png"),
   orb_cursor: require("../assets/shop/orb_cursor.png"),
@@ -296,6 +303,18 @@ export const catalog: CatalogItem[] = [
     priceCoins: dollarsToCoins(40),
     image: img.case,
     desc: "Protective case with a smooth matte Nova finish.",
+  },
+  {
+    id: "pillow_character",
+    title: "Nova or Lunis Pillow",
+    category: "tangibles",
+    priceUSD: PILLOW_PRICE_USD,
+    image: img.pillow_nova,
+    desc: "A custom-shaped throw pillow, printed to order. Choose Nova or Lunis.",
+    meta: {
+      characterSkus: { Nova: "pillow_nova", Lunis: "pillow_lunis" },
+      characterImages: { Nova: img.pillow_nova, Lunis: img.pillow_lunis },
+    },
   },
 
   // Cursors (IAP)

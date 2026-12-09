@@ -206,6 +206,30 @@ function showIapUnavailableAlert(
 }
 
 const COMING_SOON_TEXT = "Coming in the next update!";
+const COMING_LATER_TEXT = "Coming Later!";
+
+function isComingLaterPlushie(it: any): boolean {
+  return it?.category === "plushies";
+}
+
+function characterChoices(it: any): string[] {
+  const skus = it?.meta?.characterSkus;
+  return skus && typeof skus === "object" ? Object.keys(skus) : [];
+}
+
+function characterSku(it: any, label: string | null | undefined): string {
+  const skus = it?.meta?.characterSkus || {};
+  if (label && skus[label]) return String(skus[label]);
+  const first = characterChoices(it)[0];
+  return first && skus[first] ? String(skus[first]) : String(it?.id || "");
+}
+
+function characterArt(it: any, label: string | null | undefined) {
+  const images = it?.meta?.characterImages;
+  if (images && label && images[label]) return images[label];
+  const first = characterChoices(it)[0];
+  return images && first ? images[first] : it?.image;
+}
 
 function isAskUpgradeItem(it: any): boolean {
   return (
@@ -369,6 +393,37 @@ function LegendaryBadge({
         {palette.symbol} LEGENDARY {palette.symbol}
       </Text>
     </LinearGradient>
+  );
+}
+
+function ComingLaterBadge() {
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: "absolute",
+        left: 8,
+        right: 8,
+        bottom: 8,
+        borderRadius: 8,
+        backgroundColor: "rgba(15,23,42,0.92)",
+        borderWidth: 1,
+        borderColor: "rgba(226,232,240,0.72)",
+        paddingVertical: 6,
+        alignItems: "center",
+      }}
+    >
+      <Text
+        style={{
+          color: "#f8fafc",
+          fontWeight: "900",
+          fontSize: 12,
+          letterSpacing: 0.3,
+        }}
+      >
+        {COMING_LATER_TEXT}
+      </Text>
+    </View>
   );
 }
 
@@ -970,6 +1025,8 @@ function ItemDetailModal({
   onClose,
   onPrimaryAction,
   primaryLabel,
+  characterChoice,
+  onCharacterChoice,
 }: {
   owner: string | null;
   visible: boolean;
@@ -979,6 +1036,8 @@ function ItemDetailModal({
   onClose: () => void;
   onPrimaryAction?: () => void;
   primaryLabel?: string;
+  characterChoice?: string | null;
+  onCharacterChoice?: (label: string) => void;
 }) {
   const { tokens } = useTheme();
   const [showAlt, setShowAlt] = useState(false);
@@ -1016,9 +1075,12 @@ function ItemDetailModal({
   const locked = isComingSoon(item);
   const legendaryPalette = getLegendaryPalette(item.id);
 
-  const hasAlt = !!(item.altImageKey && altImages[item.altImageKey]);
-  const imgSrc =
-    showAlt && hasAlt
+  const comingLater = isComingLaterPlushie(item);
+  const choices = characterChoices(item);
+  const hasAlt = !choices.length && !!(item.altImageKey && altImages[item.altImageKey]);
+  const imgSrc = choices.length
+    ? characterArt(item, characterChoice || choices[0])
+    : showAlt && hasAlt
       ? altImages[item.altImageKey]
       : item.image || (hasAlt ? altImages[item.altImageKey] : null);
 
@@ -1152,12 +1214,47 @@ function ItemDetailModal({
                     style={{
                       width: "100%",
                       height: "100%",
-                      opacity: locked && !isLegendaryDetail ? 0.72 : 1,
+                      opacity: comingLater ? 0.55 : locked && !isLegendaryDetail ? 0.72 : 1,
                       transform: [
                         { scale: isLegendaryDetail ? 1.06 : 1 },
                       ],
                     }}
                     resizeMode="contain"
+                  />
+                  {comingLater ? (
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                        backgroundColor: "rgba(71,85,105,0.45)",
+                      }}
+                    />
+                  ) : null}
+                  {comingLater ? <ComingLaterBadge /> : null}
+                </View>
+              ) : null}
+
+              {choices.length > 0 ? (
+                <View style={{ marginBottom: 12 }}>
+                  <Text
+                    style={{
+                      color: tokens.text as any,
+                      fontSize: 12,
+                      fontWeight: "800",
+                      marginBottom: 6,
+                      textAlign: "center",
+                    }}
+                  >
+                    Character
+                  </Text>
+                  <SizeSelector
+                    sizes={choices}
+                    value={characterChoice || choices[0]}
+                    onChange={(next: string) => onCharacterChoice?.(next)}
                   />
                 </View>
               ) : null}
@@ -3382,6 +3479,10 @@ function ShopCatalog() {
 
   async function buyWithCoins(it: CatalogItem, meta?: { size?: string; dailyDeal?: boolean }) {
     if (redeeming.current || isRetiredNeonBundle(it?.id)) return;
+    if (isComingLaterPlushie(it)) {
+      alertMerch(COMING_LATER_TEXT, "Plushies stay in the Shop, and they are not for sale yet.");
+      return;
+    }
     if (isPhysicalMerchItem(it)) {
       alertMerch("Physical merchandise", PHYSICAL_CHECKOUT_MESSAGE);
       return;
@@ -3448,6 +3549,10 @@ function ShopCatalog() {
       alertMerch("Purchases unavailable in this preview", "This test build does not process payments.");
       return;
     }
+    if (isComingLaterPlushie(it)) {
+      alertMerch(COMING_LATER_TEXT, "Plushies stay in the Shop, and they are not for sale yet.");
+      return;
+    }
     if (isComingSoon(it)) {
       alertMerch("Coming soon", COMING_SOON_TEXT);
       return;
@@ -3461,6 +3566,12 @@ function ShopCatalog() {
     try {
       await checkMerchAvailability(merchOwner);
       if (merchOwner !== merchOwnerRef.current) return;
+      const choices = characterChoices(it);
+      if (choices.length) {
+        const choice = meta?.size || sizeCtl.get(it.id) || choices[0];
+        setPendingMerch({ sku: characterSku(it, choice), owner: merchOwner });
+        return;
+      }
       const sizeKey = it.stripeProductId || it.productId || it.stripe?.productId || it.id;
       const size = meta?.size || sizeCtl.get(sizeKey) || getSizesFor(sizeKey)[0];
       setPendingMerch({ sku: it.id, size, owner: merchOwner });
@@ -3706,8 +3817,12 @@ function ShopCatalog() {
     const owned =
       isOwnedAny(it.id) || ownedByMemoryLevel;
 
-    const src =
-      it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
+    const comingLater = isComingLaterPlushie(it);
+    const choices = characterChoices(it);
+    const choice = choices.length ? sizeCtl.get(it.id) || choices[0] : null;
+    const src = choice
+      ? characterArt(it, choice)
+      : it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
 
     const sizeKey =
       (it as any).stripeProductId ||
@@ -3777,10 +3892,24 @@ function ShopCatalog() {
               style={{
                 width: "100%",
                 height: "100%",
-                opacity: locked ? 0.72 : 1,
+                opacity: comingLater ? 0.55 : locked ? 0.72 : 1,
               }}
               resizeMode="contain"
             />
+            {comingLater ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  backgroundColor: "rgba(71,85,105,0.45)",
+                }}
+              />
+            ) : null}
+            {comingLater ? <ComingLaterBadge /> : null}
           </Pressable>
         ) : null}
 
@@ -3853,6 +3982,30 @@ function ShopCatalog() {
               {displayDesc}
             </Text>
           )
+        ) : null}
+
+        {choices.length > 0 ? (
+          <View style={{ marginTop: 10 }}>
+            <Text
+              style={{
+                color: tokensLocal.text as any,
+                fontSize: 12,
+                marginBottom: 6,
+              }}
+            >
+              Character
+            </Text>
+            <SizeSelector
+              sizes={choices}
+              value={choice}
+              onChange={async (next: string) => {
+                sizeCtl.set(it.id, next);
+                try {
+                  await Haptics.selectionAsync();
+                } catch {}
+              }}
+            />
+          </View>
         ) : null}
 
         {sizes.length > 0 ? (
@@ -4129,13 +4282,29 @@ function ShopCatalog() {
               </Text>
             </Pressable>
           )
+        ) : comingLater ? (
+          <View
+            style={{
+              alignItems: "center",
+              paddingVertical: 10,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: "rgba(148,163,184,0.55)",
+              backgroundColor: "rgba(15,23,42,0.55)",
+            }}
+          >
+            <Text style={{ color: "#e2e8f0", fontWeight: "800" }}>
+              {COMING_LATER_TEXT}
+            </Text>
+          </View>
         ) : isPhysicalMerchItem(it) ? (
           <View style={{ gap: 8, opacity: locked ? 0.6 : 1 }}>
             <Pressable
               disabled={locked}
               onPress={() => {
-                const chosen =
-                  sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
+                const chosen = choices.length
+                  ? choice
+                  : sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
                 void moneyBuy(it, { size: chosen as any });
               }}
               style={({ pressed }) => ({
@@ -5397,6 +5566,12 @@ function ShopCatalog() {
             : undefined
         }
         onClose={() => setDetailItem(null)}
+        characterChoice={
+          detailItem ? sizeCtl.get(detailItem.id) || characterChoices(detailItem)[0] || null : null
+        }
+        onCharacterChoice={(label) => {
+          if (detailItem) sizeCtl.set(detailItem.id, label);
+        }}
       />
 
       <InsufficientCoinsModal
