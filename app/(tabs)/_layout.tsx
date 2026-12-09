@@ -2732,8 +2732,12 @@ function FloatingCompanionOverlay({
     isLegendary
   );
 
+  const perkWidth = isLegendary ? 188 : frame.width;
+  const columnWidth = Math.max(frame.width, perkWidth);
+  const resetLane = 32;
+  const perkBlock = isLegendary ? 78 : 0;
   const stackHeight =
-    frame.height + (isLegendary ? 46 : 0);
+    resetLane + frame.height + perkBlock;
 
   const legendaryEntranceOpacity =
     legendaryEntrance.interpolate({
@@ -2746,7 +2750,7 @@ function FloatingCompanionOverlay({
       <CompanionDock
         screenKey={pathname || "/"}
         ownerKey={supabaseUserId || "guest"}
-        baseWidth={frame.width}
+        baseWidth={columnWidth}
         baseHeight={stackHeight}
         topInset={headerHeight}
         bottomExtra={
@@ -2774,7 +2778,7 @@ function FloatingCompanionOverlay({
       >
       <Animated.View
         style={{
-          width: frame.width,
+          width: columnWidth,
           height: stackHeight,
           opacity: isLegendary
             ? legendaryEntranceOpacity
@@ -2838,8 +2842,10 @@ function FloatingCompanionOverlay({
             activeCompanion.title || "Companion"
           }. Tap for a reaction. Drag to move. Pinch to resize.`}
           style={{
+            marginTop: resetLane,
             width: frame.width,
             height: frame.height,
+            alignSelf: "center",
           }}
         >
           <CompanionPresence
@@ -2862,6 +2868,26 @@ function FloatingCompanionOverlay({
             motion={presenceCue.kind}
             motionToken={presenceCue.token}
           />
+          {profile ? (
+            <Pressable
+              onPress={() =>
+                setFriendshipOpen(true)
+              }
+              style={({ pressed }) => [
+                S.companionFriendshipBadge,
+                {
+                  borderColor: profile.accent,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+              hitSlop={8}
+            >
+              <Text style={S.companionFriendshipText}>
+                {profile.friendshipEmoji}{" "}
+                {friendshipProgress.level}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {legendaryPresentation ? (
@@ -2879,10 +2905,13 @@ function FloatingCompanionOverlay({
                 backgroundColor:
                   legendaryPresentation
                     .background,
-                top: frame.height + 4,
-                width: frame.width,
+                top: resetLane + frame.height + 6,
+                left: 0,
+                right: undefined,
+                width: columnWidth,
                 minWidth: 0,
-                maxWidth: frame.width,
+                maxWidth: columnWidth,
+                borderRadius: 18,
               },
             ]}
           >
@@ -2907,7 +2936,6 @@ function FloatingCompanionOverlay({
               style={
                 S.legendaryStatusAbility
               }
-              numberOfLines={2}
             >
               {
                 legendaryPresentation
@@ -2915,34 +2943,6 @@ function FloatingCompanionOverlay({
               }
             </Text>
           </View>
-        ) : null}
-
-        {profile ? (
-          <Pressable
-            onPress={() =>
-              setFriendshipOpen(true)
-            }
-            style={({ pressed }) => [
-              S.companionFriendshipBadge,
-              {
-                borderColor:
-                  profile.accent,
-                opacity: pressed
-                  ? 0.72
-                  : 1,
-              },
-            ]}
-            hitSlop={8}
-          >
-            <Text
-              style={
-                S.companionFriendshipText
-              }
-            >
-              {profile.friendshipEmoji}{" "}
-              {friendshipProgress.level}
-            </Text>
-          </Pressable>
         ) : null}
       </Animated.View>
       </CompanionDock>
@@ -3553,17 +3553,21 @@ export const S = StyleSheet.create({
     elevation: 15,
   },
   legendaryStatusTitle: {
-    fontSize: 9,
-    lineHeight: 12,
+    fontSize: 10,
+    lineHeight: 13,
     fontWeight: "900",
-    letterSpacing: 0.65,
+    letterSpacing: 0.4,
+    textAlign: "center",
+    width: "100%",
   },
   legendaryStatusAbility: {
     color: "#F8FAFC",
-    fontSize: 9,
-    lineHeight: 12,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: "800",
-    marginTop: 1,
+    marginTop: 2,
+    textAlign: "center",
+    width: "100%",
   },
   companionSpeechBubble: {
     position: "absolute",
@@ -3616,8 +3620,8 @@ export const S = StyleSheet.create({
   },
   companionFriendshipBadge: {
     position: "absolute",
-    right: -10,
-    bottom: -10,
+    top: 0,
+    right: 0,
     minWidth: 39,
     height: 25,
     borderRadius: 999,

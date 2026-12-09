@@ -388,6 +388,10 @@ export default function CompanionDock({
     transform: [{ scale: scale.value }],
   }));
 
+  const resetStyle = useAnimatedStyle((): any => ({
+    transform: [{ scale: scale.value }],
+  }));
+
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <Animated.View
@@ -404,15 +408,17 @@ export default function CompanionDock({
           </Animated.View>
         </GestureDetector>
         {custom ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Reset companion size and position"
-            onPress={reset}
-            hitSlop={8}
-            style={styles.reset}
-          >
-            <Text style={styles.resetText}>Reset</Text>
-          </Pressable>
+          <Animated.View pointerEvents="box-none" style={[styles.reset, resetStyle]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Reset companion size and position"
+              onPress={reset}
+              hitSlop={8}
+              style={styles.resetButton}
+            >
+              <Text style={styles.resetText}>Reset</Text>
+            </Pressable>
+          </Animated.View>
         ) : null}
       </Animated.View>
     </View>
@@ -432,8 +438,11 @@ const styles = StyleSheet.create({
   },
   reset: {
     position: "absolute",
-    top: 4,
-    right: 0,
+    top: 2,
+    left: 2,
+    transformOrigin: "left top",
+  },
+  resetButton: {
     borderRadius: 999,
     borderWidth: 1,
     borderColor: "rgba(226,232,240,0.45)",
