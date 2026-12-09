@@ -17,6 +17,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { discoveryForId } from "../_lib/discoveryModel";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import { useCoins } from "../context/CoinsContext";
@@ -45,7 +46,9 @@ import {
   ASK_DISCLOSURE,
   ASK_NOT_ENABLED,
   ASK_NOT_ENABLED_NEXT,
+  ASK_PRIVACY_NOTICE,
   ASK_PRIVACY_UNAVAILABLE,
+  askConsentCard,
   clearAskMemory,
 } from "../_lib/askPrivacy";
 import { clearAskTranscript, loadAskTranscript, saveAskTranscript } from "../_lib/askTranscript";
@@ -1687,6 +1690,7 @@ export default function Ask() {
 }
 function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { discovery } = useLocalSearchParams<{ discovery?: string }>();
   const discoveryPrompt = discoveryForId(discovery);
   const { refreshCoins } = useCoins();
@@ -1761,7 +1765,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const [speaking, setSpeaking] = useState(false);
   const [online, setOnline] = useState(() => isOnline());
 
-  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [chromeOpen, setChromeOpen] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [privacySheet, setPrivacySheet] = useState<null | "consent" | "manage">(null);
+  useEffect(() => {
+    if (privacy.granted && privacySheet === "consent") setPrivacySheet(null);
+  }, [privacy.granted, privacySheet]);
   const [eraseState, setEraseState] = useState<"idle" | "confirm" | "working" | "done" | "failed">("idle");
 
   const [memoryTier, setMemoryTier] = useState<string | null>(null);
@@ -1851,10 +1860,21 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       ).messages;
 
   useEffect(() => {
-    const showSub = Keyboard.addListener("keyboardDidShow", () => {
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const revealLatest = () => {
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
+    };
+    const showSub = Keyboard.addListener(showEvent, () => {
+      setKeyboardOpen(true);
+      setChromeOpen(false);
+      revealLatest();
     });
-    return () => showSub.remove();
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
   }, []);
 
   useEffect(() => {
@@ -2502,144 +2522,115 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const aiUsageWidth = `${aiUsedPercent}%` as `${number}%`;
   const aiResetLabel = prettyPeriodEnd(aiPeriodEnd);
+  const consentCard = askConsentCard({
+    granted: !!privacy.granted,
+    eligible: !!privacy.eligible,
+    checked: privacy.checked !== false,
+    failure: privacy.failure || "",
+    hasAccount: !!accountToken,
+  });
+  const closePrivacySheet = () => {
+    setPrivacySheet(null);
+    setEraseState("idle");
+  };
 
   return (
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={115}
+        keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 56 : 0}
       >
         <View style={{ flex: 1, minHeight: 0 }}>
-          <View style={{ flex: 1, minHeight: 0 }}>
-            <View
-              style={{
-                padding: 12,
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "flex-end",
-              }}
-            >
-              <View style={{ flex: 1, paddingRight: 12 }}>
-                <Text
-                  style={{
-                    color: tokens.text,
-                    fontWeight: "800",
-                    fontSize: 20,
-                  }}
-                >
-                  Ask Nova
-                </Text>
-
-                <View style={S.headerExperienceRow}>
-                  <View
-                    style={[
-                      S.headerExperienceBadge,
-                      {
-                        borderColor: activeExperience.accent,
-                        backgroundColor: tokens.isDark
-                          ? activeExperience.tintDark
-                          : activeExperience.tintLight,
-                      },
-                    ]}
+            {!keyboardOpen && (
+              <View style={{ paddingHorizontal: 12, paddingTop: 6 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={chromeOpen ? "Hide Ask details" : "Show Ask details"}
+                    onPress={() => setChromeOpen((open) => !open)}
+                    style={{
+                      flex: 1,
+                      minHeight: 44,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      borderWidth: 1,
+                      borderColor: activeExperience.accent,
+                      borderRadius: 999,
+                      paddingHorizontal: 12,
+                      backgroundColor: tokens.isDark ? activeExperience.tintDark : activeExperience.tintLight,
+                    }}
                   >
-                    <Ionicons
-                      name={activeExperience.icon as any}
-                      size={13}
-                      color={activeExperience.accent}
-                    />
-                    <Text
-                      style={[
-                        S.headerExperienceText,
-                        { color: activeExperience.accent },
-                      ]}
-                    >
+                    <Ionicons name={activeExperience.icon as any} size={16} color={activeExperience.accent} />
+                    <Text numberOfLines={1} style={{ flex: 1, color: tokens.text, fontWeight: "800" }}>
                       {activeExperience.label} Nova
+                      {privacy.granted
+                        ? ` · ${aiPlanLoading ? "Updating…" : `${questionsRemaining} of ${monthlyQuestionLimit} left`}`
+                        : ""}
                     </Text>
-                  </View>
-                </View>
-
-                <Text
-                  style={{
-                    color: tokens.cardText,
-                    fontWeight: "600",
-                    fontSize: 11,
-                    marginTop: 4,
-                  }}
-                >
-                  {memoryText}
-                </Text>
-              </View>
-            </View>
-
-            <View style={{ paddingHorizontal: 12, paddingVertical: 6, gap: 6 }}>
-              <Text style={{ color: tokens.text }}>
-                {privacy.granted ? "Online tutoring is on." : "Study locally with Discover, practice tools and story clues."}
-              </Text>
-              <Pressable accessibilityRole="button" onPress={() => setShowPrivacy(open => !open)}>
-                <Text style={{ color: tokens.accent }}>AI privacy</Text>
-              </Pressable>
-              {accountToken && privacy.eligible && !privacy.granted && privacy.failure !== "ineligible" ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Turn on online tutoring"
-                  disabled={privacy.busy}
-                  onPress={() => setShowPrivacy(true)}
-                >
-                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Turn on online tutoring</Text>
-                </Pressable>
-              ) : null}
-              {accountToken && privacy.failure === "unavailable" ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Try AI privacy again"
-                  disabled={privacy.busy}
-                  onPress={() => void privacy.change("GET")}
-                >
-                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Try AI privacy again</Text>
-                </Pressable>
-              ) : null}
-              {accountToken && privacy.failure === "ineligible" ? (
-                <Text style={{ color: tokens.text }}>
-                  {ASK_NOT_ENABLED} {ASK_NOT_ENABLED_NEXT}
-                </Text>
-              ) : null}
-              {showPrivacy && <View style={{ gap: 6 }}>
-                <Text style={{ color: tokens.text }}>
-                  Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. If you ask by voice, that recording is sent so it can be transcribed into your question. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
-                </Text>
-                {privacy.eligible && !privacy.granted && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("PUT")}>
-                  <Text style={{ color: tokens.accent }}>Allow sharing with OpenAI</Text>
-                </Pressable>}
-                {accountToken && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")}>
-                  <Text style={{ color: tokens.accent }}>Withdraw AI permission</Text>
-                </Pressable>}
-                {accountToken && <View style={{ gap: 6 }}>
-                  <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
-                    if (!accountId) return;
-                    if (eraseState !== "confirm") { setEraseState("confirm"); return; }
-                    setEraseState("working");
-                    try {
-                      await clearAskMemory(accountToken, accountId);
-                      await clearAskTranscript(accountId);
-                      if (currentAccount.current !== accountId) return;
-                      setMessages([]); setEraseState("done");
-                    } catch { setEraseState("failed"); }
-                  }}>
-                    <Text style={{ color: tokens.accent }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
+                    <Ionicons name={chromeOpen ? "chevron-up" : "chevron-down"} size={18} color={activeExperience.accent} />
                   </Pressable>
-                  {eraseState === "confirm" && <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
-                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
-                  </Pressable>}
-                  {eraseState === "done" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text>}
-                  {eraseState === "failed" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text>}
-                </View>}
-                <Pressable accessibilityRole="button" onPress={() => { setShowPrivacy(false); setEraseState("idle"); }}>
-                  <Text style={{ color: tokens.accent }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
-                </Pressable>
-                {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
-              </View>}
-            </View>
+                  {privacy.granted ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="AI privacy"
+                      onPress={() => setPrivacySheet("manage")}
+                      style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+                    >
+                      <Ionicons name="shield-checkmark-outline" size={22} color={tokens.accent} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            )}
+            {consentCard.kind !== "hidden" ? (
+              <View
+                style={{
+                  marginHorizontal: 12,
+                  marginTop: 8,
+                  borderWidth: 1,
+                  borderColor: tokens.border,
+                  borderRadius: 16,
+                  padding: 14,
+                  gap: 10,
+                  backgroundColor: tokens.isDark ? "rgba(2,6,23,0.55)" : "rgba(255,255,255,0.72)",
+                }}
+              >
+                <Text style={{ color: tokens.text, fontSize: 15, lineHeight: 21 }}>{consentCard.line}</Text>
+                {consentCard.kind === "offer" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Turn on online tutoring"
+                    disabled={privacy.busy}
+                    onPress={() => setPrivacySheet("consent")}
+                    style={{
+                      minHeight: 48,
+                      borderRadius: 12,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: tokens.accent,
+                      opacity: privacy.busy ? 0.6 : 1,
+                    }}
+                  >
+                    <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Turn on online tutoring</Text>
+                  </Pressable>
+                ) : null}
+                {privacy.failure === "unavailable" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Try AI privacy again"
+                    disabled={privacy.busy}
+                    onPress={() => void privacy.change("GET")}
+                    style={{ minHeight: 44, justifyContent: "center" }}
+                  >
+                    <Text style={{ color: tokens.accent, fontWeight: "800" }}>Try AI privacy again</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+            {!keyboardOpen && chromeOpen ? (
+            <ScrollView style={{ maxHeight: 240 }} keyboardShouldPersistTaps="handled">
             {privacy.granted && (
               <Pressable
                 onPress={() => setUsageExpanded((current) => !current)}
@@ -2810,6 +2801,31 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 }
               }}
             />
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: spokenReplies }}
+              accessibilityLabel="Read answers aloud"
+              onPress={() => {
+                const next = !spokenRepliesRef.current;
+                spokenRepliesRef.current = next;
+                setSpokenReplies(next);
+                void saveSpokenReplies(next);
+                if (!next) {
+                  stopSpeaking();
+                  setSpeaking(false);
+                }
+              }}
+              style={{ minHeight: 44, justifyContent: "center", marginHorizontal: 12 }}
+            >
+              <Text style={{ color: tokens.text, fontWeight: "700" }}>
+                {spokenReplies ? "Read answers aloud" : "Answers stay as text"}
+              </Text>
+            </Pressable>
+            <Text style={{ color: tokens.cardText, fontSize: 12, marginHorizontal: 12, marginBottom: 8 }}>
+              {memoryText}
+            </Text>
+            </ScrollView>
+            ) : null}
 
             <FlatList
               ref={listRef}
@@ -2844,42 +2860,20 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               keyboardShouldPersistTaps="handled"
             />
 
-            <View style={{ padding: 10 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8, gap: 12 }}>
+            <View style={{ paddingHorizontal: 10, paddingTop: 4, paddingBottom: 8 }}>
+              {speaking ? (
                 <Pressable
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: spokenReplies }}
-                  accessibilityLabel="Read answers aloud"
+                  accessibilityRole="button"
+                  accessibilityLabel="Stop reading"
                   onPress={() => {
-                    const next = !spokenRepliesRef.current;
-                    spokenRepliesRef.current = next;
-                    setSpokenReplies(next);
-                    void saveSpokenReplies(next);
-                    if (!next) {
-                      stopSpeaking();
-                      setSpeaking(false);
-                    }
+                    stopSpeaking();
+                    setSpeaking(false);
                   }}
-                  style={{ minHeight: 44, justifyContent: "center", flex: 1 }}
+                  style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-end", marginBottom: 8 }}
                 >
-                  <Text style={{ color: tokens.text, fontWeight: "700" }}>
-                    {spokenReplies ? "Read answers aloud" : "Answers stay as text"}
-                  </Text>
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Stop</Text>
                 </Pressable>
-                {speaking ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Stop reading"
-                    onPress={() => {
-                      stopSpeaking();
-                      setSpeaking(false);
-                    }}
-                    style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}
-                  >
-                    <Text style={{ color: tokens.accent, fontWeight: "800" }}>Stop</Text>
-                  </Pressable>
-                ) : null}
-              </View>
+              ) : null}
               {!online ? (
                 <Text accessibilityLiveRegion="polite" style={{ color: tokens.text, marginBottom: 8 }}>
                   You're offline. Saved answers stay on this screen. New questions, including voice, wait until Nova reconnects.
@@ -3047,9 +3041,87 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 </View>
               ) : null}
             </View>
-          </View>
         </View>
       </KeyboardAvoidingView>
+      <Modal
+        visible={privacySheet != null}
+        transparent
+        animationType="slide"
+        onRequestClose={closePrivacySheet}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close AI privacy"
+          onPress={closePrivacySheet}
+          style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.55)" }}
+        >
+          <Pressable
+            onPress={(event) => event.stopPropagation()}
+            style={{
+              borderTopLeftRadius: 20,
+              borderTopRightRadius: 20,
+              paddingHorizontal: 18,
+              paddingTop: 16,
+              paddingBottom: Math.max(24, insets.bottom + 16),
+              gap: 12,
+              backgroundColor: tokens.isDark ? "#071018" : "#f8fafc",
+            }}
+          >
+            <Text style={{ color: tokens.text, fontWeight: "900", fontSize: 18 }}>AI privacy</Text>
+            <Text style={{ color: tokens.text, fontSize: 15, lineHeight: 22 }}>{ASK_PRIVACY_NOTICE}</Text>
+            {privacySheet === "consent" && privacy.eligible && !privacy.granted ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={privacy.busy}
+                onPress={() => void privacy.change("PUT")}
+                style={{
+                  minHeight: 48,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: tokens.accent,
+                  opacity: privacy.busy ? 0.6 : 1,
+                }}
+              >
+                <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Allow sharing with OpenAI</Text>
+              </Pressable>
+            ) : null}
+            {privacySheet === "manage" && accountToken ? (
+              <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")} style={{ minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ color: tokens.accent, fontWeight: "800" }}>Withdraw AI permission</Text>
+              </Pressable>
+            ) : null}
+            {privacySheet === "manage" && accountToken ? (
+              <View style={{ gap: 6 }}>
+                <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
+                  if (!accountId) return;
+                  if (eraseState !== "confirm") { setEraseState("confirm"); return; }
+                  setEraseState("working");
+                  try {
+                    await clearAskMemory(accountToken, accountId);
+                    await clearAskTranscript(accountId);
+                    if (currentAccount.current !== accountId) return;
+                    setMessages([]); setEraseState("done");
+                  } catch { setEraseState("failed"); }
+                }}>
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
+                </Pressable>
+                {eraseState === "confirm" ? (
+                  <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
+                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
+                  </Pressable>
+                ) : null}
+                {eraseState === "done" ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text> : null}
+                {eraseState === "failed" ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text> : null}
+              </View>
+            ) : null}
+            <Pressable accessibilityRole="button" onPress={closePrivacySheet} style={{ minHeight: 44, justifyContent: "center" }}>
+              <Text style={{ color: tokens.accent, fontWeight: "800" }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
+            </Pressable>
+            {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </LinearGradient>
   );
 }

@@ -10,6 +10,36 @@ export const ASK_NOT_ENABLED = "Online tutoring isn't turned on for this account
 export const ASK_NOT_ENABLED_NEXT = "After it is enabled, reopen Ask and tap Allow sharing with OpenAI. Nothing is sent until both steps are done.";
 export const ASK_CONSENT_OFF = "Online tutoring is off until you allow sharing with OpenAI. Your question stays here. Tap Turn on online tutoring, then Allow sharing with OpenAI.";
 export const ASK_PRIVACY_UNAVAILABLE = "AI privacy could not be verified. Reconnect and try again. Local learning is available.";
+/** Legal notice. Keep this wording; the Ask screen only moves where it is shown. */
+export const ASK_PRIVACY_NOTICE =
+  "Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova\u2019s server. If you ask by voice, that recording is sent so it can be transcribed into your question. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.";
+export const ASK_CONSENT_LINE =
+  "Online tutoring sends your question to OpenAI only after you allow sharing.";
+
+export type AskConsentCard =
+  | { kind: "offer"; line: string }
+  | { kind: "plain"; line: string }
+  | { kind: "hidden" };
+
+/** What the chat area shows before a question can be sent to online tutoring. */
+export function askConsentCard(state: {
+  granted: boolean;
+  eligible: boolean;
+  checked: boolean;
+  failure: string;
+  hasAccount: boolean;
+}): AskConsentCard {
+  if (state.granted) return { kind: "hidden" };
+  if (!state.hasAccount) return { kind: "plain", line: ASK_ACCOUNT_REQUIRED };
+  if (!state.checked) {
+    return { kind: "plain", line: "Checking whether online tutoring is available for this account." };
+  }
+  if (state.failure === "unavailable") return { kind: "plain", line: ASK_PRIVACY_UNAVAILABLE };
+  if (state.failure === "ineligible" || !state.eligible) {
+    return { kind: "plain", line: ASK_NOT_ENABLED + " " + ASK_NOT_ENABLED_NEXT };
+  }
+  return { kind: "offer", line: ASK_CONSENT_LINE };
+}
 const origin = (process.env.EXPO_PUBLIC_BACKEND_URL || BACKEND_URL).replace(/\/+$/, "");
 type Method = "GET" | "PUT" | "DELETE";
 export type AskDecision = "ok" | "consent" | "ineligible" | "unavailable";
