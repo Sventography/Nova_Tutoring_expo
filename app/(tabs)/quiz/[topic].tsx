@@ -37,6 +37,7 @@ import { createCertificate } from "../../utils/certificates";
 import { useIsland } from "../../context/IslandContext";
 import { useLegendaryCompanions } from "../../hooks/useLegendaryCompanions";
 import { emitDailyQuestProgress } from "../../_lib/dailyQuestEvents";
+import { emitCompanionActivity, emitCompanionStudyContext, quizFinishSummary, similarPracticeQuestion } from "../../_lib/companionActivity";
 import {
   useStudyProgress,
   type StudyQuizAward,
@@ -130,6 +131,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   const {
     hasChronoFox,
     hasAstralNova,
+    hasAetherwyrm,
     chronoExtraMinutes,
     calculateCoinReward,
   } = useLegendaryCompanions();
@@ -636,6 +638,18 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
         // ignore island XP errors
       }
 
+      if (!isCorrect) {
+        emitCompanionActivity({
+          activity: "quiz",
+          summary: "Missed that one.",
+          award: false,
+        });
+        emitCompanionStudyContext({
+          type: "quiz-miss",
+          practice: similarPracticeQuestion(items, current),
+        });
+      }
+
     }
 
     if (autoRef.current) clearTimeout(autoRef.current);
@@ -793,6 +807,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
 
     const pct = total ? Math.round((correct / total) * 100) : 0;
     const topicId = String(id);
+    emitCompanionActivity({ activity: "quiz", summary: quizFinishSummary(pct), award: true });
 
     // The guarded direct certificate writer below is the single source of truth.
     loggedRef.current = true;
@@ -1408,14 +1423,14 @@ if (studyXpEligibleRef.current) {
             ◷ CHRONO FOX ACTIVE
           </Text>
           <Text style={S.legendaryAbilityText}>
-            Timeline extended by +
-            {chronoExtraMinutes} minutes ·
-            starting time{" "}
-            {Math.floor(
-              quizTotalTime / 60
-            )}:00
+            The last {chronoExtraMinutes}:00 of this clock is Chrono Fox's extra time.
+            Starting time {Math.floor(quizTotalTime / 60)}:00.
           </Text>
         </View>
+      ) : null}
+
+      {hasAetherwyrm ? (
+        <Text style={S.legendaryAbilityText}>Aetherwyrm +20% is included in these coin rewards.</Text>
       ) : null}
 
       {hasAstralNova ? (

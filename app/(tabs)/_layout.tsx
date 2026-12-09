@@ -38,8 +38,11 @@ import AchievementsAutoTracker from "../context/AchievementsAutoTracker";
 import AchievementsCoinsBridge from "../context/AchievementsCoinsBridge";
 import FxOverlay from "../components/FxOverlay";
 import GlobalTextDefaults from "../components/GlobalTextDefaults";
+import CompanionMoments from "../components/CompanionMoments";
 import { useUser } from "../context/UserContext";
 import { useCompanion } from "../context/CompanionContext";
+import { usePurchases } from "../context/PurchasesContext";
+import { recordCompanionBond } from "../_lib/companionServer";
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { AchieveEmitter } from "../context/AchievementsContext"; // 🌟 listen for celebrate events
 import {
@@ -1153,6 +1156,9 @@ function activityLabel(
     relax: "Relax",
     island_level_up: "Island level-up",
     daily_login: "Daily login",
+    daily_quest: "Daily Quest",
+    expedition: "Expedition",
+    adventure: "Adventure",
   };
 
   return labels[activity];
@@ -1690,6 +1696,16 @@ function FloatingCompanionOverlay() {
     recordCompanionInteraction,
     recordCompanionActivity,
   } = useCompanion();
+  const { isOwned } = usePurchases();
+  const auroraBurst = isOwned("cosmetic:aurora-burst");
+  const { supabaseUserId } = useUser() as { supabaseUserId?: string | null };
+  const bondOwnerRef = useRef<string | null>(supabaseUserId ?? null);
+  bondOwnerRef.current = supabaseUserId ?? null;
+  const syncBond = (id: string, kind: "tap" | "pet" | "activity") => {
+    const userId = bondOwnerRef.current;
+    if (!userId) return;
+    void recordCompanionBond(userId, id, kind).catch(() => {});
+  };
 
   const bob = useRef(
     new Animated.Value(0)
@@ -1824,7 +1840,8 @@ function FloatingCompanionOverlay() {
     useRef<
       (
         activity: CompanionActivityKey,
-        award: boolean
+        award: boolean,
+        summary?: string
       ) => void
     >(() => {});
   const legendaryPresentationRef =
@@ -1895,7 +1912,7 @@ function FloatingCompanionOverlay() {
     icons: string[],
     animation: CompanionAnimationKey
   ) => {
-    setBurstIcons(icons);
+    setBurstIcons(auroraBurst ? ["✦", "✧", "✶", "✦"] : icons);
     setBurstAnimation(animation);
     setBurstKey((key) => key + 1);
   };
@@ -2274,6 +2291,7 @@ function FloatingCompanionOverlay() {
         currentProfile.id,
         "tap"
       );
+    syncBond(currentProfile.id, "tap");
     const effectivePoints =
       result.points;
     const currentReward =
@@ -2357,6 +2375,7 @@ function FloatingCompanionOverlay() {
         currentProfile.id,
         "tap"
       );
+    syncBond(currentProfile.id, "tap");
     const animation =
       specialReward.animations[
         specialReward.animations.length - 1
@@ -2407,6 +2426,7 @@ function FloatingCompanionOverlay() {
         currentProfile.id,
         "pet"
       );
+    syncBond(currentProfile.id, "pet");
     const lines = getUnlockedDialogue(
       currentProfile.id,
       result.points,
@@ -2432,7 +2452,8 @@ function FloatingCompanionOverlay() {
 
   const reactToActivity = async (
     activity: CompanionActivityKey,
-    award: boolean
+    award: boolean,
+    summary?: string
   ) => {
     const currentProfile =
       profileRef.current;
@@ -2445,7 +2466,10 @@ function FloatingCompanionOverlay() {
       ? await recordActivityRef.current(
           currentProfile.id,
           activity
-        )
+        ).then((result) => {
+          syncBond(currentProfile.id, "activity");
+          return result;
+        })
       : {
           points: beforePoints,
           level:
@@ -2471,19 +2495,14 @@ function FloatingCompanionOverlay() {
     );
 
     if (!lines.length) {
-      if (
-        award &&
-        result.awardedPoints > 0
-      ) {
-        showSpeech(
-          `${activityLabel(
-            activity
-          )} together · Friendship +${
-            result.awardedPoints
-          }`,
-          "activity",
-          2400
-        );
+      const fallback = [
+        summary,
+        award && result.awardedPoints > 0
+          ? `${activityLabel(activity)} together · Friendship +${result.awardedPoints}`
+          : "",
+      ].filter(Boolean).join("\n");
+      if (fallback) {
+        showSpeech(fallback, "activity", 2800);
       }
 
       return;
@@ -2508,7 +2527,7 @@ function FloatingCompanionOverlay() {
     );
 
     showSpeech(
-      [randomLine(lines), resultLine]
+      [summary, randomLine(lines), resultLine]
         .filter(Boolean)
         .join("\n"),
       "activity",
@@ -2580,11 +2599,13 @@ function FloatingCompanionOverlay() {
 
   activityHandlerRef.current = (
     activity,
-    award
+    award,
+    summary
   ) => {
     void reactToActivity(
       activity,
-      award
+      award,
+      summary
     );
   };
 
@@ -2824,11 +2845,14 @@ function FloatingCompanionOverlay() {
         COMPANION_ACTIVITY_EVENT,
         (payload: {
           activity?: CompanionActivityKey;
+          summary?: string;
+          award?: boolean;
         }) => {
           if (payload?.activity) {
             activityHandlerRef.current(
               payload.activity,
-              true
+              payload.award !== false,
+              payload.summary
             );
             legendaryPowerHandlerRef.current(
               payload.activity
@@ -3771,6 +3795,7 @@ function InnerTabsLayout() {
           <TouchCursorOverlay p={p} down={down} />
         ) : null}
         <FloatingCompanionOverlay />
+        <CompanionMoments />
       </View>
     </View>
   );

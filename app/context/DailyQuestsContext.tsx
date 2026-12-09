@@ -847,7 +847,17 @@ export function DailyQuestsProvider({
 
         if (supabaseUserId) {
           claimLocks.current.add(lockKey);
-          try { return (await syncServer(id)).coins_awarded; }
+          try {
+            const awarded = (await syncServer(id)).coins_awarded;
+            if (awarded > 0) {
+              DeviceEventEmitter.emit("companion:activity", {
+                activity: "daily_quest",
+                summary: "Daily Quest claimed.",
+                award: true,
+              });
+            }
+            return awarded;
+          }
           finally { claimLocks.current.delete(lockKey); }
         }
 
@@ -903,6 +913,11 @@ export function DailyQuestsProvider({
             next
           );
 
+          DeviceEventEmitter.emit("companion:activity", {
+            activity: "daily_quest",
+            summary: "Daily Quest claimed.",
+            award: true,
+          });
           await addCoins(
             reward,
             "daily_quest",
@@ -959,7 +974,18 @@ export function DailyQuestsProvider({
 
         if (supabaseUserId) {
           claimLocks.current.add(lockKey);
-          try { return (await syncServer('bonus')).coins_awarded; }
+          try {
+            const awarded = (await syncServer('bonus')).coins_awarded;
+            if (awarded > 0) {
+              DeviceEventEmitter.emit("companion:activity", {
+                activity: "daily_quest",
+                summary: "Daily Quest bonus claimed.",
+                award: true,
+              });
+              DeviceEventEmitter.emit("companion:study-context", { type: "quest-bonus" });
+            }
+            return awarded;
+          }
           finally { claimLocks.current.delete(lockKey); }
         }
 
@@ -1002,6 +1028,12 @@ export function DailyQuestsProvider({
             next
           );
 
+          DeviceEventEmitter.emit("companion:activity", {
+            activity: "daily_quest",
+            summary: "Daily Quest bonus claimed.",
+            award: true,
+          });
+          DeviceEventEmitter.emit("companion:study-context", { type: "quest-bonus" });
           await addCoins(
             reward,
             "daily_quest_bonus",
