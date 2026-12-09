@@ -506,7 +506,8 @@ revoke all on function public.nova_protect_quiz_island_xp() from public,anon,aut
 -- Attach it after a client that treats production as authoritative ships:
 --   create trigger nova_protect_quiz_island_xp before insert or update on public.profiles
 --     for each row execute function public.nova_protect_quiz_island_xp();
-drop trigger if exists nova_protect_quiz_island_xp on public.profiles;
+-- No "drop trigger if exists" here on purpose: once the trigger is attached by
+-- that later migration, re-running this file must not detach it.
 
 create table if not exists public.nova_quiz_island_xp (
  attempt_id uuid primary key references public.nova_verified_quiz_attempts(id) on delete cascade,
@@ -529,7 +530,7 @@ end; $$;
 
 create or replace function public.nova_claim_quiz_reward(p_user_id uuid,p_attempt_id uuid,p_question_id uuid,p_choice integer)
 returns jsonb language plpgsql security invoker set search_path='' as $$
-declare reply jsonb; xp bigint; island_level_value integer; threshold bigint; earned integer:=0; correct integer; total integer;
+declare reply jsonb; xp numeric; island_level_value integer; earned integer:=0; correct integer; total integer; b numeric; k numeric;
 begin
  -- Legacy clients wrote Island progress directly; repair out-of-range values
  -- instead of failing the learner's quiz answer.
@@ -549,13 +550,18 @@ begin
    earned:=earned+2*correct+case when correct=20 then 10 when correct>=18 then 6 when correct>=16 then 4 else 0 end;
   end if;
   if earned>0 then
+   -- Level L needs 150+(L-1)*50 = 50L+100 XP, so k level-ups from level L cost
+   -- sum(50(L+i)+100, i<k) = 25k^2 + (50L+75)k. Solve for the largest k that
+   -- the XP covers: closed form, then integer fix-ups for rounding. numeric
+   -- throughout, so a saved XP near the bigint maximum cannot overflow.
    xp:=xp+earned;
-   threshold:=150::bigint + (island_level_value::bigint-1)*50;
-   while xp>=threshold loop
-    xp:=xp-threshold; island_level_value:=island_level_value+1;
-    threshold:=150::bigint + (island_level_value::bigint-1)*50;
-   end loop;
-   update public.profiles set island_xp=xp,island_level=island_level_value,updated_at=now() where id=p_user_id;
+   b:=50*island_level_value::numeric+75;
+   k:=greatest(floor((-b+sqrt(b*b+100*xp))/50),0);
+   while 25*(k+1)*(k+1)+b*(k+1)<=xp loop k:=k+1; end loop;
+   while k>0 and 25*k*k+b*k>xp loop k:=k-1; end loop;
+   xp:=xp-(25*k*k+b*k);
+   island_level_value:=least(island_level_value::numeric+k,2147483647)::integer;
+   update public.profiles set island_xp=xp::bigint,island_level=island_level_value,updated_at=now() where id=p_user_id;
    insert into public.nova_quiz_island_xp(attempt_id,xp) values(p_attempt_id,earned)
     on conflict(attempt_id) do update set xp=nova_quiz_island_xp.xp+excluded.xp;
   end if;

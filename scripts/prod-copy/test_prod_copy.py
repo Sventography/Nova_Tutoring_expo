@@ -53,7 +53,8 @@ with psycopg.connect(**OPT, autocommit=True) as db:
     stripe_id=db.execute("insert into purchases(user_id,item_id,source,stripe_session_id,created_at) values (%s,%s,'stripe','cs_test_fixture',now()) returning id",sp).fetchone()[0]
     tx_before=db.execute("select count(*) from transactions").fetchone()[0]
     write_policies_before=db.execute("select count(*) from pg_policies where schemaname='public' and tablename in ('purchases','transactions') and cmd<>'SELECT'").fetchone()[0]
-    acl_before=db.execute("select relname, relacl::text from pg_class where relname in ('purchases','transactions','profiles') and relnamespace='public'::regnamespace order by 1").fetchall()
+    acl_before=db.execute("select c.relname, c.relacl::text, (select coalesce(string_agg(a.attname||'='||a.attacl::text, ';' order by a.attname),'') from pg_attribute a where a.attrelid=c.oid and a.attacl is not null) from pg_class c where c.relnamespace='public'::regnamespace and c.relname in ('purchases','transactions','profiles') order by 1").fetchall()
+    policies_before=db.execute("select schemaname,tablename,policyname,permissive,roles::text,cmd,qual,with_check from pg_policies where schemaname='public' order by 1,2,3").fetchall()
     rows_before=db.execute("select count(*) from purchases").fetchone()[0]
 
 # BEFORE: copy reproduces prod's hole
@@ -197,6 +198,58 @@ with psycopg.connect(**OPT, autocommit=True) as db:
     a=svc(db,"select public.nova_claim_daily_login()"); b=svc(db,"select public.nova_claim_daily_login()")
     ok('daily login: first awarded 5, second not', a['awarded'] and a['coins_awarded']==5 and not b['awarded'], (a,b))
 
+
+# Island level-up: closed form vs reference (binary search on exact integers, plus the old loop for small values)
+def ref_level(level, xp):
+    cost=lambda k: 25*k*k+(50*level+75)*k
+    lo,hi=0,1
+    while cost(hi)<=xp: hi*=2
+    while lo<hi:
+        mid=(lo+hi+1)//2
+        if cost(mid)<=xp: lo=mid
+        else: hi=mid-1
+    return min(level+lo,2147483647), xp-cost(lo)
+def old_loop(level, xp):
+    t=150+(level-1)*50
+    while xp>=t: xp-=t; level+=1; t=150+(level-1)*50
+    return level, xp
+import random
+random.seed(20261209)
+cases=[]
+for lv in (1,2,3,10,1000,10**6,2**31-2,2**31-1):
+    base=50*lv+75
+    for k in (0,1,2,5,1000):
+        c=25*k*k+base*k
+        for d in (-2,-1,0,1): 
+            if c+d>=0: cases.append((lv,c+d))
+BIG=2**63-1
+cases+=[(1,BIG-60),(1,BIG-1),(5,BIG-60),(2**31-1,BIG-60),(2**31-2,BIG-60),(1000,10**18),(1,0),(1,149),(1,150)]
+cases+=[(random.randint(1,5000),random.randint(0,10**7)) for _ in range(40)]
+cases+=[(random.randint(1,2**31-1),random.randint(0,BIG-60)) for _ in range(20)]
+with psycopg.connect(**OPT, autocommit=True) as db:
+    iu=db.execute("select id from profiles order by id desc limit 1").fetchone()[0]
+    topic2=db.execute("select topic_id from nova_verified_quiz_bank group by 1 having count(*)>=20 order by 1 limit 1").fetchone()[0]
+    mism=[]; checked=0; i=0; loops=0
+    while i<len(cases):
+        db.execute("reset role"); db.execute("update nova_verified_quiz_attempts set status='expired' where user_id=%s and status='active'",(iu,))
+        db.execute("delete from nova_verified_quiz_attempts where user_id=%s",(iu,))
+        db.execute("set role service_role")
+        r=svc(db,"select public.nova_begin_verified_quiz(%s,%s,%s)",(iu,topic2,uuid.uuid4()))
+        for step in range(1,21):
+            if i>=len(cases) or r.get('status')!='question': break
+            lv,xp=cases[i]; i+=1; earned=2 if step<20 else 52
+            db.execute("reset role"); db.execute("update profiles set island_level=%s, island_xp=%s where id=%s",(lv,xp,iu)); db.execute("set role service_role")
+            ci=svc(db,"select correct_index from nova_verified_quiz_questions where id=%s",(r['question_id'],))
+            a=svc(db,"select public.nova_claim_quiz_reward(%s,%s,%s,%s)",(iu,r['attempt_id'],r['question_id'],ci))
+            got=db.execute("select island_level,island_xp from profiles where id=%s",(iu,)).fetchone()
+            exp=ref_level(lv,xp+earned); checked+=1
+            if xp+earned<10**7 and lv<5000:
+                loops+=1
+                if old_loop(lv,xp+earned)!=exp: mism.append(('loop-vs-ref',lv,xp,earned))
+            if tuple(got)!=exp or not (0<=got[1]) : mism.append((lv,xp,earned,got,exp))
+            r=a['next']
+    ok(f'island closed form == reference on {checked} cases ({loops} also checked against the old loop), incl. xp near bigint max and level near int max', not mism and checked==len(cases), mism[:3])
+
 # idempotency after activity
 with psycopg.connect(**OPT, autocommit=True) as db:
     snap=lambda: db.execute("select (select json_agg(x order by id) from (select id,coins,island_xp,island_level from profiles) x)::text,(select count(*) from purchases),(select count(*) from transactions),(select count(*) from backup_20261209.purchases_dedupe_removed),(select count(*) from nova_wallet_catalog),(select count(*) from nova_verified_quiz_bank)").fetchone()
@@ -212,8 +265,11 @@ with psycopg.connect(**OPT, autocommit=True) as db:
 rc,err=apply(DOWN); ok('down script runs', rc==0, err.strip()[-300:])
 with psycopg.connect(**OPT, autocommit=True) as db:
     ok('down: duplicate rows restored', db.execute("select count(*) from purchases").fetchone()[0]==n_before_down+n_backup)
-    ok('down: table ACLs back to pre-migration', db.execute("select relname, relacl::text from pg_class where relname in ('purchases','transactions','profiles') and relnamespace='public'::regnamespace order by 1").fetchall()==acl_before)
-    ok('down: client write policies restored', db.execute("select count(*) from pg_policies where schemaname='public' and tablename in ('purchases','transactions') and cmd<>'SELECT'").fetchone()[0]==write_policies_before)
+    acl_after=db.execute("select c.relname, c.relacl::text, (select coalesce(string_agg(a.attname||'='||a.attacl::text, ';' order by a.attname),'') from pg_attribute a where a.attrelid=c.oid and a.attacl is not null) from pg_class c where c.relnamespace='public'::regnamespace and c.relname in ('purchases','transactions','profiles') order by 1").fetchall()
+    ok('down: table AND column-level ACLs identical to pre-migration', acl_after==acl_before, [(a,b) for a,b in zip(acl_before,acl_after) if a!=b])
+    pol_after=db.execute("select schemaname,tablename,policyname,permissive,roles::text,cmd,qual,with_check from pg_policies where schemaname='public' order by 1,2,3").fetchall()
+    ok('down: full pg_policies set identical to pre-migration (no leftover _read policies)', pol_after==policies_before, (set(pol_after)^set(policies_before)))
+    ok('down: no generated _read policies remain', db.execute("select count(*) from pg_policies where policyname like '%\\_read' and tablename in ('purchases','transactions')").fetchone()[0]==0)
     ok('down: wallet RPCs and financial trigger removed', db.execute("select to_regprocedure('public.nova_wallet_buy(uuid,text,bigint)') is null and to_regprocedure('public.nova_wallet_record(uuid,text,text,bigint)') is null and not exists(select 1 from pg_trigger where tgname='nova_protect_financial_profile')").fetchone()[0])
     ok('down: unique index removed', db.execute("select to_regclass('public.purchases_user_item_uidx') is null").fetchone()[0])
 s,d=try_sql(rich,"update profiles set coins=coins+1 where id=auth.uid()"); ok('down: old behaviour back (client coin write allowed)', s=='ok', d)
