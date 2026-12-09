@@ -23,6 +23,7 @@ import { classifyTopic } from "../../_lib/topicTaxonomy";
 import { getCardsById, getTopics, toQA } from "../../_lib/flashcards";
 import { contentCacheKey, deleteContent, readContent, writeContent } from "../../_lib/deviceCache";
 import { add as addQuizHistory } from "../../_lib/quizHistory"; // ✅ direct history logger
+import { recordPractice } from "../../../features/parentCorner/activityStore";
 import {
   recordFocusCorrect,
   recordFocusMistake,
@@ -848,6 +849,13 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
       correct,
       percent: pct,
     }, owner).catch(() => showToast("Quiz history could not be saved on this device."));
+
+    void recordPractice(owner, {
+      kind: owner ? "verified_quiz" : "quiz",
+      topic: headerTitle,
+      outcome: pct < 70 ? "incorrect" : "completed",
+      durationSeconds: durationSec,
+    });
 
     if (serverBackedQuizAchievements) {
       void finishServerQuizAchievementAttempt()

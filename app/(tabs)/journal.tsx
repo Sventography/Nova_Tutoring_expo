@@ -13,6 +13,7 @@ import { makeJournalNote, matchingNotes, noteHtml, noteText, recoveredHeading, r
 import { deleteJournalNote, resolveJournalReview, loadJournalLocal, readJournalDraft, saveJournalNote, subscribeJournal, syncJournal, writeJournalDraft, type JournalResult, type JournalReview, type JournalDraft } from "../_lib/journalStorage";
 import { JournalBodyBlocks } from "../components/JournalBodyBlocks";
 import { appendJournalBlock, journalHasText, toggleJournalCheck, type JournalBlockKind } from "../_lib/journalFormatting";
+import { usePracticeSession } from "../parentCorner/usePracticeSession";
 
 export default function JournalScreen() {
   const { ready, session } = useUser();
@@ -22,6 +23,7 @@ export default function JournalScreen() {
 }
 function JournalBody({ owner }: { owner: JournalScope }) {
   const { tokens } = useTheme();
+  usePracticeSession(owner, "journal", null, true);
   const [fontLoaded] = useFonts({ NoraHand: require("../../assets/fonts/ReenieBeanie.ttf") });
   const [notes, setNotes] = useState<JournalNote[]>([]);
   const [reviews, setReviews] = useState<JournalReview[]>([]);

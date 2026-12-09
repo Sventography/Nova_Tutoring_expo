@@ -15,6 +15,7 @@ import {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { buildJournalCopy } from "../_lib/journalModel";
 import { saveJournalCopy } from "../_lib/journalStorage";
+import { recordPractice } from "../../features/parentCorner/activityStore";
 import { discoveryNote } from "../_lib/discoveryReflection";
 import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import { useTheme, type Tokens } from "../context/ThemeContext";
@@ -659,7 +660,13 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                   ready={journeyReady}
                   saveStatus={journeyStatus}
                   onRetryLoad={() => setJourneyRetry((n) => n + 1)}
-                  onComplete={() => updateJourney((old) => markCompleted(old, adventure.id))}
+                  onComplete={() => {
+                    const alreadyDone = journey.completed.includes(adventure.id);
+                    updateJourney((old) => markCompleted(old, adventure.id));
+                    if (!alreadyDone) {
+                      void recordPractice(owner, { kind: "adventure", topic: adventure.title, outcome: "completed", durationSeconds: 0 });
+                    }
+                  }}
                 />
               ) : (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterRow}>

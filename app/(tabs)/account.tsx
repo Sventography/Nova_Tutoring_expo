@@ -426,6 +426,20 @@ export default function AccountScreen() {
           Account Settings
         </Text>
 
+        <Pressable
+          onPress={() => router.push("/parent-corner")}
+          style={[
+            S.card,
+            { borderColor: tokens.border, backgroundColor: tokens.card },
+          ]}
+        >
+          <Text style={[S.sectionTitle, { color: tokens.text }]}>Parent Corner</Text>
+          <Text style={[S.smallNote, { color: tokens.cardText }]}>
+            Weekly progress for this account. A PIN keeps it private on a shared device.
+          </Text>
+          <Text style={S.textLink}>Open weekly progress</Text>
+        </Pressable>
+
         <View
           style={[
             S.card,

@@ -25,6 +25,7 @@ import { completeArchive, archiveReceiptText } from "../_lib/archiveReward";
 import { CHAPTER_PROMPT } from "../_lib/archiveArtifacts";
 import { makeJournalNote } from "../_lib/journalModel";
 import { commitJournalNote } from "../_lib/journalStorage";
+import { recordPractice } from "../../features/parentCorner/activityStore";
 import { showToast } from "../utils/toast";
 
 import { LinearGradient } from "expo-linear-gradient";
@@ -1883,6 +1884,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     apiRes: { ok: boolean; data?: AskApiResponse; error?: string },
     fallbackText: string,
     existingMessageId: string | null,
+    startedAt = Date.now(),
   ) => {
     if (currentAccount.current !== accountId) return;
     if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
@@ -1959,6 +1961,13 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     } catch (xpError) {
       console.warn("[Island] addIslandXp from Ask failed", xpError);
     }
+
+    void recordPractice(accountId, {
+      kind: "ask",
+      topic: null,
+      outcome: "completed",
+      durationSeconds: Math.max(0, Math.round((Date.now() - startedAt) / 1000)),
+    });
 
     if (spokenRepliesRef.current && answer.trim()) {
       setSpeaking(true);
@@ -2104,12 +2113,13 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
         setMessages(current => [...current, userMsg]);
         setInput("");
+        const askedAt = Date.now();
         const apiRes = await callAskApi(
           trimmed,
           activePersonality,
           accountToken
         );
-        await presentMeteredAsk(apiRes, trimmed, userMsg.id);
+        await presentMeteredAsk(apiRes, trimmed, userMsg.id, askedAt);
       } catch (e: any) {
         setErrorCode(null);
         setError(e?.message || "Something went wrong.");
@@ -2191,9 +2201,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     stopSpeaking();
     setSpeaking(false);
     try {
+      const askedAt = Date.now();
       const apiRes = await callAskApi("", activePersonality, accountToken, clip);
       if (currentAccount.current !== accountId) return;
-      await presentMeteredAsk(apiRes, "", null);
+      await presentMeteredAsk(apiRes, "", null, askedAt);
     } catch (voiceError: any) {
       setErrorCode(null);
       setError(voiceError?.message || "Something went wrong.");
