@@ -50,6 +50,8 @@ import {
 } from "../_lib/catalog";
 
 import { getSizesFor } from "../constants/sizes";
+import { isPhoneModel } from "../constants/phoneModels";
+import PhoneModelField from "../components/PhoneModelPicker";
 import useSelectedSizes from "../utils/useSelectedSizes";
 
 import * as QuickRowNS from "../components/QuickRow";
@@ -1266,6 +1268,13 @@ function ItemDetailModal({
                     onChange={(next: string) => onCharacterChoice?.(next)}
                   />
                 </View>
+              ) : null}
+
+              {item.id === "phone_case" ? (
+                <PhoneModelField
+                  value={isPhoneModel(characterChoice) ? characterChoice : null}
+                  onChange={(model) => onCharacterChoice?.(model)}
+                />
               ) : null}
 
               {hasAlt && (
@@ -3579,11 +3588,18 @@ function ShopCatalog() {
       return;
     }
     if (merchCheckoutEnabled === false) return;
-    const sizes = sizesForShopItem(it);
-    const pickedSize = meta?.size || sizeCtl.get(it.id) || null;
-    if (sizes.length && (!pickedSize || !sizes.includes(pickedSize))) {
-      alertMerch("Choose a size", "Pick a size before checkout.");
-      return;
+    let pickedSize = meta?.size || sizeCtl.get(it.id) || null;
+    if (it?.id === "phone_case") {
+      if (!isPhoneModel(pickedSize)) {
+        alertMerch("Choose your phone", "Pick a phone model before checkout.");
+        return;
+      }
+    } else {
+      const sizes = sizesForShopItem(it);
+      if (sizes.length && (!pickedSize || !sizes.includes(pickedSize))) {
+        alertMerch("Choose a size", "Pick a size before checkout.");
+        return;
+      }
     }
     if (requestingMerch.current || pendingMerch) return;
     requestingMerch.current = true;
@@ -4031,6 +4047,13 @@ function ShopCatalog() {
               }}
             />
           </View>
+        ) : null}
+
+        {it.id === "phone_case" ? (
+          <PhoneModelField
+            value={isPhoneModel(storedSize) ? storedSize : null}
+            onChange={(model) => sizeCtl.set(it.id, model)}
+          />
         ) : null}
 
         {sizes.length > 0 ? (
