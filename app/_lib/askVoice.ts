@@ -52,48 +52,102 @@ export async function requestMicrophoneAccess(): Promise<MicAccess> {
   }
 }
 
+let speakGeneration = 0;
+let speakerPrime: Audio.Sound | null = null;
+let routeChain: Promise<void> = Promise.resolve();
+
+/** One mode change at a time, so a late playback prime cannot override the mic. */
+function runAudioRoute(task: () => Promise<void>): Promise<void> {
+  const run = routeChain.then(task, task);
+  routeChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 /** Loudspeaker playback, including while the silent switch is on. */
 export async function enablePlaybackAudio(): Promise<void> {
-  await Audio.setAudioModeAsync(playbackAudioMode());
+  await runAudioRoute(async () => {
+    await Audio.setAudioModeAsync(playbackAudioMode());
+  });
 }
 
 /** Record mode is only for an open microphone. It routes playback to the earpiece. */
 export async function enableRecordingAudio(): Promise<void> {
-  await Audio.setAudioModeAsync(recordingAudioMode());
+  await runAudioRoute(async () => {
+    await Audio.setAudioModeAsync(recordingAudioMode());
+  });
 }
 
-/**
- * setAudioModeAsync stores the route but only changes the live iOS category
- * while the session is active. A silent expo-av play applies Playback now,
- * so speech does not inherit PlayAndRecord from the microphone.
- */
-async function primeLoudspeaker(): Promise<void> {
-  await enablePlaybackAudio();
-  if (Platform.OS === "web" || !FileSystem.cacheDirectory) return;
-  const uri = FileSystem.cacheDirectory + "nova-speaker-prime.wav";
+async function unloadSound(sound: Audio.Sound | null): Promise<void> {
+  if (!sound) return;
   try {
-    const info = await FileSystem.getInfoAsync(uri);
-    if (!info.exists) {
-      await FileSystem.writeAsStringAsync(uri, SPEAKER_PRIME_WAV, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-    }
-    const { sound } = await Audio.Sound.createAsync(
-      { uri },
-      { shouldPlay: true, volume: 0, isLooping: false }
-    );
-    try {
-      await sound.stopAsync();
-    } catch {
-      // A zero-length stop still leaves the Playback category in place.
-    }
+    await sound.stopAsync();
+  } catch {
+    // The player can already be stopped.
+  }
+  try {
     await sound.unloadAsync();
   } catch {
-    // The mode flags are already set for the next playback.
+    // Already unloaded.
   }
 }
 
+async function releaseSpeakerPrime(): Promise<void> {
+  await runAudioRoute(async () => {
+    const sound = speakerPrime;
+    speakerPrime = null;
+    await unloadSound(sound);
+  });
+}
+
+/**
+ * setAudioModeAsync stores the route and only changes the live iOS category
+ * while the session is active. Stopping the recorder deactivates that session
+ * and can leave PlayAndRecord, which has no default-to-speaker option, on the
+ * earpiece. A full-volume silent expo-av play applies Playback on the
+ * loudspeaker and stays loaded until speech ends so the session is not torn
+ * down before AVSpeechSynthesizer starts. Android and web keep their own
+ * playback path; a looping buffer there would take audio focus from speech.
+ */
+async function primeLoudspeaker(): Promise<void> {
+  const generation = speakGeneration;
+  await runAudioRoute(async () => {
+    if (generation !== speakGeneration) return;
+    await Audio.setAudioModeAsync(playbackAudioMode());
+    if (generation !== speakGeneration || Platform.OS !== "ios" || !FileSystem.cacheDirectory) return;
+    const previous = speakerPrime;
+    speakerPrime = null;
+    await unloadSound(previous);
+    if (generation !== speakGeneration) return;
+    const uri = FileSystem.cacheDirectory + "nova-speaker-prime.wav";
+    try {
+      const info = await FileSystem.getInfoAsync(uri);
+      if (!info.exists) {
+        await FileSystem.writeAsStringAsync(uri, SPEAKER_PRIME_WAV, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+      }
+      if (generation !== speakGeneration) return;
+      const { sound } = await Audio.Sound.createAsync(
+        { uri },
+        { shouldPlay: true, volume: 1, isLooping: true }
+      );
+      if (generation !== speakGeneration) {
+        await unloadSound(sound);
+        return;
+      }
+      await sound.setVolumeAsync(1);
+      speakerPrime = sound;
+    } catch {
+      // The playback flags are already stored for the next sound.
+    }
+  });
+}
+
 export async function beginRecording(): Promise<Audio.Recording> {
+  await releaseSpeakerPrime();
   await enableRecordingAudio();
   const recording = new Audio.Recording();
   await recording.prepareToRecordAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
@@ -102,17 +156,17 @@ export async function beginRecording(): Promise<Audio.Recording> {
 }
 
 export async function finishRecording(recording: Audio.Recording): Promise<VoiceClip | null> {
-  // Switch to the loudspeaker while the recording session is still active.
-  // Unloading first leaves PlayAndRecord in place, and later speech stays on the earpiece.
-  try {
-    await enablePlaybackAudio();
-  } catch {
-    // Playback is requested again immediately before speech.
-  }
+  // Release the microphone first. Switching categories while it is open only
+  // pauses the recorder and leaves PlayAndRecord routed to the earpiece.
   try {
     await recording.stopAndUnloadAsync();
   } catch {
     // The recorder can already be stopped when the time limit hits.
+  }
+  try {
+    await enablePlaybackAudio();
+  } catch {
+    // Playback is requested again immediately before speech.
   }
 
   const uri = recording.getURI();
@@ -152,14 +206,14 @@ export async function finishRecording(recording: Audio.Recording): Promise<Voice
 export async function discardRecording(recording: Audio.Recording | null): Promise<void> {
   if (!recording) return;
   try {
-    await enablePlaybackAudio();
-  } catch {
-    // Stopping the recorder still has to run.
-  }
-  try {
     await recording.stopAndUnloadAsync();
   } catch {
     // Already stopped.
+  }
+  try {
+    await enablePlaybackAudio();
+  } catch {
+    // The next playback or recording sets the route it needs.
   }
 }
 
@@ -169,26 +223,48 @@ export async function speakAnswer(text: string, onEnd: () => void): Promise<void
     onEnd();
     return;
   }
+  const generation = ++speakGeneration;
+  try {
+    Speech.stop();
+  } catch {
+    // Nothing was playing.
+  }
   try {
     await primeLoudspeaker();
-    Speech.stop();
+  } catch {
+    // Speech still starts. Playback mode was requested above.
+  }
+  if (generation !== speakGeneration) {
+    onEnd();
+    return;
+  }
+  let ended = false;
+  const finish = () => {
+    if (ended) return;
+    ended = true;
+    if (generation === speakGeneration) void releaseSpeakerPrime();
+    onEnd();
+  };
+  try {
     Speech.speak(spoken, {
       rate: 1,
       volume: 1,
       useApplicationAudioSession: true,
-      onDone: onEnd,
-      onStopped: onEnd,
-      onError: onEnd,
+      onDone: finish,
+      onStopped: finish,
+      onError: finish,
     });
   } catch {
-    onEnd();
+    finish();
   }
 }
 
 export function stopSpeaking(): void {
+  speakGeneration += 1;
   try {
     Speech.stop();
   } catch {
     // Nothing is playing.
   }
+  void releaseSpeakerPrime();
 }

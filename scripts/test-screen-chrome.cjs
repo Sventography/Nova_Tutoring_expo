@@ -94,4 +94,10 @@ for (const file of ["app/daily-quests.tsx", "app/events.tsx", "app/reset-passwor
   );
 }
 
+const island = source("app/(tabs)/island.tsx");
+assert.match(island, /Platform\.OS === "web"[\s\S]*This browser couldn’t start WebGL/);
+assert.match(island, /3D graphics couldn’t start on this device/);
+const webCopy = island.split('Platform.OS === "web"')[1].split(":")[0];
+assert.equal(webCopy.includes("3D graphics couldn’t start on this device"), false);
+
 console.log("PASS: top safe padding, 44pt back targets, and swipe-back stack.");

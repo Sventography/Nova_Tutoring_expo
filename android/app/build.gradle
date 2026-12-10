@@ -112,8 +112,8 @@ android {
         }
         release {
             // EAS Build writes credentials.json and appends
-            // `apply from: "./eas-build-inject-android-credentials.gradle"`,
-            // which fills this config from the remote upload keystore.
+            // `apply from: "./eas-build.gradle"`, the EAS-injected credentials
+            // script, which fills this config from the remote upload keystore.
             // Leave it empty so a release build cannot fall back to debug.
         }
     }

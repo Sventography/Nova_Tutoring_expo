@@ -1,11 +1,15 @@
 /**
  * iOS audio-session choices for Ask.
  *
- * expo-av maps allowsRecordingIOS to AVAudioSessionCategoryPlayAndRecord, which
- * plays through the receiver (earpiece) unless recording is turned off.
- * Playback uses AVAudioSessionCategoryPlayback when playsInSilentModeIOS is
- * true, so speech uses the loudspeaker and is audible with the silent switch on.
+ * expo-av maps allowsRecordingIOS to AVAudioSessionCategoryPlayAndRecord and
+ * does not set AVAudioSessionCategoryOptionDefaultToSpeaker, so playback stays
+ * on the receiver (earpiece) until recording is turned off. Playback uses
+ * AVAudioSessionCategoryPlayback when playsInSilentModeIOS is true, which uses
+ * the loudspeaker (or headphones, when those are connected) and stays audible
+ * with the silent switch on. DoNotMix keeps that playback from being ducked.
  * InterruptionModeIOS.DoNotMix is 1. InterruptionModeAndroid.DuckOthers is 2.
+ * Apply playback only after the recorder has stopped. Apply recording only
+ * while the microphone is open.
  */
 export type AskAudioRoute = {
   allowsRecordingIOS: boolean;

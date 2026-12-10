@@ -28,12 +28,34 @@ const discard = voice.slice(voice.indexOf("export async function discardRecordin
 const speak = voice.slice(voice.indexOf("export async function speakAnswer"), voice.indexOf("export function stopSpeaking"));
 
 assert.ok(begin.includes("enableRecordingAudio()"));
+assert.ok(begin.includes("releaseSpeakerPrime()"));
 assert.equal(begin.includes("enablePlaybackAudio"), false);
-assert.ok(finish.indexOf("enablePlaybackAudio()") < finish.indexOf("stopAndUnloadAsync()"));
-assert.ok(discard.indexOf("enablePlaybackAudio()") < discard.indexOf("stopAndUnloadAsync()"));
+assert.ok(finish.indexOf("stopAndUnloadAsync()") < finish.indexOf("enablePlaybackAudio()"));
+assert.ok(discard.indexOf("stopAndUnloadAsync()") < discard.indexOf("enablePlaybackAudio()"));
 assert.ok(speak.indexOf("primeLoudspeaker()") < speak.indexOf("Speech.speak"));
+assert.ok(speak.includes("volume: 1"));
+assert.equal(speak.includes("volume: 0"), false);
+assert.equal(voice.includes("volume: 0"), false);
+assert.ok(voice.includes("volume: 1"));
+assert.ok(voice.includes("setVolumeAsync(1)"));
+assert.ok(voice.includes("isLooping: true"));
+assert.ok(voice.includes('Platform.OS !== "ios"'));
 assert.ok(speak.includes("playsInSilentModeIOS") || voice.includes("playbackAudioMode()"));
 assert.ok(speak.includes("useApplicationAudioSession: true"));
+
+const root = path.join(__dirname, "..");
+const guitar = fs.readFileSync(path.join(root, "app/components/useGuitarVoices.ts"), "utf8");
+assert.match(guitar, /allowsRecordingIOS:\s*false/);
+assert.match(guitar, /volume:\s*0\.85/);
+assert.equal(guitar.includes("allowsRecordingIOS: true"), false);
+const night = fs.readFileSync(path.join(root, "app/night-studio.tsx"), "utf8");
+assert.equal(night.includes("allowsRecordingIOS: true"), false);
+const harmony = fs.readFileSync(path.join(root, "app/components/HarmonyPlayback.tsx"), "utf8");
+assert.match(harmony, /volume:\s*0\.65/);
+assert.equal(harmony.includes("allowsRecordingIOS: true"), false);
+const sounds = fs.readFileSync(path.join(root, "components/SoundBar.tsx"), "utf8");
+assert.match(sounds, /allowsRecordingIOS:\s*false/);
+assert.match(sounds, /playThroughEarpieceAndroid:\s*false/);
 
 const ask = fs.readFileSync(path.join(__dirname, "..", "app/(tabs)/ask.tsx"), "utf8");
 const present = ask.slice(ask.indexOf("const presentMeteredAsk"), ask.indexOf("const blockLiveTutoring"));
