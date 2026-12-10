@@ -449,6 +449,23 @@ class PrintfulFulfillmentTests(unittest.TestCase):
         self.assertEqual(self.order["fulfillment_error"], "manual:unmapped_option")
         self.assertIn("owner_manual_fulfillment", self.claim_kinds)
 
+    def test_manual_order_emails_the_owner_once(self):
+        self.mode = "forbid"
+        self.order["sku"] = "plushie_bunny_white"
+        self.order["category_snapshot"] = "plushies"
+        self.order["title_snapshot"] = "Nova Bunny Plushie"
+        self.assertEqual(self.success_page().status_code, 200)
+        self.assertEqual(self.success_page().status_code, 200)
+        webhook = self.stripe_webhook(self.event())
+        self.assertEqual(webhook.status_code, 200, webhook.json)
+        self.assertEqual(self.printful_posts, 0)
+        self.assertEqual(self.order["fulfillment_status"], "manual")
+        self.assertEqual(self.order["fulfillment_error"], "manual:not_print_on_demand")
+        manual = [mail for mail in self.emails if "NOT sent" in mail.get("text", "")]
+        self.assertEqual(len(manual), 1)
+        self.assertEqual(manual[0]["to"], ["shop@example.invalid"])
+        self.assertEqual(self.claim_kinds.count("owner_manual_fulfillment"), 1)
+
     def test_printful_failure_does_not_fail_the_stripe_webhook(self):
         self.mode = "down"
         webhook = self.stripe_webhook(self.event())
@@ -536,6 +553,30 @@ class PrintfulFulfillmentTests(unittest.TestCase):
             else:
                 self.assertNotIn("owner_printful_failure", self.claim_kinds)
                 self.assertEqual(self.emails, [])
+
+    def test_late_failure_does_not_overwrite_shipped_or_delivered(self):
+        self.order["status"] = "paid"
+        self.order["printful_order_id"] = "4242"
+        external = printful_fulfillment.external_id_for_order(ORDER)
+        for protected in ("shipped", "delivered"):
+            self.order["fulfillment_status"] = protected
+            self.order["tracking_number"] = "9400111899223856928499"
+            self.emails.clear()
+            self.claim_kinds.clear()
+            for event in ("order_failed", "order_canceled"):
+                response = self.printful_webhook({
+                    "type": event,
+                    "data": {
+                        "reason": "fixture",
+                        "order": {"id": 4242, "external_id": external},
+                    },
+                })
+                self.assertEqual(response.status_code, 200, response.json)
+                self.assertTrue(response.json["ignored"])
+                self.assertEqual(self.order["fulfillment_status"], protected)
+                self.assertEqual(self.order["tracking_number"], "9400111899223856928499")
+                self.assertEqual(self.emails, [])
+                self.assertNotIn("owner_printful_failure", self.claim_kinds)
 
     def test_disabled_webhook_and_config_do_not_expose_secrets(self):
         config = self.client.get("/api/merch/config").json

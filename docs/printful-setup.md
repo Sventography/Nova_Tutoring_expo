@@ -60,6 +60,8 @@ The same secret is accepted in the `X-Printful-Webhook-Secret` header or as `Aut
 
 `package_shipped` stores the carrier, tracking number, and https tracking link, then emails the customer through the existing Resend notification helper. One tracking email is sent per order.
 
+A later `order_failed` or `order_canceled` webhook does not replace a `shipped` or `delivered` status, and it does not send the owner failure email for that order.
+
 ## 6. Resale certificate
 
 Printful asks for a resale certificate before it treats your orders as wholesale. Upload it in the Printful dashboard under Billing (the resale-certificate section) for the state you buy from, and wait until Printful accepts it before you confirm live orders. Stripe automatic tax on the customer checkout stays as it is. This setup does not change Stripe tax settings.
@@ -94,6 +96,6 @@ Leave `PRINTFUL_AUTO_CONFIRM` false for the first orders. A draft appears in Pri
 
 If Printful returns a transient error, the server retries three times with backoff and still answers Stripe with success. The order stays `failed`, `fulfillment_error` is stored, and `SHOP_OWNER_EMAIL` is emailed. Replay the Stripe `checkout.session.completed` event to try again. Replaying does not create a duplicate when Printful already has that external id.
 
-Unmapped sizes and phone models are `manual`, not sent, and emailed to the shop owner. After you add the missing row, clear `fulfillment_status` and `fulfillment_error` on that order and replay the Stripe event. Orders marked `manual:not_print_on_demand` stay manual.
+Unmapped sizes and phone models are `manual`, not sent, and emailed to the shop owner once. The success page and the Stripe webhook share that attempt: an order already marked `manual` is left alone, so the owner is not emailed again. After you add the missing row, clear `fulfillment_status` and `fulfillment_error` on that order and replay the Stripe event. Orders marked `manual:not_print_on_demand` stay manual.
 
-Notification kinds used with the existing Resend claim helper: `owner_manual_fulfillment`, `owner_printful_failure`, and `customer_tracking`. If a paid order stores a Printful result but no email arrives, the claim function must accept those kinds.
+Pre-enable blocker: `nova_claim_merch_notification` is not defined in this repository. The server calls it with `owner_manual_fulfillment`, `owner_printful_failure`, and `customer_tracking` in addition to the existing merchandise kinds. Before `PRINTFUL_FULFILLMENT_ENABLED` is turned on, confirm the live function accepts those three kinds. If its allow-list omits them, the Printful result can be stored while the email never sends.

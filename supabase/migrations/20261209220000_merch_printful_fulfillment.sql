@@ -105,7 +105,10 @@ alter table public.merch_orders
     )
   );
 
-create index if not exists merch_orders_printful_order_id_idx
+-- One Printful order id belongs to one Nova order. Rows with no
+-- Printful id stay out of the index, so nulls are not unique.
+drop index if exists public.merch_orders_printful_order_id_idx;
+create unique index merch_orders_printful_order_id_idx
   on public.merch_orders (printful_order_id)
   where printful_order_id is not null;
 

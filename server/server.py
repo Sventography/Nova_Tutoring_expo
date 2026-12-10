@@ -3287,6 +3287,48 @@ def ask_voice():
   # Same consent, eligibility, reservation, and finalization as typed Ask.
   return _ask_logic()
 
+
+@app.post("/ask/transcribe")
+@app.post("/api/ask/transcribe")
+def ask_transcribe():
+  # Words only. A failed transcription must not reserve or charge a question.
+  # The following typed /api/ask is the single charge for this voice turn.
+  user_id, failure = ask_privacy.permitted_account()
+  if failure:
+    return failure
+  if not openai_client:
+    return jsonify(ok=False, error="OpenAI not configured on server"), 500
+
+  voice_audio, voice_failure = parse_voice_upload(request)
+  if voice_failure:
+    body, status = voice_failure
+    return jsonify(body), status
+
+  try:
+    if user_id:
+      _require_current_ai_permission(user_id)
+    question, _transcription_cost = transcribe_question_audio(openai_client, voice_audio)
+  except _AiPermissionChanged:
+    return ask_privacy.denied(403, "AI_CONSENT_REQUIRED")
+  except Exception as error:
+    print("[ask] transcription failed:", type(error).__name__)
+    return jsonify(
+      ok=False,
+      code="VOICE_TRANSCRIPT_FAILED",
+      error="We couldn't transcribe that recording.",
+    ), 503
+
+  question = str(question or "").strip()
+  if len(question) > 12_000:
+    question = question[:12_000]
+  if not question:
+    return jsonify(
+      ok=False,
+      code="VOICE_TRANSCRIPT_FAILED",
+      error="We couldn't hear a question. Try again, or type it.",
+    ), 400
+  return jsonify(ok=True, transcript=question)
+
 # -------------------------------------------------
 # Fulfillment endpoint for Stripe redirects (/checkout/success)
 # -------------------------------------------------

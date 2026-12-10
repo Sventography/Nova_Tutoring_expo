@@ -9,7 +9,6 @@ import React, {
 } from "react";
 import {
   AppState,
-  Image,
   PanResponder,
   Platform,
   Pressable,
@@ -128,13 +127,6 @@ type Vec3 = [
   number
 ];
 
-type NovaOverlayProjection = {
-  x: number;
-  y: number;
-  visible: boolean;
-  scale: number;
-};
-
 type OrbitControlsState = {
   azimuth: number;
   polar: number;
@@ -231,28 +223,14 @@ function IslandFrameDriver() {
 }
 
 /*
- * Polished temporary Nova Island resident.
- *
- * This is the transparent mascot rendering created specifically for the
- * Island pedestal. It remains a lightweight React Native image until the
- * final professionally modeled and rigged GLB replaces it.
+ * Early study spirits use this garden point when fewer than two landmarks
+ * are awake. The flat mascot and its pedestal used to stand here.
  */
-const NOVA_ISLAND_MASCOT_ART =
-  require("../../assets/island/nova_island_placeholder.png");
-
-/*
- * Nova's temporary sprite is projected from this genuine 3D world anchor.
- * The pedestal lives in the Canvas; only the transparent mascot artwork is
- * drawn by React Native, avoiding native Three.js texture-loader problems.
- */
-const NOVA_PEDESTAL_WORLD: Vec3 = [
+const EARLY_SPIRIT_WAYPOINT: Vec3 = [
   -3.0,
   0.8,
   1.6,
 ];
-
-const NOVA_SPRITE_BASE_WIDTH = 62;
-const NOVA_SPRITE_BASE_HEIGHT = 93;
 
 const LANDMARK_POSITIONS: Record<
   string,
@@ -6282,368 +6260,6 @@ function MoonTemple() {
   );
 }
 
-function NovaPedestal() {
-  const upperRing =
-    useRef<THREE.Mesh>(
-      null
-    );
-
-  const aura =
-    useRef<THREE.Mesh>(
-      null
-    );
-
-  useFrame(
-    ({ clock }, delta) => {
-      if (upperRing.current) {
-        upperRing.current.rotation.z +=
-          delta * 0.28;
-      }
-
-      if (aura.current) {
-        const pulse =
-          1 +
-          Math.sin(
-            clock.elapsedTime *
-              1.9
-          ) *
-            0.055;
-
-        aura.current.scale.set(
-          pulse,
-          pulse,
-          pulse
-        );
-      }
-    }
-  );
-
-  return (
-    <group>
-      {/* Ground shadow */}
-      <mesh
-        position={[
-          0,
-          0.015,
-          0,
-        ]}
-        rotation={[
-          -Math.PI / 2,
-          0,
-          0,
-        ]}
-        scale={[
-          1.12,
-          0.72,
-          1,
-        ]}
-      >
-        <circleGeometry
-          args={[
-            0.62,
-            34,
-          ]}
-        />
-        <meshBasicMaterial
-          color="#020617"
-          transparent
-          opacity={0.2}
-          depthWrite={false}
-        />
-      </mesh>
-
-      {/* Wide lower plinth */}
-      <mesh
-        position={[
-          0,
-          0.09,
-          0,
-        ]}
-      >
-        <cylinderGeometry
-          args={[
-            0.56,
-            0.66,
-            0.18,
-            34,
-          ]}
-        />
-        <meshStandardMaterial
-          color="#4a1b35"
-          emissive="#5e173c"
-          emissiveIntensity={0.16}
-          roughness={0.5}
-          metalness={0.12}
-        />
-      </mesh>
-
-      {/* Raised middle tier */}
-      <mesh
-        position={[
-          0,
-          0.215,
-          0,
-        ]}
-      >
-        <cylinderGeometry
-          args={[
-            0.45,
-            0.52,
-            0.12,
-            34,
-          ]}
-        />
-        <meshStandardMaterial
-          color="#77244c"
-          emissive="#a21f55"
-          emissiveIntensity={0.22}
-          roughness={0.4}
-          metalness={0.16}
-        />
-      </mesh>
-
-      {/* Top platform */}
-      <mesh
-        position={[
-          0,
-          0.315,
-          0,
-        ]}
-      >
-        <cylinderGeometry
-          args={[
-            0.35,
-            0.41,
-            0.09,
-            34,
-          ]}
-        />
-        <meshStandardMaterial
-          color="#a93462"
-          emissive="#fb7185"
-          emissiveIntensity={0.28}
-          roughness={0.32}
-          metalness={0.14}
-        />
-      </mesh>
-
-      {/* Rotating luminous rim */}
-      <mesh
-        ref={upperRing}
-        position={[
-          0,
-          0.365,
-          0,
-        ]}
-        rotation={[
-          -Math.PI / 2,
-          0,
-          0,
-        ]}
-      >
-        <torusGeometry
-          args={[
-            0.29,
-            0.033,
-            10,
-            40,
-          ]}
-        />
-        <meshBasicMaterial
-          color="#fda4af"
-          transparent
-          opacity={0.9}
-          depthWrite={false}
-        />
-      </mesh>
-
-      {/* Soft magical aura around the base */}
-      <mesh
-        ref={aura}
-        position={[
-          0,
-          0.035,
-          0,
-        ]}
-        rotation={[
-          -Math.PI / 2,
-          0,
-          0,
-        ]}
-      >
-        <ringGeometry
-          args={[
-            0.64,
-            0.84,
-            42,
-          ]}
-        />
-        <meshBasicMaterial
-          color="#f9a8d4"
-          transparent
-          opacity={0.22}
-          side={THREE.DoubleSide}
-          depthWrite={false}
-        />
-      </mesh>
-
-      <pointLight
-        position={[
-          0,
-          0.62,
-          0,
-        ]}
-        color="#fb7185"
-        intensity={0.42}
-        distance={2.8}
-      />
-    </group>
-  );
-}
-
-function NovaOverlayAnchor({
-  onProject,
-}: {
-  onProject: (
-    projection: NovaOverlayProjection
-  ) => void;
-}) {
-  const anchor =
-    useRef<THREE.Group>(
-      null
-    );
-
-  const worldPosition =
-    useMemo(
-      () => new THREE.Vector3(),
-      []
-    );
-
-  const projectedPosition =
-    useMemo(
-      () => new THREE.Vector3(),
-      []
-    );
-
-  const lastProjection =
-    useRef<NovaOverlayProjection>({
-      x: -1000,
-      y: -1000,
-      visible: false,
-      scale: 1,
-    });
-
-  useFrame(
-    ({
-      camera,
-      size,
-    }) => {
-      if (!anchor.current) {
-        return;
-      }
-
-      anchor.current.getWorldPosition(
-        worldPosition
-      );
-
-      projectedPosition.copy(
-        worldPosition
-      );
-
-      projectedPosition.project(
-        camera
-      );
-
-      const x =
-        (projectedPosition.x *
-          0.5 +
-          0.5) *
-        size.width;
-
-      const y =
-        (-projectedPosition.y *
-          0.5 +
-          0.5) *
-        size.height;
-
-      const distance =
-        camera.position.distanceTo(
-          worldPosition
-        );
-
-      const scale =
-        clamp(
-          14.8 /
-            Math.max(
-              0.01,
-              distance
-            ),
-          0.72,
-          1.34
-        );
-
-      const visible =
-        projectedPosition.z >
-          -1 &&
-        projectedPosition.z < 1 &&
-        projectedPosition.x >
-          -1.25 &&
-        projectedPosition.x < 1.25 &&
-        projectedPosition.y >
-          -1.3 &&
-        projectedPosition.y < 1.3;
-
-      const previous =
-        lastProjection.current;
-
-      if (
-        Math.abs(
-          previous.x - x
-        ) < 0.35 &&
-        Math.abs(
-          previous.y - y
-        ) < 0.35 &&
-        Math.abs(
-          previous.scale -
-            scale
-        ) < 0.004 &&
-        previous.visible ===
-          visible
-      ) {
-        return;
-      }
-
-      const next = {
-        x,
-        y,
-        visible,
-        scale,
-      };
-
-      lastProjection.current =
-        next;
-
-      onProject(next);
-    }
-  );
-
-  /*
-   * The sprite's feet align to this point just above the real pedestal.
-   * Because this group is inside the Island's rotated group, its projected
-   * screen position follows every orbit, tilt, zoom, and focus movement.
-   */
-  return (
-    <group
-      ref={anchor}
-      position={[
-        0,
-        0.39,
-        0,
-      ]}
-    />
-  );
-}
-
 function LunisResidentModel() {
   const root =
     useRef<THREE.Group>(
@@ -12406,7 +12022,7 @@ function IslandAmbientLife({
       ? unlocked
       : [
           LANDMARK_POSITIONS.study_grove,
-          NOVA_PEDESTAL_WORLD,
+          EARLY_SPIRIT_WAYPOINT,
         ];
 
   const spiritCount =
@@ -13688,7 +13304,6 @@ function IslandWorld({
   onSelectLegendary,
   controlsRef,
   velocityRef,
-  onNovaProject,
 }: {
   reduceResidentMotion: boolean;
   level: number;
@@ -13734,9 +13349,6 @@ function IslandWorld({
   ) => void;
   controlsRef: React.MutableRefObject<OrbitControlsState>;
   velocityRef: React.MutableRefObject<OrbitVelocityState>;
-  onNovaProject: (
-    projection: NovaOverlayProjection
-  ) => void;
 }) {
   const builderEnabled =
     Array.isArray(
@@ -14020,21 +13632,6 @@ function IslandWorld({
           }
         />
 
-        {level >= 1 ? (
-          <group
-            position={
-              NOVA_PEDESTAL_WORLD
-            }
-          >
-            <NovaPedestal />
-            <NovaOverlayAnchor
-              onProject={
-                onNovaProject
-              }
-            />
-          </group>
-        ) : null}
-
         <React.Suspense fallback={null}>
           <StoryResidents
             level={level}
@@ -14305,45 +13902,6 @@ export default function NovaIsland3DScene({
 
   const interactionActiveRef =
     useRef(false);
-
-  const novaOverlayRef =
-    useRef<View | null>(
-      null
-    );
-
-  const updateNovaOverlay =
-    useCallback(
-      (
-        projection: NovaOverlayProjection
-      ) => {
-        const width =
-          NOVA_SPRITE_BASE_WIDTH *
-          projection.scale;
-
-        const height =
-          NOVA_SPRITE_BASE_HEIGHT *
-          projection.scale;
-
-        const overlay = novaOverlayRef.current;
-        if (!overlay) return;
-        const left = projection.x - width / 2;
-        const top = projection.y - height + 4;
-        const opacity = projection.visible ? 1 : 0;
-
-        if (Platform.OS === "web") {
-          // React Native Web forwards its View ref to the backing DOM node.
-          const element = overlay as unknown as {style:Record<string,string>};
-          element.style.left = left + "px";
-          element.style.top = top + "px";
-          element.style.width = width + "px";
-          element.style.height = height + "px";
-          element.style.opacity = String(opacity);
-        } else {
-          overlay.setNativeProps({ style: { left, top, width, height, opacity } });
-        }
-      },
-      []
-    );
 
   const setInteractionActive =
     useCallback(
@@ -15333,34 +14891,8 @@ const selectLegendary =
           velocityRef={
             velocityRef
           }
-          onNovaProject={
-            updateNovaOverlay
-          }
         />
       </Canvas>
-
-      {/*
-       * Only Nova's transparent artwork is a native overlay. Its position and
-       * scale come from a real anchor above the 3D pedestal inside the Canvas,
-       * so it follows orbit, tilt, zoom, focus, and Island rotation.
-       */}
-      <View
-        ref={novaOverlayRef}
-        pointerEvents="none"
-        style={
-          styles.novaResidentWrap
-        }
-      >
-        <Image
-          source={
-            NOVA_ISLAND_MASCOT_ART
-          }
-          style={
-            styles.novaResidentImage
-          }
-          resizeMode="contain"
-        />
-      </View>
 
       <View
         pointerEvents="box-none"
@@ -15558,21 +15090,6 @@ const styles =
       overflow: "hidden",
       backgroundColor:
         "#07152f",
-    },
-    novaResidentWrap: {
-      position: "absolute",
-      left: 0,
-      top: 0,
-      width:
-        NOVA_SPRITE_BASE_WIDTH,
-      height:
-        NOVA_SPRITE_BASE_HEIGHT,
-      opacity: 0,
-      zIndex: 4,
-    },
-    novaResidentImage: {
-      width: "100%",
-      height: "100%",
     },
     topRow: {
       position: "absolute",

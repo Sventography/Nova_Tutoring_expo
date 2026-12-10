@@ -29,15 +29,22 @@ _BACKOFF_SECONDS = (0.4, 0.8)
 _TIMEOUT_SECONDS = 4
 _TRANSIENT_HTTP = {408, 409, 425, 429, 500, 502, 503, 504}
 _TRUTHY = {"1", "true", "yes", "on"}
+# manual is handled: a second trigger (success page, then the Stripe
+# webhook) must not send another owner email. delivered is not written
+# by this client, but a row already in that state is finished.
 _TERMINAL_STATUSES = {
     "draft",
     "submitted",
     "shipped",
+    "delivered",
     "returned",
     "canceled",
     "refunded",
     "printful_failed",
+    "manual",
 }
+_LATE_FAILURE_EVENTS = {"order_failed", "order_canceled"}
+_KEEP_AFTER_SHIPMENT = {"shipped", "delivered"}
 _WEBHOOK_STATUS = {
     "package_shipped": "shipped",
     "package_returned": "returned",
@@ -548,21 +555,12 @@ def fulfill_paid_order(
         )
         return {"manual": True, "reason": "not_print_on_demand"}
 
-    existing_error = str(order.get("fulfillment_error") or "")
-    if current == "manual" and existing_error.startswith("manual:not_print_on_demand"):
-        _notify(notify_owner, "owner_manual_fulfillment", order)
-        return {"manual": True, "reason": "not_print_on_demand"}
-
     option = order_option(order)
     variant, reason = select_variant(variants, option)
     if variant is None:
-        manual_reason = "manual:" + reason
-        if current == "manual" and existing_error == manual_reason:
-            _notify(notify_owner, "owner_manual_fulfillment", order)
-            return {"manual": True, "reason": reason}
         _mark_manual(
             order,
-            manual_reason,
+            "manual:" + reason,
             update_order=update_order,
             notify_owner=notify_owner,
         )
@@ -762,6 +760,10 @@ def apply_webhook(
     order = find_order(external_id, printful_order_id)
     if not order or not order.get("id"):
         return {"ignored": True, "reason": "unknown_order"}
+
+    current = str(order.get("fulfillment_status") or "")
+    if event in _LATE_FAILURE_EVENTS and current in _KEEP_AFTER_SHIPMENT:
+        return {"ignored": True, "reason": current}
 
     patch: dict[str, Any] = {"fulfillment_status": _WEBHOOK_STATUS[event]}
     if printful_order_id.isdigit() and not order.get("printful_order_id"):
