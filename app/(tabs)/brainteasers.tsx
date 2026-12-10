@@ -26,6 +26,7 @@ import { useUser } from "../context/UserContext";
 import { contentCacheKey, readContent, ttlUntilLocalMidnight, writeContent } from "../_lib/deviceCache";
 import { isOnline, noteTransportFailure, noteTransportSuccess, subscribeConnectivity } from "../_lib/connectivity";
 import { recordPractice } from "../../features/parentCorner/activityStore";
+import RiddleDuel from "../components/RiddleDuel";
 import { emitCompanionActivity } from "../_lib/companionActivity";
 
 function norm(s: string) {
@@ -320,6 +321,7 @@ export default function BrainteasersTab() {
   const [locked, setLocked] = useState(false);
   const [leftToday, setLeftToday] = useState<number | null>(null);
   const [correctMap, setCorrectMap] = useState<{ [k: string]: boolean }>({});
+  const [duel, setDuel] = useState(false);
 
   const STORAGE_CORRECT = useMemo(() => todayKey("correct"), []);
   const STORAGE_BONUS = useMemo(() => todayKey("bonus"), []);
@@ -796,11 +798,24 @@ export default function BrainteasersTab() {
       <View style={S.wrap}>
         <View style={S.header}>
           <Text style={[S.title, { color: tokens.text }]}>Brainteasers</Text>
-          <Text style={[S.subtle, { color: tokens.cardText }]}>
-            {results.length}/2 answered
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            {!duel ? <Text style={[S.subtle, { color: tokens.cardText }]}>{results.length}/2 answered</Text> : null}
+            {!duel ? <Pressable accessibilityRole="button" onPress={() => setDuel(true)}>
+              <Text style={[S.subtle, { color: tokens.accent, fontWeight: "700" }]}>Duel</Text>
+            </Pressable> : null}
+          </View>
         </View>
-        {banner ? (
+        {duel ? (
+          <RiddleDuel
+            owner={session?.user && !session.user.is_anonymous ? practiceOwner : null}
+            onExit={() => setDuel(false)}
+            text={tokens.text}
+            muted={tokens.cardText}
+            accent={tokens.accent}
+            border={tokens.border}
+          />
+        ) : null}
+        {!duel && banner ? (
           <View
             style={[
               S.banner,
@@ -810,7 +825,7 @@ export default function BrainteasersTab() {
             <Text style={[S.bannerTxt, { color: tokens.accent }]}>{banner}</Text>
           </View>
         ) : null}
-        {left <= 0 && results.length >= 2 ? (
+        {duel ? null : left <= 0 && results.length >= 2 ? (
           <View style={S.center}>
             <Text style={[S.locked, { color: tokens.text }]}>
               You’ve completed today’s riddles.

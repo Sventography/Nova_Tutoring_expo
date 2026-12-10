@@ -25,6 +25,7 @@ import {
 
 import { readStudio, studioKey, updateStudio, type StudioProgress } from "../features/nightStudio/progress";
 import { verifiedWalletRequest } from "../features/commerce/verifiedWalletRequest";
+import NightStarMap from "./components/NightStarMap";
 
 function Text({ style, ...props }: TextProps) {
   const { tokens } = useTheme();
@@ -146,6 +147,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       </Pressable>
       <Text accessibilityRole="header" style={[styles.title, ink]}>Night Studio</Text>
       <Text style={[styles.body, ink]}>{coins} Nova Coins</Text>
+      {save ? <NightStarMap done={save.done} accent={tokens.accent} text={tokens.text} /> : null}
       {!!status && <Text accessibilityLiveRegion="polite" style={ink}>{status}</Text>}
       {!save && !status ? <Text style={ink}>Opening tonight…</Text> : null}
       {!save && !!status && <Pressable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)}><Text style={ink}>Retry loading</Text></Pressable>}

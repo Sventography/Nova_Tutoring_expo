@@ -14,14 +14,16 @@ import { deleteJournalNote, resolveJournalReview, loadJournalLocal, readJournalD
 import { JournalBodyBlocks } from "../components/JournalBodyBlocks";
 import { appendJournalBlock, journalHasText, toggleJournalCheck, type JournalBlockKind } from "../_lib/journalFormatting";
 import { usePracticeSession } from "../parentCorner/usePracticeSession";
+import TimeCapsuleCard from "../components/TimeCapsuleCard";
 
 export default function JournalScreen() {
   const { ready, session } = useUser();
   if (!ready) return <ActivityIndicator />;
   const owner = session?.user?.id ?? null;
-  return <JournalBody key={owner ?? "guest"} owner={owner} />;
+  const capsuleOwner = session?.user && !session.user.is_anonymous ? session.user.id : null;
+  return <JournalBody key={owner ?? "guest"} owner={owner} capsuleOwner={capsuleOwner} />;
 }
-function JournalBody({ owner }: { owner: JournalScope }) {
+function JournalBody({ owner, capsuleOwner }: { owner: JournalScope; capsuleOwner: string | null }) {
   const { tokens } = useTheme();
   usePracticeSession(owner, "journal", null, true);
   const [fontLoaded] = useFonts({ NoraHand: require("../../assets/fonts/ReenieBeanie.ttf") });
@@ -302,6 +304,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       <Text accessibilityRole="header" style={[s.title, { color: tokens.text }]}>My Journal</Text>
       <Text style={{ color: tokens.text, opacity: .8 }}>A place for study notes, questions and ideas.</Text>
       <Text style={{ color: tokens.text, opacity: .7 }}>{owner ? "Private to your account. Saved notes sync when connected." : "Guest notes stay on this device."}</Text>
+      <TimeCapsuleCard owner={capsuleOwner} accent={tokens.accent} text={tokens.text} border={tokens.border} />
       <View style={s.actions}>
         {action("New note", () => change(makeJournalNote()), !!draft || togglingId !== null)}
         {owner ? action("Sync", () => void refreshCloud(), saving) : null}

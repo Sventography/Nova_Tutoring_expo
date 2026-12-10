@@ -257,3 +257,146 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
     @app.post("/api/wallet/offer")
     def verified_wallet_offer():
         return run("NOVA_VERIFIED_COIN_SHOP_ENABLED", set(), set(), "nova_wallet_offer", lambda _: {}, offer_public)
+
+    def _prompts(value):
+        if not isinstance(value, list) or len(value) != 2:
+            raise ValueError("Unexpected prompts")
+        prompts = []
+        for item in value:
+            if not isinstance(item, dict) or set(item) != {"prompt", "choices"}:
+                raise ValueError("Unexpected prompt")
+            prompt = item["prompt"]
+            choices = item["choices"]
+            if not isinstance(prompt, str) or not prompt.strip():
+                raise ValueError("Unexpected prompt")
+            if (not isinstance(choices, list) or len(choices) != 4 or len(set(choices)) != 4 or
+                    not all(isinstance(choice, str) and choice.strip() for choice in choices)):
+                raise ValueError("Unexpected choices")
+            prompts.append({"prompt": prompt, "choices": choices})
+        return prompts
+
+    def _flame(streak):
+        if streak <= 0:
+            return 0
+        if streak == 1:
+            return 1
+        if streak < 4:
+            return 2
+        if streak < 7:
+            return 3
+        if streak < 14:
+            return 4
+        return 5
+
+    CAPSULE_FIELDS = {
+        "quiz": ("note_id", "prompts"),
+        "none": (),
+        "applied": ("note_id", "balance", "coins_awarded"),
+        "duplicate": ("note_id", "balance", "coins_awarded"),
+        "incorrect": ("note_id",),
+    }
+    CAMPFIRE_FIELDS = {
+        **{status: ("streak", "logs_held", "best", "flame", "balance")
+           for status in ("ready", "applied", "duplicate", "held", "insufficient")},
+        "unavailable": (),
+    }
+    BOSS_COSMETIC = {
+        "silent-film": "cosmetic:boss-film-slate",
+        "moon-outpost": "cosmetic:boss-lunar-pin",
+        "music-studio": "cosmetic:boss-score-ribbon",
+        "art-exhibition": "cosmetic:boss-gallery-frame",
+    }
+    BOSS_FIELDS = {
+        "quiz": ("adventure_id", "prompts"),
+        "incorrect": ("adventure_id",),
+        **{status: ("adventure_id", "cosmetic", "chapter") for status in ("cleared", "applied", "duplicate")},
+    }
+
+    def capsule_public(value):
+        out = _public_fields(value, CAPSULE_FIELDS)
+        if "note_id" in out and (not isinstance(out["note_id"], str) or
+                                 not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", out["note_id"])):
+            raise ValueError("Unexpected note")
+        if out["status"] == "quiz":
+            out["prompts"] = _prompts(out["prompts"])
+        if "balance" in out:
+            _integer(out["balance"])
+        if out["status"] == "applied" and out["coins_awarded"] != 12:
+            raise ValueError("Unexpected capsule reward")
+        if out["status"] == "duplicate" and out["coins_awarded"] != 0:
+            raise ValueError("Replay cannot award additional coins")
+        if "coins_awarded" in out:
+            _integer(out["coins_awarded"])
+        return out
+
+    def campfire_public(value):
+        out = _public_fields(value, CAMPFIRE_FIELDS)
+        if out["status"] == "unavailable":
+            return out
+        _integer(out["balance"])
+        _integer(out["streak"])
+        _integer(out["logs_held"], 0, 1)
+        _integer(out["best"])
+        if out["best"] < out["streak"] or out["flame"] != _flame(out["streak"]):
+            raise ValueError("Unexpected campfire")
+        return out
+
+    def boss_public(value):
+        out = _public_fields(value, BOSS_FIELDS)
+        adventure = out.get("adventure_id")
+        if adventure not in BOSS_COSMETIC:
+            raise ValueError("Unexpected adventure")
+        if out["status"] == "quiz":
+            out["prompts"] = _prompts(out["prompts"])
+        if "cosmetic" in out and out["cosmetic"] != BOSS_COSMETIC[adventure]:
+            raise ValueError("Unexpected cosmetic")
+        if "chapter" in out and out["chapter"] != 2:
+            raise ValueError("Unexpected chapter")
+        return out
+
+    def capsule_params(body):
+        if not body:
+            return {}
+        if set(body) != {"note_id", "choices"}:
+            raise ValueError("Invalid capsule")
+        note = body["note_id"]
+        choices = body["choices"]
+        if not isinstance(note, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", note):
+            raise ValueError("Invalid note")
+        if (not isinstance(choices, list) or len(choices) != 2 or
+                any(type(choice) is not int or not 0 <= choice <= 3 for choice in choices)):
+            raise ValueError("Invalid choices")
+        return {"p_note_id": note, "p_a": choices[0], "p_b": choices[1]}
+
+    def campfire_params(body):
+        if not body:
+            return {"p_action": "state"}
+        if set(body) == {"action"} and body["action"] == "buy-log":
+            return {"p_action": "buy-log"}
+        raise ValueError("Invalid campfire")
+
+    def boss_params(body):
+        adventure = body["adventure_id"]
+        if adventure not in BOSS_COSMETIC:
+            raise ValueError("Invalid adventure")
+        if set(body) == {"adventure_id"}:
+            return {"p_adventure_id": adventure}
+        choices = body.get("choices")
+        if set(body) != {"adventure_id", "choices"}:
+            raise ValueError("Invalid boss")
+        if (not isinstance(choices, list) or len(choices) != 2 or
+                any(type(choice) is not int or not 0 <= choice <= 3 for choice in choices)):
+            raise ValueError("Invalid choices")
+        return {"p_adventure_id": adventure, "p_a": choices[0], "p_b": choices[1]}
+
+    @app.post("/api/wallet/time-capsule")
+    def verified_time_capsule():
+        return run("NOVA_TIME_CAPSULE_ENABLED", {"note_id", "choices"}, set(), "nova_time_capsule", capsule_params, capsule_public)
+
+    @app.post("/api/wallet/campfire")
+    def verified_campfire():
+        return run("NOVA_CAMPFIRE_ENABLED", {"action"}, set(), "nova_campfire", campfire_params, campfire_public)
+
+    @app.post("/api/wallet/boss")
+    def verified_adventure_boss():
+        return run("NOVA_ADVENTURE_BOSS_ENABLED", {"adventure_id", "choices"}, {"adventure_id"}, "nova_adventure_boss", boss_params, boss_public)

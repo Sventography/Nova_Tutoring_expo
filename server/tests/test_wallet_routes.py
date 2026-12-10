@@ -206,5 +206,81 @@ class WalletRoutesTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 buy_public(fixture)
 
+    def test_evening_wallet_is_flagged_idempotent_and_strips_answers(self):
+        c = self.client()
+        for path, body in (
+            ("/api/wallet/time-capsule", {}),
+            ("/api/wallet/campfire", {}),
+            ("/api/wallet/boss", {"adventure_id": "silent-film"}),
+        ):
+            self.assertEqual(c.post(path, json=body).status_code, 503)
+        self.rpc.assert_not_called()
+
+        prompts = [
+            {"prompt": "Which title?", "choices": ["A", "B", "C", "D"]},
+            {"prompt": "Which line?", "choices": ["1", "2", "3", "4"]},
+        ]
+        with patch.dict(os.environ, {
+            "NOVA_TIME_CAPSULE_ENABLED": "true",
+            "NOVA_CAMPFIRE_ENABLED": "true",
+            "NOVA_ADVENTURE_BOSS_ENABLED": "true",
+        }):
+            self.assertEqual(c.post("/api/wallet/time-capsule", json={"note_id": "n1", "choices": [0, 1], "coins": 500}).status_code, 400)
+            self.assertEqual(c.post("/api/wallet/campfire", json={"action": "buy-log", "balance": 9999}).status_code, 400)
+            self.assertEqual(c.post("/api/wallet/boss", json={"adventure_id": "silent-film", "correct": True}).status_code, 400)
+            self.rpc.assert_not_called()
+
+            self.rpc.return_value.json.return_value = {
+                "status": "quiz", "note_id": "older-note", "prompts": prompts, "correct_a": 0, "correct_b": 1,
+            }
+            quiz = c.post("/api/wallet/time-capsule", json={})
+            self.assertEqual(quiz.status_code, 200)
+            self.assertNotIn("correct_a", quiz.json)
+            self.assertEqual(quiz.json["prompts"], prompts)
+            self.assertEqual(self.rpc.call_args.kwargs["json"], {"p_user_id": A})
+
+            self.rpc.return_value.json.return_value = {
+                "status": "applied", "note_id": "older-note", "balance": 112, "coins_awarded": 12,
+            }
+            paid = c.post("/api/wallet/time-capsule", json={"note_id": "older-note", "choices": [0, 1]})
+            self.assertEqual(paid.json["coins_awarded"], 12)
+            self.assertEqual(self.rpc.call_args.kwargs["json"], {"p_user_id": A, "p_note_id": "older-note", "p_a": 0, "p_b": 1})
+            self.rpc.return_value.json.return_value = {
+                "status": "duplicate", "note_id": "older-note", "balance": 112, "coins_awarded": 12,
+            }
+            self.assertEqual(c.post("/api/wallet/time-capsule", json={"note_id": "older-note", "choices": [0, 1]}).status_code, 503)
+
+            self.rpc.return_value.json.return_value = {
+                "status": "applied", "streak": 2, "logs_held": 1, "best": 2, "flame": 2, "balance": 60,
+            }
+            bought = c.post("/api/wallet/campfire", json={"action": "buy-log"})
+            self.assertEqual(bought.json["status"], "applied")
+            self.assertEqual(bought.json["balance"], 60)
+            self.assertNotIn("price", bought.json)
+            self.assertEqual(self.rpc.call_args.kwargs["json"]["p_user_id"], A)
+            self.assertEqual(self.rpc.call_args.kwargs["json"]["p_action"], "buy-log")
+            self.rpc.return_value.json.return_value = {
+                "status": "duplicate", "streak": 2, "logs_held": 1, "best": 2, "flame": 2, "balance": 20,
+            }
+            self.assertEqual(c.post("/api/wallet/campfire", json={"action": "buy-log"}).json["balance"], 20)
+
+            self.rpc.return_value.json.return_value = {
+                "status": "quiz", "adventure_id": "silent-film", "prompts": prompts, "correct_a": 0,
+            }
+            opened = c.post("/api/wallet/boss", json={"adventure_id": "silent-film"})
+            self.assertEqual(opened.status_code, 200)
+            self.assertNotIn("correct_a", opened.json)
+            self.rpc.return_value.json.return_value = {
+                "status": "applied", "adventure_id": "silent-film", "cosmetic": "cosmetic:boss-film-slate", "chapter": 2,
+            }
+            cleared = c.post("/api/wallet/boss", json={"adventure_id": "silent-film", "choices": [0, 0]})
+            self.assertEqual(cleared.json["chapter"], 2)
+            self.assertEqual(self.rpc.call_args.kwargs["json"]["p_user_id"], A)
+            self.rpc.return_value.json.return_value = {
+                "status": "duplicate", "adventure_id": "silent-film", "cosmetic": "cosmetic:boss-film-slate", "chapter": 2,
+            }
+            self.assertEqual(c.post("/api/wallet/boss", json={"adventure_id": "silent-film", "choices": [0, 0]}).json["status"], "duplicate")
+            self.assertEqual(self.client(token=None).post("/api/wallet/boss", json={"adventure_id": "silent-film"}).status_code, 401)
+
 if __name__ == "__main__":
     unittest.main()
