@@ -82,6 +82,20 @@ async function eraseWhileJourneySaveIsPending() {
   }
 }
 (async () => {
+  const { discoveryStorageKey } = require('../app/_lib/discoveryModel.ts');
+  const { discoveryStorageKey: startupDiscoveryKey } = require('../app/_lib/discoveryStorageKey.ts');
+  const { journeyKey } = require('../app/_lib/journeyModel.ts');
+  const { journeyKey: startupJourneyKey } = require('../app/_lib/journeyKey.ts');
+  const { profileKey } = require('../features/adaptiveIsland/preferences.ts');
+  const { profileKey: startupProfileKey } = require('../features/adaptiveIsland/profileKey.ts');
+  const { studioKey } = require('../features/nightStudio/progress.ts');
+  const { studioKey: startupStudioKey } = require('../features/nightStudio/studioKey.ts');
+  for (const owner of [null, 'guest', 'A', 'a/b']) {
+    assert.equal(startupDiscoveryKey(owner), discoveryStorageKey(owner));
+    assert.equal(startupJourneyKey(owner), journeyKey(owner));
+    assert.equal(startupProfileKey(owner), profileKey(owner));
+    assert.equal(startupStudioKey(owner), studioKey(owner));
+  }
   await eraseWhileJourneySaveIsPending();
   const erased = exampleKeys('A');
   const retained = [...exampleKeys('AB'), '@nova/journal/v1/guest', '@nova/coins:guest:v4',

@@ -16,11 +16,14 @@ import { useCompanion } from "../context/CompanionContext";
 import { showToast } from "../utils/toast";
 
 import {
-  catalog,
+  catalog as shopCatalog,
   CATEGORY_BORDER,
   type Category,
 } from "../_lib/catalog";
+import { hydrateShopCatalog } from "../_lib/catalogArt";
 import { COMPANIONS } from "../_lib/companionsCatalog";
+
+const catalog = hydrateShopCatalog(shopCatalog);
 
 /* --------------------------- Canonical helpers ---------------------------- */
 

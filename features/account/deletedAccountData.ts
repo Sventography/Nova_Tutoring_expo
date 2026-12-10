@@ -3,14 +3,14 @@ import { clearJournalOwner } from "../../app/_lib/journalStorage";
 import { clearOwnerContentCache, contentCacheOwnerPrefix } from "../../app/_lib/deviceCache";
 import { clearLearningHistoryOwner } from "../learning/historyStore";
 import { clearArgOwner } from "../../app/utils/argState";
-import { discoveryStorageKey } from "../../app/_lib/discoveryModel";
+import { discoveryStorageKey } from "../../app/_lib/discoveryStorageKey";
 import { discoveryOpenedKey, discoveryStreakKey } from "../../app/_lib/discoveryEngagement";
-import { journeyKey } from "../../app/_lib/journeyModel";
-import { profileKey } from "../adaptiveIsland/preferences";
+import { journeyKey } from "../../app/_lib/journeyKey";
+import { profileKey } from "../adaptiveIsland/profileKey";
 import { collectionKey } from "../collections/store";
 import { withStorageLock } from "../storage/withStorageLock";
 
-import { studioKey } from "../nightStudio/progress";
+import { studioKey } from "../nightStudio/studioKey";
 import { clearAdventureOwner } from "../discover/adventureCheckpoint";
 import { parentCornerStorageKeys } from "../parentCorner/activity";
 

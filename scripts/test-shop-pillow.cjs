@@ -5,6 +5,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 const catalog = fs.readFileSync(path.join(root, "app/_lib/catalog.ts"), "utf8");
+const catalogArt = fs.readFileSync(path.join(root, "app/_lib/catalogArt.ts"), "utf8");
 const shop = fs.readFileSync(path.join(root, "app/(tabs)/shop.tsx"), "utf8");
 const merch = fs.readFileSync(path.join(root, "server/merch_catalog.py"), "utf8");
 
@@ -12,8 +13,9 @@ assert.match(catalog, /export const PILLOW_PRICE_USD = 59/);
 assert.match(catalog, /title: "Nova or Lunis Pillow"/);
 assert.match(catalog, /Nova: "pillow_nova"/);
 assert.match(catalog, /Lunis: "pillow_lunis"/);
-assert.match(catalog, /pillow_nova\.png/);
-assert.match(catalog, /pillow_lunis\.png/);
+assert.match(catalogArt, /pillow_nova\.png/);
+assert.match(catalogArt, /pillow_lunis\.png/);
+assert.equal(catalog.includes("require("), false, "shop artwork must stay out of the startup catalog module");
 assert.doesNotMatch(catalog, /plushie_nova_pajamas[\s\S]{0,240}comingSoon:\s*true/);
 
 assert.match(shop, /Coming Later!/);

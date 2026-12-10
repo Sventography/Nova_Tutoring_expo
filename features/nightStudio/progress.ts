@@ -10,7 +10,15 @@ export const studioKey = (owner: string | null) =>
 export async function readStudio(key: string): Promise<StudioProgress> {
   const raw = await AsyncStorage.getItem(key);
   if (!raw) return { tonight: [], done: [], paid: [], served: {} };
-  const data = JSON.parse(raw) as Partial<StudioProgress>;
+  let data: Partial<StudioProgress>;
+  try {
+    data = JSON.parse(raw) as Partial<StudioProgress>;
+  } catch {
+    return { tonight: [], done: [], paid: [], served: {} };
+  }
+  if (!data || typeof data !== "object") {
+    return { tonight: [], done: [], paid: [], served: {} };
+  }
   const tonight = [...new Set(data.tonight ?? [])].filter(id => INTERESTS.some(i => i.id === id)).slice(0, 3);
   const done = [...new Set(data.done ?? [])].filter(id => Boolean(challengeById(id)));
   const paid = [...new Set(data.paid ?? [])].filter(id => done.includes(id));

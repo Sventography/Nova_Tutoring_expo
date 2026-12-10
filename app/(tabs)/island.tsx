@@ -29,9 +29,8 @@ import ShoreAmbience from "../../features/adaptiveIsland/ShoreAmbience";
 import {useDistrictView} from "../../features/adaptiveIsland/useDistrictView";
 import {districts} from "../../features/adaptiveIsland/districts";
 import { GARDEN_NOTE, NORA_NOTEBOOK, TELESCOPE } from "../_lib/archiveArtifacts";
-import NovaIsland3DScene, {
-  type Island3DDiscovery,
-} from "../components/island3d/NovaIsland3DScene";
+import LazyNovaIslandScene from "../components/island3d/LazyNovaIslandScene";
+import type { Island3DDiscovery } from "../components/island3d/NovaIsland3DScene";
 
 import {
   ISLAND_ALIVE_SIGNAL_PREFIX,
@@ -2057,7 +2056,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
 
         <View style={styles.sceneCard}>
           <IslandSceneBoundary onError={() => setSceneInteracting(false)}>
-          <NovaIsland3DScene
+          <LazyNovaIslandScene
             onDistrictPress={setFocusedDistrict}
             focusedDistrict={focused}
             districtIds={shore.ids}

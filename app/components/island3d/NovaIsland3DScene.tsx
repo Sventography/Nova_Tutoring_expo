@@ -14767,6 +14767,13 @@ const selectLegendary =
         }
       />
 
+      {/*
+        * Drop the GL view when this screen is covered or the tab is left.
+        * Pausing the frame loop is not enough: the context stays allocated
+        * and phones run out of GPU memory. Backgrounding keeps the view so
+        * returning to the app does not rebuild the island.
+        */}
+      {focused ? (
       <Canvas
         frameloop={sceneActive ? "demand" : "never"}
         onPointerMissed={() => {
@@ -14893,6 +14900,7 @@ const selectLegendary =
           }
         />
       </Canvas>
+      ) : null}
 
       <View
         pointerEvents="box-none"

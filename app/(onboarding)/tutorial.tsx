@@ -220,6 +220,9 @@ export default function Tutorial() {
           false
         }
         keyExtractor={(item) => item.key}
+        initialNumToRender={1}
+        maxToRenderPerBatch={1}
+        windowSize={3}
         getItemLayout={(_, itemIndex) => ({
           length: width,
           offset: width * itemIndex,

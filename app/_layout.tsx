@@ -3,7 +3,7 @@
 import "react-native-gesture-handler";
 import "react-native-reanimated";
 
-import React, { useEffect } from "react";
+import React from "react";
 
 import { Stack } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -15,10 +15,11 @@ import ThemeOverlay from "./components/ThemeOverlay";
 import { FxProvider } from "./context/FxProvider";
 import { installCrashReporting } from "./_lib/crashLog";
 
+// Install before the first provider effect. Child effects run before a
+// root useEffect, so waiting until then missed startup rejections.
+installCrashReporting();
+
 export default function RootLayout() {
-  useEffect(() => {
-    installCrashReporting();
-  }, []);
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <AppErrorBoundary>
