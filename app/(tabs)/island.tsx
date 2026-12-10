@@ -30,7 +30,9 @@ import {useDistrictView} from "../../features/adaptiveIsland/useDistrictView";
 import {districts} from "../../features/adaptiveIsland/districts";
 import { GARDEN_NOTE, NORA_NOTEBOOK, TELESCOPE } from "../_lib/archiveArtifacts";
 import LazyNovaIslandScene from "../components/island3d/LazyNovaIslandScene";
+import OrbitLabModal from "../components/island3d/OrbitLabModal";
 import type { Island3DDiscovery } from "../components/island3d/NovaIsland3DScene";
+import { ISLAND_ORBIT_LAB_ENABLED } from "../_lib/islandPrototypeFlags";
 
 import {
   ISLAND_ALIVE_SIGNAL_PREFIX,
@@ -1281,6 +1283,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     showLibraryNotebook,
     setShowLibraryNotebook,
   ] = useState(false);
+  const [orbitLabOpen, setOrbitLabOpen] = useState(false);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -2143,6 +2146,19 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
             onInteractionChange={
               setSceneInteracting
             }
+            suspendScene={orbitLabOpen}
+            onOpenOrbitLab={
+              ISLAND_ORBIT_LAB_ENABLED
+                ? () => {
+                    try {
+                      if (Platform.OS !== "web") {
+                        void Haptics.selectionAsync();
+                      }
+                    } catch {}
+                    setOrbitLabOpen(true);
+                  }
+                : undefined
+            }
             onSelectMilestone={(
               milestoneId
             ) => {
@@ -2996,6 +3012,13 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           feed this island. Every point of XP now has somewhere to live. 💫
         </Text>
       </ScrollView>
+
+      {ISLAND_ORBIT_LAB_ENABLED ? (
+        <OrbitLabModal
+          visible={orbitLabOpen}
+          onClose={() => setOrbitLabOpen(false)}
+        />
+      ) : null}
 
       <Modal
         visible={
