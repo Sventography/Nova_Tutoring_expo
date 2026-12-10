@@ -205,13 +205,21 @@ class VoiceQuotaTests(unittest.TestCase):
             "whsec_short",
             "sb_secret_short",
             "sb_publishable_short",
-            "re_short",
-            "AIzaShortKey",
+            "re_" + "a" * 8,
+            "AIza" + "b" * 8,
             "sk-proj-fixtureKey0123456789abcdef",
         ]
         ordinary = "task-abcdefghijklmnop stayed in the log"
-        redacted = api._provider_error_message(RuntimeError(ordinary + " " + " ".join(tokens)))
+        kept = "re_try module.re_compile RE_ENTER aiza AIzaShort"
+        redacted = api._provider_error_message(
+            RuntimeError(ordinary + " " + kept + " " + " ".join(tokens))
+        )
         self.assertIn(ordinary, redacted)
+        self.assertIn("re_try", redacted)
+        self.assertIn("module.re_compile", redacted)
+        self.assertIn("RE_ENTER", redacted)
+        self.assertIn("aiza", redacted)
+        self.assertIn("AIzaShort", redacted)
         self.assertIn("[redacted]", redacted)
         for token in tokens:
             self.assertNotIn(token, redacted)

@@ -2453,17 +2453,21 @@ def _release_reserved_ask(quota_is_guest, request_id, error_code):
     )
 
 
-# OpenAI keys (sk- / sk-proj-), Bearer tokens, JWTs, underscore-style
-# keys (including short ones), and long base64 blobs. A leading word
-# boundary keeps ordinary words such as "task-" in the log.
+# OpenAI keys (sk- / sk-proj-), Bearer tokens, JWTs, and underscore-style
+# keys. re_ and AIza are case-sensitive and need 8 characters after the
+# prefix, so re_try, module.re_compile, RE_ENTER, and aiza stay in the log.
+# A leading word boundary keeps ordinary words such as "task-" too.
 _PROVIDER_SECRET = re.compile(
   r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"
   r"|\bsk-(?:proj-)?[A-Za-z0-9*._~+/=-]{8,}"
   r"|\bBearer\s+[A-Za-z0-9*._~+/=-]{8,}"
-  r"|\b(?:sk_live_|sk_test_|rk_live_|whsec_|sb_secret_|sb_publishable_|re_|AIza)[A-Za-z0-9_-]*"
+  r"|\b(?:sk_live_|sk_test_|rk_live_|whsec_|sb_secret_|sb_publishable_)[A-Za-z0-9_-]*"
   r"|\b[A-Za-z0-9+/]{40,}={0,2}(?!\w)"
   r"|\b[A-Za-z0-9_-]{48,}(?!\w)",
   re.IGNORECASE,
+)
+_PROVIDER_SECRET_CASED = re.compile(
+  r"\bre_[A-Za-z0-9_-]{8,}|\bAIza[A-Za-z0-9_-]{8,}"
 )
 
 
@@ -2474,6 +2478,7 @@ def _provider_error_message(error):
   text = raw if isinstance(raw, str) and raw.strip() else str(error)
   text = "".join(ch if ch.isprintable() else " " for ch in text)
   text = _PROVIDER_SECRET.sub("[redacted]", text)
+  text = _PROVIDER_SECRET_CASED.sub("[redacted]", text)
   return " ".join(text.split())[:300]
 
 

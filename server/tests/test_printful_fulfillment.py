@@ -96,6 +96,8 @@ class PrintfulFulfillmentTests(unittest.TestCase):
         self.printful_posts = 0
         self.printful_gets = 0
         self.printful_urls = []
+        self.fulfillment_read = "ok"
+        self.last_patch_params = {}
         self.sdk = Mock()
         self.sdk.Webhook.construct_event = stripe.Webhook.construct_event
         self.sdk.checkout.Session.retrieve.return_value = self.event()["data"]["object"]
@@ -138,6 +140,11 @@ class PrintfulFulfillmentTests(unittest.TestCase):
             return self.response({"email": "customer@example.invalid"})
         if "merch_orders" not in url:
             raise AssertionError(url)
+        select = str(params.get("select") or "")
+        if "fulfillment_status" in select and self.fulfillment_read == "error":
+            raise RuntimeError("db down")
+        if "fulfillment_status" in select and self.fulfillment_read == "empty":
+            return self.response([])
         if not self.allow_orders:
             raise AssertionError("orders were read")
         wanted = str(params.get("id") or "")
@@ -150,8 +157,25 @@ class PrintfulFulfillmentTests(unittest.TestCase):
 
     def write(self, url, **kwargs):
         self.assertIn("merch_orders", url)
+        params = kwargs.get("params") or {}
+        self.last_patch_params = params
+        headers = kwargs.get("headers") or {}
+        representation = "representation" in str(headers.get("Prefer") or "")
+        if not self._filter_allows(params):
+            return self.response([])
         self.order.update(kwargs["json"])
+        if representation:
+            return self.response([dict(self.order)])
         return self.response(None)
+
+    def _filter_allows(self, params):
+        clause = str(params.get("or") or "")
+        if "fulfillment_status" not in clause:
+            return True
+        current = self.order.get("fulfillment_status")
+        if current in (None, ""):
+            return "fulfillment_status.is.null" in clause
+        return current in ("submitting", "failed") and current in clause
 
     def post(self, url, **kwargs):
         if "api.resend.com" in url:
@@ -295,17 +319,19 @@ class PrintfulFulfillmentTests(unittest.TestCase):
     def success_page(self):
         return self.client.get("/checkout/merch/success?session_id=cs_test_fixture")
 
-    def printful_webhook(self, payload, *, secret=WEBHOOK_SECRET, query=False, bearer=False):
+    def printful_webhook(self, payload, *, secret=WEBHOOK_SECRET, query=False, bearer=False, path=False):
         headers = {}
-        path = "/api/merch/printful/webhook"
+        route = "/api/merch/printful/webhook"
+        if path:
+            route += "/" + secret
         if query:
-            path += "?secret=" + secret
+            route += "?secret=" + secret
         elif bearer:
             headers["Authorization"] = "Bearer " + secret
-        elif secret is not None:
+        elif secret is not None and not path:
             headers["X-Printful-Webhook-Secret"] = secret
         with redirect_stdout(io.StringIO()) as captured:
-            response = self.client.post(path, json=payload, headers=headers)
+            response = self.client.post(route, json=payload, headers=headers)
         self.printful_log = captured.getvalue()
         return response
 
@@ -487,7 +513,7 @@ class PrintfulFulfillmentTests(unittest.TestCase):
 
     def test_unexpected_failure_does_not_overwrite_finished_orders(self):
         self.order["status"] = "paid"
-        for protected in ("shipped", "delivered", "manual"):
+        for protected in printful_fulfillment.TERMINAL_FULFILLMENT_STATUSES:
             self.order["fulfillment_status"] = protected
             self.order["fulfillment_error"] = "keep-me"
             self.order["sku"] = "hoodie_nova"
@@ -551,13 +577,15 @@ class PrintfulFulfillmentTests(unittest.TestCase):
         self.assertEqual(self.order["fulfillment_status"], "draft")
         wrong = self.printful_webhook(self.shipped_payload(), secret="wrong-secret")
         self.assertEqual(wrong.status_code, 401)
-        query = self.printful_webhook(self.shipped_payload(), query=True)
-        self.assertEqual(query.status_code, 401, query.json)
+        leaked = self.printful_webhook(self.shipped_payload(), secret="wrong-secret", query=True)
+        self.assertEqual(leaked.status_code, 401, leaked.json)
         self.assertEqual(self.order["fulfillment_status"], "draft")
+        self.assertNotIn("wrong-secret", leaked.get_data(as_text=True) + self.printful_log)
+        self.assertIn("secret=[redacted]", self.printful_log)
         self.assertEqual(self.emails, [])
-        self.assertNotIn(WEBHOOK_SECRET, wrong.get_data(as_text=True) + query.get_data(as_text=True) + self.printful_log)
+        self.assertNotIn(WEBHOOK_SECRET, wrong.get_data(as_text=True) + leaked.get_data(as_text=True) + self.printful_log)
 
-        shipped = self.printful_webhook(self.shipped_payload())
+        shipped = self.printful_webhook(self.shipped_payload(), query=True)
         self.assertEqual(shipped.status_code, 200, shipped.json)
         self.assertEqual(self.order["fulfillment_status"], "shipped")
         self.assertEqual(self.order["tracking_number"], "9400111899223856928499")
@@ -568,11 +596,15 @@ class PrintfulFulfillmentTests(unittest.TestCase):
         self.assertIn("9400111899223856928499", self.emails[0]["text"])
         self.assertIn(self.order["tracking_url"], self.emails[0]["text"])
         self.assertIn("USPS", self.emails[0]["text"])
+        self.assertNotIn(WEBHOOK_SECRET, shipped.get_data(as_text=True) + self.printful_log)
 
-        again = self.printful_webhook(self.shipped_payload(), bearer=True)
+        again = self.printful_webhook(self.shipped_payload())
         self.assertEqual(again.status_code, 200, again.json)
         self.assertEqual(len(self.emails), 1)
-        self.assertNotIn(WEBHOOK_SECRET, again.get_data(as_text=True) + self.printful_log)
+        bearer = self.printful_webhook(self.shipped_payload(), bearer=True)
+        self.assertEqual(bearer.status_code, 200, bearer.json)
+        self.assertEqual(len(self.emails), 1)
+        self.assertNotIn(WEBHOOK_SECRET, bearer.get_data(as_text=True) + self.printful_log)
 
         self.resend_status = 500
         self.sent_keys.clear()
@@ -581,6 +613,98 @@ class PrintfulFulfillmentTests(unittest.TestCase):
         self.assertEqual(self.order["fulfillment_status"], "shipped")
         self.assertEqual(self.order["tracking_number"], "9400111899223856928499")
         self.assertNotIn("resend", failed.get_data(as_text=True).lower())
+
+    def test_path_secret_and_signed_v2_webhook(self):
+        self.order["status"] = "paid"
+        self.order["printful_order_id"] = "4242"
+        self.order["fulfillment_status"] = "draft"
+        bad_path = self.printful_webhook(
+            self.shipped_payload(),
+            secret="not-the-secret",
+            path=True,
+        )
+        self.assertEqual(bad_path.status_code, 401)
+        self.assertEqual(self.order["fulfillment_status"], "draft")
+        self.assertNotIn("not-the-secret", bad_path.get_data(as_text=True) + self.printful_log)
+        self.assertIn("/webhook/[redacted]", self.printful_log)
+
+        path = self.printful_webhook(self.shipped_payload(), path=True)
+        self.assertEqual(path.status_code, 200, path.json)
+        self.assertEqual(self.order["fulfillment_status"], "shipped")
+        self.assertNotIn(WEBHOOK_SECRET, path.get_data(as_text=True) + self.printful_log)
+
+        self.order["fulfillment_status"] = "draft"
+        self.sent_keys.clear()
+        body = json.dumps(self.shipped_payload()).encode()
+        hex_secret = "00112233445566778899aabbccddeeff"
+        signature = hmac.new(bytes.fromhex(hex_secret), body, hashlib.sha256).hexdigest()
+        with patch.dict(os.environ, {"PRINTFUL_WEBHOOK_SECRET": hex_secret}):
+            signed = self.client.post(
+                "/api/merch/printful/webhook",
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "x-pf-webhook-signature": signature,
+                    "x-pf-webhook-public-key": "fixture-public-key",
+                },
+            )
+        self.assertEqual(signed.status_code, 200, signed.get_json())
+        self.assertEqual(self.order["fulfillment_status"], "shipped")
+        self.assertNotIn(hex_secret, signed.get_data(as_text=True))
+
+        self.order["fulfillment_status"] = "draft"
+        with patch.dict(os.environ, {"PRINTFUL_WEBHOOK_SECRET": hex_secret}):
+            with redirect_stdout(io.StringIO()) as captured:
+                rejected = self.client.post(
+                    "/api/merch/printful/webhook?secret=" + hex_secret,
+                    data=body,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-pf-webhook-signature": "0" * 64,
+                        "x-pf-webhook-public-key": "fixture-public-key",
+                    },
+                )
+        self.assertEqual(rejected.status_code, 401)
+        self.assertEqual(self.order["fulfillment_status"], "draft")
+        logged = captured.getvalue() + rejected.get_data(as_text=True)
+        self.assertNotIn(hex_secret, logged)
+        self.assertIn("secret=[redacted]", logged)
+
+    def test_crash_filter_keeps_a_status_that_lands_first(self):
+        self.order["status"] = "paid"
+        self.order.pop("fulfillment_status", None)
+
+        def land_shipped(*args, **kwargs):
+            self.order["fulfillment_status"] = "shipped"
+            self.order["tracking_number"] = "already"
+            raise RuntimeError("boom")
+
+        with patch("printful_fulfillment.fulfill_paid_order", side_effect=land_shipped):
+            response = self.stripe_webhook(self.event())
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(self.order["fulfillment_status"], "shipped")
+        self.assertEqual(self.order["tracking_number"], "already")
+        self.assertNotEqual(self.order.get("fulfillment_error"), "fulfillment_unavailable")
+        self.assertIn("fulfillment_status.is.null", str(self.last_patch_params.get("or")))
+        self.assertNotIn("owner_printful_failure", self.claim_kinds)
+
+    def test_order_read_failure_is_logged_and_a_missing_order_is_skipped(self):
+        self.order["status"] = "paid"
+        self.fulfillment_read = "error"
+        failed = self.stripe_webhook(self.event())
+        self.assertEqual(failed.status_code, 200, failed.json)
+        self.assertIn("order read failed", self.stripe_log)
+        self.assertIsNone(self.order.get("fulfillment_status"))
+        self.assertNotIn("owner_printful_failure", self.claim_kinds)
+
+        self.fulfillment_read = "empty"
+        self.claim_kinds.clear()
+        missing = self.stripe_webhook(self.event())
+        self.assertEqual(missing.status_code, 200, missing.json)
+        self.assertIn("order unavailable", self.stripe_log)
+        self.assertNotIn("order read failed", self.stripe_log)
+        self.assertIsNone(self.order.get("fulfillment_status"))
+        self.assertNotIn("owner_printful_failure", self.claim_kinds)
 
     def test_other_printful_events_update_the_order(self):
         self.order["status"] = "paid"
@@ -593,6 +717,7 @@ class PrintfulFulfillmentTests(unittest.TestCase):
             "order_refunded": "refunded",
         }
         for event, status in expected.items():
+            self.order["fulfillment_status"] = "draft"
             self.emails.clear()
             self.claim_kinds.clear()
             response = self.printful_webhook({
@@ -615,16 +740,27 @@ class PrintfulFulfillmentTests(unittest.TestCase):
         self.order["status"] = "paid"
         self.order["printful_order_id"] = "4242"
         external = printful_fulfillment.external_id_for_order(ORDER)
-        for protected in ("shipped", "delivered"):
+        cases = {
+            "shipped": ("order_failed", "order_canceled", "order_refunded"),
+            "delivered": ("order_failed", "order_canceled", "order_refunded", "package_shipped"),
+            "returned": ("package_shipped", "order_refunded"),
+            "manual": ("package_shipped", "order_failed", "order_canceled", "order_refunded"),
+        }
+        for protected, events in cases.items():
             self.order["fulfillment_status"] = protected
             self.order["tracking_number"] = "9400111899223856928499"
             self.emails.clear()
             self.claim_kinds.clear()
-            for event in ("order_failed", "order_canceled"):
+            for event in events:
                 response = self.printful_webhook({
                     "type": event,
                     "data": {
                         "reason": "fixture",
+                        "shipment": {
+                            "carrier": "USPS",
+                            "tracking_number": "SHOULD_NOT_REPLACE",
+                            "tracking_url": "https://tools.usps.com/go/TrackConfirmAction?tLabels=SHOULD_NOT_REPLACE",
+                        },
                         "order": {"id": 4242, "external_id": external},
                     },
                 })
