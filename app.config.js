@@ -1,5 +1,9 @@
 // app.config.js
 
+// Store version and Android versionCode live in app.json. Gradle reads that
+// file, and this config reuses it so the binary and Expo config cannot drift.
+const appJson = require("./app.json");
+
 // Legacy hosted anon keys carry a project ref. Catch mismatched build inputs
 // before Expo embeds them. Modern publishable keys are opaque.
 function checkPublicAuthConfig(url, key) {
@@ -54,7 +58,7 @@ export default ({ config }) => {
     slug: "Nova_Tutoring_expo_3",
     scheme: "nova",
 
-    version: "2.0.0",
+    version: appJson.expo.version,
     orientation: "portrait",
     icon: "./app/assets/favicon.png",
     userInterfaceStyle: "dark",
@@ -82,8 +86,18 @@ export default ({ config }) => {
     android: {
       ...(config.android || {}),
       package: "com.sventography.novatutoring",
+      versionCode: appJson.expo.android.versionCode,
+      // expo-image-picker and expo-file-system merge storage and camera into the
+      // manifest. Photo picks use the system photo picker, and app files stay in
+      // private storage, so those permissions are blocked. SYSTEM_ALERT_WINDOW is
+      // omitted here so the debug dev-client manifest can still declare it.
+      blockedPermissions: [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.CAMERA",
+      ],
       adaptiveIcon: {
-        foregroundImage: "./app/assets/favicon.png",
+        foregroundImage: "./app/assets/adaptive-icon.png",
         backgroundColor: "#000000",
       },
     },

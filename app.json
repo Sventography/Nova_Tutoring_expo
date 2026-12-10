@@ -121,11 +121,16 @@
     },
     "android": {
       "package": "com.sventography.novatutoring",
+      "versionCode": 4,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.CAMERA"
+      ],
       "adaptiveIcon": {
-        "foregroundImage": "./app/assets/favicon.png",
+        "foregroundImage": "./app/assets/adaptive-icon.png",
         "backgroundColor": "#000000"
-      },
-      "versionCode": 3
+      }
     },
     "web": {
       "bundler": "metro",

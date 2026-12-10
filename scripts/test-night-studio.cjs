@@ -41,8 +41,9 @@ const discover = fs.readFileSync(path.join(root, "app/(tabs)/discover.tsx"), "ut
 assert.match(discover, /\["Night Studio", "\/night-studio"\]/);
 const config = fs.readFileSync(path.join(root, "app.config.js"), "utf8");
 const appJson = JSON.parse(fs.readFileSync(path.join(root, "app.json"), "utf8"));
-assert.match(config, /version:\s*"2\.0\.0"/);
+assert.match(config, /version:\s*appJson\.expo\.version/);
 assert.equal(appJson.expo.version, "2.0.0");
+assert.equal(appJson.expo.android.versionCode, 4);
 assert.match(config, /buildNumber:\s*"107"/);
 assert.equal(appJson.expo.ios.buildNumber, "107");
 const plist = fs.readFileSync(path.join(root, "ios/NovaTutoring/Info.plist"), "utf8");

@@ -11,6 +11,7 @@
     "dev:native": "expo start",
     "api:dev": "vercel dev --port 3000",
     "typecheck": "tsc --noEmit",
+    "eas-build-pre-install": "node scripts/ensure-lfs-assets.cjs",
     "build": "node scripts/export-vercel.cjs",
     "build:web": "node scripts/export-vercel.cjs",
     "export:web": "node scripts/export-vercel.cjs",
