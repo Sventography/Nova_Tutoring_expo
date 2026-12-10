@@ -377,6 +377,8 @@ export function DailyQuestsProvider({
   useEffect(() => {
     if (!supabaseUserId || !token) { setQuestSync("local"); return; }
     const refresh = (force = false) => {
+      const visibility = AppState.currentState;
+      if (!force && (visibility === "background" || visibility === "inactive")) return;
       void syncRef.current(undefined, force).catch(error => {
         setQuestSync("offline");
         noteTransportFailure();

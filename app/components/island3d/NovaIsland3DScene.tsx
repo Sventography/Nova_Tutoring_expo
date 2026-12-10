@@ -13798,11 +13798,39 @@ export default function NovaIsland3DScene({
   const focused = useIsFocused();
   const [foreground, setForeground] = useState(() => AppState.currentState === "active");
   const sceneActive = focused && foreground;
+  const [glMounted, setGlMounted] = useState(focused);
+  const [glStopping, setGlStopping] = useState(false);
+  const glCancelled = useRef(!focused);
+  // The blur render sets this before effects, so a frame already queued
+  // skips endFrameEXP instead of touching a view that is about to go away.
+  glCancelled.current = !focused || glStopping || !glMounted;
   useEffect(() => {
     const subscription = AppState.addEventListener("change", state => setForeground(state === "active"));
     setForeground(AppState.currentState === "active");
     return () => subscription?.remove();
   }, []);
+
+  useEffect(() => {
+    if (focused) {
+      if (glStopping) {
+        setGlStopping(false);
+        return;
+      }
+      if (glMounted) return;
+      const timer = setTimeout(() => setGlMounted(true), 250);
+      return () => clearTimeout(timer);
+    }
+    if (!glMounted) return;
+    if (!glStopping) {
+      setGlStopping(true);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setGlMounted(false);
+      setGlStopping(false);
+    }, 48);
+    return () => clearTimeout(timer);
+  }, [focused, glMounted, glStopping]);
 
   const [now, setNow] =
     useState(
@@ -14273,6 +14301,15 @@ const selectLegendary =
     },
     []
   );
+
+  useEffect(() => {
+    if (focused) return;
+    if (builderMoveFrameRef.current !== null) {
+      cancelAnimationFrame(builderMoveFrameRef.current);
+      builderMoveFrameRef.current = null;
+    }
+    pendingBuilderMoveRef.current = null;
+  }, [focused]);
 
   const startBuilderDrag =
     useCallback(
@@ -14767,8 +14804,29 @@ const selectLegendary =
         }
       />
 
+      {/*
+        * Drop the GL view when this screen is covered or the tab is left.
+        * Pausing the frame loop is not enough: the context stays allocated
+        * and phones run out of GPU memory. Stop frames first, then remove
+        * the view, and wait before creating another one.
+        * Backgrounding keeps the view so returning does not rebuild the island.
+        */}
+      {glMounted ? (
       <Canvas
-        frameloop={sceneActive ? "demand" : "never"}
+        releasing={!focused || glStopping}
+        onCreated={(state) => {
+          const renderer = state.gl as {
+            getContext?: () => { endFrameEXP?: () => void };
+          };
+          const context = renderer.getContext?.();
+          const endFrame = context?.endFrameEXP;
+          if (!context || typeof endFrame !== "function") return;
+          context.endFrameEXP = () => {
+            if (glCancelled.current) return;
+            endFrame.call(context);
+          };
+        }}
+        frameloop={sceneActive && !glStopping ? "demand" : "never"}
         onPointerMissed={() => {
           if (builderEditing) {
             selectMilestone(
@@ -14800,7 +14858,7 @@ const selectLegendary =
           ],
         }}
       >
-        {sceneActive && <IslandFrameDriver />}
+        {sceneActive && !glStopping && <IslandFrameDriver />}
         {districtIds.length>0 && <ShoreClearance revision={[level,builderPlacements,decorationPlacements,placedKeepsakes,districtIds,legendaryCompanionIds,builderEditing]} onResult={setShoreClear}><DistrictShore ids={districtIds} level={level} activity={visitingShore&&residentMotion} celebrate={visitingShore&&construction} onExplore={visitingShore?onDistrictPress:undefined}/></ShoreClearance>}
         <IslandWorld
           reduceResidentMotion={reduceResidentMotion}
@@ -14893,6 +14951,7 @@ const selectLegendary =
           }
         />
       </Canvas>
+      ) : null}
 
       <View
         pointerEvents="box-none"

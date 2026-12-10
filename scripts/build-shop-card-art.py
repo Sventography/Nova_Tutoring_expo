@@ -40,6 +40,7 @@ def shop_item_assets() -> list[Path]:
     found: set[Path] = set()
     sources = [
         ROOT / "app" / "_lib" / "catalog.ts",
+        ROOT / "app" / "_lib" / "catalogArt.ts",
         ROOT / "src" / "constants" / "shop.ts",
         ROOT / "app" / "context" / "CommerceContext.tsx",
     ]

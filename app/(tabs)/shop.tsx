@@ -40,14 +40,15 @@ import {
 import { useAiPlan } from "../context/AiPlanContext";
 
 import {
-  catalog,
+  catalog as shopCatalog,
   isRetiredNeonBundle,
   CATEGORY_BORDER,
   dollarsToCoins,
-  altImages,
+  altImages as shopAltImages,
   type Category,
   type CatalogItem,
 } from "../_lib/catalog";
+import { hydrateAltImages, hydrateShopCatalog } from "../_lib/catalogArt";
 
 import { getSizesFor } from "../constants/sizes";
 import { isPhoneModel } from "../constants/phoneModels";
@@ -89,8 +90,8 @@ import {
   verifyNovaAiSubscriptionOnServer,
 } from "../_lib/aiSubscriptionIap";
 
-
-
+const catalog = hydrateShopCatalog(shopCatalog);
+const altImages = hydrateAltImages(shopAltImages);
 
 // Staging must not initiate payments or finish unverified Apple transactions.
 function showStagingCheckoutClosed() {

@@ -3,28 +3,31 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { recordCrash } from "../_lib/crashLog";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-type State = { error: Error | null };
+type State = { error: unknown };
 
 export default class AppErrorBoundary extends React.Component<React.PropsWithChildren, State> {
   state: State = { error: null };
 
-  static getDerivedStateFromError(error: Error) {
+  static getDerivedStateFromError(error: unknown) {
     return { error };
   }
 
-  componentDidCatch(error: Error) {
+  componentDidCatch(error: unknown) {
     void recordCrash(error, "render", AsyncStorage);
   }
 
   render() {
     if (!this.state.error) return this.props.children;
+    const detail = this.state.error instanceof Error && this.state.error.message
+      ? this.state.error.message
+      : "Something on this screen stopped working.";
     return (
       <View style={styles.wrap}>
         <Text accessibilityRole="header" style={styles.title}>Nova hit a problem</Text>
         <Text style={styles.body}>
           This screen stopped instead of closing the app. Your account is still signed in.
         </Text>
-        <Text style={styles.detail}>{this.state.error.message}</Text>
+        <Text style={styles.detail}>{detail}</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Try this screen again"
