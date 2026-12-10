@@ -69,6 +69,10 @@ const InsufficientCoinsModal =
 
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { canonId } from "../_lib/canonId";
+import {
+  COMING_SOON_PLUSHIE_LABEL,
+  isComingLaterPlushie,
+} from "../_lib/comingLaterPlushie";
 
 import { MERCH_CHECKOUT_UNAVAILABLE, checkMerchAvailability, merchAppCheckoutEnabled, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
 import { useAuthAlert } from "../_lib/useAuthAlert";
@@ -209,11 +213,6 @@ function showIapUnavailableAlert(
 }
 
 const COMING_SOON_TEXT = "Coming in the next update!";
-const COMING_LATER_TEXT = "Coming Later!";
-
-function isComingLaterPlushie(it: any): boolean {
-  return it?.category === "plushies";
-}
 
 function characterChoices(it: any): string[] {
   const skus = it?.meta?.characterSkus;
@@ -412,16 +411,18 @@ function ComingLaterBadge() {
   return (
     <View
       pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={{
         position: "absolute",
-        left: 8,
-        right: 8,
-        bottom: 8,
-        borderRadius: 8,
-        backgroundColor: "rgba(15,23,42,0.92)",
-        borderWidth: 1,
-        borderColor: "rgba(226,232,240,0.72)",
-        paddingVertical: 6,
+        left: 0,
+        right: 0,
+        top: "34%",
+        backgroundColor: "rgba(15,23,42,0.94)",
+        borderTopWidth: 1,
+        borderBottomWidth: 1,
+        borderColor: "rgba(226,232,240,0.88)",
+        paddingVertical: 7,
         alignItems: "center",
       }}
     >
@@ -429,11 +430,11 @@ function ComingLaterBadge() {
         style={{
           color: "#f8fafc",
           fontWeight: "900",
-          fontSize: 12,
-          letterSpacing: 0.3,
+          fontSize: 15,
+          letterSpacing: 0.4,
         }}
       >
-        {COMING_LATER_TEXT}
+        {COMING_SOON_PLUSHIE_LABEL}
       </Text>
     </View>
   );
@@ -920,12 +921,14 @@ function Card({
   comingSoon,
   legendary = false,
   legendaryPalette,
+  muted = false,
 }: {
   children: React.ReactNode;
   color: string;
   comingSoon?: boolean;
   legendary?: boolean;
   legendaryPalette?: LegendaryPalette;
+  muted?: boolean;
 }) {
   const { tokens } = useTheme();
 
@@ -1013,15 +1016,17 @@ function Card({
         borderRadius: 14,
         padding: 12,
         borderWidth: 1,
-        borderColor: color,
-        backgroundColor: tokens.isDark
+        borderColor: muted ? "rgba(148,163,184,0.7)" : color,
+        backgroundColor: muted
+          ? "rgba(71,85,105,0.38)"
+          : tokens.isDark
           ? "rgba(255,255,255,0.03)"
           : "rgba(255,255,255,0.60)",
-        opacity: comingSoon ? 0.62 : 1,
+        opacity: muted ? 1 : comingSoon ? 0.62 : 1,
       }}
     >
       <View style={{ position: "relative" }}>
-        {comingSoon ? <ComingSoonRibbon /> : null}
+        {comingSoon && !muted ? <ComingSoonRibbon /> : null}
         {children}
       </View>
     </View>
@@ -1222,11 +1227,16 @@ function ItemDetailModal({
                   }}
                 >
                   <Image
+                    key={
+                      choices.length
+                        ? `${item.id}-${characterChoice || choices[0]}`
+                        : item.id
+                    }
                     source={imgSrc}
                     style={{
                       width: "100%",
                       height: "100%",
-                      opacity: comingLater ? 0.55 : locked && !isLegendaryDetail ? 0.72 : 1,
+                      opacity: comingLater ? 0.38 : locked && !isLegendaryDetail ? 0.72 : 1,
                       transform: [
                         { scale: isLegendaryDetail ? 1.06 : 1 },
                       ],
@@ -1242,7 +1252,7 @@ function ItemDetailModal({
                         right: 0,
                         top: 0,
                         bottom: 0,
-                        backgroundColor: "rgba(71,85,105,0.45)",
+                        backgroundColor: "rgba(100,116,139,0.62)",
                       }}
                     />
                   ) : null}
@@ -1621,7 +1631,7 @@ function ItemDetailModal({
                 )
               ) : null}
 
-              {(priceCoins || priceUSD) && !locked && !owned ? (
+              {(priceCoins || priceUSD) && !locked && !owned && !comingLater ? (
                 <View
                   style={{
                     marginTop: 8,
@@ -1685,7 +1695,7 @@ function ItemDetailModal({
                   columnGap: 10,
                 }}
               >
-                {onPrimaryAction && primaryLabel && !locked ? (
+                {onPrimaryAction && primaryLabel && !locked && !comingLater ? (
                   <Pressable
                     onPress={onPrimaryAction}
                     style={({ pressed }) => ({
@@ -2302,6 +2312,7 @@ function ShopCatalog() {
 
   const themeSectionY = useRef<number>(0);
   const cursorSectionY = useRef<number>(0);
+  const coinPacksSectionY = useRef<number>(0);
 
   const themePulse = useRef(new Animated.Value(0)).current;
   const cursorPulse = useRef(new Animated.Value(0)).current;
@@ -2480,6 +2491,13 @@ function ShopCatalog() {
     track("shop_scroll_to_section", { y, ...meta });
     scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
     if (meta?.section) runPulse(meta.section);
+  };
+
+  const scrollToCoinPacks = () => {
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, coinPacksSectionY.current - 12),
+      animated: true,
+    });
   };
 
   useEffect(() => {
@@ -3482,7 +3500,7 @@ function ShopCatalog() {
     setNeed(1000);
     setShowInsufficient(true);
     track("shop_modal_insufficient_shown", { needed: 1000, via: "quick_row" });
-    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
+    setTimeout(() => scrollToCoinPacks(), 50);
   }
 
   const groups = useMemo(() => {
@@ -3507,7 +3525,7 @@ function ShopCatalog() {
   async function buyWithCoins(it: CatalogItem, meta?: { size?: string; dailyDeal?: boolean }) {
     if (redeeming.current || isRetiredNeonBundle(it?.id)) return;
     if (isComingLaterPlushie(it)) {
-      alertMerch(COMING_LATER_TEXT, "Plushies stay in the Shop, and they are not for sale yet.");
+      alertMerch(COMING_SOON_PLUSHIE_LABEL, "Plushies stay in the Shop, and they are not for sale yet.");
       return;
     }
     if (isPhysicalMerchItem(it)) {
@@ -3577,7 +3595,7 @@ function ShopCatalog() {
       return;
     }
     if (isComingLaterPlushie(it)) {
-      alertMerch(COMING_LATER_TEXT, "Plushies stay in the Shop, and they are not for sale yet.");
+      alertMerch(COMING_SOON_PLUSHIE_LABEL, "Plushies stay in the Shop, and they are not for sale yet.");
       return;
     }
     if (isComingSoon(it)) {
@@ -3910,9 +3928,16 @@ function ShopCatalog() {
           };
 
     return (
-      <Card key={it.id} color={color} comingSoon={locked || checkoutClosed}>
+      <Card
+        key={it.id}
+        color={color}
+        comingSoon={locked || checkoutClosed}
+        muted={comingLater}
+      >
         {src ? (
           <Pressable
+            importantForAccessibility={comingLater ? "no-hide-descendants" : "auto"}
+            accessibilityElementsHidden={comingLater}
             onPress={() => onOpenDetail?.(detailItemForDisplay)}
             onLongPress={() => onOpenDetail?.(detailItemForDisplay)}
             delayLongPress={180}
@@ -3922,7 +3947,7 @@ function ShopCatalog() {
               borderRadius: 10,
               overflow: "hidden",
               borderWidth: 1,
-              borderColor: color,
+              borderColor: comingLater ? "rgba(148,163,184,0.55)" : color,
               marginBottom: 8,
               backgroundColor: tokensLocal.isDark
                 ? "rgba(255,255,255,0.02)"
@@ -3930,11 +3955,12 @@ function ShopCatalog() {
             }}
           >
             <Image
+              key={choice ? `${it.id}-${choice}` : it.id}
               source={src}
               style={{
                 width: "100%",
                 height: "100%",
-                opacity: comingLater ? 0.55 : locked ? 0.72 : 1,
+                opacity: comingLater ? 0.38 : locked ? 0.72 : 1,
               }}
               resizeMode="contain"
             />
@@ -3947,7 +3973,7 @@ function ShopCatalog() {
                   right: 0,
                   top: 0,
                   bottom: 0,
-                  backgroundColor: "rgba(71,85,105,0.45)",
+                  backgroundColor: "rgba(100,116,139,0.62)",
                 }}
               />
             ) : null}
@@ -3957,7 +3983,12 @@ function ShopCatalog() {
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={"View " + it.title + " details"}
+          accessibilityLabel={
+            comingLater
+              ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}, not available yet`
+              : "View " + it.title + " details"
+          }
+          accessibilityHint={comingLater ? "Opens details" : undefined}
           onPress={() => onOpenDetail?.(detailItemForDisplay)}
           style={{ minHeight: 32, justifyContent: "center" }}
         >
@@ -3967,7 +3998,7 @@ function ShopCatalog() {
               fontSize: 14,
               fontWeight: "700",
               textAlign: "center",
-              opacity: locked ? 0.85 : 1,
+              opacity: comingLater ? 0.5 : locked ? 0.85 : 1,
             }}
           >
             {it.title}
@@ -4342,8 +4373,8 @@ function ShopCatalog() {
               backgroundColor: "rgba(15,23,42,0.55)",
             }}
           >
-            <Text style={{ color: "#e2e8f0", fontWeight: "800" }}>
-              {comingLater ? COMING_LATER_TEXT : "Coming soon"}
+            <Text style={{ color: "#f8fafc", fontWeight: "900" }}>
+              {comingLater ? COMING_SOON_PLUSHIE_LABEL : "Coming soon"}
             </Text>
           </View>
         ) : isPhysicalMerchItem(it) ? (
@@ -4517,7 +4548,7 @@ function ShopCatalog() {
           </View>
         </View>
 
-        {dailyDeal && dailyDealItem ? (
+        {dailyDeal && dailyDealItem && !isComingLaterPlushie(dailyDealItem) ? (
           <View style={{
             marginTop:16,marginBottom:6,borderRadius:18,borderWidth:1,
             borderColor:"#FACC15",backgroundColor:"rgba(250,204,21,0.08)",padding:16
@@ -5046,18 +5077,6 @@ function ShopCatalog() {
           />
         </View>
 
-        <Section title="Plushies">
-          {groups.plushies.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.plushies,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
-
         <Section title="Clothing">
           {groups.clothing.map((it) =>
             renderItem(
@@ -5516,14 +5535,32 @@ function ShopCatalog() {
           )}
         </Section>
 
-        <Section title="Coin Packs">
-          <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
-            {NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}
-          </Text>
-          {groups.coin_pack.map((it) =>
+        <View
+          onLayout={(e) => {
+            coinPacksSectionY.current = e.nativeEvent.layout.y;
+          }}
+        >
+          <Section title="Coin Packs">
+            <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
+              {NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}
+            </Text>
+            {groups.coin_pack.map((it) =>
+              renderItem(
+                it,
+                CATEGORY_BORDER.coin_pack,
+                undefined,
+                setDetailItem,
+                tokens
+              )
+            )}
+          </Section>
+        </View>
+
+        <Section title="Plushies">
+          {groups.plushies.map((it) =>
             renderItem(
               it,
-              CATEGORY_BORDER.coin_pack,
+              CATEGORY_BORDER.plushies,
               undefined,
               setDetailItem,
               tokens
@@ -5623,7 +5660,7 @@ function ShopCatalog() {
         onClose={() => setShowInsufficient(false)}
         onGotoCoins={() => {
           setShowInsufficient(false);
-          scrollRef.current?.scrollToEnd({ animated: true });
+          scrollToCoinPacks();
         }}
       />
 

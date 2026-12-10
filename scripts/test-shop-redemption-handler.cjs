@@ -10,11 +10,18 @@ function find(node) {
   else ts.forEachChild(node, find);
 }
 find(source);
+const helperJs = ts.transpileModule(
+  fs.readFileSync("app/_lib/comingLaterPlushie.ts", "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }
+).outputText;
+const helperExports = {};
+vm.runInNewContext(helperJs, { exports: helperExports, module: { exports: helperExports } });
 const notices = [];
 let attempts = 0, balance = 13000, owned = false, visible = 13000, inventory = false, release;
 const wait = new Promise(resolve => { release = resolve; });
 const env = {
   redeeming: {current:false}, isRetiredNeonBundle:()=>false, isPhysicalMerchItem:()=>false,
+  isComingLaterPlushie: helperExports.isComingLaterPlushie,
   supabaseUserId:"owner", merchOwnerRef:{current:"owner"}, isComingSoon:()=>false, canonId:()=> "theme:starry",
   dailyDeal:null, alertMerch:(...args)=>notices.push(args), setNeed(){}, setShowInsufficient(){},
   refreshCoins:async()=>{visible=balance;}, reload:async()=>{inventory=owned;},
