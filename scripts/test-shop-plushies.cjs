@@ -41,9 +41,18 @@ assert.match(shop, /scrollTo\(\{\s*y: Math\.max\(0, coinPacksSectionY\.current -
 assert.match(shop, /COMING_SOON_PLUSHIE_LABEL/);
 assert.equal(shop.includes("accessibilityState={comingLater"), false);
 assert.equal(shop.includes("accessible={disabled"), false);
-assert.match(shop, /\$\{it\.title\}, \$\{COMING_SOON_PLUSHIE_LABEL\}, not available yet/);
-assert.match(shop, /accessibilityHint=\{comingLater \? "Opens details" : undefined\}/);
-assert.match(shop, /accessibilityRole=\{comingLater \? "button" : undefined\}/);
+assert.equal(
+  (shop.match(/\$\{it\.title\}, \$\{COMING_SOON_PLUSHIE_LABEL\}, not available yet/g) || []).length,
+  1,
+  "one accessible plushie label per card"
+);
+assert.equal(
+  (shop.match(/accessibilityHint=\{comingLater \? "Opens details" : undefined\}/g) || []).length,
+  1
+);
+assert.match(shop, /importantForAccessibility=\{comingLater \? "no-hide-descendants" : "auto"\}/);
+assert.match(shop, /accessibilityElementsHidden=\{comingLater\}/);
+assert.match(shop, /opacity: comingLater \? 0\.5 : locked \? 0\.85 : 1/);
 assert.match(shop, /opacity: comingLater \? 0\.38/);
 
 const tree = ts.createSourceFile(shopPath, shop, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

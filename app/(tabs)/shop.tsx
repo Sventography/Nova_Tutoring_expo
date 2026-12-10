@@ -3936,13 +3936,8 @@ function ShopCatalog() {
       >
         {src ? (
           <Pressable
-            accessibilityRole={comingLater ? "button" : undefined}
-            accessibilityLabel={
-              comingLater
-                ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}, not available yet`
-                : undefined
-            }
-            accessibilityHint={comingLater ? "Opens details" : undefined}
+            importantForAccessibility={comingLater ? "no-hide-descendants" : "auto"}
+            accessibilityElementsHidden={comingLater}
             onPress={() => onOpenDetail?.(detailItemForDisplay)}
             onLongPress={() => onOpenDetail?.(detailItemForDisplay)}
             delayLongPress={180}
@@ -4003,7 +3998,7 @@ function ShopCatalog() {
               fontSize: 14,
               fontWeight: "700",
               textAlign: "center",
-              opacity: locked ? 0.85 : 1,
+              opacity: comingLater ? 0.5 : locked ? 0.85 : 1,
             }}
           >
             {it.title}
