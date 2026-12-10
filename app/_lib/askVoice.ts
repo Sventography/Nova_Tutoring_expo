@@ -58,6 +58,7 @@ let speakGeneration = 0;
 let speakerPrime: Audio.Sound | null = null;
 let routeChain: Promise<void> = Promise.resolve();
 const AUDIO_ROUTE_TIMEOUT_MS = 4_000;
+const SPEAKER_PRIME_BYTES = 8_044;
 
 /**
  * One mode change at a time, so a late playback prime cannot override the mic.
@@ -156,10 +157,14 @@ async function primeLoudspeaker(): Promise<void> {
     speakerPrime = null;
     await unloadSound(previous);
     if (generation !== speakGeneration) return;
-    const uri = FileSystem.cacheDirectory + "nova-speaker-prime.wav";
+    const uri = FileSystem.cacheDirectory + "nova-speaker-prime-v2.wav";
+    const legacy = FileSystem.cacheDirectory + "nova-speaker-prime.wav";
     try {
+      // Build 108 cached a 20 ms 16-bit file under the old name. Drop it so a
+      // short loop cannot click between plays. A wrong-sized v2 file is rewritten.
+      await FileSystem.deleteAsync(legacy, { idempotent: true }).catch(() => {});
       const info = await FileSystem.getInfoAsync(uri);
-      if (!info.exists) {
+      if (!info.exists || info.size !== SPEAKER_PRIME_BYTES) {
         await FileSystem.writeAsStringAsync(uri, SPEAKER_PRIME_WAV, {
           encoding: FileSystem.EncodingType.Base64,
         });

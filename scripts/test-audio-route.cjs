@@ -59,6 +59,12 @@ assert.equal(prime.readUInt16LE(34), 8, "8-bit stays small");
 const primeSamples = prime.readUInt32LE(40);
 assert.ok(primeSamples / 8000 >= 1, "at least one second, so the loop is not restarted dozens of times a second");
 assert.equal(prime.length, 44 + primeSamples);
+assert.equal(prime.length, 8044);
+assert.match(voice, /SPEAKER_PRIME_BYTES = 8_044/);
+assert.match(voice, /nova-speaker-prime-v2\.wav/);
+assert.match(voice, /info\.size !== SPEAKER_PRIME_BYTES/);
+assert.match(voice, /deleteAsync\(legacy, \{ idempotent: true \}\)/);
+assert.match(voice, /nova-speaker-prime\.wav/);
 for (let i = 44; i < prime.length; i += 1) {
   assert.equal(prime[i], 128, "unsigned 8-bit silence is the zero level");
 }
