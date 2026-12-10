@@ -33,6 +33,9 @@ assert.match(pick, /requestMediaLibraryPermissionsAsync/);
 assert.match(pick, /launchImageLibraryAsync/);
 const beforeLaunch = pick.split("launchImageLibraryAsync")[0];
 assert.match(beforeLaunch, /Platform\.OS === "ios"/);
+assert.equal(fs.existsSync(path.join(root, "app/_lib/pickImage.ts")), false);
+assert.match(gradle, /eas-build\.gradle/);
+assert.equal(gradle.includes("eas-build-inject-android-credentials.gradle"), false);
 
 const manifest = fs.readFileSync(path.join(root, "android/app/src/main/AndroidManifest.xml"), "utf8");
 assert.match(manifest, /android\.permission\.READ_EXTERNAL_STORAGE" tools:node="remove"/);

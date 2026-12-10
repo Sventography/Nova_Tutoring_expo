@@ -832,7 +832,9 @@ class IslandSceneBoundary extends React.Component<
           Nova Island needs 3D graphics
         </Text>
         <Text style={styles.sceneUnavailableText}>
-          This browser couldn’t start WebGL. Enable hardware acceleration or open Nova Tutoring on your phone to explore the island in 3D.
+          {Platform.OS === "web"
+            ? "This browser couldn’t start WebGL. Enable hardware acceleration or open Nova Tutoring on your phone to explore the island in 3D."
+            : "3D graphics couldn’t start on this device. Retry to load the island again."}
         </Text>
         <Pressable
           accessibilityRole="button"
