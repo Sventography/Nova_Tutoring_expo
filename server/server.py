@@ -2453,8 +2453,13 @@ def _release_reserved_ask(quota_is_guest, request_id, error_code):
     )
 
 
+# OpenAI-style keys (sk-* and sk-proj-*), Bearer tokens, and long
+# base64 / base64url blobs. Ordinary words and the audio marker stay.
 _PROVIDER_SECRET = re.compile(
-  r"sk-[A-Za-z0-9*_\-]{8,}|\bBearer\s+[A-Za-z0-9._\-]+",
+  r"sk-(?:proj-)?[A-Za-z0-9*._~+/=-]{8,}"
+  r"|\bBearer\s+[A-Za-z0-9*._~+/=-]{8,}"
+  r"|\b[A-Za-z0-9+/]{40,}={0,2}(?!\w)"
+  r"|\b[A-Za-z0-9_-]{48,}(?!\w)",
   re.IGNORECASE,
 )
 
@@ -3302,6 +3307,54 @@ def ask_api():
 def ask_voice():
   # Same consent, eligibility, reservation, and finalization as typed Ask.
   return _ask_logic()
+
+
+@app.post("/ask/transcribe")
+@app.post("/api/ask/transcribe")
+def ask_transcribe():
+  # Words only. A failed transcription must not reserve or charge a question.
+  # The following typed /api/ask is the single charge for this voice turn.
+  user_id, failure = ask_privacy.permitted_account()
+  if failure:
+    return failure
+  if not openai_client:
+    return jsonify(ok=False, error="OpenAI not configured on server"), 500
+
+  voice_audio, voice_failure = parse_voice_upload(request)
+  if voice_failure:
+    body, status = voice_failure
+    return jsonify(body), status
+
+  try:
+    if user_id:
+      _require_current_ai_permission(user_id)
+    question, _transcription_cost = transcribe_question_audio(openai_client, voice_audio)
+  except _AiPermissionChanged:
+    return ask_privacy.denied(403, "AI_CONSENT_REQUIRED")
+  except Exception as error:
+    print(
+      "[ask] transcription failed:",
+      {
+        "type": type(error).__name__,
+        "message": _provider_error_message(error),
+      },
+    )
+    return jsonify(
+      ok=False,
+      code="VOICE_TRANSCRIPT_FAILED",
+      error="We couldn't transcribe that recording.",
+    ), 503
+
+  question = str(question or "").strip()
+  if len(question) > 12_000:
+    question = question[:12_000]
+  if not question:
+    return jsonify(
+      ok=False,
+      code="VOICE_TRANSCRIPT_FAILED",
+      error="We couldn't hear a question. Try again, or type it.",
+    ), 400
+  return jsonify(ok=True, transcript=question)
 
 # -------------------------------------------------
 # Fulfillment endpoint for Stripe redirects (/checkout/success)

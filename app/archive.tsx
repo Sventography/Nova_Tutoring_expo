@@ -3,6 +3,8 @@ import React, { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { LinearGradient } from "expo-linear-gradient";
 import { useTheme } from "./context/ThemeContext";
 import { getArchiveFlags, getArgDiscoveryState } from "./utils/argState";
@@ -16,6 +18,7 @@ export default function ArchiveEvidenceScreen() {
 }
 function ArchiveEvidenceScreenBody({ owner }: { owner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { tokens } = useTheme();
   const [trail, setTrail] = useState<ReturnType<typeof getArgEvidenceTrail> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -39,8 +42,13 @@ function ArchiveEvidenceScreenBody({ owner }: { owner: string | null }) {
 
   return (
     <LinearGradient colors={tokens.gradient} style={S.page}>
-      <ScrollView contentContainerStyle={S.container}>
-        <Pressable onPress={() => router.back()} accessibilityRole="button" style={S.back}>
+      <ScrollView contentContainerStyle={[S.container, { paddingTop: topSafePadding(insets.top, 18) }]}>
+        <Pressable
+          onPress={() => router.canGoBack() ? router.back() : router.replace("/island")}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          style={S.back}
+        >
           <Ionicons name="chevron-back" color={tokens.accent} size={21} />
           <Text style={[S.backText, { color: tokens.accent }]}>Back</Text>
         </Pressable>
@@ -99,8 +107,8 @@ function ArchiveEvidenceScreenBody({ owner }: { owner: string | null }) {
 }
 const S = StyleSheet.create({
   page: { flex: 1 },
-  container: { width: "100%", maxWidth: 620, alignSelf: "center", paddingHorizontal: 18, paddingTop: 14, paddingBottom: 65, gap: 14 },
-  back: { flexDirection: "row", alignItems: "center", paddingVertical: 6 },
+  container: { width: "100%", maxWidth: 620, alignSelf: "center", paddingHorizontal: 18, paddingBottom: 65, gap: 14 },
+  back: { flexDirection: "row", alignItems: "center", minHeight: BACK_TAP_TARGET },
   backText: { fontSize: 14, fontWeight: "800" },
   eyebrow: { fontSize: 11, fontWeight: "900", letterSpacing: 1.4, marginTop: 12 },
   title: { fontSize: 27, fontWeight: "900" },

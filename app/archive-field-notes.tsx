@@ -2,6 +2,8 @@ import { useUser } from "./context/UserContext";
 import React, { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { CONTACT_SHEET, LANTERN_SOURCE, RELAY_TRANSCRIPT } from "./_lib/archiveArtifacts";
 import { getArchiveFlags, getArgDiscoveryState, markArchiveFlag } from "./utils/argState";
 
@@ -46,6 +48,7 @@ export default function ArchiveFieldNotes() {
 }
 function ArchiveFieldNotesBody({ owner }: { owner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [state, setState] = useState<"loading" | "open" | "sealed" | "error">("loading");
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -62,7 +65,7 @@ function ArchiveFieldNotesBody({ owner }: { owner: string | null }) {
   }, []));
 
   return (
-    <ScrollView style={s.page} contentContainerStyle={s.content}>
+    <ScrollView style={s.page} contentContainerStyle={[s.content, { paddingTop: topSafePadding(insets.top, 22) }]}>
       <Pressable accessibilityRole="button" style={s.link}
         onPress={() => router.replace("/(tabs)/ask")}>
         <Text style={s.action}>← Back to Ask Nova</Text>
@@ -115,6 +118,6 @@ const s = StyleSheet.create({
   number: { color: "#ffe5aa", fontSize: 18, fontFamily: "monospace" },
   frameWords: { flex: 1, color: "#f0e5f3", fontFamily: "monospace", fontSize: 12 },
   code: { backgroundColor: "#110b1b", borderRadius: 7, color: "#ffe5aa", fontFamily: "monospace", padding: 12, lineHeight: 22 },
-  link: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
+  link: { minHeight: BACK_TAP_TARGET, justifyContent: "center", alignSelf: "flex-start" },
   action: { color: "#f8d68f", fontWeight: "700" },
 });

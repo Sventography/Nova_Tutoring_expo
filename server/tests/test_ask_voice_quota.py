@@ -195,6 +195,73 @@ class VoiceQuotaTests(unittest.TestCase):
         self.provider.chat.completions.create.assert_not_called()
         self.finalize.assert_not_called()
 
+    def post_transcribe(self, payload=None):
+        return self.client.post(
+            "/api/ask/transcribe",
+            headers=self.auth,
+            data={
+                "audio": (io.BytesIO(payload if payload is not None else wav_bytes()), "question.wav"),
+            },
+        )
+
+    def test_transcribe_returns_words_without_charging_a_question(self):
+        response = self.post_transcribe()
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["transcript"], "What is photosynthesis?")
+        self.assertNotIn("answer", response.json)
+        self.provider.audio.transcriptions.create.assert_called_once()
+        self.provider.chat.completions.create.assert_not_called()
+        self.reserve.assert_not_called()
+        self.finalize.assert_not_called()
+        self.release.assert_not_called()
+
+    def test_failed_transcription_charges_nothing(self):
+        self.provider.audio.transcriptions.create.return_value = SimpleNamespace(text="  ", usage=None)
+        empty = self.post_transcribe()
+        self.assertEqual(empty.status_code, 400, empty.json)
+        self.assertEqual(empty.json["code"], "VOICE_TRANSCRIPT_FAILED")
+        self.provider.audio.transcriptions.create.side_effect = RuntimeError("provider down")
+        failed = self.post_transcribe()
+        self.assertEqual(failed.status_code, 503, failed.json)
+        self.assertEqual(failed.json["code"], "VOICE_TRANSCRIPT_FAILED")
+        self.reserve.assert_not_called()
+        self.finalize.assert_not_called()
+        self.release.assert_not_called()
+        self.provider.chat.completions.create.assert_not_called()
+
+    def test_transcribe_failure_logs_redacted_provider_message(self):
+        project_key = "sk-proj-fixtureKey0123456789abcdef"
+        classic_key = "sk-fixture-classic-key-0123456789"
+        bearer = "fixture.header.payload+plus/slash="
+        long_key = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdEfGh=="
+        marker = b"UNIQUE_AUDIO_MARKER_should_not_be_logged"
+        self.provider.audio.transcriptions.create.side_effect = RuntimeError(
+            "Transcription rejected the upload before a network call. "
+            f"Incorrect API key provided: {project_key} and {classic_key}. "
+            f"Authorization: Bearer {bearer}. "
+            f"upstream key {long_key}"
+        )
+        with redirect_stdout(io.StringIO()) as output:
+            response = self.post_transcribe(payload=wav_bytes() + marker)
+        logged = output.getvalue()
+        body = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 503, response.json)
+        self.assertEqual(response.json["code"], "VOICE_TRANSCRIPT_FAILED")
+        self.assertNotIn("Transcription rejected", body)
+        for secret in (project_key, classic_key, bearer, long_key):
+            self.assertNotIn(secret, body)
+            self.assertNotIn(secret, logged)
+        self.assertIn("transcription failed", logged)
+        self.assertIn("RuntimeError", logged)
+        self.assertIn("Transcription rejected the upload", logged)
+        self.assertIn("[redacted]", logged)
+        self.assertNotIn("Bearer " + bearer, logged)
+        self.assertNotIn(marker.decode(), logged)
+        self.reserve.assert_not_called()
+        self.finalize.assert_not_called()
+        self.release.assert_not_called()
+        self.provider.chat.completions.create.assert_not_called()
+
     def test_unsupported_or_oversized_audio_does_not_reserve(self):
         rejected = self.post_voice(payload=b"not-audio-content-padding-xxxxxxxxxxxx-more-bytes")
         self.assertEqual(rejected.status_code, 415, rejected.json)

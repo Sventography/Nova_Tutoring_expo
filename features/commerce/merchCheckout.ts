@@ -6,7 +6,8 @@ import { STAGING_CHECKOUT_CLOSED } from "./staging";
 
 const BACKEND = "https://nove-tutoring-backend.onrender.com";
 const CONFIGURED_BACKEND = (process.env.EXPO_PUBLIC_BACKEND_URL || BACKEND).trim().replace(/\/+$/, "");
-const CLOSED = "Physical merchandise checkout is currently unavailable.";
+export const MERCH_CHECKOUT_UNAVAILABLE = "Physical merchandise checkout is currently unavailable.";
+const CLOSED = MERCH_CHECKOUT_UNAVAILABLE;
 const SIGN_IN = "Sign in to your Nova account before ordering merchandise.";
 const UNCERTAIN = "The payment handoff could not be confirmed. Check your receipt before trying again in 40 minutes.";
 // The server expires its Stripe session after 35 minutes. A lost response
@@ -60,6 +61,21 @@ async function readMerch(path: string, request: RequestInit = {}) {
     return { ok: response.ok, value: await response.json() };
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+export async function merchAppCheckoutEnabled(): Promise<boolean | null> {
+  try {
+    checkoutBase();
+  } catch {
+    return null;
+  }
+  try {
+    const { ok, value } = await readMerch("/api/merch/config");
+    if (!ok || value?.ok !== true || typeof value.app_checkout_enabled !== "boolean") return null;
+    return value.app_checkout_enabled;
+  } catch {
+    return null;
   }
 }
 

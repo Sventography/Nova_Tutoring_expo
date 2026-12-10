@@ -90,6 +90,12 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
           verifyOtp(args) { const req = deferred(); calls.verify.push({args, ...req}); return req.promise; },
         } } };
         if (name === 'expo-linking') return { openURL: async () => {} };
+        if (name === 'react-native-safe-area-context') {
+          return { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) };
+        }
+        if (name === './_lib/screenChrome' || name.endsWith('/_lib/screenChrome')) {
+          return load(path.join(root, 'app/_lib/screenChrome.ts'));
+        }
         if (name === '@react-native-async-storage/async-storage') return {
           default: { setItem: async () => {}, removeItem: async () => {} },
         };

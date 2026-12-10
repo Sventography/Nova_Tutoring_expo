@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  Keyboard,
   Platform,
   Pressable,
   StyleSheet,
@@ -9,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { companionKeyboardShift } from "../_lib/companionKeyboard";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -114,6 +116,10 @@ export default function CompanionDock({
   const baseW = useSharedValue(baseWidth);
   const baseH = useSharedValue(baseHeight);
   const reducedSV = useSharedValue(reduced ? 1 : 0);
+  const revealed = useSharedValue(0);
+  const keyboardLift = useSharedValue(0);
+  const keyboardShrink = useSharedValue(1);
+  const keyboardFade = useSharedValue(1);
 
   const tabClearance = (Platform.OS === "web" ? 72 : 68) + Math.max(0, insets.bottom);
   const bounds = {
@@ -158,6 +164,40 @@ export default function CompanionDock({
     },
     [baseHeight, baseWidth, bounds.maxX, bounds.maxY, bounds.minX, bounds.minY]
   );
+
+  useEffect(() => {
+    revealed.value = ready ? 1 : 0;
+  }, [ready, revealed]);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const show = Keyboard.addListener(showEvent, (event) => {
+      const shift = companionKeyboardShift({
+        y: y.value,
+        height: baseHeight * scale.value,
+        screenHeight: screenH,
+        keyboardHeight: event.endCoordinates?.height ?? 0,
+        composerClearance: 72,
+      });
+      const motion = (value: number) =>
+        reduced ? withTiming(value, { duration: 0 }) : withTiming(value, { duration: 220 });
+      keyboardLift.value = motion(-shift.lift);
+      keyboardShrink.value = motion(shift.scale);
+      keyboardFade.value = motion(shift.opacity);
+    });
+    const hide = Keyboard.addListener(hideEvent, () => {
+      const motion = (value: number) =>
+        reduced ? withTiming(value, { duration: 0 }) : withTiming(value, { duration: 180 });
+      keyboardLift.value = motion(0);
+      keyboardShrink.value = motion(1);
+      keyboardFade.value = motion(1);
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [baseHeight, keyboardFade, keyboardLift, keyboardShrink, reduced, scale, screenH, y]);
 
   useEffect(() => {
     minX.value = bounds.minX;
@@ -381,11 +421,15 @@ export default function CompanionDock({
   );
 
   const moveStyle = useAnimatedStyle((): any => ({
-    transform: [{ translateX: x.value }, { translateY: y.value }],
+    transform: [
+      { translateX: x.value },
+      { translateY: y.value + keyboardLift.value },
+    ],
+    opacity: revealed.value * keyboardFade.value,
   }));
 
   const scaleStyle = useAnimatedStyle((): any => ({
-    transform: [{ scale: scale.value }],
+    transform: [{ scale: scale.value * keyboardShrink.value }],
   }));
 
   const resetStyle = useAnimatedStyle((): any => ({
@@ -398,7 +442,7 @@ export default function CompanionDock({
         pointerEvents="box-none"
         style={[
           styles.mover,
-          { width: baseWidth, height: baseHeight, opacity: ready ? 1 : 0 },
+          { width: baseWidth, height: baseHeight },
           moveStyle,
         ]}
       >

@@ -13,11 +13,35 @@ from uuid import UUID
 import requests
 from flask import Response, jsonify, request
 
+from phone_models import is_phone_model
+
 
 
 FLAT_SHIPPING_CENTS = 695
 ALLOWED_SHIPPING_COUNTRIES = ("US",)
 MERCH_POLICY_VERSION = "3B1.5"
+PHONE_CASE_SKU = "phone_case"
+
+
+def merch_option_line(sku: str, option: str | None) -> str | None:
+    """Label the stored size/variant option for emails."""
+    value = str(option or "").strip()
+    if not value:
+        return None
+    if str(sku or "").strip() == PHONE_CASE_SKU:
+        return f"Phone model: {value}"
+    return f"Size: {value}"
+
+
+def merch_line_description(option: str | None, reward_points: int = 0) -> str:
+    """Stripe line-item description, including a phone model or clothing size."""
+    parts = ["Nova physical merchandise"]
+    value = str(option or "").strip()
+    if value:
+        parts.append(value)
+    if reward_points > 0:
+        parts.append(f"{reward_points} earned Nova Rewards applied")
+    return " · ".join(parts)
 
 
 _CONFIG = {
@@ -469,8 +493,9 @@ def register_merch_checkout_routes(
             f"Item: {title}",
             f"SKU: {sku}",
         ]
-        if size:
-            common.append(f"Size: {size}")
+        option_line = merch_option_line(sku, size)
+        if option_line:
+            common.append(option_line)
 
         common.extend([
             "",
@@ -1027,6 +1052,13 @@ def register_merch_checkout_routes(
         if not sku:
             return jsonify(ok=False, error="Missing merchandise SKU."), 400
 
+        if sku == PHONE_CASE_SKU and not is_phone_model(size):
+            return jsonify(
+                ok=False,
+                code="PHONE_MODEL_REQUIRED",
+                error="Choose a supported phone model before checkout.",
+            ), 400
+
         try:
             requested_rewards = int(
                 body.get("requestedRewardPoints")
@@ -1097,6 +1129,9 @@ def register_merch_checkout_routes(
             if order_id
             else None
         )
+        option = str(
+            (order_snapshot or {}).get("size") or size or ""
+        ).strip()
 
         shipping_cents = int(
             (order_snapshot or {}).get(
@@ -1146,13 +1181,8 @@ def register_merch_checkout_routes(
                             "unit_amount": cash_due,
                             "product_data": {
                                 "name": title,
-                                "description": (
-                                    "Nova physical merchandise"
-                                    + (
-                                        f" · {reward_points} earned Nova Rewards applied"
-                                        if reward_points > 0
-                                        else ""
-                                    )
+                                "description": merch_line_description(
+                                    option, reward_points
                                 ),
                                 "tax_code": "txcd_99999999",
                             },

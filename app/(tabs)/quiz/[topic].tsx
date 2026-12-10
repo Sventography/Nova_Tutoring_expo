@@ -12,7 +12,9 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
+import { useLocalSearchParams, useRouter, useFocusEffect, useSegments } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "../../_lib/screenChrome";
 
 import { useVerifiedQuizSession } from "../../hooks/useVerifiedQuizSession";
 import type { Question } from "../../../features/quiz/verifiedQuiz";
@@ -84,6 +86,11 @@ function QuizShell({
 }: {
   children: React.ReactNode;
 }) {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  // The tab HeaderBar already clears the island. The root /quiz/[topic]
+  // re-export can present this same screen with that header hidden.
+  const inTabs = useSegments().includes("(tabs)");
   return (
     <LinearGradient
       colors={[BLACK, BLUE]}
@@ -91,10 +98,21 @@ function QuizShell({
     >
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={
-          S.container
-        }
+        contentContainerStyle={[
+          S.container,
+          inTabs ? null : { paddingTop: topSafePadding(insets.top, 16) },
+        ]}
       >
+        {inTabs ? null : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to topics"
+            onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/quiz")}
+            style={{ minHeight: BACK_TAP_TARGET, justifyContent: "center" }}
+          >
+            <Text style={{ color: CYAN, fontWeight: "800", fontSize: 15 }}>‹ Topics</Text>
+          </Pressable>
+        )}
         {children}
       </ScrollView>
     </LinearGradient>
