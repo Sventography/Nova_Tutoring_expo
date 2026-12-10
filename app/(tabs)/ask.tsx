@@ -17,6 +17,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { discoveryForId } from "../_lib/discoveryModel";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import { useCoins } from "../context/CoinsContext";
@@ -45,10 +46,13 @@ import {
   ASK_DISCLOSURE,
   ASK_NOT_ENABLED,
   ASK_NOT_ENABLED_NEXT,
+  ASK_PRIVACY_NOTICE,
   ASK_PRIVACY_UNAVAILABLE,
+  askConsentCard,
   clearAskMemory,
 } from "../_lib/askPrivacy";
 import { clearAskTranscript, loadAskTranscript, saveAskTranscript } from "../_lib/askTranscript";
+import { bubblePersonality, reconcileExperienceThread } from "../_lib/askExperience";
 import { emitCompanionActivity, emitCompanionStudyContext } from "../_lib/companionActivity";
 import {
   beginRecording,
@@ -62,6 +66,12 @@ import {
   stopSpeaking,
   type VoiceClip,
 } from "../_lib/askVoice";
+import {
+  planVoiceTurn,
+  VOICE_RECORDING_STATUS,
+  VOICE_RETRY_MESSAGE,
+  VOICE_TRANSCRIBING_STATUS,
+} from "../_lib/voiceTurn";
 import { isOnline, subscribeConnectivity } from "../_lib/connectivity";
 import type { Audio } from "expo-av";
 import { BACKEND_URL } from "../utils/ask";
@@ -871,6 +881,48 @@ export type PersonalityKey =
   | "playful"
   | "storyteller";
 
+async function callTranscribeApi(
+  accessToken: string,
+  voice: VoiceClip
+): Promise<{ ok: boolean; transcript: string; code: string | null }> {
+  try {
+    if (typeof accessToken !== "string" || !accessToken) {
+      return { ok: false, transcript: "", code: null };
+    }
+    const form = new FormData();
+    if (voice.blob) {
+      form.append("audio", voice.blob, voice.name);
+    } else if (voice.uri) {
+      form.append("audio", { uri: voice.uri, name: voice.name, type: voice.type } as any);
+    } else {
+      return { ok: false, transcript: "", code: null };
+    }
+    const res = await fetch(`${BACKEND_BASE}/api/ask/transcribe`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + accessToken,
+        "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
+      },
+      body: form,
+    });
+    const responseText = await res.text();
+    let json: any = {};
+    try {
+      json = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      json = {};
+    }
+    const transcript = typeof json?.transcript === "string" ? json.transcript.trim() : "";
+    return {
+      ok: res.ok && json?.ok !== false && transcript.length > 0,
+      transcript,
+      code: typeof json?.code === "string" ? json.code : null,
+    };
+  } catch {
+    return { ok: false, transcript: "", code: null };
+  }
+}
+
 async function callAskApi(
   question: string,
   personality: PersonalityKey,
@@ -1206,7 +1258,7 @@ const PERSONALITY_OPTIONS: PersonalityOption[] = [
 ];
 
 function getPersonalityOption(
-  key: PersonalityKey | null | undefined
+  key: string | null | undefined
 ): PersonalityOption {
   return (
     PERSONALITY_OPTIONS.find((option) => option.key === key) ??
@@ -1686,6 +1738,7 @@ export default function Ask() {
 }
 function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { discovery } = useLocalSearchParams<{ discovery?: string }>();
   const discoveryPrompt = discoveryForId(discovery);
   const { refreshCoins } = useCoins();
@@ -1748,14 +1801,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const activeExperience = getPersonalityOption(activePersonality);
 
-  const [messages, setMessages] = useState<Msg[]>([
-    {
-      id: "sys1",
-      role: "assistant",
-      text: getPersonalityOption("encouraging").greeting,
-      personality: "encouraging",
-    },
-  ]);
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [transcriptLoaded, setTranscriptLoaded] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1766,7 +1813,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const [speaking, setSpeaking] = useState(false);
   const [online, setOnline] = useState(() => isOnline());
 
-  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [chromeOpen, setChromeOpen] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [privacySheet, setPrivacySheet] = useState<null | "consent" | "manage">(null);
+  useEffect(() => {
+    if (privacy.granted && privacySheet === "consent") setPrivacySheet(null);
+  }, [privacy.granted, privacySheet]);
   const [eraseState, setEraseState] = useState<"idle" | "confirm" | "working" | "done" | "failed">("idle");
 
   const [memoryTier, setMemoryTier] = useState<string | null>(null);
@@ -1778,15 +1830,20 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const recordingRef = useRef<Audio.Recording | null>(null);
   const recordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submitRecordingRef = useRef<() => Promise<void>>(async () => {});
+  const heldVoiceRef = useRef<VoiceClip | null>(null);
+  const [transcribing, setTranscribing] = useState(false);
+  const [voiceRetryReady, setVoiceRetryReady] = useState(false);
   const spokenRepliesRef = useRef(true);
   const archiveChallenge = useRef<string | null>(null);
   const currentAccount = useRef<string | null>(null);
   const accountId = isAiGuest ? null : session?.user?.id ?? null;
   const accountToken = accountId ? session?.access_token ?? null : null;
   currentAccount.current = accountId;
-  const initializedExperienceRef = useRef(false);
-  const previousExperienceRef =
-    useRef<PersonalityKey>("encouraging");
+  const appliedPersonalityRef = useRef<PersonalityKey | null>(null);
+  const experienceGreetings = useMemo(
+    () => Object.fromEntries(PERSONALITY_OPTIONS.map((option) => [option.key, option.greeting])),
+    []
+  );
 
   useEffect(() => {
     void removeLegacyLocalAskCounts();
@@ -1806,22 +1863,18 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     };
   }, []);
 
-  const transcriptReady = useRef(false);
   const transcriptOwner = accountId ?? "guest";
   useEffect(() => {
     let live = true;
-    transcriptReady.current = false;
+    setTranscriptLoaded(false);
+    appliedPersonalityRef.current = null;
     void loadAskTranscript(transcriptOwner).then(saved => {
       if (!live) return;
-      if (saved?.length) setMessages(saved as Msg[]);
-      transcriptReady.current = true;
-    }).catch(() => { transcriptReady.current = true; });
+      setMessages(saved?.length ? saved as Msg[] : []);
+      setTranscriptLoaded(true);
+    }).catch(() => { if (live) setTranscriptLoaded(true); });
     return () => { live = false; };
   }, [transcriptOwner]);
-  useEffect(() => {
-    if (!transcriptReady.current) return;
-    void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
-  }, [messages, transcriptOwner]);
 
   useEffect(() => {
     setMemoryTier(askMemoryTier || "free");
@@ -1829,64 +1882,60 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   }, [askMemoryTier, askMemoryLimit]);
 
   useEffect(() => {
-    const experience = getPersonalityOption(activePersonality);
-
-    if (!initializedExperienceRef.current) {
-      initializedExperienceRef.current = true;
-      previousExperienceRef.current = activePersonality;
-
-      setMessages((current) => {
-        const hasConversation = current.some(
-          (message) => message.role === "user"
-        );
-
-        if (hasConversation) return current;
-
-        return [
-          {
-            id: "sys1",
-            role: "assistant",
-            text: experience.greeting,
-            personality: activePersonality,
-          },
-        ];
-      });
-
+    // Wait until the saved transcript and purchase ownership have both landed.
+    // Committing the first personality (often the encouraging fallback, or a
+    // cached experience) and then treating the real selection as a switch left
+    // the previous greeting on screen.
+    if (!transcriptLoaded || purchasesReady === false) return;
+    const result = reconcileExperienceThread(
+      messages,
+      activePersonality,
+      appliedPersonalityRef.current,
+      experienceGreetings
+    );
+    appliedPersonalityRef.current = result.previousPersonality as PersonalityKey;
+    if (result.messages !== messages) {
+      setMessages(result.messages);
       return;
     }
+    void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
+  }, [messages, transcriptLoaded, purchasesReady, activePersonality, transcriptOwner, experienceGreetings]);
 
-    if (previousExperienceRef.current === activePersonality) {
-      return;
-    }
-
-    previousExperienceRef.current = activePersonality;
-
-    setMessages((current) => [
-      ...current,
-      {
-        id: `mode-${Date.now()}`,
-        role: "system",
-        text: `${experience.label} Nova activated — ${experience.switchMessage}`,
-        personality: activePersonality,
-      },
-    ]);
-  }, [activePersonality]);
+  const visibleMessages = (!transcriptLoaded || purchasesReady === false)
+    ? []
+    : reconcileExperienceThread(
+        messages,
+        activePersonality,
+        appliedPersonalityRef.current,
+        experienceGreetings
+      ).messages;
 
   useEffect(() => {
-    const showSub = Keyboard.addListener("keyboardDidShow", () => {
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const revealLatest = () => {
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
+    };
+    const showSub = Keyboard.addListener(showEvent, () => {
+      setKeyboardOpen(true);
+      setChromeOpen(false);
+      revealLatest();
     });
-    return () => showSub.remove();
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
   }, []);
 
   useEffect(() => {
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
-  }, [messages]);
+  }, [visibleMessages]);
 
   const visibleError = error;
   const aiLimitReached = !aiPlanLoading && questionsRemaining <= 0;
 
-  const lastMessage = messages[messages.length - 1];
+  const lastMessage = visibleMessages[visibleMessages.length - 1];
   const inArchiveEnding = lastMessage?.archiveFramed === true && lastMessage.text.endsWith(CHAPTER_PROMPT);
 
   const presentMeteredAsk = useCallback(async (
@@ -1900,10 +1949,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       setError(apiRes.error || "Something went wrong.");
       setErrorCode(apiRes.data?.code ?? null);
       const heard = apiRes.data?.transcript?.trim();
-      if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId) {
+      if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId && !heard) {
         setMessages(current => current.filter(message => message.id !== existingMessageId));
         setInput(current => current || fallbackText);
-      } else if (heard && apiRes.data?.code !== "AI_MONTHLY_LIMIT_REACHED") {
+      } else if (!existingMessageId && heard && apiRes.data?.code !== "AI_MONTHLY_LIMIT_REACHED") {
         setInput(current => current || heard);
       }
       if (apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED") {
@@ -2116,7 +2165,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           const followingArchive = lastMessage?.role === "assistant" && lastMessage.novaIntrusion === true;
           archive = await resolveArchiveReply(trimmed, inArchiveEnding, followingArchive, archiveOwner);
           if (!archive && isLegacyArchiveQuestion(trimmed, followingArchive)) {
-            localReply = await resolveLocalArgReply(trimmed, messages, archiveOwner);
+            localReply = await resolveLocalArgReply(trimmed, visibleMessages, archiveOwner);
           }
           if (localReply) {
             archive = localReply === ARG_ACT1_FINALE_REPLY
@@ -2199,7 +2248,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       lastMessage,
       refreshCoins,
       refreshArchiveOwnership,
-      messages,
+      visibleMessages,
         onServerQuizAchievementsEligible,
       askAchievementsServerBacked,
       refreshServerAskAchievements,
@@ -2225,6 +2274,81 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     }
   };
 
+  const holdVoiceClip = (clip: VoiceClip) => {
+    heldVoiceRef.current = clip;
+    setVoiceRetryReady(true);
+  };
+
+  const clearHeldVoice = () => {
+    heldVoiceRef.current = null;
+    setVoiceRetryReady(false);
+  };
+
+  const sendVoiceClip = async (clip: VoiceClip) => {
+    if (sendLock.current) {
+      holdVoiceClip(clip);
+      return;
+    }
+    if (await blockLiveTutoring()) {
+      holdVoiceClip(clip);
+      return;
+    }
+    if (aiLimitReached) {
+      holdVoiceClip(clip);
+      setError("You've reached the Nova AI question limit for this period.");
+      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+      return;
+    }
+    if (!isOnline()) {
+      holdVoiceClip(clip);
+      setErrorCode("VOICE_TRANSCRIPT_FAILED");
+      setError("You're offline. This recording is still here. Tap Retry when Nova reconnects.");
+      return;
+    }
+    sendLock.current = true;
+    setLoading(true);
+    setTranscribing(true);
+    setVoiceRetryReady(false);
+    setError(null);
+    setErrorCode(null);
+    stopSpeaking();
+    setSpeaking(false);
+    try {
+      const askedAt = Date.now();
+      const transcribed = await callTranscribeApi(accountToken, clip);
+      if (currentAccount.current !== accountId) return;
+      const plan = planVoiceTurn({
+        ok: transcribed.ok,
+        transcript: transcribed.transcript,
+      });
+      if (plan.retry || !plan.transcript) {
+        holdVoiceClip(clip);
+        setErrorCode("VOICE_TRANSCRIPT_FAILED");
+        setError(VOICE_RETRY_MESSAGE);
+        return;
+      }
+      clearHeldVoice();
+      const userId = `voice-${askedAt}`;
+      setMessages((current) => (
+        current.some((message) => message.id === userId)
+          ? current
+          : [...current, { id: userId, role: "user" as const, text: plan.transcript }]
+      ));
+      setTranscribing(false);
+      const apiRes = await callAskApi(plan.transcript, activePersonality, accountToken);
+      if (currentAccount.current !== accountId) return;
+      await presentMeteredAsk(apiRes, plan.transcript, userId, askedAt);
+    } catch {
+      holdVoiceClip(clip);
+      setErrorCode("VOICE_TRANSCRIPT_FAILED");
+      setError(VOICE_RETRY_MESSAGE);
+    } finally {
+      sendLock.current = false;
+      setLoading(false);
+      setTranscribing(false);
+    }
+  };
+
   const submitRecording = async () => {
     const active = recordingRef.current;
     recordingRef.current = null;
@@ -2242,35 +2366,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       setError("We couldn't hear a question. Try again, or type it.");
       return;
     }
-    if (sendLock.current) return;
-    if (await blockLiveTutoring()) return;
-    if (aiLimitReached) {
-      setError("You've reached the Nova AI question limit for this period.");
-      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
-      return;
-    }
-    if (!isOnline()) {
-      setError("You're offline. This recording was not sent. Ask again when Nova reconnects.");
-      return;
-    }
-    sendLock.current = true;
-    setLoading(true);
-    setError(null);
-    setErrorCode(null);
-    stopSpeaking();
-    setSpeaking(false);
-    try {
-      const askedAt = Date.now();
-      const apiRes = await callAskApi("", activePersonality, accountToken, clip);
-      if (currentAccount.current !== accountId) return;
-      await presentMeteredAsk(apiRes, "", null, askedAt);
-    } catch (voiceError: any) {
-      setErrorCode(null);
-      setError(voiceError?.message || "Something went wrong.");
-    } finally {
-      sendLock.current = false;
-      setLoading(false);
-    }
+    await sendVoiceClip(clip);
   };
 
   submitRecordingRef.current = submitRecording;
@@ -2304,6 +2400,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       setSpeaking(false);
       const next = await beginRecording();
       recordingRef.current = next;
+      clearHeldVoice();
       setRecording(true);
       setError(null);
       setErrorCode(null);
@@ -2323,7 +2420,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
     if (item.role === "system") {
       const systemExperience = getPersonalityOption(
-        item.personality ?? activePersonality
+        bubblePersonality(item.personality)
       );
 
       return (
@@ -2358,7 +2455,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     }
 
     const bubbleExperience = getPersonalityOption(
-      item.personality ?? activePersonality
+      bubblePersonality(item.personality)
     );
     const align = isUser ? "flex-end" : "flex-start";
 
@@ -2524,144 +2621,115 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const aiUsageWidth = `${aiUsedPercent}%` as `${number}%`;
   const aiResetLabel = prettyPeriodEnd(aiPeriodEnd);
+  const consentCard = askConsentCard({
+    granted: !!privacy.granted,
+    eligible: !!privacy.eligible,
+    checked: privacy.checked !== false,
+    failure: privacy.failure || "",
+    hasAccount: !!accountToken,
+  });
+  const closePrivacySheet = () => {
+    setPrivacySheet(null);
+    setEraseState("idle");
+  };
 
   return (
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={115}
+        keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 56 : 0}
       >
         <View style={{ flex: 1, minHeight: 0 }}>
-          <View style={{ flex: 1, minHeight: 0 }}>
-            <View
-              style={{
-                padding: 12,
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "flex-end",
-              }}
-            >
-              <View style={{ flex: 1, paddingRight: 12 }}>
-                <Text
-                  style={{
-                    color: tokens.text,
-                    fontWeight: "800",
-                    fontSize: 20,
-                  }}
-                >
-                  Ask Nova
-                </Text>
-
-                <View style={S.headerExperienceRow}>
-                  <View
-                    style={[
-                      S.headerExperienceBadge,
-                      {
-                        borderColor: activeExperience.accent,
-                        backgroundColor: tokens.isDark
-                          ? activeExperience.tintDark
-                          : activeExperience.tintLight,
-                      },
-                    ]}
+            {!keyboardOpen && (
+              <View style={{ paddingHorizontal: 12, paddingTop: 6 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={chromeOpen ? "Hide Ask details" : "Show Ask details"}
+                    onPress={() => setChromeOpen((open) => !open)}
+                    style={{
+                      flex: 1,
+                      minHeight: 44,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      borderWidth: 1,
+                      borderColor: activeExperience.accent,
+                      borderRadius: 999,
+                      paddingHorizontal: 12,
+                      backgroundColor: tokens.isDark ? activeExperience.tintDark : activeExperience.tintLight,
+                    }}
                   >
-                    <Ionicons
-                      name={activeExperience.icon as any}
-                      size={13}
-                      color={activeExperience.accent}
-                    />
-                    <Text
-                      style={[
-                        S.headerExperienceText,
-                        { color: activeExperience.accent },
-                      ]}
-                    >
+                    <Ionicons name={activeExperience.icon as any} size={16} color={activeExperience.accent} />
+                    <Text numberOfLines={1} style={{ flex: 1, color: tokens.text, fontWeight: "800" }}>
                       {activeExperience.label} Nova
+                      {privacy.granted
+                        ? ` · ${aiPlanLoading ? "Updating…" : `${questionsRemaining} of ${monthlyQuestionLimit} left`}`
+                        : ""}
                     </Text>
-                  </View>
-                </View>
-
-                <Text
-                  style={{
-                    color: tokens.cardText,
-                    fontWeight: "600",
-                    fontSize: 11,
-                    marginTop: 4,
-                  }}
-                >
-                  {memoryText}
-                </Text>
-              </View>
-            </View>
-
-            <View style={{ paddingHorizontal: 12, paddingVertical: 6, gap: 6 }}>
-              <Text style={{ color: tokens.text }}>
-                {privacy.granted ? "Online tutoring is on." : "Study locally with Discover, practice tools and story clues."}
-              </Text>
-              <Pressable accessibilityRole="button" onPress={() => setShowPrivacy(open => !open)}>
-                <Text style={{ color: tokens.accent }}>AI privacy</Text>
-              </Pressable>
-              {accountToken && privacy.eligible && !privacy.granted && privacy.failure !== "ineligible" ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Turn on online tutoring"
-                  disabled={privacy.busy}
-                  onPress={() => setShowPrivacy(true)}
-                >
-                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Turn on online tutoring</Text>
-                </Pressable>
-              ) : null}
-              {accountToken && privacy.failure === "unavailable" ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Try AI privacy again"
-                  disabled={privacy.busy}
-                  onPress={() => void privacy.change("GET")}
-                >
-                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Try AI privacy again</Text>
-                </Pressable>
-              ) : null}
-              {accountToken && privacy.failure === "ineligible" ? (
-                <Text style={{ color: tokens.text }}>
-                  {ASK_NOT_ENABLED} {ASK_NOT_ENABLED_NEXT}
-                </Text>
-              ) : null}
-              {showPrivacy && <View style={{ gap: 6 }}>
-                <Text style={{ color: tokens.text }}>
-                  Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. If you ask by voice, that recording is sent so it can be transcribed into your question. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
-                </Text>
-                {privacy.eligible && !privacy.granted && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("PUT")}>
-                  <Text style={{ color: tokens.accent }}>Allow sharing with OpenAI</Text>
-                </Pressable>}
-                {accountToken && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")}>
-                  <Text style={{ color: tokens.accent }}>Withdraw AI permission</Text>
-                </Pressable>}
-                {accountToken && <View style={{ gap: 6 }}>
-                  <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
-                    if (!accountId) return;
-                    if (eraseState !== "confirm") { setEraseState("confirm"); return; }
-                    setEraseState("working");
-                    try {
-                      await clearAskMemory(accountToken, accountId);
-                      await clearAskTranscript(accountId);
-                      if (currentAccount.current !== accountId) return;
-                      setMessages([]); setEraseState("done");
-                    } catch { setEraseState("failed"); }
-                  }}>
-                    <Text style={{ color: tokens.accent }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
+                    <Ionicons name={chromeOpen ? "chevron-up" : "chevron-down"} size={18} color={activeExperience.accent} />
                   </Pressable>
-                  {eraseState === "confirm" && <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
-                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
-                  </Pressable>}
-                  {eraseState === "done" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text>}
-                  {eraseState === "failed" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text>}
-                </View>}
-                <Pressable accessibilityRole="button" onPress={() => { setShowPrivacy(false); setEraseState("idle"); }}>
-                  <Text style={{ color: tokens.accent }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
-                </Pressable>
-                {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
-              </View>}
-            </View>
+                  {privacy.granted ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="AI privacy"
+                      onPress={() => setPrivacySheet("manage")}
+                      style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+                    >
+                      <Ionicons name="shield-checkmark-outline" size={22} color={tokens.accent} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            )}
+            {consentCard.kind !== "hidden" ? (
+              <View
+                style={{
+                  marginHorizontal: 12,
+                  marginTop: 8,
+                  borderWidth: 1,
+                  borderColor: tokens.border,
+                  borderRadius: 16,
+                  padding: 14,
+                  gap: 10,
+                  backgroundColor: tokens.isDark ? "rgba(2,6,23,0.55)" : "rgba(255,255,255,0.72)",
+                }}
+              >
+                <Text style={{ color: tokens.text, fontSize: 15, lineHeight: 21 }}>{consentCard.line}</Text>
+                {consentCard.kind === "offer" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Turn on online tutoring"
+                    disabled={privacy.busy}
+                    onPress={() => setPrivacySheet("consent")}
+                    style={{
+                      minHeight: 48,
+                      borderRadius: 12,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: tokens.accent,
+                      opacity: privacy.busy ? 0.6 : 1,
+                    }}
+                  >
+                    <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Turn on online tutoring</Text>
+                  </Pressable>
+                ) : null}
+                {privacy.failure === "unavailable" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Try AI privacy again"
+                    disabled={privacy.busy}
+                    onPress={() => void privacy.change("GET")}
+                    style={{ minHeight: 44, justifyContent: "center" }}
+                  >
+                    <Text style={{ color: tokens.accent, fontWeight: "800" }}>Try AI privacy again</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+            {!keyboardOpen && chromeOpen ? (
+            <ScrollView style={{ maxHeight: 240 }} keyboardShouldPersistTaps="handled">
             {privacy.granted && (
               <Pressable
                 onPress={() => setUsageExpanded((current) => !current)}
@@ -2832,6 +2900,46 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 }
               }}
             />
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: spokenReplies }}
+              accessibilityLabel={spokenReplies ? "Read answers aloud, on" : "Read answers aloud, off"}
+              onPress={() => {
+                const next = !spokenRepliesRef.current;
+                spokenRepliesRef.current = next;
+                setSpokenReplies(next);
+                void saveSpokenReplies(next);
+                if (!next) {
+                  stopSpeaking();
+                  setSpeaking(false);
+                  return;
+                }
+                const latest = [...visibleMessages].reverse().find(
+                  (message) => message.role === "assistant" && message.text.trim()
+                );
+                if (latest) {
+                  setSpeaking(true);
+                  void speakAnswer(latest.text, () => setSpeaking(false));
+                }
+              }}
+              style={{
+                minHeight: 44,
+                marginHorizontal: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <Text style={{ color: tokens.text, fontWeight: "700" }}>Read answers aloud</Text>
+              <Text style={{ color: spokenReplies ? tokens.accent : tokens.cardText, fontWeight: "800" }}>
+                {spokenReplies ? "On" : "Off"}
+              </Text>
+            </Pressable>
+            <Text style={{ color: tokens.cardText, fontSize: 12, marginHorizontal: 12, marginBottom: 8 }}>
+              {memoryText}
+            </Text>
+            </ScrollView>
+            ) : null}
 
             <FlatList
               ref={listRef}
@@ -2839,7 +2947,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 flex: 1,
                 minHeight: 0,
               }}
-              data={messages}
+              data={visibleMessages}
               keyExtractor={(m) => m.id}
               renderItem={renderItem}
               contentContainerStyle={{
@@ -2856,7 +2964,26 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               }
               onScrollBeginDrag={Keyboard.dismiss}
               ListFooterComponent={
-                loading ? (
+                recording || transcribing ? (
+                  <View style={{ alignItems: "flex-end", paddingHorizontal: 12, marginVertical: 6 }}>
+                    <View
+                      accessibilityLiveRegion="polite"
+                      style={{
+                        maxWidth: "88%",
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        borderColor: tokens.border,
+                        paddingHorizontal: 12,
+                        paddingVertical: 11,
+                        backgroundColor: tokens.isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.06)",
+                      }}
+                    >
+                      <Text style={{ color: tokens.text, fontWeight: "700" }}>
+                        {recording ? VOICE_RECORDING_STATUS : VOICE_TRANSCRIBING_STATUS}
+                      </Text>
+                    </View>
+                  </View>
+                ) : loading ? (
                   <NovaThinking
                     key={activeExperience.key}
                     experience={activeExperience}
@@ -2866,42 +2993,20 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               keyboardShouldPersistTaps="handled"
             />
 
-            <View style={{ padding: 10 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8, gap: 12 }}>
+            <View style={{ paddingHorizontal: 10, paddingTop: 4, paddingBottom: 8 }}>
+              {speaking ? (
                 <Pressable
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: spokenReplies }}
-                  accessibilityLabel="Read answers aloud"
+                  accessibilityRole="button"
+                  accessibilityLabel="Stop reading"
                   onPress={() => {
-                    const next = !spokenRepliesRef.current;
-                    spokenRepliesRef.current = next;
-                    setSpokenReplies(next);
-                    void saveSpokenReplies(next);
-                    if (!next) {
-                      stopSpeaking();
-                      setSpeaking(false);
-                    }
+                    stopSpeaking();
+                    setSpeaking(false);
                   }}
-                  style={{ minHeight: 44, justifyContent: "center", flex: 1 }}
+                  style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-end", marginBottom: 8 }}
                 >
-                  <Text style={{ color: tokens.text, fontWeight: "700" }}>
-                    {spokenReplies ? "Read answers aloud" : "Answers stay as text"}
-                  </Text>
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Stop</Text>
                 </Pressable>
-                {speaking ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Stop reading"
-                    onPress={() => {
-                      stopSpeaking();
-                      setSpeaking(false);
-                    }}
-                    style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 8 }}
-                  >
-                    <Text style={{ color: tokens.accent, fontWeight: "800" }}>Stop</Text>
-                  </Pressable>
-                ) : null}
-              </View>
+              ) : null}
               {!online ? (
                 <Text accessibilityLiveRegion="polite" style={{ color: tokens.text, marginBottom: 8 }}>
                   You're offline. Saved answers stay on this screen. New questions, including voice, wait until Nova reconnects.
@@ -2909,7 +3014,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               ) : null}
               {recording ? (
                 <Text style={{ color: tokens.text, marginBottom: 8 }}>
-                  Listening… tap the microphone again to send. Recording stops after one minute.
+                  {VOICE_RECORDING_STATUS} Recording stops after one minute.
                 </Text>
               ) : null}
               {discoveryPrompt && (
@@ -3024,6 +3129,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                         ? "Your guest Nova AI trial is complete."
                         : errorCode === "AI_MONTHLY_LIMIT_REACHED"
                         ? "You've reached this period's Nova AI limit."
+                        : errorCode === "VOICE_TRANSCRIPT_FAILED"
+                        ? "We couldn't transcribe that recording."
                         : errorCode === "MIC_DENIED"
                         ? "Voice input is unavailable."
                         : "Nova could not answer that just now."}
@@ -3049,12 +3156,26 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                         </Text>
                       </Pressable>
                     ) : null}
+                    {voiceRetryReady ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry recording"
+                        onPress={() => {
+                          const clip = heldVoiceRef.current;
+                          if (clip) void sendVoiceClip(clip);
+                        }}
+                        style={{ marginTop: 8, minHeight: 44, justifyContent: "center" }}
+                      >
+                        <Text style={{ color: "#FDE68A", fontWeight: "800" }}>Retry</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
 
                   <Pressable
                     onPress={() => {
                       setError(null);
                       setErrorCode(null);
+                      clearHeldVoice();
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Dismiss error"
@@ -3069,9 +3190,87 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 </View>
               ) : null}
             </View>
-          </View>
         </View>
       </KeyboardAvoidingView>
+      <Modal
+        visible={privacySheet != null}
+        transparent
+        animationType="slide"
+        onRequestClose={closePrivacySheet}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close AI privacy"
+          onPress={closePrivacySheet}
+          style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.55)" }}
+        >
+          <Pressable
+            onPress={(event) => event.stopPropagation()}
+            style={{
+              borderTopLeftRadius: 20,
+              borderTopRightRadius: 20,
+              paddingHorizontal: 18,
+              paddingTop: 16,
+              paddingBottom: Math.max(24, insets.bottom + 16),
+              gap: 12,
+              backgroundColor: tokens.isDark ? "#071018" : "#f8fafc",
+            }}
+          >
+            <Text style={{ color: tokens.text, fontWeight: "900", fontSize: 18 }}>AI privacy</Text>
+            <Text style={{ color: tokens.text, fontSize: 15, lineHeight: 22 }}>{ASK_PRIVACY_NOTICE}</Text>
+            {privacySheet === "consent" && privacy.eligible && !privacy.granted ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={privacy.busy}
+                onPress={() => void privacy.change("PUT")}
+                style={{
+                  minHeight: 48,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: tokens.accent,
+                  opacity: privacy.busy ? 0.6 : 1,
+                }}
+              >
+                <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Allow sharing with OpenAI</Text>
+              </Pressable>
+            ) : null}
+            {privacySheet === "manage" && accountToken ? (
+              <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")} style={{ minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ color: tokens.accent, fontWeight: "800" }}>Withdraw AI permission</Text>
+              </Pressable>
+            ) : null}
+            {privacySheet === "manage" && accountToken ? (
+              <View style={{ gap: 6 }}>
+                <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
+                  if (!accountId) return;
+                  if (eraseState !== "confirm") { setEraseState("confirm"); return; }
+                  setEraseState("working");
+                  try {
+                    await clearAskMemory(accountToken, accountId);
+                    await clearAskTranscript(accountId);
+                    if (currentAccount.current !== accountId) return;
+                    setMessages([]); setEraseState("done");
+                  } catch { setEraseState("failed"); }
+                }}>
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
+                </Pressable>
+                {eraseState === "confirm" ? (
+                  <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
+                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
+                  </Pressable>
+                ) : null}
+                {eraseState === "done" ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text> : null}
+                {eraseState === "failed" ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text> : null}
+              </View>
+            ) : null}
+            <Pressable accessibilityRole="button" onPress={closePrivacySheet} style={{ minHeight: 44, justifyContent: "center" }}>
+              <Text style={{ color: tokens.accent, fontWeight: "800" }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
+            </Pressable>
+            {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </LinearGradient>
   );
 }

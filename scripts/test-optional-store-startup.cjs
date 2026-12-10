@@ -316,7 +316,8 @@ async function shop() {
   await subscribe({appleProductId:skus[0]});
   assert.equal(notices.at(-1)[0], 'Online tutoring is unavailable');
   const buy = shopHandler('moneyBuy', {
-    ...env, isComingSoon: () => false, isPhysicalMerchItem: () => false, ONE_TIME_UNAVAILABLE_COPY:'Unavailable',
+    ...env, isComingSoon: () => false, isComingLaterPlushie: () => false,
+    isPhysicalMerchItem: () => false, ONE_TIME_UNAVAILABLE_COPY:'Unavailable',
   });
   for (const category of ['coin_pack','theme','cursor','companions','ask_memory','ask_personality','bundle']) {
     await buy({category});

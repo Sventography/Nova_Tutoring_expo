@@ -1,6 +1,8 @@
 import React, { useCallback, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { DISCOVERIES, INTERESTS, type Interest } from "./_lib/discoveryModel";
 import { useTheme } from "./context/ThemeContext";
@@ -31,6 +33,7 @@ function Settings({owner, lesson}: {owner:string|null; lesson?:string}) {
   const { level } = useIsland();
   const { tokens } = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [prefs,setPrefs] = useState<Preferences|null>(null);
   const [status,setStatus] = useState("");
   const [busy,setBusy] = useState(false);
@@ -62,11 +65,11 @@ function Settings({owner, lesson}: {owner:string|null; lesson?:string}) {
   const ink={color:tokens.text};
   const button=(label:string, action:()=>void, disabled=false, selected?:boolean) =>
     <Pressable key={label} accessibilityRole="button" accessibilityState={{disabled,selected}} disabled={disabled}
-      onPress={action} style={{padding:11,borderWidth:1,borderRadius:10,borderColor:selected?tokens.accent:tokens.border,backgroundColor:tokens.card,opacity:disabled?0.65:1}}>
+      onPress={action} style={{padding:11,minHeight:BACK_TAP_TARGET,justifyContent:"center",borderWidth:1,borderRadius:10,borderColor:selected?tokens.accent:tokens.border,backgroundColor:tokens.card,opacity:disabled?0.65:1}}>
       <Text style={ink}>{selected?"✓ ":""}{label}</Text></Pressable>;
   const selected=prefs ? themes(prefs) : [];
   const names=(ids:Interest[])=>ids.map(id=>INTERESTS.find(([key])=>key===id)?.[1]).join(", ");
-  return <ScrollView style={{backgroundColor:tokens.bg}} contentContainerStyle={{padding:18,gap:12}}>
+  return <ScrollView style={{backgroundColor:tokens.bg}} contentContainerStyle={{padding:18,paddingTop:topSafePadding(insets.top, 18),gap:12}}>
     {button("Return",()=>router.canGoBack()?router.back():router.replace("/island" as never))}
     <Text accessibilityRole="header" style={{...ink,fontSize:24,fontWeight:"700"}}>Island interest garden</Text>
     <Text style={ink}>Your private space on this device. Choose interests here, then visit their districts on My Island. New exhibits appear at Island levels 3, 6 and 10.</Text>

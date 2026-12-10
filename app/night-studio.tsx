@@ -3,6 +3,8 @@ import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View,
 import { Audio } from "expo-av";
 import * as FileSystem from "expo-file-system/legacy";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { useCoins } from "./context/CoinsContext";
 import { useTheme } from "./context/ThemeContext";
 import { useUser } from "./context/UserContext";
@@ -40,6 +42,7 @@ export default function NightStudioScreen() {
 
 function NightStudioBody({ owner }: { owner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { tokens } = useTheme();
   const { coins, refreshCoins } = useCoins();
   const key = studioKey(owner);
@@ -140,7 +143,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   const card = { backgroundColor: tokens.card, borderColor: tokens.border };
 
   return (
-    <ScrollView contentContainerStyle={styles.page} style={{ backgroundColor: tokens.bg }}>
+    <ScrollView contentContainerStyle={[styles.page, { paddingTop: topSafePadding(insets.top, 18) }]} style={{ backgroundColor: tokens.bg }}>
       <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace("/discover")} style={styles.back}>
         <Text style={ink}>Back</Text>
       </Pressable>
@@ -558,7 +561,7 @@ async function playKey(key: number) {
 
 const styles = StyleSheet.create({
   page: { padding: 18, paddingBottom: 48, gap: 12, maxWidth: 720, alignSelf: "center", width: "100%" },
-  back: { minHeight: 44, justifyContent: "center" },
+  back: { minHeight: BACK_TAP_TARGET, justifyContent: "center" },
   title: { fontSize: 32, fontWeight: "700" },
   heading: { fontSize: 20, fontWeight: "700" },
   kicker: { fontSize: 12, letterSpacing: 1 },
