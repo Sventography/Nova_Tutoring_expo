@@ -72,7 +72,6 @@ import { canonId } from "../_lib/canonId";
 import {
   COMING_SOON_PLUSHIE_LABEL,
   isComingLaterPlushie,
-  sortShopItemsPlushiesLast,
 } from "../_lib/comingLaterPlushie";
 
 import { MERCH_CHECKOUT_UNAVAILABLE, checkMerchAvailability, merchAppCheckoutEnabled, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
@@ -922,16 +921,14 @@ function Card({
   comingSoon,
   legendary = false,
   legendaryPalette,
-  disabled = false,
-  accessibilityLabel,
+  muted = false,
 }: {
   children: React.ReactNode;
   color: string;
   comingSoon?: boolean;
   legendary?: boolean;
   legendaryPalette?: LegendaryPalette;
-  disabled?: boolean;
-  accessibilityLabel?: string;
+  muted?: boolean;
 }) {
   const { tokens } = useTheme();
 
@@ -1014,25 +1011,22 @@ function Card({
 
   return (
     <View
-      accessible={disabled ? true : undefined}
-      accessibilityState={disabled ? { disabled: true } : undefined}
-      accessibilityLabel={disabled ? accessibilityLabel : undefined}
       style={{
         width: "48%",
         borderRadius: 14,
         padding: 12,
         borderWidth: 1,
-        borderColor: disabled ? "rgba(148,163,184,0.7)" : color,
-        backgroundColor: disabled
+        borderColor: muted ? "rgba(148,163,184,0.7)" : color,
+        backgroundColor: muted
           ? "rgba(71,85,105,0.38)"
           : tokens.isDark
           ? "rgba(255,255,255,0.03)"
           : "rgba(255,255,255,0.60)",
-        opacity: disabled ? 1 : comingSoon ? 0.62 : 1,
+        opacity: muted ? 1 : comingSoon ? 0.62 : 1,
       }}
     >
       <View style={{ position: "relative" }}>
-        {comingSoon && !disabled ? <ComingSoonRibbon /> : null}
+        {comingSoon && !muted ? <ComingSoonRibbon /> : null}
         {children}
       </View>
     </View>
@@ -2318,6 +2312,7 @@ function ShopCatalog() {
 
   const themeSectionY = useRef<number>(0);
   const cursorSectionY = useRef<number>(0);
+  const coinPacksSectionY = useRef<number>(0);
 
   const themePulse = useRef(new Animated.Value(0)).current;
   const cursorPulse = useRef(new Animated.Value(0)).current;
@@ -2496,6 +2491,13 @@ function ShopCatalog() {
     track("shop_scroll_to_section", { y, ...meta });
     scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
     if (meta?.section) runPulse(meta.section);
+  };
+
+  const scrollToCoinPacks = () => {
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, coinPacksSectionY.current - 12),
+      animated: true,
+    });
   };
 
   useEffect(() => {
@@ -3498,7 +3500,7 @@ function ShopCatalog() {
     setNeed(1000);
     setShowInsufficient(true);
     track("shop_modal_insufficient_shown", { needed: 1000, via: "quick_row" });
-    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
+    setTimeout(() => scrollToCoinPacks(), 50);
   }
 
   const groups = useMemo(() => {
@@ -3514,7 +3516,7 @@ function ShopCatalog() {
       ask_personality: [],
     };
 
-    for (const it of sortShopItemsPlushiesLast(catalog)) {
+    for (const it of catalog) {
       byCat[it.category].push(it);
     }
     return byCat;
@@ -3930,17 +3932,17 @@ function ShopCatalog() {
         key={it.id}
         color={color}
         comingSoon={locked || checkoutClosed}
-        disabled={comingLater}
-        accessibilityLabel={
-          comingLater ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}` : undefined
-        }
+        muted={comingLater}
       >
         {src ? (
           <Pressable
-            accessibilityState={comingLater ? { disabled: true } : undefined}
+            accessibilityRole={comingLater ? "button" : undefined}
             accessibilityLabel={
-              comingLater ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}` : undefined
+              comingLater
+                ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}, not available yet`
+                : undefined
             }
+            accessibilityHint={comingLater ? "Opens details" : undefined}
             onPress={() => onOpenDetail?.(detailItemForDisplay)}
             onLongPress={() => onOpenDetail?.(detailItemForDisplay)}
             delayLongPress={180}
@@ -3985,13 +3987,13 @@ function ShopCatalog() {
         ) : null}
 
         <Pressable
-          accessibilityRole={comingLater ? "text" : "button"}
-          accessibilityState={comingLater ? { disabled: true } : undefined}
+          accessibilityRole="button"
           accessibilityLabel={
             comingLater
-              ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}`
+              ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}, not available yet`
               : "View " + it.title + " details"
           }
+          accessibilityHint={comingLater ? "Opens details" : undefined}
           onPress={() => onOpenDetail?.(detailItemForDisplay)}
           style={{ minHeight: 32, justifyContent: "center" }}
         >
@@ -4367,12 +4369,6 @@ function ShopCatalog() {
           )
         ) : comingLater || checkoutClosed ? (
           <View
-            accessible={comingLater}
-            accessibilityRole={comingLater ? "text" : undefined}
-            accessibilityState={comingLater ? { disabled: true } : undefined}
-            accessibilityLabel={
-              comingLater ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}` : undefined
-            }
             style={{
               alignItems: "center",
               paddingVertical: 10,
@@ -5544,20 +5540,26 @@ function ShopCatalog() {
           )}
         </Section>
 
-        <Section title="Coin Packs">
-          <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
-            {NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}
-          </Text>
-          {groups.coin_pack.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.coin_pack,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
+        <View
+          onLayout={(e) => {
+            coinPacksSectionY.current = e.nativeEvent.layout.y;
+          }}
+        >
+          <Section title="Coin Packs">
+            <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
+              {NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}
+            </Text>
+            {groups.coin_pack.map((it) =>
+              renderItem(
+                it,
+                CATEGORY_BORDER.coin_pack,
+                undefined,
+                setDetailItem,
+                tokens
+              )
+            )}
+          </Section>
+        </View>
 
         <Section title="Plushies">
           {groups.plushies.map((it) =>
@@ -5663,7 +5665,7 @@ function ShopCatalog() {
         onClose={() => setShowInsufficient(false)}
         onGotoCoins={() => {
           setShowInsufficient(false);
-          scrollRef.current?.scrollToEnd({ animated: true });
+          scrollToCoinPacks();
         }}
       />
 

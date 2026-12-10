@@ -11,17 +11,3 @@ export function isComingLaterPlushie(
   const id = typeof it.id === "string" ? it.id : "";
   return id.startsWith("plushie_") || id.includes("_plushie");
 }
-
-/** Stable partition: everything else keeps its order, then plushies in their order. */
-export function sortShopItemsPlushiesLast<T>(items: readonly T[]): T[] {
-  const rest: T[] = [];
-  const plushies: T[] = [];
-  for (const item of items) {
-    if (isComingLaterPlushie(item as { category?: string | null; id?: string | null })) {
-      plushies.push(item);
-    } else {
-      rest.push(item);
-    }
-  }
-  return rest.concat(plushies);
-}

@@ -18,7 +18,7 @@ const helperJs = ts.transpileModule(helperSource, {
 }).outputText;
 const helperExports = {};
 vm.runInNewContext(helperJs, { exports: helperExports, module: { exports: helperExports } });
-const { isComingLaterPlushie, sortShopItemsPlushiesLast, COMING_SOON_PLUSHIE_LABEL } = helperExports;
+const { isComingLaterPlushie, COMING_SOON_PLUSHIE_LABEL } = helperExports;
 
 assert.equal(COMING_SOON_PLUSHIE_LABEL, "Coming Soon!!");
 assert.equal(isComingLaterPlushie({ id: "plushie_star", category: "plushies" }), true);
@@ -29,30 +29,21 @@ assert.equal(isComingLaterPlushie({ id: "pillow_character", category: "tangibles
 assert.equal(isComingLaterPlushie({ id: "hoodie_nova", category: "clothing" }), false);
 assert.equal(isComingLaterPlushie(null), false);
 
-const mixed = [
-  { id: "plushie_nova_pajamas", category: "plushies" },
-  { id: "hoodie_nova", category: "clothing" },
-  { id: "plushie_star", category: "plushies" },
-  { id: "pillow_character", category: "tangibles" },
-  { id: "theme_starry", category: "theme" },
-  { id: "plushie_bunny_white", category: "plushies" },
-];
-assert.deepEqual(
-  Array.from(sortShopItemsPlushiesLast(mixed), (item) => item.id),
-  ["hoodie_nova", "pillow_character", "theme_starry", "plushie_nova_pajamas", "plushie_star", "plushie_bunny_white"]
-);
-
 const clothingAt = shop.indexOf('title="Clothing"');
 const coinsAt = shop.indexOf('title="Coin Packs"');
 const plushAt = shop.indexOf('title="Plushies"');
 assert.ok(clothingAt >= 0 && coinsAt > clothingAt, "other shop sections keep their order");
 assert.ok(plushAt > coinsAt, "plushies render after every other shop section");
 assert.equal(shop.indexOf('title="Plushies"'), shop.lastIndexOf('title="Plushies"'));
-assert.match(shop, /sortShopItemsPlushiesLast\(catalog\)/);
+assert.equal(shop.includes("scrollToEnd"), false, "coin jumps must not land on the trailing plushie section");
+assert.match(shop, /coinPacksSectionY\.current = e\.nativeEvent\.layout\.y/);
+assert.match(shop, /scrollTo\(\{\s*y: Math\.max\(0, coinPacksSectionY\.current - 12\),\s*animated: true,\s*\}\)/);
 assert.match(shop, /COMING_SOON_PLUSHIE_LABEL/);
-assert.match(shop, /accessibilityState=\{disabled \? \{ disabled: true \} : undefined\}/);
-assert.match(shop, /accessibilityState=\{comingLater \? \{ disabled: true \} : undefined\}/);
-assert.match(shop, /\$\{it\.title\}, \$\{COMING_SOON_PLUSHIE_LABEL\}/);
+assert.equal(shop.includes("accessibilityState={comingLater"), false);
+assert.equal(shop.includes("accessible={disabled"), false);
+assert.match(shop, /\$\{it\.title\}, \$\{COMING_SOON_PLUSHIE_LABEL\}, not available yet/);
+assert.match(shop, /accessibilityHint=\{comingLater \? "Opens details" : undefined\}/);
+assert.match(shop, /accessibilityRole=\{comingLater \? "button" : undefined\}/);
 assert.match(shop, /opacity: comingLater \? 0\.38/);
 
 const tree = ts.createSourceFile(shopPath, shop, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
