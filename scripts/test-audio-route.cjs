@@ -42,6 +42,26 @@ assert.ok(voice.includes("isLooping: true"));
 assert.ok(voice.includes('Platform.OS !== "ios"'));
 assert.ok(speak.includes("playsInSilentModeIOS") || voice.includes("playbackAudioMode()"));
 assert.ok(speak.includes("useApplicationAudioSession: true"));
+assert.match(voice, /Promise\.race/);
+assert.match(voice, /AUDIO_ROUTE_TIMEOUT_MS = 4_000/);
+assert.match(voice, /audio route change timed out/);
+assert.match(voice, /deleteAsync\(uri, \{ idempotent: true \}\)/);
+
+const primeB64 = voice.match(/const SPEAKER_PRIME_WAV =\s*"([^"]+)"/);
+assert.ok(primeB64, "speaker prime is an inline base64 WAV");
+const prime = Buffer.from(primeB64[1], "base64");
+assert.equal(prime.subarray(0, 4).toString("ascii"), "RIFF");
+assert.equal(prime.subarray(8, 12).toString("ascii"), "WAVE");
+assert.equal(prime.readUInt16LE(20), 1, "PCM");
+assert.equal(prime.readUInt16LE(22), 1, "mono");
+assert.equal(prime.readUInt32LE(24), 8000);
+assert.equal(prime.readUInt16LE(34), 8, "8-bit stays small");
+const primeSamples = prime.readUInt32LE(40);
+assert.ok(primeSamples / 8000 >= 1, "at least one second, so the loop is not restarted dozens of times a second");
+assert.equal(prime.length, 44 + primeSamples);
+for (let i = 44; i < prime.length; i += 1) {
+  assert.equal(prime[i], 128, "unsigned 8-bit silence is the zero level");
+}
 
 const root = path.join(__dirname, "..");
 const guitar = fs.readFileSync(path.join(root, "app/components/useGuitarVoices.ts"), "utf8");
