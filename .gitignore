@@ -16,6 +16,7 @@ ios/build/
 android/.gradle/
 android/app/build/
 *.keystore
+*.jks
 
 # Misc
 .DS_Store
@@ -28,8 +29,8 @@ android/app/build/
 backup.bundle
 credentials.json
 token.json
-# Play Console service account for `eas submit --profile play`. Do not commit the key.
-secrets/google-play-service-account.json
+# Play Console keys and local signing material. Do not commit.
+secrets/
 dev_script_dump.txt
 .env
 .env.*
