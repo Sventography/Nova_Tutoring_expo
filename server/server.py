@@ -2453,11 +2453,14 @@ def _release_reserved_ask(quota_is_guest, request_id, error_code):
     )
 
 
-# OpenAI-style keys (sk-* and sk-proj-*), Bearer tokens, and long
-# base64 / base64url blobs. Ordinary words and the audio marker stay.
+# OpenAI keys (sk- / sk-proj-), Bearer tokens, JWTs, underscore-style
+# keys (including short ones), and long base64 blobs. A leading word
+# boundary keeps ordinary words such as "task-" in the log.
 _PROVIDER_SECRET = re.compile(
-  r"sk-(?:proj-)?[A-Za-z0-9*._~+/=-]{8,}"
+  r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"
+  r"|\bsk-(?:proj-)?[A-Za-z0-9*._~+/=-]{8,}"
   r"|\bBearer\s+[A-Za-z0-9*._~+/=-]{8,}"
+  r"|\b(?:sk_live_|sk_test_|rk_live_|whsec_|sb_secret_|sb_publishable_|re_|AIza)[A-Za-z0-9_-]*"
   r"|\b[A-Za-z0-9+/]{40,}={0,2}(?!\w)"
   r"|\b[A-Za-z0-9_-]{48,}(?!\w)",
   re.IGNORECASE,

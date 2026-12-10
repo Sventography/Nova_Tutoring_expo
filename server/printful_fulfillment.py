@@ -663,16 +663,20 @@ def _mark_manual(order, reason, *, update_order, notify_owner) -> None:
 
 
 def _mark_failed(order, reason, *, update_order, notify_owner) -> None:
+    already_failed = str(order.get("fulfillment_status") or "") == "failed"
     patch = {
         "fulfillment_status": "failed",
         "fulfillment_error": sanitize_error(reason) or "printful_failed",
     }
     _update(update_order, patch)
     order.update(patch)
+    if already_failed:
+        return
     _notify(notify_owner, "owner_printful_failure", order)
 
 
-def presented_webhook_secrets(args: Any, headers: Any) -> list[str]:
+def presented_webhook_secrets(headers: Any) -> list[str]:
+    """Header secrets only. A query-string secret would be copied into access logs."""
     found: list[str] = []
 
     def add(value: Any) -> None:
@@ -680,11 +684,6 @@ def presented_webhook_secrets(args: Any, headers: Any) -> list[str]:
         if text and text not in found and len(found) < 4:
             found.append(text)
 
-    for key in ("secret", "token"):
-        try:
-            add(args.get(key))
-        except Exception:
-            continue
     try:
         add(headers.get("X-Printful-Webhook-Secret"))
     except Exception:

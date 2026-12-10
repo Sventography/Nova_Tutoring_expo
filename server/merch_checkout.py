@@ -888,6 +888,7 @@ def register_merch_checkout_routes(
         # Printful must never change the Stripe webhook status code.
         if not printful_fulfillment.fulfillment_enabled():
             return
+        order = None
         try:
             order = _get_fulfillment_order(order_id)
             if not order:
@@ -920,28 +921,38 @@ def register_merch_checkout_routes(
                 parsed = str(UUID(str(order_id)))
             except ValueError:
                 return
-            try:
-                _rest_patch(
-                    "merch_orders",
-                    {"id": f"eq.{parsed}"},
-                    {
-                        "fulfillment_status": "failed",
-                        "fulfillment_error": "fulfillment_unavailable",
-                    },
-                )
-            except Exception as patch_error:
-                print(
-                    "[merch] printful status warning:",
-                    type(patch_error).__name__,
-                )
+            if not isinstance(order, dict):
+                return
+            current = str(order.get("fulfillment_status") or "")
+            # A late crash must not replace a finished or manual order.
+            if current in {"shipped", "delivered", "manual"}:
+                return
+            if current != "failed":
+                try:
+                    _rest_patch(
+                        "merch_orders",
+                        {"id": f"eq.{parsed}"},
+                        {
+                            "fulfillment_status": "failed",
+                            "fulfillment_error": "fulfillment_unavailable",
+                        },
+                    )
+                except Exception as patch_error:
+                    print(
+                        "[merch] printful status warning:",
+                        type(patch_error).__name__,
+                    )
+            # Retries of an order already marked failed do not email again.
+            if current == "failed":
+                return
+            notice = dict(order)
+            notice["id"] = order.get("id") or parsed
+            notice["fulfillment_status"] = "failed"
+            notice["fulfillment_error"] = "fulfillment_unavailable"
             try:
                 _notify_printful_owner(
                     "owner_printful_failure",
-                    {
-                        "id": parsed,
-                        "sku": "",
-                        "fulfillment_error": "fulfillment_unavailable",
-                    },
+                    notice,
                 )
             except Exception as mail_error:
                 print(
@@ -1704,7 +1715,6 @@ def register_merch_checkout_routes(
             ), 503
 
         presented = printful_fulfillment.presented_webhook_secrets(
-            request.args,
             request.headers,
         )
         if not printful_fulfillment.webhook_secret_matches(

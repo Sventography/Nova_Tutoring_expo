@@ -195,6 +195,28 @@ class VoiceQuotaTests(unittest.TestCase):
         self.provider.chat.completions.create.assert_not_called()
         self.finalize.assert_not_called()
 
+    def test_provider_message_redacts_jwts_and_short_underscore_keys(self):
+        jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmaXh0dXJlIn0.signature"
+        tokens = [
+            jwt,
+            "sk_live_short",
+            "sk_test_short",
+            "rk_live_short",
+            "whsec_short",
+            "sb_secret_short",
+            "sb_publishable_short",
+            "re_short",
+            "AIzaShortKey",
+            "sk-proj-fixtureKey0123456789abcdef",
+        ]
+        ordinary = "task-abcdefghijklmnop stayed in the log"
+        redacted = api._provider_error_message(RuntimeError(ordinary + " " + " ".join(tokens)))
+        self.assertIn(ordinary, redacted)
+        self.assertIn("[redacted]", redacted)
+        for token in tokens:
+            self.assertNotIn(token, redacted)
+        self.assertNotIn("eyJhbGci", redacted)
+
     def post_transcribe(self, payload=None):
         return self.client.post(
             "/api/ask/transcribe",
