@@ -79,7 +79,7 @@ comment on column public.merch_orders.printful_order_id is
   'Printful order id. The Printful external_id is this row''s UUID without dashes.';
 
 comment on column public.merch_orders.fulfillment_status is
-  'draft, submitted, submitting, manual, failed, shipped, returned, canceled, refunded, or printful_failed.';
+  'draft, submitted, submitting, manual, failed, shipped, delivered, returned, canceled, refunded, or printful_failed.';
 
 comment on column public.merch_orders.fulfillment_error is
   'Short operational error for the shop owner. Must not contain API tokens.';
@@ -98,6 +98,7 @@ alter table public.merch_orders
       'manual',
       'failed',
       'shipped',
+      'delivered',
       'returned',
       'canceled',
       'refunded',

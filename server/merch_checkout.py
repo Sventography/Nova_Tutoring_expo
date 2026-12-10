@@ -171,14 +171,14 @@ def register_merch_checkout_routes(
         data = response.json()
         return data if isinstance(data, list) else []
 
-    def _rest_patch(table: str, params: dict, payload: dict):
+    def _rest_patch(table: str, params: dict, payload: dict, *, representation: bool = False):
         response = requests.patch(
             f"{base}/rest/v1/{table}",
             headers={
                 "apikey": service_key,
                 "Authorization": f"Bearer {service_key}",
                 "Content-Type": "application/json",
-                "Prefer": "return=minimal",
+                "Prefer": "return=representation" if representation else "return=minimal",
             },
             params=params,
             json=payload,
@@ -190,6 +190,13 @@ def register_merch_checkout_routes(
                 f"Supabase update {table} failed: "
                 f"HTTP {response.status_code}"
             )
+        if not representation:
+            return None
+        try:
+            data = response.json()
+        except Exception:
+            return []
+        return data if isinstance(data, list) else []
 
     def _one_rpc_row(data: Any) -> dict:
         if isinstance(data, list) and data and isinstance(data[0], dict):
@@ -889,10 +896,22 @@ def register_merch_checkout_routes(
         if not printful_fulfillment.fulfillment_enabled():
             return
         try:
-            order = _get_fulfillment_order(order_id)
-            if not order:
-                print("[merch] printful skipped: order unavailable")
-                return
+            parsed = str(UUID(str(order_id)))
+        except ValueError:
+            print("[merch] printful skipped: invalid order id")
+            return
+        try:
+            order = _get_fulfillment_order(parsed)
+        except Exception as error:
+            print(
+                "[merch] printful order read failed:",
+                type(error).__name__,
+            )
+            return
+        if not order:
+            print("[merch] printful skipped: order unavailable")
+            return
+        try:
             variants: list = []
             if not printful_fulfillment.manual_sku(order):
                 variants = _get_printful_variants(
@@ -916,32 +935,41 @@ def register_merch_checkout_routes(
                 "[merch] printful fulfillment warning:",
                 type(error).__name__,
             )
-            try:
-                parsed = str(UUID(str(order_id)))
-            except ValueError:
+            current = str(order.get("fulfillment_status") or "")
+            if current in printful_fulfillment.TERMINAL_FULFILLMENT_STATUSES:
                 return
+            updated = False
             try:
-                _rest_patch(
+                rows = _rest_patch(
                     "merch_orders",
-                    {"id": f"eq.{parsed}"},
+                    {
+                        "id": f"eq.{parsed}",
+                        "or": printful_fulfillment.non_final_status_filter(),
+                    },
                     {
                         "fulfillment_status": "failed",
                         "fulfillment_error": "fulfillment_unavailable",
                     },
+                    representation=True,
                 )
+                updated = bool(rows)
             except Exception as patch_error:
                 print(
                     "[merch] printful status warning:",
                     type(patch_error).__name__,
                 )
+            # Retries of an order already marked failed do not email again.
+            # An empty update means a terminal status landed first.
+            if current == "failed" or not updated:
+                return
+            notice = dict(order)
+            notice["id"] = order.get("id") or parsed
+            notice["fulfillment_status"] = "failed"
+            notice["fulfillment_error"] = "fulfillment_unavailable"
             try:
                 _notify_printful_owner(
                     "owner_printful_failure",
-                    {
-                        "id": parsed,
-                        "sku": "",
-                        "fulfillment_error": "fulfillment_unavailable",
-                    },
+                    notice,
                 )
             except Exception as mail_error:
                 print(
@@ -1689,7 +1717,8 @@ def register_merch_checkout_routes(
         return jsonify(ok=True)
 
     @app.post("/api/merch/printful/webhook")
-    def merch_printful_webhook():
+    @app.post("/api/merch/printful/webhook/<path_secret>")
+    def merch_printful_webhook(path_secret=None):
         if not printful_fulfillment.fulfillment_enabled():
             return jsonify(
                 ok=False,
@@ -1703,15 +1732,23 @@ def register_merch_checkout_routes(
                 error="Printful webhook is not configured.",
             ), 503
 
-        presented = printful_fulfillment.presented_webhook_secrets(
-            request.args,
-            request.headers,
-        )
-        if not printful_fulfillment.webhook_secret_matches(
-            presented,
-            expected,
+        raw_body = request.get_data(cache=True) or b""
+        query_secret = ""
+        try:
+            query_secret = str(request.args.get("secret") or "")
+        except Exception:
+            query_secret = ""
+        if not printful_fulfillment.webhook_request_authorized(
+            headers=request.headers,
+            query_secret=query_secret,
+            path_secret=str(path_secret or ""),
+            raw_body=raw_body,
+            expected=expected,
         ):
-            print("[merch] invalid Printful webhook")
+            print(
+                "[merch] invalid Printful webhook",
+                printful_fulfillment.redact_webhook_location(request.full_path),
+            )
             return jsonify(ok=False, error="Invalid webhook."), 401
 
         payload = request.get_json(silent=True)
