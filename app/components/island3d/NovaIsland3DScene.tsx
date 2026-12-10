@@ -57,6 +57,19 @@ import LegendarySatelliteIslands, {
   type LegendaryIslandId,
   type LegendaryIslandInfo,
 } from "./LegendarySatelliteIslands";
+import {
+  ISLAND_ORBIT_LAB_ENABLED,
+  ISLAND_WALKING_ENABLED,
+} from "../../_lib/islandPrototypeFlags";
+import {
+  ORBIT_LAB_LOCAL_POSITION,
+  clearWalkInput,
+  walkCameraActive,
+  walkStickClaimed,
+} from "../../_lib/islandWalk";
+import OrbitLabLandmark from "./OrbitLabLandmark";
+import IslandWalker from "./IslandWalker";
+import WalkJoystick from "./WalkJoystick";
 
 export type Island3DZone =
   | "grove"
@@ -119,6 +132,9 @@ type Props = {
   onInteractionChange?: (
     active: boolean
   ) => void;
+  onOpenOrbitLab?: () => void;
+  /** Pauses the island frame loop without dropping the GL view. */
+  suspendScene?: boolean;
 };
 
 type Vec3 = [
@@ -630,6 +646,10 @@ function CameraRig({
 
   useFrame(
     ({ camera }, delta) => {
+      if (walkCameraActive.current) {
+        return;
+      }
+
       const controls =
         controlsRef.current;
 
@@ -13304,6 +13324,8 @@ function IslandWorld({
   onSelectLegendary,
   controlsRef,
   velocityRef,
+  walking = false,
+  onOpenOrbitLab,
 }: {
   reduceResidentMotion: boolean;
   level: number;
@@ -13349,6 +13371,8 @@ function IslandWorld({
   ) => void;
   controlsRef: React.MutableRefObject<OrbitControlsState>;
   velocityRef: React.MutableRefObject<OrbitVelocityState>;
+  walking?: boolean;
+  onOpenOrbitLab?: () => void;
 }) {
   const builderEnabled =
     Array.isArray(
@@ -13729,6 +13753,11 @@ function IslandWorld({
             />
           )
         )}
+
+        {ISLAND_ORBIT_LAB_ENABLED && !builderEditing ? (
+          <OrbitLabLandmark onOpen={() => onOpenOrbitLab?.()} />
+        ) : null}
+        {walking ? <IslandWalker /> : null}
       </group>
 
       <CameraRig
@@ -13771,6 +13800,8 @@ export default function NovaIsland3DScene({
   onSelectDiscovery,
   onSelectDecoration,
   onInteractionChange,
+  onOpenOrbitLab,
+  suspendScene = false,
 }: Props) {
   const router = useRouter();
   const { shieldCharges } = useStreak();
@@ -13797,7 +13828,8 @@ export default function NovaIsland3DScene({
 
   const focused = useIsFocused();
   const [foreground, setForeground] = useState(() => AppState.currentState === "active");
-  const sceneActive = focused && foreground;
+  const [walking, setWalking] = useState(false);
+  const sceneActive = focused && foreground && !suspendScene;
   const [glMounted, setGlMounted] = useState(focused);
   const [glStopping, setGlStopping] = useState(false);
   const glCancelled = useRef(!focused);
@@ -14036,6 +14068,58 @@ export default function NovaIsland3DScene({
       },
       []
     );
+
+  const walkingNow =
+    ISLAND_WALKING_ENABLED &&
+    walking &&
+    !builderEditing;
+  walkCameraActive.current = walkingNow;
+
+  const openOrbitLab = useCallback(() => {
+    if (
+      !ISLAND_ORBIT_LAB_ENABLED ||
+      !onOpenOrbitLab
+    ) {
+      return;
+    }
+
+    if (!builderEditing) {
+      focusPosition(
+        [
+          ORBIT_LAB_LOCAL_POSITION.x,
+          ORBIT_LAB_LOCAL_POSITION.y,
+          ORBIT_LAB_LOCAL_POSITION.z,
+        ],
+        6.4
+      );
+    }
+
+    onOpenOrbitLab();
+  }, [
+    builderEditing,
+    focusPosition,
+    onOpenOrbitLab,
+  ]);
+
+  useEffect(() => {
+    if (!walkingNow) {
+      clearWalkInput();
+    }
+  }, [walkingNow]);
+
+  useEffect(() => {
+    if (builderEditing && walking) {
+      setWalking(false);
+    }
+  }, [builderEditing, walking]);
+
+  useEffect(
+    () => () => {
+      walkCameraActive.current = false;
+      clearWalkInput();
+    },
+    []
+  );
 
   const resetView =
     useCallback(() => {
@@ -14366,6 +14450,10 @@ const selectLegendary =
               event,
               gesture
             ) => {
+              if (walkStickClaimed.current) {
+                return false;
+              }
+
               const touches =
                 event.nativeEvent
                   .touches;
@@ -14387,6 +14475,10 @@ const selectLegendary =
               event,
               gesture
             ) => {
+              if (walkStickClaimed.current) {
+                return false;
+              }
+
               const touches =
                 event.nativeEvent
                   .touches;
@@ -14949,6 +15041,8 @@ const selectLegendary =
           velocityRef={
             velocityRef
           }
+          walking={walkingNow}
+          onOpenOrbitLab={openOrbitLab}
         />
       </Canvas>
       ) : null}
@@ -15030,6 +15124,36 @@ const selectLegendary =
             Full view
           </Text>
         </Pressable>
+
+        {ISLAND_ORBIT_LAB_ENABLED && onOpenOrbitLab && !builderEditing && !walkingNow ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open Orbit Lab"
+            onPress={openOrbitLab}
+            style={styles.prototypeChip}
+          >
+            <Text style={styles.prototypeChipText}>Orbit Lab</Text>
+          </Pressable>
+        ) : null}
+
+        {ISLAND_WALKING_ENABLED && !builderEditing ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={walkingNow ? "Stop walking" : "Walk around the island"}
+            onPress={() => setWalking((value) => !value)}
+            style={[styles.prototypeChip, styles.walkChip]}
+          >
+            <Text style={styles.prototypeChipText}>
+              {walkingNow ? "Stop walking" : "Walk"}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {walkingNow ? (
+          <View style={styles.joystickDock}>
+            <WalkJoystick />
+          </View>
+        ) : null}
 
         {visitingShore && shoreClear && <View style={{position:"absolute",top:90,right:8,gap:3}}>
           {(["Turn view","Zoom closer","Zoom out"] as const).map(label=><Pressable key={label}
@@ -15134,7 +15258,11 @@ const selectLegendary =
               styles.hintText
             }
           >
-            {visitingShore?"Drag to pan · Two fingers to rotate or zoom · Tap to focus":"Drag to pan · Pinch to zoom · Tap to explore"}
+            {walkingNow
+              ? "Slide the gold button to walk. Stop walking brings the view back."
+              : visitingShore
+              ? "Drag to pan · Two fingers to rotate or zoom · Tap to focus"
+              : "Drag to pan · Pinch to zoom · Tap to explore"}
           </Text>
         </View>
       </View>
@@ -15215,6 +15343,32 @@ const styles =
       color: "#e0f2fe",
       fontSize: 10,
       fontWeight: "800",
+    },
+    prototypeChip: {
+      position: "absolute",
+      top: 52,
+      left: 12,
+      minHeight: 38,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: "rgba(246,214,111,0.55)",
+      backgroundColor: "rgba(2,6,23,0.72)",
+      paddingHorizontal: 10,
+      justifyContent: "center",
+    },
+    walkChip: {
+      top: 98,
+      borderColor: "rgba(125,211,199,0.6)",
+    },
+    prototypeChipText: {
+      color: "#fff7df",
+      fontSize: 12,
+      fontWeight: "800",
+    },
+    joystickDock: {
+      position: "absolute",
+      left: 16,
+      bottom: 150,
     },
     selectedCard: {
       position: "absolute",
