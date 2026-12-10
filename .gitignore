@@ -28,6 +28,8 @@ android/app/build/
 backup.bundle
 credentials.json
 token.json
+# Play Console service account for `eas submit --profile play`. Do not commit the key.
+secrets/google-play-service-account.json
 dev_script_dump.txt
 .env
 .env.*

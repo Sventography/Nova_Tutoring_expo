@@ -59,11 +59,24 @@ for (const flag of ['EXPO_PUBLIC_COLLECTOR_REDEMPTION_ENABLED', 'EXPO_PUBLIC_COL
 function appConfig(env = {}) {
   const source = fs.readFileSync(path.join(root, 'app.config.js'), 'utf8').replace('export default', 'module.exports =');
   const module = {exports: {}};
-  vm.runInNewContext(source, {module, process: {env}, Buffer, URL});
+  function sandboxRequire(id) {
+    if (id === './app.json') return JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
+    throw new Error('unexpected require ' + id);
+  }
+  vm.runInNewContext(source, {module, process: {env}, Buffer, URL, require: sandboxRequire});
   return module.exports({config: {}});
 }
 assert.equal(appConfig().name, 'Nova Tutoring');
 assert.equal(appConfig().scheme, 'nova');
+assert.equal(appConfig().version, '2.0.0');
+assert.equal(appConfig().android.versionCode, 4);
+assert.equal(appConfig().android.package, 'com.sventography.novatutoring');
+assert.equal(appConfig().android.adaptiveIcon.foregroundImage, './app/assets/adaptive-icon.png');
+assert.equal(appConfig().android.adaptiveIcon.backgroundColor, '#000000');
+assert.equal(
+  appConfig().android.blockedPermissions.join(','),
+  'android.permission.READ_EXTERNAL_STORAGE,android.permission.WRITE_EXTERNAL_STORAGE,android.permission.CAMERA',
+);
 assert.equal(appConfig().ios.bundleIdentifier, 'com.sventography.novatutoring.ios');
 for (const flag of ['EXPO_PUBLIC_COLLECTOR_STAGING_MODE', 'EXPO_PUBLIC_COLLECTOR_STAGING_WEB_PREVIEW', 'EXPO_PUBLIC_NORAS_LANTERN_PREVIEW']) {
   assert.throws(() => appConfig({[flag]: 'true'}), /not allowed/);
