@@ -176,25 +176,11 @@ def transcript_text(result: Any) -> str:
 
 
 def transcribe_question_audio(client: Any, upload: VoiceUpload) -> tuple[str, float]:
-    buffer = _NamedBytes(upload.payload, upload.filename)
+    # openai 3.x checks `file` before any network call. It accepts bytes, an
+    # io.IOBase, a path, or (filename, content, content_type). A custom
+    # file-like object raises RuntimeError and the route turns that into 503.
     result = client.audio.transcriptions.create(
         model=transcribe_model(),
-        file=buffer,
+        file=(upload.filename, upload.payload, upload.content_type),
     )
     return transcript_text(result), transcription_cost_usd(result, len(upload.payload))
-
-
-class _NamedBytes:
-    """OpenAI picks the audio format from the file name."""
-
-    def __init__(self, payload: bytes, name: str):
-        self._payload = payload
-        self.name = name
-        self._offset = 0
-
-    def read(self, size: int = -1) -> bytes:
-        if size is None or size < 0:
-            size = len(self._payload) - self._offset
-        chunk = self._payload[self._offset:self._offset + size]
-        self._offset += len(chunk)
-        return chunk

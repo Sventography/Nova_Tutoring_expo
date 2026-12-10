@@ -5,7 +5,7 @@ import os
 import struct
 import sys
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -172,6 +172,29 @@ class VoiceQuotaTests(unittest.TestCase):
         self.provider.chat.completions.create.assert_not_called()
         self.finalize.assert_not_called()
 
+    def test_transcription_failure_logs_the_message_without_audio_or_secrets(self):
+        secret = "sk-fixture-redacted-key"
+        marker = b"UNIQUE_AUDIO_MARKER_should_not_be_logged"
+        self.provider.audio.transcriptions.create.side_effect = RuntimeError(
+            "Expected entry at `file` to be bytes, an io.IOBase instance, PathLike or a tuple "
+            f"but received <class '_NamedBytes'> instead. Incorrect API key provided: {secret}"
+        )
+        with redirect_stdout(io.StringIO()) as output:
+            response = self.post_voice(payload=wav_bytes() + marker)
+        logged = output.getvalue()
+        self.assertEqual(response.status_code, 503, response.json)
+        self.assertEqual(response.json["code"], "AI_SERVICE_UNAVAILABLE")
+        self.assertNotIn("Expected entry", response.get_data(as_text=True))
+        self.assertNotIn(secret, response.get_data(as_text=True))
+        self.assertIn("Expected entry at `file`", logged)
+        self.assertIn("[redacted]", logged)
+        self.assertNotIn(secret, logged)
+        self.assertNotIn(marker.decode(), logged)
+        self.assertNotIn("Bearer", logged)
+        self.release.assert_called_once()
+        self.provider.chat.completions.create.assert_not_called()
+        self.finalize.assert_not_called()
+
     def post_transcribe(self, payload=None):
         return self.client.post(
             "/api/ask/transcribe",
@@ -201,6 +224,39 @@ class VoiceQuotaTests(unittest.TestCase):
         failed = self.post_transcribe()
         self.assertEqual(failed.status_code, 503, failed.json)
         self.assertEqual(failed.json["code"], "VOICE_TRANSCRIPT_FAILED")
+        self.reserve.assert_not_called()
+        self.finalize.assert_not_called()
+        self.release.assert_not_called()
+        self.provider.chat.completions.create.assert_not_called()
+
+    def test_transcribe_failure_logs_redacted_provider_message(self):
+        project_key = "sk-proj-fixtureKey0123456789abcdef"
+        classic_key = "sk-fixture-classic-key-0123456789"
+        bearer = "fixture.header.payload+plus/slash="
+        long_key = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdEfGh=="
+        marker = b"UNIQUE_AUDIO_MARKER_should_not_be_logged"
+        self.provider.audio.transcriptions.create.side_effect = RuntimeError(
+            "Transcription rejected the upload before a network call. "
+            f"Incorrect API key provided: {project_key} and {classic_key}. "
+            f"Authorization: Bearer {bearer}. "
+            f"upstream key {long_key}"
+        )
+        with redirect_stdout(io.StringIO()) as output:
+            response = self.post_transcribe(payload=wav_bytes() + marker)
+        logged = output.getvalue()
+        body = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 503, response.json)
+        self.assertEqual(response.json["code"], "VOICE_TRANSCRIPT_FAILED")
+        self.assertNotIn("Transcription rejected", body)
+        for secret in (project_key, classic_key, bearer, long_key):
+            self.assertNotIn(secret, body)
+            self.assertNotIn(secret, logged)
+        self.assertIn("transcription failed", logged)
+        self.assertIn("RuntimeError", logged)
+        self.assertIn("Transcription rejected the upload", logged)
+        self.assertIn("[redacted]", logged)
+        self.assertNotIn("Bearer " + bearer, logged)
+        self.assertNotIn(marker.decode(), logged)
         self.reserve.assert_not_called()
         self.finalize.assert_not_called()
         self.release.assert_not_called()
