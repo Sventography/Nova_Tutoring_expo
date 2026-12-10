@@ -52,4 +52,44 @@ assert.equal(project.split("MARKETING_VERSION = 2.0.0;").length - 1, 2);
 assert.match(plist, /<key>CFBundleVersion<\/key>\s*<string>107<\/string>/);
 assert.equal(project.split("CURRENT_PROJECT_VERSION = 107;").length - 1, 2);
 assert.equal(project.includes("CURRENT_PROJECT_VERSION = 106;"), false);
-console.log("night studio checks passed");
+assert.match(screen, /Could not read tonight\. Retry/);
+
+const disk = new Map();
+function loadProgress(filename) {
+  const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const exports = {};
+  new Function("exports", "require", output.outputText)(exports, (name) => {
+    if (name === "@react-native-async-storage/async-storage") {
+      return { default: {
+        getItem: async (key) => disk.has(key) ? disk.get(key) : null,
+        setItem: async (key, value) => { disk.set(key, value); },
+      } };
+    }
+    if (name.includes("withStorageLock")) return { withStorageLock: (_key, action) => action() };
+    if (name.includes("nightCatalog")) return catalog;
+    const resolved = path.resolve(path.dirname(filename), name.endsWith(".ts") ? name : name + ".ts");
+    return load(resolved);
+  });
+  return exports;
+}
+(async () => {
+  const studio = loadProgress(path.join(root, "features/nightStudio/progress.ts"));
+  const key = studio.studioKey("reader");
+  disk.set(key, JSON.stringify({ tonight: ["photo", "music", "weld"], done: ["photo-1"], paid: [], served: { photo: "photo-1" } }));
+  const read = await studio.readStudio(key);
+  assert.deepEqual(read.tonight, ["photo", "music", "weld"]);
+  assert.deepEqual(read.done, ["photo-1"]);
+  assert.equal(read.served.photo, "photo-1");
+  for (const broken of ["{", "null", "[]", JSON.stringify({ tonight: "photo", done: [], paid: [], served: {} }), JSON.stringify({ tonight: [1], done: [], paid: [], served: {} }), JSON.stringify({ served: { photo: 1 } })]) {
+    disk.set(key, broken);
+    await assert.rejects(studio.readStudio(key), /Could not read tonight/);
+    await assert.rejects(studio.updateStudio(key, (current) => current), /Could not read tonight/);
+    assert.equal(disk.get(key), broken, "a bad night is left untouched");
+  }
+  console.log("night studio checks passed");
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
