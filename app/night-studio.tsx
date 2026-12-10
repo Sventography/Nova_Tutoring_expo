@@ -149,6 +149,17 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       </Pressable>
       <Text accessibilityRole="header" style={[styles.title, ink]}>Night Studio</Text>
       <Text style={[styles.body, ink]}>{coins} Nova Coins</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Guitar neck. Tap frets, strum chords, and train your ear."
+        testID="night-studio-guitar"
+        onPress={() => router.push("/guitar-neck")}
+        style={[styles.card, card]}
+      >
+        <Text style={[styles.kicker, { color: tokens.accent }]}>MUSIC</Text>
+        <Text style={[styles.heading, ink]}>Guitar neck</Text>
+        <Text style={ink}>Tap a fret, strum a chord, and guess major or minor by ear.</Text>
+      </Pressable>
       {!!status && <Text accessibilityLiveRegion="polite" style={ink}>{status}</Text>}
       {!save && !status ? <Text style={ink}>Opening tonight…</Text> : null}
       {!save && !!status && <Pressable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)}><Text style={ink}>Retry loading</Text></Pressable>}
