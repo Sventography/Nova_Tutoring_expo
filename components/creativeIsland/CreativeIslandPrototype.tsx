@@ -1,40 +1,47 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, AppState, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import CreativeWorldScene from "./CreativeWorldScene";
 import GuitarWorkshop from "./GuitarWorkshop";
 import PaintWorkshop, { PaintArtworkView } from "./PaintWorkshop";
 import WritingWorkshop from "./WritingWorkshop";
+import useCreativeCollection from "./useCreativeCollection";
+import CreationActions from "./CreationActions";
+import { exportCreation } from "./exportCreation";
+import { putArtwork, putStory } from "../../features/creativeIsland/collection";
+import type { Creation, ExportAction } from "../../features/creativeIsland/creationExport";
 import OrbitLabModal from "../../app/components/island3d/OrbitLabModal";
 import type { PaintArtwork } from "../../features/creativeIsland/paint";
 import type { DistrictId, WorldDestination } from "../../features/creativeIsland/world";
 import {
   completeCreativeCheckpoint, createCreativeStory, discoverCreativePlace, DISTRICT_INFO,
-  freshCreativeProgress, keepCreation, nextCreativeCheckpoint, PLACES, SUBJECTS,
-  type CreativeProgress, type CreativeStory, type CreativeSubject,
+  nextCreativeCheckpoint, PLACES, SUBJECTS,
+  type CreativeStory, type CreativeSubject,
 } from "../../features/creativeIsland/progress";
 
-type Sheet = "studios" | "map" | "collection" | "leave" | null;
+type Sheet = "studios" | "map" | "collection" | "reset" | "remove" | null;
 
-/** All progression and creations are scoped to this mounted preview. No app providers or network. */
-export default function CreativeIslandPrototype({ onClose }: { onClose?: () => void }) {
+/** Separate device-local preview collection. No app providers, real rewards or network. */
+export default function CreativeIslandPrototype({ onClose, storageOwner = null }: { onClose?: () => void; storageOwner?: string | null }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [mode, setMode] = useState<"overview" | "explore">("overview");
-  const [progress, setProgress] = useState<CreativeProgress>(freshCreativeProgress);
+  const collection = useCreativeCollection(storageOwner, !onClose);
+  const { progress, artworks, stories } = collection.data;
   const [screen, setScreen] = useState<DistrictId | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [near, setNear] = useState<DistrictId | null>(null);
   const [selected, setSelected] = useState<DistrictId | null>(null);
   const [destination, setDestination] = useState<WorldDestination>("home");
   const [travelToken, setTravelToken] = useState(0);
-  const [artworks, setArtworks] = useState<PaintArtwork[]>([]);
-  const [stories, setStories] = useState<CreativeStory[]>([]);
+  const [editingArt, setEditingArt] = useState<PaintArtwork | undefined>();
+  const [editingStory, setEditingStory] = useState<CreativeStory | undefined>();
+  const [removing, setRemoving] = useState<Creation | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [recoverConfirm, setRecoverConfirm] = useState(false);
   const [notice, setNotice] = useState("");
   const [appActive, setAppActive] = useState(AppState.currentState !== "background");
-  const progressRef = useRef(progress);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  progressRef.current = progress;
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => setAppActive(state === "active"));
@@ -57,50 +64,85 @@ export default function CreativeIslandPrototype({ onClose }: { onClose?: () => v
   }
 
   function enter(place: DistrictId) {
-    const before = progressRef.current;
-    const after = discoverCreativePlace(before, place);
-    progressRef.current = after;
-    setProgress(after);
-    if (after !== before) announce("Discovered: " + DISTRICT_INFO[place].keepsake + ". Kept in your preview collection.");
+    setEditingArt(undefined);
+    setEditingStory(undefined);
+    let discovered = false;
+    void collection.update((data) => {
+      const after = discoverCreativePlace(data.progress, place);
+      discovered = after !== data.progress;
+      return discovered ? { ...data, progress: after } : data;
+    }).then(() => { if (discovered) announce("Discovered: " + DISTRICT_INFO[place].keepsake + ". Saved in your preview collection."); }).catch(() => announce("The studio is open, but this device could not save its keepsake. Your previous collection is unchanged."));
     setSheet(null);
     setScreen(place);
   }
 
-  function checkpoint(subject: CreativeSubject) {
-    const before = progressRef.current;
-    const after = completeCreativeCheckpoint(before, subject);
-    progressRef.current = after;
-    setProgress(after);
+  function finishCheckpoint(subject: CreativeSubject, grew: boolean) {
     setScreen(null);
     setMode("overview");
     travel(subject);
-    announce(after !== before
+    announce(grew
       ? DISTRICT_INFO[subject].addition + " just appeared in " + DISTRICT_INFO[subject].name + "."
-      : "Your creation is ready in your preview collection.");
+      : "Your creation is saved on this device.");
   }
 
-  function savePainting(art: PaintArtwork) {
-    setArtworks((items) => keepCreation(items, art));
-    checkpoint("painting");
+  async function checkpoint(subject: CreativeSubject) {
+    let grew = false;
+    await collection.update((data) => {
+      const after = completeCreativeCheckpoint(data.progress, subject);
+      grew = after !== data.progress;
+      return grew ? { ...data, progress: after } : data;
+    });
+    finishCheckpoint(subject, grew);
   }
 
-  function saveStory(story: CreativeStory) {
-    const clean = createCreativeStory(story.title, story.body, story.id);
-    if (!clean) return;
-    setStories((items) => keepCreation(items, clean));
-    checkpoint("writing");
+  async function savePainting(art: PaintArtwork) {
+    const grew = !progress.checkpoints.painting;
+    await collection.update((data) => putArtwork(data, art));
+    finishCheckpoint("painting", grew);
   }
 
-  function resetSession() {
-    const clean = freshCreativeProgress();
-    progressRef.current = clean;
-    setProgress(clean);
-    setArtworks([]);
-    setStories([]);
+  async function saveStory(story: CreativeStory) {
+    const clean = createCreativeStory(story.title, story.body, story.id, story);
+    if (!clean) throw Error("Write at least 20 characters before saving.");
+    const grew = !progress.checkpoints.writing;
+    await collection.update((data) => putStory(data, clean));
+    finishCheckpoint("writing", grew);
+  }
+
+  async function exportPiece(piece: Creation, action: ExportAction) {
+    const outcome = await exportCreation(piece, action);
+    announce(outcome);
+    return outcome;
+  }
+
+  function editPiece(piece: Creation) {
+    setSheet(null);
+    if (piece.kind === "painting") { setEditingArt(piece.value); setScreen("painting"); }
+    else { setEditingStory(piece.value); setScreen("writing"); }
+  }
+
+  async function removePiece() {
+    if (!removing || saving) return;
+    setSaving(true);
+    try {
+      await collection.update((data) => removing.kind === "painting" ? { ...data, artworks: data.artworks.filter((art) => art.id !== removing.value.id) } : { ...data, stories: data.stories.filter((story) => story.id !== removing.value.id) });
+      setRemoving(null); setSheet("collection"); announce("Removed from this device. Your exported copies are unchanged.");
+    } catch (error) { announce(error instanceof Error ? error.message : "The piece could not be removed. Try again."); }
+    finally { setSaving(false); }
+  }
+
+  async function resetSession() {
+    if (saving) return;
+    setSaving(true);
+    try {
+    await collection.reset();
     setScreen(null);
     setMode("overview");
     travel("home");
     announce("A fresh island is ready to grow.");
+    setRecoverConfirm(false);
+    } catch { announce("The saved preview could not be cleared. Your existing collection is unchanged."); }
+    finally { setSaving(false); }
   }
 
   const next = nextCreativeCheckpoint(progress);
@@ -110,13 +152,21 @@ export default function CreativeIslandPrototype({ onClose }: { onClose?: () => v
   const galleryArtWidth = Math.max(160, Math.min(width - 32, 660) - 64);
   const workshop = screen && screen !== "science";
 
+  if (!collection.ready) return <View style={[styles.root, { padding: 28, justifyContent: "center", gap: 18 }]}>
+    <Text style={styles.title}>Your creative collection</Text>
+    {collection.error ? <><Text style={styles.sheetIntro}>{collection.error}</Text><Pressable accessibilityRole="button" onPress={() => void collection.retry()} style={styles.keepButton}><Text style={styles.keepText}>Try opening again</Text></Pressable>
+      {recoverConfirm ? <><Text style={styles.sheetIntro}>Clear only this prototype's saved creations and checkpoints on this device? Exported files are kept.</Text><Pressable accessibilityRole="button" disabled={saving} onPress={() => void resetSession()} style={styles.reset}><Text style={styles.resetText}>Confirm clear saved preview</Text></Pressable></> : <Pressable accessibilityRole="button" onPress={() => setRecoverConfirm(true)} style={styles.reset}><Text style={styles.resetText}>Clear unreadable preview…</Text></Pressable>}
+    </> : <><ActivityIndicator color="#e6bc75" /><Text style={styles.sheetIntro}>Opening your saved pieces…</Text></>}
+    {onClose && <Pressable accessibilityRole="button" onPress={onClose} style={styles.homeTravel}><Text style={styles.homeTravelText}>Return to my Island</Text></Pressable>}
+  </View>;
+
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <View style={[styles.home, workshop && styles.hidden]} pointerEvents={workshop || sheet ? "none" : "auto"} accessibilityElementsHidden={!!workshop || !!sheet} importantForAccessibility={workshop || sheet ? "no-hide-descendants" : "auto"}>
         <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
           <View style={styles.header}>
             <View style={styles.headerText}><Text style={styles.eyebrow}>NOVA · A WORLD YOU MAKE</Text><Text style={styles.title}>Creative Island</Text></View>
-            {onClose ? <Pressable accessibilityRole="button" accessibilityLabel="Leave prototype" onPress={() => setSheet("leave")} style={styles.close}><Text style={styles.closeText}>✕</Text></Pressable> : <View style={styles.draftTag}><Text style={styles.draftText}>DRAFT</Text></View>}
+            {onClose ? <Pressable accessibilityRole="button" accessibilityLabel="Leave prototype" onPress={onClose} style={styles.close}><Text style={styles.closeText}>✕</Text></Pressable> : <View style={styles.draftTag}><Text style={styles.draftText}>DRAFT</Text></View>}
           </View>
           <Text style={styles.intro}>Play a chord. Pour some color. Write a beginning.<Text style={styles.introAccent}> Watch your world grow.</Text></Text>
           <View style={styles.toolbar}>
@@ -148,18 +198,18 @@ export default function CreativeIslandPrototype({ onClose }: { onClose?: () => v
             <View style={styles.nextText}><Text style={styles.nextEyebrow}>YOUR NEXT ADDITION</Text><Text style={styles.nextTitle}>{DISTRICT_INFO[next].verb}</Text><Text style={styles.nextDescription}>{DISTRICT_INFO[next].addition}</Text></View>
             <Text style={styles.nextArrow}>›</Text>
           </Pressable> : <View style={styles.nextCard}><Text style={styles.grownIcon}>✧</Text><View style={styles.nextText}><Text style={styles.nextTitle}>Your creative shores are awake.</Text><Text style={styles.nextDescription}>Keep making things. Your studios are always open.</Text></View></View>}
-          <Text style={styles.sessionNote}>Experimental world · creations and keepsakes last for this session. Lessons remain available through Discover.</Text>
+          <Text style={styles.sessionNote}>Saved on this device · keep a file copy of your favorite pieces. Lessons remain available through Discover.</Text>
         </ScrollView>
       </View>
 
       {screen === "music" && <View style={styles.workshop}><GuitarWorkshop onBack={() => setScreen(null)} onMilestone={() => checkpoint("music")} /></View>}
-      {screen === "painting" && <View style={styles.workshop}><PaintWorkshop onBack={() => setScreen(null)} onSave={savePainting} /></View>}
-      {screen === "writing" && <View style={styles.workshop}><WritingWorkshop onBack={() => setScreen(null)} onSave={saveStory} /></View>}
+      {screen === "painting" && <View style={styles.workshop}><PaintWorkshop key={editingArt?.id ?? "new-painting"} initialArtwork={editingArt} onBack={() => setScreen(null)} onSave={savePainting} onExport={(value, action) => exportPiece({ kind: "painting", value }, action)} /></View>}
+      {screen === "writing" && <View style={styles.workshop}><WritingWorkshop key={editingStory?.id ?? "new-writing"} initialStory={editingStory} onBack={() => setScreen(null)} onSave={saveStory} onExport={(value, action) => exportPiece({ kind: "writing", value }, action)} /></View>}
       <OrbitLabModal visible={screen === "science"} onClose={() => setScreen(null)} />
 
       {sheet && <View style={styles.scrim} accessibilityViewIsModal>
         <View style={[styles.sheet, { maxHeight: height - insets.top - insets.bottom - 36 }]}>
-          <View style={styles.sheetHeading}><Text style={styles.sheetTitle}>{sheet === "studios" ? "Make something." : sheet === "map" ? "Your creative shores" : sheet === "collection" ? "Your collection" : "Leave this preview?"}</Text><Pressable accessibilityRole="button" accessibilityLabel="Close panel" onPress={() => setSheet(null)} style={styles.close}><Text style={styles.closeText}>✕</Text></Pressable></View>
+          <View style={styles.sheetHeading}><Text style={styles.sheetTitle}>{sheet === "studios" ? "Make something." : sheet === "map" ? "Your creative shores" : sheet === "collection" ? "Your collection" : sheet === "remove" ? "Remove this piece?" : "Clear saved preview?"}</Text><Pressable accessibilityRole="button" accessibilityLabel="Close panel" disabled={saving} onPress={() => setSheet(null)} style={styles.close}><Text style={styles.closeText}>✕</Text></Pressable></View>
           <ScrollView contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
             {sheet === "studios" && <>
               <Text style={styles.sheetIntro}>Every studio is one tap away. Walking is an optional way to explore.</Text>
@@ -185,17 +235,21 @@ export default function CreativeIslandPrototype({ onClose }: { onClose?: () => v
                 return <View key={place} style={[styles.keepsake, !found && { opacity: 0.4 }]}><Text style={[styles.keepsakeIcon, { color: DISTRICT_INFO[place].color }]}>{found ? DISTRICT_INFO[place].icon : "◇"}</Text><Text style={styles.keepsakeName}>{DISTRICT_INFO[place].keepsake}</Text><Text style={styles.keepsakeStatus}>{found ? "Discovered" : "Awaiting a visit"}</Text></View>;
               })}</View>
               <Text style={styles.sectionTitle}>Your paintings · {artworks.length}/8</Text>
-              {artworks.length ? artworks.map((art) => <View key={art.id} style={styles.artCard}><View style={styles.artPreview}><PaintArtworkView artwork={art} width={galleryArtWidth} height={galleryArtWidth * 450 / 520} /></View><Text style={styles.creationTitle}>{art.title}</Text></View>) : <Text style={styles.empty}>Your first canvas is waiting in Pigment Cove.</Text>}
+              {artworks.length ? artworks.map((art) => <View key={art.id} style={styles.artCard}><View style={styles.artPreview}><PaintArtworkView artwork={art} width={galleryArtWidth} height={galleryArtWidth * 450 / 520} /></View><Text style={styles.creationTitle}>{art.title}</Text><CreationActions creation={{ kind: "painting", value: art }} onEdit={() => editPiece({ kind: "painting", value: art })} onRemove={() => { setRemoving({ kind: "painting", value: art }); setSheet("remove"); }} /></View>) : <Text style={styles.empty}>Your first canvas is waiting in Pigment Cove.</Text>}
               <Text style={styles.sectionTitle}>Your writing · {stories.length}/8</Text>
-              {stories.length ? stories.map((story) => <View key={story.id} style={styles.storyCard}><Text style={styles.storyTitle}>{story.title}</Text><Text selectable style={styles.storyBody}>{story.body}</Text></View>) : <Text style={styles.empty}>A first page is waiting in Storybrook.</Text>}
-              <Text style={styles.sessionNote}>The eight most recent paintings and pieces of writing are kept in memory. Nothing is uploaded. Leaving or reloading clears this collection.</Text>
-              <Pressable accessibilityRole="button" onPress={() => setSheet("leave")} style={styles.reset}><Text style={styles.resetText}>Start a fresh preview…</Text></Pressable>
+              {stories.length ? stories.map((story) => <View key={story.id} style={styles.storyCard}><Text style={styles.storyTitle}>{story.title}</Text><Text selectable style={styles.storyBody}>{story.body}</Text><CreationActions creation={{ kind: "writing", value: story }} onEdit={() => editPiece({ kind: "writing", value: story })} onRemove={() => { setRemoving({ kind: "writing", value: story }); setSheet("remove"); }} /></View>) : <Text style={styles.empty}>A first page is waiting in Storybrook.</Text>}
+              <Text style={styles.sessionNote}>Up to eight paintings and eight pieces of writing stay on this device. Nothing is uploaded. Save a file copy before clearing browser data or uninstalling. Printing opens print options; sharing opens your device's share choices.</Text>
+              <Pressable accessibilityRole="button" onPress={() => setSheet("reset")} style={styles.reset}><Text style={styles.resetText}>Clear saved preview…</Text></Pressable>
             </>}
-            {sheet === "leave" && <>
-              <Text style={styles.sheetIntro}>This rough draft keeps creations only while it is open. Leaving or starting fresh clears this preview collection.</Text>
-              <Pressable accessibilityRole="button" onPress={() => setSheet(null)} style={styles.keepButton}><Text style={styles.keepText}>Keep exploring</Text></Pressable>
-              <Pressable accessibilityRole="button" onPress={resetSession} style={styles.homeTravel}><Text style={styles.homeTravelText}>Clear preview and start fresh</Text></Pressable>
-              {onClose && <Pressable accessibilityRole="button" onPress={onClose} style={styles.reset}><Text style={styles.resetText}>Leave and return to my Island</Text></Pressable>}
+            {sheet === "reset" && <>
+              <Text style={styles.sheetIntro}>This removes the saved paintings, writing, keepsakes and creative checkpoints from this prototype on this device. Your exported files and original Island are kept.</Text>
+              <Pressable accessibilityRole="button" disabled={saving} onPress={() => setSheet("collection")} style={styles.keepButton}><Text style={styles.keepText}>Keep my collection</Text></Pressable>
+              <Pressable accessibilityRole="button" disabled={saving} onPress={() => void resetSession()} style={styles.reset}><Text style={styles.resetText}>Clear preview and start fresh</Text></Pressable>
+            </>}
+            {sheet === "remove" && removing && <>
+              <Text style={styles.sheetIntro}>Remove “{removing.value.title}” from this device's collection? Exported copies and the landmark you unlocked are kept.</Text>
+              <Pressable accessibilityRole="button" disabled={saving} onPress={() => setSheet("collection")} style={styles.keepButton}><Text style={styles.keepText}>Keep this piece</Text></Pressable>
+              <Pressable accessibilityRole="button" disabled={saving} onPress={() => void removePiece()} style={styles.reset}><Text style={styles.resetText}>Remove from this device</Text></Pressable>
             </>}
           </ScrollView>
         </View>

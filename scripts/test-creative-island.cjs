@@ -47,7 +47,8 @@ for (const dir of ["components/creativeIsland", "features/creativeIsland"]) {
   for (const file of fs.readdirSync(path.join(root, dir))) {
     if (!/\.tsx?$/.test(file)) continue;
     const source = fs.readFileSync(path.join(root, dir, file), "utf8");
-    assert.equal(/\b(?:fetch\s*\(|AsyncStorage|localStorage|supabase|addIslandXp|addXP|addCoins|recordPractice)\b/.test(source), false, dir + "/" + file + " must not write real app progress or network data");
+    assert.equal(/\b(?:fetch\s*\(|supabase|addIslandXp|addXP|addCoins|recordPractice)\b/.test(source), false, dir + "/" + file + " must not write real app progress or network data");
+    if (file !== "useCreativeCollection.ts") assert.equal(/\b(?:AsyncStorage|localStorage)\b/.test(source), false, "Persistent access belongs only to the isolated collection adapter: " + file);
   }
 }
-console.log("Creative Island: isolated flag, idempotent session checkpoints/discoveries, story limits, bounded gallery and deployment guard passed.");
+console.log("Creative Island: isolated flag, idempotent preview checkpoints/discoveries, story limits, collection boundary and deployment guard passed.");

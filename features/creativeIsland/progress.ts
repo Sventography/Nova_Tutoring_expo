@@ -1,4 +1,4 @@
-/** A session-only demonstration. These records are not Nova XP, coins or entitlements. */
+/** An isolated preview demonstration. These records are not Nova XP, coins or entitlements. */
 export type CreativeSubject = "music" | "painting" | "writing";
 export type CreativePlace = CreativeSubject | "science";
 export type CreativeProgress = {
@@ -53,12 +53,18 @@ export function nextCreativeCheckpoint(progress: CreativeProgress): CreativeSubj
   return SUBJECTS.find((subject) => !progress.checkpoints[subject]) ?? null;
 }
 
-export type CreativeStory = { id: string; title: string; body: string };
+export type CreativeStory = {
+  id: string; title: string; body: string;
+  presentation?: "prose" | "poem" | "letter";
+  originalBody?: string;
+};
 
-export function createCreativeStory(title: string, body: string, id: string): CreativeStory | null {
+export function createCreativeStory(title: string, body: string, id: string, extra?: Pick<CreativeStory, "presentation" | "originalBody">): CreativeStory | null {
   const text = body.trim().slice(0, 4000);
   if (text.length < 20) return null;
-  return { id, title: title.trim().slice(0, 80) || "A little beginning", body: text };
+  const presentation = ["prose", "poem", "letter"].includes(extra?.presentation ?? "") ? extra?.presentation : undefined;
+  const originalBody = typeof extra?.originalBody === "string" ? extra.originalBody.slice(0, 4000) : undefined;
+  return { id, title: title.trim().slice(0, 80) || "A little beginning", body: text, ...(presentation ? { presentation } : {}), ...(originalBody ? { originalBody } : {}) };
 }
 
 /** Upsert a bounded gallery, so repeated Save callbacks do not duplicate a creation. */

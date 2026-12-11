@@ -69,17 +69,124 @@ export function guitarStrum(frets: GuitarShape, direction: "down" | "up"): numbe
   return direction === "down" ? strings : strings.reverse();
 }
 
-/** Pad rows run low string to high string, from top to bottom. */
-export function guitarStringAt(y: number, height: number): number {
-  if (!Number.isFinite(y) || !Number.isFinite(height) || height <= 0) return 0;
-  return Math.max(0, Math.min(5, Math.floor(y / height * 6)));
+export type GuitarPointer = { x: number; y: number; atMs: number };
+export type GuitarSurface = { width: number; height: number };
+export type GuitarCrossing = { stringIndex: number; atMs: number; direction: "down" | "up" };
+export type GuitarTimedStrike = { stringIndex: number; fret: number; delayMs: number };
+
+const isSurface = ({ width, height }: GuitarSurface) => Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0;
+const isPointer = ({ x, y, atMs }: GuitarPointer) => [x, y, atMs].every(Number.isFinite);
+
+/** A tap has a whole 48-point string row to aim for; outside the pad is silence. */
+export function guitarStringAt(point: GuitarPointer, surface: GuitarSurface): number | null {
+  if (!isSurface(surface) || !isPointer(point) || point.x < 0 || point.x > surface.width || point.y < 0 || point.y > surface.height) return null;
+  return Math.min(5, Math.floor(point.y / surface.height * 6));
 }
 
-/** Excludes the starting row, which the gesture already plucked. */
-export function guitarCrossedStrings(from: number, to: number): number[] {
-  if (![from, to].every((n) => Number.isInteger(n) && n >= 0 && n <= 5)) return [];
-  const step = to >= from ? 1 : -1;
-  const strings: number[] = [];
-  for (let index = from + step; step > 0 ? index <= to : index >= to; index += step) strings.push(index);
-  return strings;
+/**
+ * Intersect the finger's actual line segment with the six visible strings.
+ * A fast jump still strikes every crossed string, in travel order. Half-open
+ * intervals prevent a sample exactly on a string from striking twice. A return
+ * stroke can strike that string again, including before reaching another one.
+ */
+export function guitarCrossedStrings(from: GuitarPointer, to: GuitarPointer, surface: GuitarSurface): GuitarCrossing[] {
+  if (!isSurface(surface) || !isPointer(from) || !isPointer(to) || from.y === to.y) return [];
+  const down = to.y > from.y;
+  const duration = Math.max(0, to.atMs - from.atMs);
+  const crossings: GuitarCrossing[] = [];
+  const order = down ? [0, 1, 2, 3, 4, 5] : [5, 4, 3, 2, 1, 0];
+  for (const stringIndex of order) {
+    const y = surface.height * (stringIndex + 0.5) / 6;
+    if (down ? y <= from.y || y > to.y : y >= from.y || y < to.y) continue;
+    const fraction = (y - from.y) / (to.y - from.y);
+    const x = from.x + (to.x - from.x) * fraction;
+    if (x < 0 || x > surface.width) continue;
+    crossings.push({ stringIndex, atMs: from.atMs + fraction * duration, direction: down ? "down" : "up" });
+  }
+  return crossings;
+}
+
+/**
+ * Replay only the tiny interval coalesced into a pointer event. Sparse/late
+ * browser events never leave a long delayed strum after the finger has moved.
+ * Ordinary slow strokes arrive one crossing at a time and sound immediately.
+ */
+export function guitarCrossingStrikes(crossings: readonly GuitarCrossing[], frets: GuitarShape): GuitarTimedStrike[] {
+  assertGuitarShape(frets);
+  if (!crossings.length) return [];
+  if (crossings.some((crossing) => !Number.isInteger(crossing.stringIndex) || crossing.stringIndex < 0 || crossing.stringIndex > 5 || !Number.isFinite(crossing.atMs))) throw new RangeError("Invalid string crossing");
+  const first = crossings[0].atMs;
+  const span = Math.max(0, crossings[crossings.length - 1].atMs - first);
+  const scale = span > 48 ? 48 / span : 1;
+  return crossings.flatMap((crossing, index) => frets[crossing.stringIndex] < 0 ? [] : [{
+    stringIndex: crossing.stringIndex,
+    fret: frets[crossing.stringIndex],
+    delayMs: span === 0 ? index * 2 : Math.max(0, crossing.atMs - first) * scale,
+  }]);
+}
+
+/** The accessible buttons traverse the physical spacing, including muted rows. */
+export function guitarButtonStrikes(frets: GuitarShape, direction: "down" | "up"): GuitarTimedStrike[] {
+  return guitarStrum(frets, direction).map((stringIndex) => ({
+    stringIndex,
+    fret: frets[stringIndex],
+    delayMs: (direction === "down" ? stringIndex : 5 - stringIndex) * 38,
+  }));
+}
+
+export type GuitarClock<Handle> = {
+  now: () => number;
+  set: (callback: () => void, delayMs: number) => Handle;
+  clear: (handle: Handle) => void;
+};
+
+/**
+ * Small deterministic playback queue shared by touch and accessible controls.
+ * Adjacent pointer batches append in order. Cancellation invalidates callbacks
+ * as well as clearing timers, so an already-dispatched callback cannot play.
+ */
+export function createGuitarStrumScheduler<Note extends { delayMs: number }, Handle = ReturnType<typeof setTimeout>>(
+  play: (note: Note) => void,
+  clock: GuitarClock<Handle> = {
+    now: () => typeof performance !== "undefined" ? performance.now() : Date.now(),
+    set: (callback, delayMs) => setTimeout(callback, delayMs) as Handle,
+    clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  },
+) {
+  let generation = 0;
+  let tail: number | null = null;
+  const pending = new Set<Handle>();
+  return {
+    enqueue(notes: readonly Note[]) {
+      if (!notes.length) return;
+      if (notes.some((note, index) => !Number.isFinite(note.delayMs) || note.delayMs < 0 || note.delayMs > 1000 || (index > 0 && note.delayMs < notes[index - 1].delayMs))) throw new RangeError("Strikes must have ordered finite delays");
+      const now = clock.now();
+      const base = Math.max(now, tail ?? now);
+      const token = generation;
+      tail = base + notes[notes.length - 1].delayMs;
+      for (const note of notes) {
+        if (token !== generation) break;
+        const delay = base + note.delayMs - now;
+        if (delay <= 0 && !pending.size) {
+          play(note);
+          continue;
+        }
+        const handle = clock.set(() => {
+          pending.delete(handle);
+          if (token !== generation) return;
+          if (!pending.size) tail = null;
+          play(note);
+        }, Math.max(0, delay));
+        pending.add(handle);
+      }
+      if (!pending.size) tail = null;
+    },
+    cancel() {
+      generation += 1;
+      for (const handle of pending) clock.clear(handle);
+      pending.clear();
+      tail = null;
+    },
+    get pendingCount() { return pending.size; },
+  };
 }

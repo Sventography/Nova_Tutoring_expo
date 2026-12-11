@@ -13,7 +13,7 @@ class PreviewBoundary extends React.Component<{ children: React.ReactNode; onClo
   }
 }
 
-function LoadPrototype({ onClose }: { onClose: () => void }) {
+function LoadPrototype({ onClose, owner }: { onClose: () => void; owner: string | null }) {
   const [Prototype, setPrototype] = useState<PrototypeComponent | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -24,7 +24,7 @@ function LoadPrototype({ onClose }: { onClose: () => void }) {
     return () => { live = false; };
   }, []);
   if (failed) throw new Error("Creative Island could not load.");
-  return Prototype ? <Prototype onClose={onClose} /> : <View style={styles.pending}><ActivityIndicator color="#e6bc75" /><Text style={styles.error}>Opening your creative shores…</Text><Pressable accessibilityRole="button" onPress={onClose} style={styles.button}><Text style={styles.buttonText}>Cancel</Text></Pressable></View>;
+  return Prototype ? <Prototype onClose={onClose} storageOwner={owner} /> : <View style={styles.pending}><ActivityIndicator color="#e6bc75" /><Text style={styles.error}>Opening your creative shores…</Text><Pressable accessibilityRole="button" onPress={onClose} style={styles.button}><Text style={styles.buttonText}>Cancel</Text></Pressable></View>;
 }
 
 /** A single optional entry. Heavy scene/audio modules are loaded only after opening it. */
@@ -35,7 +35,7 @@ export default function CreativeIslandEntry({ open, onOpenChange, owner }: { ope
       <View style={{ flex: 1 }}><Text style={styles.entryTitle}>Creative Island · prototype</Text><Text style={styles.entryDescription}>An optional world for music, painting and stories.</Text></View><Text style={styles.arrow}>›</Text>
     </Pressable>
     <Modal visible={open} animationType="fade" presentationStyle="fullScreen" onRequestClose={() => onOpenChange(false)}>
-      {open && <PreviewBoundary key={owner ?? "guest"} onClose={() => onOpenChange(false)}><LoadPrototype onClose={() => onOpenChange(false)} /></PreviewBoundary>}
+      {open && <PreviewBoundary key={owner ?? "guest"} onClose={() => onOpenChange(false)}><LoadPrototype onClose={() => onOpenChange(false)} owner={owner} /></PreviewBoundary>}
     </Modal>
   </>;
 }

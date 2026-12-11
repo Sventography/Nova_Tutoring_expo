@@ -7,7 +7,7 @@ class Boundary extends React.Component<{ children: React.ReactNode }, { failed: 
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
   render() {
-    if (this.state.failed) return <View style={{ flex: 1, backgroundColor: "#091729", padding: 32 }}><Text style={{ color: "#fff3d2", fontSize: 24 }}>The prototype could not open.</Text><Text style={{ color: "#b5c4ce", marginTop: 16 }}>Reload to start a fresh session. Your Nova account and original Island are separate from this preview.</Text></View>;
+    if (this.state.failed) return <View style={{ flex: 1, backgroundColor: "#091729", padding: 32 }}><Text style={{ color: "#fff3d2", fontSize: 24 }}>The prototype could not open.</Text><Text style={{ color: "#b5c4ce", marginTop: 16 }}>Reload to reopen your saved preview. Your Nova account and original Island are separate from this preview.</Text></View>;
     return this.props.children;
   }
 }

@@ -3,9 +3,14 @@ import { AppState, Platform } from "react-native";
 import { Audio, InterruptionModeAndroid, InterruptionModeIOS } from "expo-av";
 import * as FileSystem from "expo-file-system/legacy";
 import { bytesToBase64, synthesizeString } from "../../app/_lib/guitarTone";
-import { guitarRate, type GuitarTuningId } from "../../features/creativeIsland/guitar";
+import { createGuitarStrumScheduler, guitarRate, type GuitarTimedStrike, type GuitarTuningId } from "../../features/creativeIsland/guitar";
 
 type Status = "idle" | "loading" | "ready" | "error";
+type QueuedStrike = GuitarTimedStrike & {
+  tuning: GuitarTuningId;
+  generation: number;
+  onPlayed?: (stringIndex: number, fret: number, audible: boolean) => void;
+};
 
 /**
  * Local plucked-string synthesis only. No microphone, rewards, or network.
@@ -26,8 +31,27 @@ export function usePrototypeGuitarAudio() {
   const files = useRef<string[]>([]);
   const tokens = useRef<number[]>(Array(6).fill(0));
   const queues = useRef<Promise<unknown>[]>(Array.from({ length: 6 }, () => Promise.resolve()));
+  const strokeGeneration = useRef(0);
+  const pluckCurrent = useRef<(tuning: GuitarTuningId, stringIndex: number, fret: number) => Promise<boolean>>(async () => false);
+  const scheduled = useRef<ReturnType<typeof createGuitarStrumScheduler<QueuedStrike>> | null>(null);
+  if (!scheduled.current) {
+    scheduled.current = createGuitarStrumScheduler<QueuedStrike>((strike) => {
+      if (!mounted.current || !active.current || strike.generation !== strokeGeneration.current) return;
+      void pluckCurrent.current(strike.tuning, strike.stringIndex, strike.fret).then((audible) => {
+        if (mounted.current && active.current && strike.generation === strokeGeneration.current) {
+          strike.onPlayed?.(strike.stringIndex, strike.fret, audible);
+        }
+      });
+    });
+  }
+
+  const cancelPending = useCallback(() => {
+    strokeGeneration.current += 1;
+    scheduled.current?.cancel();
+  }, []);
 
   const damp = useCallback(() => {
+    cancelPending();
     for (let index = 0; index < 6; index += 1) {
       tokens.current[index] += 1;
       const source = webVoices.current[index];
@@ -41,7 +65,7 @@ export function usePrototypeGuitarAudio() {
         queues.current[index] = queues.current[index].catch(() => {}).then(() => sound.stopAsync()).catch(() => {});
       }
     }
-  }, []);
+  }, [cancelPending]);
 
   useEffect(() => {
     mounted.current = true;
@@ -226,6 +250,13 @@ export function usePrototypeGuitarAudio() {
     await queues.current[stringIndex];
     return played;
   }, []);
+  pluckCurrent.current = pluck;
 
-  return { status, error, enable, pluck, damp };
+  const playStroke = useCallback((tuning: GuitarTuningId, strikes: readonly GuitarTimedStrike[], onPlayed?: QueuedStrike["onPlayed"]) => {
+    if (!mounted.current || !active.current) return;
+    const generation = strokeGeneration.current;
+    scheduled.current?.enqueue(strikes.map((strike) => ({ ...strike, tuning, generation, onPlayed })));
+  }, []);
+
+  return { status, error, enable, pluck, playStroke, cancelPending, damp };
 }
