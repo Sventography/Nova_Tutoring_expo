@@ -2,6 +2,7 @@
   "buildCommand": "node scripts/export-vercel.cjs",
   "git": {
     "deploymentEnabled": {
+      "prototype/island-creative-world": false,
       "repair/integrated-release-recovery": false,
       "repair/optional-services-local-learning": false,
       "fix/journal-ios-keyboard": false,

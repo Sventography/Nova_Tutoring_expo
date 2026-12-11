@@ -33,6 +33,7 @@ import LazyNovaIslandScene from "../components/island3d/LazyNovaIslandScene";
 import OrbitLabModal from "../components/island3d/OrbitLabModal";
 import type { Island3DDiscovery } from "../components/island3d/NovaIsland3DScene";
 import { ISLAND_ORBIT_LAB_ENABLED } from "../_lib/islandPrototypeFlags";
+import CreativeIslandEntry from "../../components/creativeIsland/CreativeIslandEntry";
 
 import {
   ISLAND_ALIVE_SIGNAL_PREFIX,
@@ -1284,6 +1285,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     setShowLibraryNotebook,
   ] = useState(false);
   const [orbitLabOpen, setOrbitLabOpen] = useState(false);
+  const [creativeWorldOpen, setCreativeWorldOpen] = useState(false);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -2059,6 +2061,8 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           </Pressable>
         ) : null}
 
+        <CreativeIslandEntry open={creativeWorldOpen} onOpenChange={setCreativeWorldOpen} owner={owner} />
+
         <View style={styles.sceneCard}>
           <IslandSceneBoundary onError={() => setSceneInteracting(false)}>
           <LazyNovaIslandScene
@@ -2146,7 +2150,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
             onInteractionChange={
               setSceneInteracting
             }
-            suspendScene={orbitLabOpen}
+            suspendScene={orbitLabOpen || creativeWorldOpen}
             onOpenOrbitLab={
               ISLAND_ORBIT_LAB_ENABLED
                 ? () => {
