@@ -29,6 +29,9 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   const [reviews, setReviews] = useState<JournalReview[]>([]);
   const [recovered, setRecovered] = useState<RecoveredNote[]>([]);
   const [draft, setDraft] = useState<JournalDraft | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftLoadFailed, setDraftLoadFailed] = useState(false);
+  const [draftRetry, setDraftRetry] = useState(0);
   const draftRef = useRef<JournalDraft | null>(null);
   const showDraft = (next: JournalDraft | null) => {
     draftRef.current = next;
@@ -72,11 +75,15 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   useEffect(() => {
     active.current = true;
     let live = true;
+    setDraftReady(false);
+    setDraftLoadFailed(false);
     void readJournalDraft(owner).then(n => {
-      if (live && !editing.current) showDraft(n);
-    }).catch(() => { if (live) setStatus("Could not recover your saved draft."); });
+      if (!live) return;
+      if (!editing.current) showDraft(n);
+      setDraftReady(true);
+    }).catch(() => { if (live) setDraftLoadFailed(true); });
     return () => { live = false; active.current = false; };
-  }, [owner]);
+  }, [owner, draftRetry]);
   const showResultRef = useRef(showResult);
   showResultRef.current = showResult;
   useEffect(() => subscribeJournal((changed, next) => {
@@ -135,10 +142,32 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     ]);
   }
   function change(next: JournalDraft | null) {
+    // A slow or failed read must not let a new editor overwrite the saved draft.
+    if (!draftReady || savePending.current) return;
     editing.current = true;
     if (next?.id !== draftRef.current?.id) setFocusBlock(null);
     showDraft(next);
     void writeJournalDraft(owner, next).catch(() => { if (active.current) setStatus("Draft could not be saved on this device."); });
+  }
+  async function discardDraft() {
+    if (!draftReady || savePending.current) return;
+    savePending.current = true;
+    setSaving(true);
+    try {
+      // Stay in the editor until queued keystrokes and this deletion reach storage.
+      await writeJournalDraft(owner, null);
+      if (active.current) {
+        editing.current = true;
+        showDraft(null);
+        setFocusBlock(null);
+        setStatus("");
+      }
+    } catch {
+      if (active.current) setStatus("Could not discard your draft. It is still open; try again.");
+    } finally {
+      savePending.current = false;
+      if (active.current) setSaving(false);
+    }
   }
   function patch(p: Partial<JournalNote> | ((current: JournalDraft) => Partial<JournalNote>)) {
     const current = draftRef.current;
@@ -182,7 +211,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     setFocusBlock({ line: next.line });
   }
   async function toggleSaved(note: JournalNote, line: number) {
-    if (draft || togglePending.current) return;
+    if (!draftReady || draft || togglePending.current) return;
     const body = toggleJournalCheck(note.body, line);
     if (body === note.body) return;
     togglePending.current = true;
@@ -303,10 +332,14 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       <Text style={{ color: tokens.text, opacity: .8 }}>A place for study notes, questions and ideas.</Text>
       <Text style={{ color: tokens.text, opacity: .7 }}>{owner ? "Private to your account. Saved notes sync when connected." : "Guest notes stay on this device."}</Text>
       <View style={s.actions}>
-        {action("New note", () => change(makeJournalNote()), !!draft || togglingId !== null)}
+        {action("New note", () => change(makeJournalNote()), !draftReady || !!draft || togglingId !== null)}
         {owner ? action("Sync", () => void refreshCloud(), saving) : null}
         {owner && guestImportAvailable ? action(importing ? "Importing…" : "Import my guest discoveries", offerGuestImport, importing) : null}
       </View>
+      {!draftReady && <View>
+        <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{draftLoadFailed ? "Could not recover your saved draft. Retry before starting a note." : "Opening your saved draft…"}</Text>
+        {draftLoadFailed && action("Retry loading draft", () => setDraftRetry(n => n + 1))}
+      </View>}
       {status ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{status}</Text> : null}
       {reviews.length > 0 && <View style={[s.card, palette]}>
         <Text accessibilityRole="header" style={{ color: tokens.text, fontWeight: "700" }}>Local changes to review</Text>
@@ -358,7 +391,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         </View>
         <Text style={{ color: tokens.text, opacity: .7 }}>Draft is saved on this device as you type.</Text>
         <View style={s.actions}>
-          {action("Discard draft", () => change(null), saving)}
+          {action("Discard draft", () => void discardDraft(), saving)}
         </View>
         {tools({ title: draft.title || "Untitled note", body: draft.body })}
       </View> : null}
@@ -370,10 +403,10 @@ function JournalBody({ owner }: { owner: JournalScope }) {
       {(onlyNote ? notes.filter(note => note.id === onlyNote) : visible).map(note => <View key={note.id} style={[s.card, palette]}>
         <Text style={[s.heading,{ color: tokens.text }]}>{note.pinned ? "★ " : ""}{note.title}</Text>
         <Text style={{ color: tokens.text, opacity: .65 }}>{[note.subject, new Date(note.updatedAt).toLocaleDateString()].filter(Boolean).join(" · ")}</Text>
-        <JournalBodyBlocks body={note.body} palette={palette} onToggle={line => void toggleSaved(note, line)} disabled={!!draft || togglingId !== null} />
+        <JournalBodyBlocks body={note.body} palette={palette} onToggle={line => void toggleSaved(note, line)} disabled={!draftReady || !!draft || togglingId !== null} />
         <View style={s.actions}>
-          {action("Edit", () => change({ ...note, expected: note }), !!draft || togglingId !== null)}
-          {action("Delete", () => remove(note), !!draft || togglingId !== null)}
+          {action("Edit", () => change({ ...note, expected: note }), !draftReady || !!draft || togglingId !== null)}
+          {action("Delete", () => remove(note), !draftReady || !!draft || togglingId !== null)}
         </View>
         {tools(note)}
       </View>)}
@@ -384,7 +417,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
           <Text selectable style={{ color: ink, fontSize: 27, lineHeight: 35, fontFamily: fontLoaded ? "NoraHand" : undefined }}>{note.body}</Text>
           <Text style={{ color: "#754e51", fontSize: 12 }}>Retained · Read-only</Text>
           {tools(note)}
-          {action("Write a note", () => change(makeJournalNote("Thoughts on " + note.title)), !!draft)}
+          {action("Write a note", () => change(makeJournalNote("Thoughts on " + note.title)), !draftReady || !!draft)}
         </View>)}
       </View> : null}
     </ScrollView>

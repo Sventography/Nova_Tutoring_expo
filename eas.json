@@ -18,6 +18,21 @@
       "distribution": "internal",
       "environment": "preview"
     },
+    "android-closed-test": {
+      "extends": "production",
+      "environment": "preview",
+      "distribution": "store",
+      "developmentClient": false,
+      "env": {
+        "EXPO_PUBLIC_BACKEND_URL": "https://nova106-wallet-staging.onrender.com",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://gouhhltupxaycuysdtrw.supabase.co"
+      },
+      "android": {
+        "buildType": "app-bundle",
+        "credentialsSource": "remote",
+        "autoIncrement": false
+      }
+    },
     "production": {
       "node": "22.23.5",
       "environment": "production",

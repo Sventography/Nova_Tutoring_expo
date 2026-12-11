@@ -12,6 +12,7 @@ import {
   Text,
   TextInput,
   Pressable,
+  ScrollView,
   StyleSheet,
   Alert,
 } from "react-native";
@@ -315,7 +316,6 @@ export default function BrainteasersTab() {
   const [idx, setIdx] = useState(0);
   useEffect(() => { shownAt.current = Date.now(); }, [idx]);
   const [answer, setAnswer] = useState("");
-  const [results, setResults] = useState<boolean[]>([]);
   const [banner, setBanner] = useState("");
   const [locked, setLocked] = useState(false);
   const [leftToday, setLeftToday] = useState<number | null>(null);
@@ -360,7 +360,6 @@ export default function BrainteasersTab() {
             if (!cancelled && saved?.fresh && saved.value.question0 && saved.value.question1) {
               setPair([{ q: saved.value.question0, a: "" }, { q: saved.value.question1, a: "" }]);
               setLeftToday(Math.max(0, 2 - saved.value.answeredCount));
-              setResults([saved.value.slot0Answered ? saved.value.slot0Correct : null, saved.value.slot1Answered ? saved.value.slot1Correct : null].filter((value): value is boolean => value !== null));
               setBanner(saved.value.answeredCount >= 2
                 ? "You’ve done today’s 2 riddles. Come back tomorrow ✨"
                 : "Saved riddles are on this device. Nova is checking them.");
@@ -383,20 +382,6 @@ export default function BrainteasersTab() {
             Math.max(
               0,
               2 - status.answeredCount
-            )
-          );
-
-          setResults(
-            [
-              status.slot0Answered
-                ? status.slot0Correct
-                : null,
-              status.slot1Answered
-                ? status.slot1Correct
-                : null,
-            ].filter(
-              (value): value is boolean =>
-                value !== null
             )
           );
 
@@ -453,7 +438,7 @@ export default function BrainteasersTab() {
           noteTransportFailure();
           if (!cancelled) {
             setBanner(
-              "You're offline. Saved riddles stay on this screen. Answers are checked when Nova reconnects."
+              "Nova couldn’t load today’s riddles. Any saved riddles stay visible. Try again once you’re connected."
             );
             setLocked(true);
           }
@@ -513,8 +498,13 @@ export default function BrainteasersTab() {
     show("Island XP could not be added.", 2200);
   }
 
+  const left = leftToday ?? 2;
+  const canAnswer =
+    !locked && left > 0 && (!serverBrainteaser.serverBacked || leftToday !== null);
+  const canSubmit = canAnswer && answer.trim().length > 0;
+
   async function submit() {
-    if (locked) return;
+    if (!canSubmit) return;
     const used = await getCount();
     if (used >= 2) {
       show("Daily limit reached. See you tomorrow ✨", 1800);
@@ -526,7 +516,7 @@ export default function BrainteasersTab() {
 
     if (serverBrainteaser.serverBacked) {
       if (!isOnline()) {
-        show("You're offline. This riddle stays here. Nova checks the answer when you reconnect.", 2400);
+        show("You’re offline. Reconnect, then submit your answer again.", 2400);
         return;
       }
       setLocked(true);
@@ -550,22 +540,6 @@ export default function BrainteasersTab() {
             2 - award.answeredCount
           )
         );
-
-        const nextResults: boolean[] = [];
-
-        if (award.slot0Answered) {
-          nextResults.push(
-            award.slot0Correct
-          );
-        }
-
-        if (award.slot1Answered) {
-          nextResults.push(
-            award.slot1Correct
-          );
-        }
-
-        setResults(nextResults);
 
         setCorrectMap({
           ...(award.slot0Correct
@@ -679,7 +653,7 @@ export default function BrainteasersTab() {
         );
 
         show(
-          "Couldn’t verify that answer. Your coins were not changed.",
+          "Nova couldn’t confirm your answer. Check your connection and try again.",
           2200
         );
         setLocked(false);
@@ -734,13 +708,6 @@ export default function BrainteasersTab() {
       show(`Close! Answer: ${cur.a}`, 1600);
     }
 
-    setResults((prev) => {
-      const arr = [...prev];
-      if (arr.length === idx) arr.push(!!ok);
-      else arr[idx] = !!ok;
-      return arr;
-    });
-
     setTimeout(async () => {
       if (idx === 0) {
         setIdx(1);
@@ -789,15 +756,14 @@ export default function BrainteasersTab() {
   }
 
   const cur = pair[idx];
-  const left = leftToday ?? 2;
 
   return (
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
-      <View style={S.wrap}>
+      <ScrollView contentContainerStyle={S.wrap} keyboardShouldPersistTaps="handled">
         <View style={S.header}>
-          <Text style={[S.title, { color: tokens.text }]}>Brainteasers</Text>
+          <Text accessibilityRole="header" style={[S.title, { color: tokens.text }]}>Brainteasers</Text>
           <Text style={[S.subtle, { color: tokens.cardText }]}>
-            {results.length}/2 answered
+            {leftToday === null ? "Two daily riddles" : `${2 - leftToday} of 2 answered`}
           </Text>
         </View>
         {banner ? (
@@ -807,10 +773,10 @@ export default function BrainteasersTab() {
               { backgroundColor: tokens.card, borderColor: tokens.accent },
             ]}
           >
-            <Text style={[S.bannerTxt, { color: tokens.accent }]}>{banner}</Text>
+            <Text accessibilityLiveRegion="polite" style={[S.bannerTxt, { color: tokens.accent }]}>{banner}</Text>
           </View>
         ) : null}
-        {left <= 0 && results.length >= 2 ? (
+        {left === 0 ? (
           <View style={S.center}>
             <Text style={[S.locked, { color: tokens.text }]}>
               You’ve completed today’s riddles.
@@ -824,6 +790,7 @@ export default function BrainteasersTab() {
             <Text style={[S.qText, { color: tokens.text }]}>{cur?.q}</Text>
             <TextInput
               ref={inputRef}
+              accessibilityLabel="Your riddle answer"
               style={[
                 S.input,
                 {
@@ -840,12 +807,12 @@ export default function BrainteasersTab() {
               autoCorrect={false}
               returnKeyType="done"
               onSubmitEditing={submit}
-              editable={!locked && left > 0 && (!serverBrainteaser.serverBacked || leftToday !== null)}
+              editable={canAnswer}
             />
             <Pressable
               style={[
                 S.btn,
-                answer
+                canSubmit
                   ? {
                       borderColor: tokens.accent,
                       backgroundColor: tokens.isDark
@@ -861,29 +828,33 @@ export default function BrainteasersTab() {
                         : "rgba(0,0,0,0.04)",
                     },
               ]}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canSubmit }}
               onPress={submit}
-              disabled={!answer || locked || (serverBrainteaser.serverBacked && leftToday === null)}
+              disabled={!canSubmit}
             >
               <Text style={[S.btnTxt, { color: tokens.text }]}>
-                {locked ? "…" : "Submit"}
+                Submit answer
               </Text>
             </Pressable>
             <Text style={[S.left, { color: tokens.cardText }]}>
-              {Math.max(0, left - (results.length ? 1 : 0))} left today
+              {leftToday === null ? null : `${leftToday} left today`}
             </Text>
           </>
         )}
-      </View>
+      </ScrollView>
     </LinearGradient>
   );
 }
 
 export const S = StyleSheet.create({
-  wrap: { flex: 1, padding: 16 },
+  wrap: { flexGrow: 1, padding: 16, paddingBottom: 24 },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
     marginBottom: 8,
   },
   title: { fontWeight: "800", fontSize: 20 },
@@ -898,6 +869,8 @@ export const S = StyleSheet.create({
   },
   btn: {
     marginTop: 10,
+    minHeight: 48,
+    justifyContent: "center",
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: "center",

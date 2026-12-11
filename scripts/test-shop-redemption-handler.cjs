@@ -41,7 +41,7 @@ const env = {
   },
 };
 const code = ts.transpileModule(handler + "\nbuyWithCoins;", {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-const buy = vm.runInNewContext(code, env);
+let buy = vm.runInNewContext(code, env);
 (async () => {
   const item = {id:"theme_starry",category:"theme",priceCoins:6000};
   const first = buy(item);
@@ -52,9 +52,13 @@ const buy = vm.runInNewContext(code, env);
   assert.equal(notices[0][0],"Purchase not confirmed");
   assert.equal(balance,7000);
   assert.equal(visible,13000);
+  // Recreate the handler and its in-memory tap guard as after an app restart.
+  // Only the server's wallet/inventory remain; no client flag proves ownership.
+  env.redeeming = {current:false};
+  buy = vm.runInNewContext(code, env);
   await buy(item);
   assert.equal(visible,7000);
   assert.equal(inventory,true);
   assert.equal(attempts,2);
-  console.log("PASS actual Shop handler double tap and lost response: 13000 → 7000 once, ownership refreshed");
+  console.log("PASS actual Shop handler double tap, lost response, restart and retry: 13000 → 7000 once, ownership refreshed");
 })().catch(error => {console.error(error);process.exitCode=1;});

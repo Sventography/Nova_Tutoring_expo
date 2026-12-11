@@ -57,6 +57,9 @@ const TopicChip = React.memo(function TopicChip({
 
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${t.title}, ${countLine}`}
+      accessibilityState={{ selected: active }}
       onPress={() => onPress(t.id)}
       style={[styles.topicChip, active && styles.topicChipActive]}
     >
@@ -83,7 +86,7 @@ const CardRow = React.memo(function CardRow({
   const side = flip ? c.back : c.front;
 
   const handleFlip = () => {
-    Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => {});
     setFlip((v) => {
       if (!v) emitCompanionStudyContext({ type: "flashcard", front: c.front || "", back: c.back || "" });
       return !v;
@@ -91,7 +94,7 @@ const CardRow = React.memo(function CardRow({
   };
 
   const handleSavePress = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     onSave(c);
   };
 
@@ -106,7 +109,7 @@ const CardRow = React.memo(function CardRow({
           style={styles.flipBtn}
         >
           <Text style={styles.cardSideLabel}>
-            {flip ? "Answer" : "Question"}
+            {flip ? "Answer · tap for question" : "Question · tap to reveal"}
           </Text>
           <Text style={styles.cardText}>{side}</Text>
         </Pressable>
@@ -206,7 +209,7 @@ export default function Flashcards() {
     allTopics.find((t) => t.id === activeId)?.title ?? "Choose a Topic";
 
   const handleSelectTopic = useCallback((id: string) => {
-    Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => {});
     setActiveId(id);
     try {
       const next = getTwentyCardsById(id);
@@ -287,8 +290,8 @@ export default function Flashcards() {
               color: tokens.cardText,
             }}
           >
-            Tap a card to flip. Tap the bookmark to save or unsave it to
-            Collections.
+            Try answering from memory, then tap to reveal. Bookmark cards
+            you want to revisit in Collections.
           </Text>
           <Text
             style={{
@@ -304,6 +307,9 @@ export default function Flashcards() {
 
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={`Smart Review: ${activeTitle}`}
+        accessibilityState={{ disabled: !activeId }}
+        disabled={!activeId}
         style={styles.smartReviewBtn}
         onPress={() => {
           if (activeId) {
@@ -330,6 +336,7 @@ export default function Flashcards() {
             style={{ marginRight: 6 }}
           />
           <TextInput
+            accessibilityLabel="Search flashcard topics"
             placeholder="Search topics…"
             placeholderTextColor={placeholderColor}
             value={query}
@@ -349,6 +356,7 @@ export default function Flashcards() {
           Choose a Topic
         </Text>
         <FlatList
+          keyboardShouldPersistTaps="handled"
           ListEmptyComponent={<Text style={{ color: tokens.text }}>No matching topics</Text>}
           data={filteredTopics}
           horizontal
@@ -379,6 +387,8 @@ export default function Flashcards() {
           {activeTitle}
         </Text>
         <FlatList
+          key={activeId ?? "no-topic"}
+          keyboardShouldPersistTaps="handled"
           data={cards}
           keyExtractor={(c, idx) => `${(c as any).id ?? c.front}-${idx}`}
           renderItem={({ item }) => (
@@ -401,6 +411,7 @@ export default function Flashcards() {
       >
         <View style={styles.modalBackdrop}>
           <View
+            accessibilityViewIsModal
             style={[
               styles.modalCard,
               {
@@ -422,6 +433,7 @@ export default function Flashcards() {
               }}
             >
               <Pressable
+                accessibilityRole="button"
                 style={[
                   styles.modalBtn,
                   {
@@ -439,6 +451,7 @@ export default function Flashcards() {
               </Pressable>
               <View style={{ width: 10 }} />
               <Pressable
+                accessibilityRole="button"
                 style={[
                   styles.modalBtn,
                   {
@@ -488,6 +501,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   topicChip: {
+    minHeight: 48,
+    justifyContent: "center",
     paddingHorizontal: 10,
     paddingVertical: 6,
     marginRight: 8,
@@ -577,6 +592,8 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   modalBtn: {
+    minHeight: 48,
+    justifyContent: "center",
     flex: 1,
     paddingVertical: 10,
     borderRadius: 10,

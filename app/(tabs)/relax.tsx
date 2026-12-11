@@ -52,6 +52,7 @@ export default function RelaxScreen() {
   const tech = useMemo(() => TECHNIQUES.find((t) => t.id === techId)!, [techId]);
 
   const [running, setRunning] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
   usePracticeSession(session?.user?.id ?? null, "relax", tech.name, running);
   const [phase, setPhase] = useState<Phase>("inhale");
   const [timeLeft, setTimeLeft] = useState<number>(tech.inhale);
@@ -136,6 +137,7 @@ export default function RelaxScreen() {
 
   useEffect(() => {
     setRunning(false);
+    setHasStarted(false);
     phaseAnimationRef.current?.stop();
     phaseAnimationRef.current = null;
     setPhase("inhale");
@@ -144,11 +146,13 @@ export default function RelaxScreen() {
   }, [techId, tech.inhale, scale]);
 
   function startPause() {
+    setHasStarted(true);
     setRunning((r) => !r);
   }
 
   function reset() {
     setRunning(false);
+    setHasStarted(false);
     phaseAnimationRef.current?.stop();
     phaseAnimationRef.current = null;
     setPhase("inhale");
@@ -204,8 +208,13 @@ export default function RelaxScreen() {
             {TECHNIQUES.map((t) => (
               <Pressable
                 key={t.id}
+                accessibilityRole="button"
+                accessibilityLabel={t.name}
+                accessibilityState={{ selected: t.id === techId }}
                 onPress={() => setTechId(t.id)}
                 style={({ pressed }) => ({
+                  minHeight: 48,
+                  justifyContent: "center",
                   paddingHorizontal: 12,
                   paddingVertical: 8,
                   borderRadius: 999,
@@ -273,11 +282,15 @@ export default function RelaxScreen() {
             {/* Controls */}
             <View style={{ flexDirection: "row", gap: 10, marginTop: 16 }}>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={running ? "Pause breathing" : hasStarted ? "Resume breathing" : "Start breathing"}
                 onPress={startPause}
                 style={({ pressed }) => ({
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 6,
+                  minHeight: 48,
+                  justifyContent: "center",
                   paddingHorizontal: 14,
                   paddingVertical: 10,
                   borderRadius: 10,
@@ -293,14 +306,18 @@ export default function RelaxScreen() {
                   size={16}
                   color={PINK_ACCENT}
                 />
-                <Text style={{ color: PINK_ACCENT, fontWeight: "800" }}>
-                  {running ? "Pause" : "Start"}
+                <Text style={{ color: TEXT_PRIMARY, fontWeight: "800" }}>
+                  {running ? "Pause" : hasStarted ? "Resume" : "Start"}
                 </Text>
               </Pressable>
 
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Reset breathing"
                 onPress={reset}
                 style={({ pressed }) => ({
+                  minHeight: 48,
+                  justifyContent: "center",
                   paddingHorizontal: 14,
                   paddingVertical: 10,
                   borderRadius: 10,
@@ -323,13 +340,15 @@ export default function RelaxScreen() {
             style={{
               flexDirection: "row",
               justifyContent: "space-around",
+              flexWrap: "wrap",
+              gap: 6,
               marginBottom: 12,
             }}
           >
-            <Chip label={`In: ${tech.inhale}s`} />
-            <Chip label={`Hold: ${tech.holdTop}s`} />
-            <Chip label={`Out: ${tech.exhale}s`} />
-            <Chip label={`Hold: ${tech.holdBottom}s`} />
+            <Chip label={`Inhale: ${tech.inhale}s`} />
+            <Chip label={`Hold after inhale: ${tech.holdTop}s`} />
+            <Chip label={`Exhale: ${tech.exhale}s`} />
+            <Chip label={`Hold after exhale: ${tech.holdBottom}s`} />
           </View>
 
           {/* Sounds */}
@@ -431,13 +450,14 @@ function GroundRow({
         {n} — {label}
       </Text>
       <TextInput
+        accessibilityLabel={`${n} ${label.toLowerCase()}`}
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor="#a8738f"
+        placeholderTextColor={TEXT_SECONDARY}
         multiline
         style={{
-          minHeight: 44,
+          minHeight: 48,
           borderRadius: 10,
           borderWidth: 1,
           borderColor: "rgba(97,44,67,0.25)",

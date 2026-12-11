@@ -5,9 +5,8 @@ import { supabase } from "../lib/supabase";
 import { useCoins } from "../context/CoinsContext";
 import { useUser } from "../context/UserContext";
 import { showToast } from "../utils/toast";
+import { awardGuestDailyLogin } from "../../features/rewards/guestDailyLogin";
 
-const GUEST_KEY = "@nova/dailyLoginReward.v1:guest";
-type StoredState = { lastAwardDate: string | null; count: number };
 function getTodayKey() {
   const now = new Date();
   return [now.getFullYear(), String(now.getMonth() + 1).padStart(2,"0"), String(now.getDate()).padStart(2,"0")].join("-");
@@ -40,20 +39,11 @@ export default function useDailyLoginReward() {
           await walletRef.current.refreshCoins();
           return;
         }
-        const raw = await AsyncStorage.getItem(GUEST_KEY);
-        let stored: StoredState = { lastAwardDate: null, count: 0 };
-        try { if (raw) stored = JSON.parse(raw) ?? stored; } catch {}
-        if (cancelled) return;
-        const today = getTodayKey();
-        if (stored.lastAwardDate === today) { completedRef.current = owner; return; }
-        const count = (Number.isSafeInteger(stored.count) && stored.count >= 0 ? stored.count : 0) + 1;
-        const reward = count % 7 === 0 ? 20 : 5;
-        await walletRef.current.setCoins(previous => previous + reward);
-        if (cancelled) return;
-        await AsyncStorage.setItem(GUEST_KEY, JSON.stringify({lastAwardDate:today,count}));
+        const { coinsAwarded: reward } = await awardGuestDailyLogin(AsyncStorage, getTodayKey(), () => !cancelled);
         if (cancelled) return;
         completedRef.current = owner;
-        showToast(reward === 20 ? "Daily login bonus: +20 coins!" : "Thanks for checking in today: +5 coins!");
+        await walletRef.current.refreshCoins();
+        if (!cancelled && reward > 0) showToast(reward === 20 ? "Daily login bonus: +20 coins!" : "Thanks for checking in today: +5 coins!");
       } catch (error) { console.warn("[useDailyLoginReward] reward unavailable:", error); }
     };
     void run();

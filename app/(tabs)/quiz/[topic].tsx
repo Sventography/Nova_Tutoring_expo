@@ -134,6 +134,8 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   const verifiedSession = useVerifiedQuizSession(owner);
   const verifiedQuestion = useRef<Question | null>(null);
   const quizLive = useRef(false);
+  const verifiedLoading = useRef(false);
+  const [verifiedAnswerCorrect, setVerifiedAnswerCorrect] = useState<boolean | null>(null);
   const [verifiedError, setVerifiedError] = useState("");
   const [connectionNote, setConnectionNote] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -324,6 +326,8 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   }
 
   async function loadVerified() {
+    if (verifiedLoading.current) return;
+    verifiedLoading.current = true;
     setLoading(true); setVerifiedError("");
     quizLive.current = false;
     let showedCache = false;
@@ -353,6 +357,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
       loggedRef.current = false; notifiedRef.current = false;
       certificateCreatedRef.current = false; astralBonusGivenRef.current = false;
       setShowCongrats(false); setNeedHelpMode(null); setShowAnswerFeedback(false);
+      setVerifiedAnswerCorrect(null);
       setSelected(null); answered.current = false; setLocked(false);
       setNoData(false); setCorrect(state.correct_count); setDone(false);
       const blank: QItem = { question: "", choices: [], answer: "" };
@@ -384,10 +389,10 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     } catch (error) {
       if (active.current) {
         const message = error instanceof Error ? error.message : "Quiz could not load. Retry to resume.";
-        if (showedCache) setConnectionNote("You're offline. This question stays here. Answers send when Nova reconnects.");
+        if (showedCache) setConnectionNote("Could not connect. This question stays here. Reconnect and tap Retry saved quiz before answering.");
         else setVerifiedError(message);
       }
-    } finally { if (active.current) setLoading(false); }
+    } finally { verifiedLoading.current = false; if (active.current) setLoading(false); }
   }
 
   // Load questions
@@ -505,6 +510,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     }
     setIdx((i) => i + 1);
     setSelected(null);
+    setVerifiedAnswerCorrect(null);
     answered.current = false;
     setLocked(false);
   }
@@ -531,6 +537,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
           await loadVerified(); return;
         }
         isCorrect = receipt.correct;
+        setVerifiedAnswerCorrect(receipt.correct);
         verifiedQuestion.current = receipt.next.status === "question" ? receipt.next : null;
         if (receipt.next.status === "question") {
           const nextQuestion = receipt.next;
@@ -726,6 +733,11 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   }
 
   function finishNow() {
+    if (owner) {
+      // Leaving a verified attempt must not manufacture a completed result.
+      router.replace("/(tabs)/quiz");
+      return;
+    }
     if (autoRef.current) clearTimeout(autoRef.current);
     autoRef.current = null;
     setNeedHelpMode(null);
@@ -1137,7 +1149,7 @@ if (studyXpEligibleRef.current) {
 
   // Render states
 
-  if (owner && verifiedError) {
+  if (owner && verifiedError && !loading) {
     return <QuizShell><Text style={S.title}>Quiz connection</Text><Text style={{ color: "#fff", marginVertical: 16 }}>{verifiedError}</Text>
       <Pressable accessibilityRole="button" style={[S.btn, S.solid]} onPress={() => { void loadVerified(); }}><Text style={S.btnTxt}>Retry saved quiz</Text></Pressable>
       <Pressable accessibilityRole="button" style={[S.btn, S.outline]} onPress={restart}><Text style={S.btnTxt}>Start new quiz</Text></Pressable>
@@ -1466,17 +1478,25 @@ if (studyXpEligibleRef.current) {
       ) : null}
 
       {!!connectionNote && <Text accessibilityLiveRegion="polite" style={S.dim}>{connectionNote}</Text>}
+      {owner && !!connectionNote && !quizLive.current && <Pressable accessibilityRole="button" disabled={loading} style={[S.btn, S.outline]} onPress={() => { void loadVerified(); }}>
+        <Text style={S.btnTxt}>Retry saved quiz</Text>
+      </Pressable>}
       <Text style={S.qText}>{current.question}</Text>
+      {owner && locked && <Text accessibilityLiveRegion="polite" style={S.dim}>
+        {verifiedAnswerCorrect === null ? "Checking and saving your answer…" : verifiedAnswerCorrect ? "Correct. Your answer is saved." : "That answer was not correct. Your answer is saved."}
+      </Text>}
 
       <View style={{ height: 10 }} />
 
       {current.choices.map((opt, i) => {
         const isPicked = selected === i;
-        const isRight = locked && opt === current.answer;
-        const isWrong = locked && isPicked && !isRight;
+        const isRight = locked && (owner ? isPicked && verifiedAnswerCorrect === true : opt === current.answer);
+        const isWrong = locked && isPicked && (owner ? verifiedAnswerCorrect === false : !isRight);
 
         return (
           <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: locked, selected: isPicked }}
             key={`${i}-${opt}`}
             disabled={locked}
             onPress={() => onPick(i)}
@@ -1509,8 +1529,8 @@ if (studyXpEligibleRef.current) {
           <Text style={S.btnTxt}>Topics</Text>
         </Pressable>
         <View style={{ width: 10 }} />
-        <Pressable style={[S.btn, S.solid]} onPress={finishNow}>
-          <Text style={S.btnTxt}>Finish</Text>
+        <Pressable accessibilityRole="button" disabled={owner ? locked : false} style={[S.btn, S.solid]} onPress={finishNow}>
+          <Text style={S.btnTxt}>{owner ? "Save & leave" : "Finish"}</Text>
         </Pressable>
       </View>
 
@@ -1530,18 +1550,16 @@ if (studyXpEligibleRef.current) {
                 : "No answer selected"}
             </Text>
 
-            <Text style={S.feedbackLabel}>
-              Correct answer
-            </Text>
-            <Text style={S.feedbackCorrect}>
-              {current.answer}
-            </Text>
-
-            <Text style={S.feedbackLabel}>Why</Text>
-            <Text style={S.feedbackWhy}>
-              {current.explanation ||
-                "A detailed explanation has not been added to this question yet. The correct answer above is still saved for Focus Practice."}
-            </Text>
+            {owner ? <Text style={S.feedbackWhy}>
+              The quiz verified that this answer was not correct. Review this topic in your lesson or flashcards, then continue.
+            </Text> : <>
+              <Text style={S.feedbackLabel}>Correct answer</Text>
+              <Text style={S.feedbackCorrect}>{current.answer}</Text>
+              <Text style={S.feedbackLabel}>Why</Text>
+              <Text style={S.feedbackWhy}>
+                {current.explanation || "A detailed explanation has not been added to this question yet. The correct answer above is still saved for Focus Practice."}
+              </Text>
+            </>}
 
             <Pressable
               style={[S.btn, S.solid]}

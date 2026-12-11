@@ -38,6 +38,7 @@ export function DiscoverySteps({
   onToggleSave,
   onGarden,
   onAsk,
+  onQuiz,
   onBack,
   reflection,
   related,
@@ -53,6 +54,7 @@ export function DiscoverySteps({
   onToggleSave: () => void;
   onGarden: () => void;
   onAsk: () => void;
+  onQuiz: () => void;
   onBack: () => void;
   reflection: React.ReactNode;
   related?: Discovery | null;
@@ -97,7 +99,8 @@ export function DiscoverySteps({
       )}
       <View style={styles.row}>
         {step > 0 && <StepButton title="Back" tokens={tokens} onPress={() => setStep((value) => Math.max(0, value - 1))} />}
-        {step < 2 && <StepButton title="Next" primary tokens={tokens} onPress={() => setStep((value) => Math.min(2, value + 1))} />}
+        {step < 2 && <StepButton title={`Next: ${names[step + 1]}`} primary tokens={tokens} onPress={() => setStep((value) => Math.min(2, value + 1))} />}
+        {step === 2 && <StepButton title="Choose a quiz topic" primary tokens={tokens} onPress={onQuiz} />}
       </View>
       <StepButton
         title={saved ? "Remove from my saved discoveries" : "Save to my discoveries"}

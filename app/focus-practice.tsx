@@ -114,13 +114,13 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace("/quiz")} style={styles.back}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.canGoBack() ? router.back() : router.replace("/quiz")} style={styles.back}>
             <Ionicons name="chevron-back" size={20} color={CYAN} />
           </Pressable>
 
           <View style={{ flex: 1 }}>
             <Text style={styles.eyebrow}>FOCUS PRACTICE</Text>
-            <Text style={styles.title}>Practice what needs you most</Text>
+            <Text style={styles.title}>Turn tricky topics into strengths</Text>
           <Text
             style={{
               marginTop: 6,
@@ -133,7 +133,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
             Higher means more review is needed.
           </Text>
             <Text style={styles.subtitle}>
-              Nova ranks weak topics using quiz scores, repeat misses,
+              Start with the first topic. Nova uses quiz scores, repeat misses,
               unresolved mistakes, and recovery progress.
             </Text>
           </View>
@@ -142,7 +142,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
         <View style={styles.summaryRow}>
           <View style={styles.summaryCard}>
             <Text style={styles.summaryNumber}>
-              {highPriority.length}
+              {loading || loadFailed ? "—" : highPriority.length}
             </Text>
             <Text style={styles.summaryLabel}>
               high-priority topics
@@ -151,7 +151,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
 
           <View style={styles.summaryCard}>
             <Text style={styles.summaryNumber}>
-              {totalUnresolved}
+              {loading || loadFailed ? "—" : totalUnresolved}
             </Text>
             <Text style={styles.summaryLabel}>
               unresolved mistakes
@@ -167,7 +167,8 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
             </Text>
           </View>
         ) : loadFailed ? (
-          <Pressable accessibilityRole="button" onPress={load}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Retry loading practice history"
+            style={styles.retryButton} onPress={load}>
             <Text style={styles.emptyText}>Practice history could not be loaded. Try again.</Text>
           </Pressable>
         ) : topics.length === 0 ? (
@@ -178,11 +179,11 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
               color={CYAN}
             />
             <Text style={styles.emptyTitle}>
-              Nothing to focus on yet
+              Build your practice list
             </Text>
             <Text style={styles.emptyText}>
-              Finish a few quizzes. Missed questions and lower-scoring
-              topics will automatically appear here.
+              Finish a quiz, then return here to practice topics that need
+              another look. Missed questions appear automatically.
             </Text>
           </View>
         ) : (
@@ -210,7 +211,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
                       {item.focusScore}
                     </Text>
                     <Text style={styles.scoreLabel}>
-                      focus
+                      review need
                     </Text>
                   </View>
                 </View>
@@ -222,7 +223,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
                         ? "—"
                         : `${item.latestPercent}%`}
                     </Text>
-                    <Text style={styles.metricLabel}>latest</Text>
+                    <Text style={styles.metricLabel}>latest quiz</Text>
                   </View>
 
                   <View style={styles.metric}>
@@ -231,7 +232,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
                         ? "—"
                         : `${item.averagePercent}%`}
                     </Text>
-                    <Text style={styles.metricLabel}>average</Text>
+                    <Text style={styles.metricLabel}>quiz average</Text>
                   </View>
 
                   <View style={styles.metric}>
@@ -254,11 +255,13 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
                   {item.attempts === 1 ? "" : "s"} ·{" "}
                   {item.uniqueMistakes} tracked mistake
                   {item.uniqueMistakes === 1 ? "" : "s"} ·{" "}
-                  {item.recoveredAnswers} recovery answer
+                  {item.recoveredAnswers} correct review answer
                   {item.recoveredAnswers === 1 ? "" : "s"}
                 </Text>
 
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Practice ${item.title}`}
                   onPress={() =>
                     router.push({
                       pathname: "/focus-practice-session",
@@ -278,7 +281,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
                   <Text
                     style={styles.practiceButtonText}
                   >
-                    Practice This Topic
+                    {index === 0 ? "Start here" : "Practice this topic"}
                   </Text>
                 </Pressable>
               </View>
@@ -329,8 +332,8 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
             color="#c4b5fd"
           />
           <Text style={styles.noteText}>
-            This phase ranks and displays weak areas. The next phase
-            turns them into targeted mini-tests and flashcards.
+            Choose a topic to practice missed questions or review that topic.
+            Focus Practice does not award normal quiz coins.
           </Text>
         </View>
       </ScrollView>
@@ -401,6 +404,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
   },
+  retryButton: { minHeight: 48, justifyContent: "center", padding: 12 },
   loading: {
     minHeight: 160,
     borderRadius: 20,

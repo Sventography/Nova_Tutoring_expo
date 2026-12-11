@@ -1,6 +1,6 @@
 import { useUser } from "./context/UserContext";
 // app/focus-practice-session.tsx
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -97,6 +97,7 @@ function PracticeSession({ owner }: { owner: string | null }) {
   const [locked, setLocked] = useState(false);
   const [correct, setCorrect] = useState(0);
   const [finished, setFinished] = useState(false);
+  const checkedQuestion = useRef<{ item: PracticeItem; advanced: boolean } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -142,6 +143,7 @@ function PracticeSession({ owner }: { owner: string | null }) {
         }
       }
 
+      checkedQuestion.current = null;
       setItems(prepared);
       setIndex(0);
       setSelected(null);
@@ -167,11 +169,12 @@ function PracticeSession({ owner }: { owner: string | null }) {
   const progress = useMemo(() => {
     if (!total) return 0;
     return Math.min(100, Math.round(((index + (locked ? 1 : 0)) / total) * 100));
-  }, [index, locked, total]);
+  }, [current, index, locked, total]);
 
   const choose = useCallback(
     async (choice: string) => {
-      if (!current || locked) return;
+      if (!current || locked || checkedQuestion.current?.item === current) return;
+      checkedQuestion.current = { item: current, advanced: false };
 
       setSelected(choice);
       setLocked(true);
@@ -206,17 +209,24 @@ function PracticeSession({ owner }: { owner: string | null }) {
   );
 
   const next = useCallback(() => {
-    if (!locked) return;
+    const checked = checkedQuestion.current;
+    if (!locked || !checked || checked.item !== current || checked.advanced) return;
+    checked.advanced = true;
 
     if (index >= total - 1) {
       setFinished(true);
       return;
     }
 
-    setIndex((value) => value + 1);
+    setIndex(index + 1);
     setSelected(null);
     setLocked(false);
-  }, [index, locked, total]);
+  }, [current, index, locked, total]);
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/focus-practice");
+  };
 
   return (
     <LinearGradient
@@ -231,7 +241,7 @@ function PracticeSession({ owner }: { owner: string | null }) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Back to focus practice"
-            onPress={() => router.canGoBack() ? router.back() : router.replace("/focus-practice")}
+            onPress={goBack}
             style={styles.back}
           >
             <Ionicons name="chevron-back" size={20} color="#67e8f9" />
@@ -240,8 +250,7 @@ function PracticeSession({ owner }: { owner: string | null }) {
             <Text style={styles.eyebrow}>TARGETED PRACTICE</Text>
             <Text style={styles.title}>{title}</Text>
             <Text style={styles.subtitle}>
-              Built from questions you actually missed. Focus Practice does not
-              award normal quiz coins.
+              Revisit missed questions or practice with cards from this topic.
             </Text>
           </View>
         </View>
@@ -249,10 +258,10 @@ function PracticeSession({ owner }: { owner: string | null }) {
         {loading ? (
           <View style={styles.stateCard}>
             <ActivityIndicator color="#67e8f9" />
-            <Text style={styles.stateText}>Loading missed questions...</Text>
+            <Text style={styles.stateText}>Preparing practice questions…</Text>
           </View>
         ) : loadFailed ? (
-          <Pressable accessibilityRole="button" onPress={load}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Retry loading practice questions" style={styles.secondary} onPress={load}>
             <Text style={styles.stateText}>Practice history could not be loaded. Try again.</Text>
           </Pressable>
         ) : total === 0 ? (
@@ -260,11 +269,9 @@ function PracticeSession({ owner }: { owner: string | null }) {
             <Ionicons name="checkmark-circle-outline" size={34} color="#67e8f9" />
             <Text style={styles.stateTitle}>No practice questions yet</Text>
             <Text style={styles.stateText}>
-              This topic has quiz history, but no saved question-level mistakes
-              that can be practiced yet. Missed questions from new quizzes will
-              appear here automatically.
+              Go back to Focus Practice and choose another topic.
             </Text>
-            <Pressable style={styles.primary} onPress={() => router.back()}>
+            <Pressable accessibilityRole="button" style={styles.primary} onPress={goBack}>
               <Text style={styles.primaryText}>Back to Focus Practice</Text>
             </Pressable>
           </View>
@@ -275,13 +282,10 @@ function PracticeSession({ owner }: { owner: string | null }) {
             <Text style={styles.result}>
               {correct} / {total} correct
             </Text>
-            <Text style={styles.stateText}>
-              Your Focus Practice scores and recovery progress have been updated.
-            </Text>
-            <Pressable style={styles.primary} onPress={() => void load()}>
+            <Pressable accessibilityRole="button" style={styles.primary} onPress={() => void load()}>
               <Text style={styles.primaryText}>Practice Again</Text>
             </Pressable>
-            <Pressable style={styles.secondary} onPress={() => router.back()}>
+            <Pressable accessibilityRole="button" style={styles.secondary} onPress={goBack}>
               <Text style={styles.secondaryText}>Back to Focus Practice</Text>
             </Pressable>
           </View>
@@ -294,7 +298,13 @@ function PracticeSession({ owner }: { owner: string | null }) {
                 </Text>
                 <Text style={styles.progressText}>{progress}%</Text>
               </View>
-              <View style={styles.track}>
+              <View
+                accessible
+                accessibilityRole="progressbar"
+                accessibilityLabel="Practice questions answered"
+                accessibilityValue={{ min: 0, max: total, now: index + Number(locked) }}
+                style={styles.track}
+              >
                 <View style={[styles.fill, { width: `${progress}%` }]} />
               </View>
             </View>
@@ -309,7 +319,7 @@ function PracticeSession({ owner }: { owner: string | null }) {
                         ? ` · recovered ${current.correctAfterMissCount}`
                         : ""
                     }`
-                  : "Weak-topic practice"}
+                  : "Practice from topic cards"}
               </Text>
               <Text style={styles.question}>{current.question}</Text>
 
@@ -322,6 +332,8 @@ function PracticeSession({ owner }: { owner: string | null }) {
                   return (
                     <Pressable
                       key={choice}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: picked, disabled: locked }}
                       disabled={locked}
                       onPress={() => void choose(choice)}
                       style={[
@@ -346,7 +358,7 @@ function PracticeSession({ owner }: { owner: string | null }) {
 
               {locked ? (
                 <View style={styles.feedback}>
-                  <Text style={styles.feedbackTitle}>
+                  <Text accessibilityLiveRegion="polite" style={styles.feedbackTitle}>
                     {selected === current.correctAnswer
                       ? "Correct"
                       : "Review this one"}
@@ -358,6 +370,8 @@ function PracticeSession({ owner }: { owner: string | null }) {
               ) : null}
 
               <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !locked }}
                 disabled={!locked}
                 onPress={next}
                 style={[

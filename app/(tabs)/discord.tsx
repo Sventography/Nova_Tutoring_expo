@@ -1,5 +1,5 @@
 // app/(tabs)/discord.tsx
-import React from "react";
+import React, { useRef, useState } from "react";
 import {
   View,
   Text,
@@ -7,7 +7,6 @@ import {
   StyleSheet,
   Alert,
   ScrollView,
-  Platform,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Linking from "expo-linking";
@@ -18,8 +17,11 @@ const DISCORD_INVITE_URL = "https://discord.gg/NR9PAjtrg";
 
 export default function DiscordScreen() {
   const { tokens } = useTheme();
+  const openingRef = useRef(false);
+  const [opening, setOpening] = useState(false);
 
-  const handleOpenDiscord = () => {
+  const handleOpenDiscord = async () => {
+    if (openingRef.current) return;
     if (!DISCORD_INVITE_URL) {
       Alert.alert(
         "Discord link not set",
@@ -28,13 +30,18 @@ export default function DiscordScreen() {
       return;
     }
 
+    openingRef.current = true;
+    setOpening(true);
     try {
-      Linking.openURL(DISCORD_INVITE_URL);
+      await Linking.openURL(DISCORD_INVITE_URL);
     } catch (e) {
       Alert.alert(
         "Could not open Discord",
-        "Please check your internet connection or open the link from the App Store listing."
+        "Select and copy the invite link shown on this screen, then try it in your browser or Discord."
       );
+    } finally {
+      openingRef.current = false;
+      setOpening(false);
     }
   };
 
@@ -81,12 +88,17 @@ export default function DiscordScreen() {
             <Text style={[styles.inviteLabel, { color: tokens.cardText }]}>
               Invite link:
             </Text>
-            <Text style={[styles.inviteText, { color: tokens.text }]}>
+            <Text selectable accessibilityLabel={`Discord invite: ${DISCORD_INVITE_URL}`} style={[styles.inviteText, { color: tokens.text }]}>
               {DISCORD_INVITE_URL}
             </Text>
           </View>
 
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open Nova Tutoring Discord invite"
+            accessibilityHint="Opens Discord or your browser outside Nova Tutoring"
+            accessibilityState={{ disabled: opening, busy: opening }}
+            disabled={opening}
             onPress={handleOpenDiscord}
             style={({ pressed }) => [
               styles.primaryBtn,
@@ -98,15 +110,13 @@ export default function DiscordScreen() {
             ]}
           >
             <Text style={styles.primaryBtnText}>
-              {Platform.OS === "ios" || Platform.OS === "android"
-                ? "Open in Discord App"
-                : "Open Discord"}
+              {opening ? "Opening Discord…" : "Open Discord"}
             </Text>
           </Pressable>
 
           <Text style={[styles.footerNote, { color: tokens.cardText }]}>
-            If the button doesn’t work, you can copy the invite link above
-            and open it directly in your browser or the Discord app.
+            If opening fails, select and copy the invite link above, then try
+            it in your browser or Discord.
           </Text>
         </View>
       </ScrollView>
@@ -154,6 +164,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   primaryBtn: {
+    minHeight: 48,
     marginTop: 18,
     borderRadius: 999,
     paddingVertical: 12,

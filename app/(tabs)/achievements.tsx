@@ -5,8 +5,6 @@ import {
   StyleSheet,
   SectionList,
   Platform,
-  Animated,
-  Easing,
   DeviceEventEmitter,
 } from "react-native";
 import {
@@ -94,10 +92,12 @@ export default function AchievementsScreen() {
     );
     return [
       ...(unlockedList.length
-        ? [{ title: "Unlocked Achievements", data: unlockedList }]
+        ? [{ title: `Unlocked Achievements (${unlockedList.length})`, data: unlockedList }]
         : []),
       {
-        title: unlockedList.length ? "More to Unlock" : "Achievements",
+        title: unlockedList.length
+          ? `More to Unlock (${lockedList.length})`
+          : `Achievements (${lockedList.length})`,
         data: lockedList,
       },
     ];
@@ -240,7 +240,7 @@ function StudyProgressCard({
                 { color: tokens.text },
               ]}
             >
-              Study Level {level}
+              {ready ? `Study Level ${level}` : "Study Level…"}
             </Text>
           </View>
         </View>
@@ -257,7 +257,7 @@ function StudyProgressCard({
               { color: tokens.accent },
             ]}
           >
-            LV {level}
+            {ready ? `LV ${level}` : "…"}
           </Text>
         </View>
       </View>
@@ -285,6 +285,11 @@ function StudyProgressCard({
           </View>
 
           <View
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel={`Study Level ${level} progress`}
+            accessibilityValue={{ min: 0, max: 100, now: progressPercent,
+              text: `${xpIntoLevel} of ${xpForNextLevel} XP toward Study Level ${level + 1}` }}
             style={[
               S.studyProgressTrack,
               {
@@ -311,7 +316,8 @@ function StudyProgressCard({
               { color: tokens.cardText },
             ]}
           >
-            Total Study XP earned: {totalXp}
+            {Math.max(0, xpForNextLevel - xpIntoLevel)} XP to Study Level {level + 1}
+            {"\n"}Total Study XP earned: {totalXp}
           </Text>
         </>
       ) : (
@@ -373,35 +379,6 @@ function StudyProgressCard({
 /* ---------- cards ---------- */
 
 function UnlockedCard({ item, tokens }: { item: Item; tokens: any }) {
-  const pulse = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 1000,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: false,
-        }),
-        Animated.timing(pulse, {
-          toValue: 0,
-          duration: 1000,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: false,
-        }),
-      ])
-    ).start();
-  }, [pulse]);
-
-  const borderOpacity = pulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.6, 1],
-  });
-  const shadowRadius = pulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [6, 12],
-  });
-
   const subj = subjectFromId(item.id);
 
   const bgColors: [string, string] = tokens.isDark
@@ -409,13 +386,13 @@ function UnlockedCard({ item, tokens }: { item: Item; tokens: any }) {
     : [tokens.card, "#f1f7ff"];
 
   return (
-    <Animated.View
+    <View
       style={[
         S.cardWrap,
         {
           shadowColor: tokens.accent,
           shadowOpacity: 0.35,
-          shadowRadius,
+          shadowRadius: 8,
           shadowOffset: { width: 0, height: 0 },
         },
       ]}
@@ -427,10 +404,10 @@ function UnlockedCard({ item, tokens }: { item: Item; tokens: any }) {
           end={{ x: 1, y: 1 }}
           style={S.neonBorder}
         />
-        <Animated.View
+        <View
           style={[
             S.borderOverlay,
-            { opacity: borderOpacity, borderColor: tokens.accent },
+            { opacity: 0.8, borderColor: tokens.accent },
           ]}
         />
         <View style={S.cardInner}>
@@ -480,7 +457,7 @@ function UnlockedCard({ item, tokens }: { item: Item; tokens: any }) {
           </View>
         </View>
       </LinearGradient>
-    </Animated.View>
+    </View>
   );
 }
 

@@ -59,7 +59,7 @@ function useScreenToast(tokens: any) {
   return { show, Toast };
 }
 
-/** Cross-fade “flip” so back always shows (web + native) */
+/** Render only the visible face; actions remain separate buttons. */
 function CardRow({
   item,
   onRemove,
@@ -70,140 +70,52 @@ function CardRow({
   tokens: any;
 }) {
   const [flipped, setFlipped] = useState(false);
-  const p = useRef(new Animated.Value(0)).current;
-
-  const frontOpacity = p.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 0],
-  });
-  const backOpacity = p.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 1],
-  });
-  const scaleFront = p.interpolate({
-    inputRange: [0, 0.5, 1],
-    outputRange: [1, 0.9, 0.85],
-  });
-  const scaleBack = p.interpolate({
-    inputRange: [0, 0.5, 1],
-    outputRange: [0.85, 0.9, 1],
-  });
-
   const flip = () => {
-    Haptics.selectionAsync();
-    Animated.timing(p, {
-      toValue: flipped ? 0 : 1,
-      duration: 300,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start();
-    setFlipped((v) => !v);
+    void Haptics.selectionAsync().catch(() => {});
+    setFlipped((value) => !value);
   };
-
   const handleRemove = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     onRemove();
   };
-
   return (
-    <Pressable
-      onPress={flip}
-      style={[
-        S.card,
-        {
-          borderColor: tokens.border,
-          backgroundColor: tokens.card,
-        },
-      ]}
-      accessibilityRole="button"
-    >
-      <View style={{ minHeight: 56 }}>
-        <Animated.View
-          style={[
-            S.layer,
-            {
-              opacity: frontOpacity,
-              transform: [{ scale: scaleFront }],
-            },
-          ]}
-        >
-          <Text
-            style={[
-              S.faceLabel,
-              { color: tokens.cardText },
-            ]}
-          >
-            Front
-          </Text>
-          <Text
-            style={[
-              S.frontTxt,
-              { color: tokens.accent },
-            ]}
-          >
-            {item.front}
-          </Text>
-        </Animated.View>
-        <Animated.View
-          style={[
-            S.layer,
-            {
-              opacity: backOpacity,
-              transform: [{ scale: scaleBack }],
-            },
-          ]}
-        >
-          <Text
-            style={[
-              S.faceLabel,
-              { color: tokens.cardText },
-            ]}
-          >
-            Back
-          </Text>
-          <Text
-            style={[
-              S.backTxt,
-              { color: tokens.text },
-            ]}
-          >
-            {item.back}
-          </Text>
-        </Animated.View>
-      </View>
-
+    <View style={[S.card, { borderColor: tokens.border, backgroundColor: tokens.card }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${flipped ? "Answer" : "Question"}: ${flipped ? item.back : item.front}`}
+        accessibilityHint={flipped ? "Show the question" : "Reveal the answer"}
+        onPress={flip}
+        style={{ minHeight: 56, justifyContent: "center" }}
+      >
+        <Text style={[S.faceLabel, { color: tokens.cardText }]}>
+          {flipped ? "Answer" : "Question"}
+        </Text>
+        <Text style={[flipped ? S.backTxt : S.frontTxt, { color: flipped ? tokens.text : tokens.accent }]}>
+          {flipped ? item.back : item.front}
+        </Text>
+      </Pressable>
       <View style={S.row}>
         <Pressable
-          style={[
-            S.small,
-            S.outline,
-            { borderColor: tokens.border },
-          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`${flipped ? "Show question" : "Reveal answer"}: ${item.front}`}
+          style={[S.small, S.outline, { borderColor: tokens.border }]}
           onPress={flip}
         >
-          <Text style={[S.smallTxt, { color: tokens.text }]}>
-            Flip
-          </Text>
+          <Text style={[S.smallTxt, { color: tokens.text }]}>Flip</Text>
         </Pressable>
         <Pressable
-          style={[
-            S.small,
-            S.danger,
-            {
-              borderColor: "#ff6b6b",
-              backgroundColor: tokens.isDark
-                ? "rgba(255,107,107,0.18)"
-                : "rgba(255,107,107,0.12)",
-            },
-          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`Remove saved card: ${item.front}`}
+          style={[S.small, S.danger, {
+            borderColor: "#ff6b6b",
+            backgroundColor: tokens.isDark ? "rgba(255,107,107,0.18)" : "rgba(255,107,107,0.12)",
+          }]}
           onPress={handleRemove}
         >
-          <Text style={[S.smallTxt, { color: tokens.text }]}>
-            Remove
-          </Text>
+          <Text style={[S.smallTxt, { color: tokens.text }]}>Remove</Text>
         </Pressable>
       </View>
-    </Pressable>
+    </View>
   );
 }
 
@@ -263,6 +175,7 @@ function OwnedCollectionsTab() {
   const [query, setQuery] = useState(""); // 🔎 search
 
   const [testing, setTesting] = useState(false);
+  const testCheckedRef = useRef(false);
   const [testCards, setTestCards] = useState<Topic["cards"]>([]);
   const [testIndex, setTestIndex] = useState(0);
   const [testAnswer, setTestAnswer] = useState("");
@@ -347,7 +260,7 @@ function OwnedCollectionsTab() {
     if (!f || !b) return;
     const targetId = active?.id || "user-my-flashcards";
     const targetTitle = active?.title || "My Flashcards";
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     try {
       await coll.addCard({ front: f, back: b }, targetId, targetTitle);
     } catch {
@@ -360,6 +273,7 @@ function OwnedCollectionsTab() {
   }
 
   function startTest() {
+    testCheckedRef.current = false;
     const source = active?.cards ?? [];
 
     if (!source.length) {
@@ -387,6 +301,7 @@ function OwnedCollectionsTab() {
   }
 
   function retryMissedCards() {
+    testCheckedRef.current = false;
     if (!testMissedCards.length) return;
 
     const shuffled = [...testMissedCards];
@@ -410,6 +325,7 @@ function OwnedCollectionsTab() {
   }
 
   function exitTest() {
+    testCheckedRef.current = false;
     setTesting(false);
     setTestCards([]);
     setTestIndex(0);
@@ -421,7 +337,7 @@ function OwnedCollectionsTab() {
   }
 
   function checkTestAnswer() {
-    if (testResult) return;
+    if (testCheckedRef.current || testResult) return;
 
     const card = testCards[testIndex];
     if (!card) return;
@@ -430,6 +346,7 @@ function OwnedCollectionsTab() {
     const expected = normalizeTestAnswer(card.back);
 
     if (!typed) return;
+    testCheckedRef.current = true;
 
     if (typed === expected) {
       setTestResult("correct");
@@ -455,6 +372,8 @@ function OwnedCollectionsTab() {
   }
 
   function nextTestCard() {
+    if (!testCheckedRef.current) return;
+    testCheckedRef.current = false;
     if (testIndex >= testCards.length - 1) {
       setTestFinished(true);
       setTestAnswer("");
@@ -489,6 +408,8 @@ function OwnedCollectionsTab() {
             </View>
 
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Back to Collections"
               onPress={exitTest}
               style={[
                 S.testExit,
@@ -529,7 +450,9 @@ function OwnedCollectionsTab() {
               {testMissedCards.length > 0 ? (
                 <Pressable
                   style={S.testPrimaryButton}
-                  onPress={retryMissedCards}
+                  accessibilityRole="button"
+              accessibilityLabel="Retry missed cards"
+              onPress={retryMissedCards}
                 >
                   <Text style={S.testPrimaryButtonText}>
                     Retry Missed Cards ({testMissedCards.length})
@@ -543,7 +466,9 @@ function OwnedCollectionsTab() {
                     ? S.testSecondaryButton
                     : S.testPrimaryButton,
                 ]}
-                onPress={startTest}
+                accessibilityRole="button"
+              accessibilityLabel="Test the selected set"
+              onPress={startTest}
               >
                 <Text
                   style={
@@ -564,7 +489,9 @@ function OwnedCollectionsTab() {
                     backgroundColor: tokens.card,
                   },
                 ]}
-                onPress={exitTest}
+                accessibilityRole="button"
+              accessibilityLabel="Back to Collections"
+              onPress={exitTest}
               >
                 <Text style={[S.testSecondaryButtonText, { color: "#00E5FF" }]}>
                   Back to Collections
@@ -596,7 +523,8 @@ function OwnedCollectionsTab() {
               </View>
 
               <TextInput
-                value={testAnswer}
+                accessibilityLabel="Your answer"
+        value={testAnswer}
                 onChangeText={setTestAnswer}
                 editable={!testResult}
                 placeholder="Type your answer..."
@@ -627,8 +555,11 @@ function OwnedCollectionsTab() {
 
               {!testResult ? (
                 <Pressable
+                  accessibilityState={{ disabled: !testAnswer.trim() }}
                   disabled={!testAnswer.trim()}
-                  onPress={checkTestAnswer}
+                  accessibilityRole="button"
+              accessibilityLabel="Check answer"
+              onPress={checkTestAnswer}
                   style={[
                     S.testPrimaryButton,
                     !testAnswer.trim() && { opacity: 0.4 },
@@ -692,7 +623,9 @@ function OwnedCollectionsTab() {
                   ) : null}
 
                   <Pressable
-                    onPress={nextTestCard}
+                    accessibilityRole="button"
+              accessibilityLabel="Next card or results"
+              onPress={nextTestCard}
                     style={S.testPrimaryButton}
                   >
                     <Text style={S.testPrimaryButtonText}>
@@ -722,7 +655,9 @@ function OwnedCollectionsTab() {
 
               <Pressable
                 style={S.testPrimaryButton}
-                onPress={exitTest}
+                accessibilityRole="button"
+              accessibilityLabel="Back to Collections"
+              onPress={exitTest}
               >
                 <Text style={S.testPrimaryButtonText}>
                   Back to Collections
@@ -776,6 +711,7 @@ function OwnedCollectionsTab() {
 
       {/* 🔎 Search */}
       <TextInput
+        accessibilityLabel="Search cards in the selected set"
         value={query}
         onChangeText={setQuery}
         placeholder="Search cards…"
@@ -797,6 +733,7 @@ function OwnedCollectionsTab() {
 
       {/* Sets (horizontal) */}
       <FlatList
+        keyboardShouldPersistTaps="handled"
         horizontal
         data={topics}
         keyExtractor={(t, i) => `${t?.id ?? "set"}-${i}`}
@@ -810,17 +747,20 @@ function OwnedCollectionsTab() {
             ]}
           >
             No saved cards yet — tap the bookmark on any flashcard
-            to send cards here, or create your first set below.
+            to send cards here, or create your first card below.
           </Text>
         }
         renderItem={({ item }) => {
           const isActive = active?.id === item.id;
           const handlePress = () => {
-            Haptics.selectionAsync();
+            void Haptics.selectionAsync().catch(() => {});
             setActiveId(item.id);
           };
           return (
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${item.title}, ${item.cards?.length || 0} saved cards`}
+              accessibilityState={{ selected: isActive }}
               style={[
                 S.setChip,
                 {
@@ -858,8 +798,11 @@ function OwnedCollectionsTab() {
       />
 
       <Pressable
+        accessibilityState={{ disabled: !active?.cards?.length }}
         disabled={!active?.cards?.length}
-        onPress={startTest}
+        accessibilityRole="button"
+              accessibilityLabel="Test the selected set"
+              onPress={startTest}
         style={[
           S.testLaunch,
           {
@@ -911,7 +854,8 @@ function OwnedCollectionsTab() {
               color: tokens.text,
             },
           ]}
-          value={front}
+          accessibilityLabel="New card question"
+        value={front}
           onChangeText={setFront}
           placeholder="Front (question/prompt)"
           placeholderTextColor={
@@ -927,7 +871,8 @@ function OwnedCollectionsTab() {
               color: tokens.text,
             },
           ]}
-          value={back}
+          accessibilityLabel="New card answer"
+        value={back}
           onChangeText={setBack}
           placeholder="Back (answer)"
           placeholderTextColor={
@@ -952,8 +897,11 @@ function OwnedCollectionsTab() {
                       : "rgba(0,0,0,0.04)",
                   },
             ]}
+            accessibilityState={{ disabled: !(front.trim() && back.trim()) }}
             disabled={!(front.trim() && back.trim())}
-            onPress={addCard}
+            accessibilityRole="button"
+              accessibilityLabel="Add card"
+              onPress={addCard}
           >
             <Text
               style={[
@@ -975,8 +923,10 @@ function OwnedCollectionsTab() {
                   : "rgba(0,0,0,0.03)",
               },
             ]}
+            accessibilityRole="button"
+            accessibilityLabel="Clear new card draft"
             onPress={() => {
-              Haptics.selectionAsync();
+              void Haptics.selectionAsync().catch(() => {});
               setFront("");
               setBack("");
             }}
@@ -999,9 +949,10 @@ function OwnedCollectionsTab() {
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
       <View style={S.wrap}>
         <FlatList
+          keyboardShouldPersistTaps="handled"
           data={cards}
           keyExtractor={(c, i) =>
-            `${c?.id ?? "k"}-${i}`
+            `${active?.id ?? "no-set"}:${c?.id ?? "k"}-${i}`
           }
           ListHeaderComponent={Header}
           contentContainerStyle={{
@@ -1024,7 +975,13 @@ function OwnedCollectionsTab() {
               tokens={tokens}
             />
           )}
-          ListEmptyComponent={<View />}
+          ListEmptyComponent={
+            <Text style={[S.note, { color: tokens.cardText }]}>
+              {query.trim()
+                ? "No matching cards in this set. Clear or change your search."
+                : "Save a flashcard or create a card above to start practicing."}
+            </Text>
+          }
         />
         {Toast}
       </View>
@@ -1054,6 +1011,8 @@ export const S = StyleSheet.create({
   },
 
   setChip: {
+    minHeight: 48,
+    justifyContent: "center",
     borderWidth: 1,
     borderRadius: 999,
     paddingVertical: 6,
@@ -1086,7 +1045,6 @@ export const S = StyleSheet.create({
     padding: 12,
   },
 
-  layer: { position: "relative" },
   faceLabel: {
     fontSize: 12,
     marginBottom: 6,
@@ -1102,6 +1060,8 @@ export const S = StyleSheet.create({
     marginTop: 12,
   },
   btn: {
+    minHeight: 48,
+    justifyContent: "center",
     flex: 1,
     paddingVertical: 12,
     borderRadius: 10,
@@ -1111,6 +1071,8 @@ export const S = StyleSheet.create({
   btnTxt: { fontWeight: "800" },
 
   small: {
+    minHeight: 48,
+    justifyContent: "center",
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 999,
@@ -1163,6 +1125,8 @@ export const S = StyleSheet.create({
     marginTop: 2,
   },
   testExit: {
+    minHeight: 48,
+    justifyContent: "center",
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 12,
@@ -1213,6 +1177,8 @@ export const S = StyleSheet.create({
     marginBottom: 14,
   },
   testPrimaryButton: {
+    minHeight: 48,
+    justifyContent: "center",
     backgroundColor: "#00E5FF",
     borderRadius: 14,
     paddingVertical: 14,
@@ -1226,6 +1192,8 @@ export const S = StyleSheet.create({
     fontWeight: "900",
   },
   testSecondaryButton: {
+    minHeight: 48,
+    justifyContent: "center",
     borderWidth: 1.5,
     borderRadius: 14,
     paddingVertical: 14,

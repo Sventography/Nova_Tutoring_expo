@@ -3,6 +3,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -33,6 +34,7 @@ import { useStreak } from "../../context/StreakContext";
 import type {Interest} from "../../_lib/discoveryModel";
 import * as THREE from "three";
 import ChibiResidentBody from "../../../components/island3d/ChibiResidentBody";
+import { startIslandFrameLoop } from "../../../components/island3d/islandFrameLoop";
 
 import {
   ISLAND_MILESTONES,
@@ -172,52 +174,7 @@ const DEFAULT_TARGET: Vec3 = [
 function IslandFrameDriver() {
   const { invalidate } = useThree();
 
-  useEffect(() => {
-    let frame = 0;
-    let lastPaint = 0;
-    const targetFps =
-      Platform.OS === "web"
-        ? 60
-        : 30;
-    const interval =
-      1000 / targetFps;
-
-    let stopped = false;
-    const tick = (
-      now: number
-    ) => {
-      if (stopped) return;
-      if (
-        now - lastPaint >=
-        interval
-      ) {
-        lastPaint = now;
-        try {
-          invalidate();
-        } catch {
-          stopped = true;
-          return;
-        }
-      }
-
-      frame =
-        requestAnimationFrame(
-          tick
-        );
-    };
-
-    frame =
-      requestAnimationFrame(
-        tick
-      );
-
-    return () => {
-      stopped = true;
-      cancelAnimationFrame(
-        frame
-      );
-    };
-  }, [invalidate]);
+  useEffect(() => startIslandFrameLoop(invalidate, Platform.OS === "web" ? 60 : 30), [invalidate]);
 
   return null;
 }
@@ -1318,14 +1275,50 @@ function Cloud({
   scale: number;
   opacity: number;
 }) {
+  // Keep all six volumetric lobes, sharing one draw and one set of resources.
+  const geometry = useMemo(() => new THREE.SphereGeometry(0.78, 16, 12), []);
+  const material = useMemo(() => new THREE.MeshStandardMaterial({
+    color: "#ffffff",
+    emissive: "#dff6ff",
+    emissiveIntensity: 0.12,
+    transparent: true,
+    opacity,
+    roughness: 1,
+    depthWrite: false,
+    fog: false,
+  }), [opacity]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  useEffect(() => () => material.dispose(), [material]);
   const ref =
     useRef<THREE.Group>(
       null
     );
+  const instances = useRef<THREE.InstancedMesh>(null);
+  const lobes = useMemo(() => [
+    [-1.12, -0.04, 0.02, 0.78],
+    [-0.55, 0.18, 0, 1.02],
+    [0.05, 0.34, 0, 1.16],
+    [0.76, 0.16, 0.03, 0.96],
+    [1.34, -0.04, 0, 0.72],
+    [-0.05, -0.18, 0.08, 1.05],
+  ].map(([x, y, z, size]) => ({
+    matrix: new THREE.Matrix4().makeScale(size, size * 0.72, size * 0.82).setPosition(x, y, z),
+    center: new THREE.Vector3(x, y, z),
+    depth: 0,
+  })), []);
+  const viewCenter = useMemo(() => new THREE.Vector3(), []);
+  useLayoutEffect(() => {
+    const mesh = instances.current;
+    if (!mesh) return;
+    lobes.forEach((lobe, index) => mesh.setMatrixAt(index, lobe.matrix));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    return () => mesh.dispose();
+  }, [lobes, geometry, material]);
 
   useFrame(
-    (_, delta) => {
-      if (!ref.current) {
+    ({ camera }, delta) => {
+      if (!ref.current || !instances.current) {
         return;
       }
 
@@ -1339,11 +1332,23 @@ function Cloud({
         ref.current.position.x =
           -17;
       }
+      // Instances are not individually sorted by Three. Preserve back-to-front
+      // blending inside each moving cloud, including when the camera rotates.
+      ref.current.updateWorldMatrix(true, false);
+      for (const lobe of lobes) {
+        lobe.depth = viewCenter.copy(lobe.center)
+          .applyMatrix4(ref.current.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
+      }
+      lobes.sort((a, b) => a.depth - b.depth);
+      lobes.forEach((lobe, index) => instances.current!.setMatrixAt(index, lobe.matrix));
+      instances.current.instanceMatrix.needsUpdate = true;
     }
   );
 
   return (
     <group
+      // This component owns the shared resources and disposes them once.
+      dispose={null}
       ref={ref}
       position={[
         startX,
@@ -1352,53 +1357,7 @@ function Cloud({
       ]}
       scale={scale}
     >
-      {[
-        [-1.12, -0.04, 0.02, 0.78],
-        [-0.55, 0.18, 0, 1.02],
-        [0.05, 0.34, 0, 1.16],
-        [0.76, 0.16, 0.03, 0.96],
-        [1.34, -0.04, 0, 0.72],
-        [-0.05, -0.18, 0.08, 1.05],
-      ].map(
-        ([
-          x,
-          cloudY,
-          cloudZ,
-          size,
-        ], index) => (
-          <mesh
-            key={index}
-            position={[
-              x,
-              cloudY,
-              cloudZ,
-            ]}
-            scale={[
-              size,
-              size * 0.72,
-              size * 0.82,
-            ]}
-          >
-            <sphereGeometry
-              args={[
-                0.78,
-                16,
-                12,
-              ]}
-            />
-            <meshStandardMaterial
-              color="#ffffff"
-              emissive="#dff6ff"
-              emissiveIntensity={0.12}
-              transparent
-              opacity={opacity}
-              roughness={1}
-              depthWrite={false}
-              fog={false}
-            />
-          </mesh>
-        )
-      )}
+      <instancedMesh ref={instances} args={[geometry, material, lobes.length]} />
     </group>
   );
 }
@@ -13609,12 +13568,6 @@ function IslandWorld({
           }
         />
 
-        <LearningEnergyBurst
-          triggerToken={
-            learningPulseToken
-          }
-        />
-
         <LegendarySatelliteIslands
           ownedCompanionIds={
             legendaryCompanionIds
@@ -14991,22 +14944,11 @@ const selectLegendary =
             </Text>
           </View>
 
-          <View
-            style={
-              styles.levelPill
-            }
-          >
-            <Text
-              style={
-                styles.levelText
-              }
-            >
-              LEVEL {level}
-            </Text>
-          </View>
         </View>
 
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Full view"
           onPress={visitingShore&&shoreClear?()=>focusPosition([shoreTarget,0,0],shoreDistance):resetView}
           style={({ pressed }) => [
             styles.resetButton,
@@ -15179,30 +15121,14 @@ const styles =
       fontSize: 10,
       fontWeight: "800",
     },
-    levelPill: {
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor:
-        "rgba(103,232,249,0.42)",
-      backgroundColor:
-        "rgba(8,145,178,0.22)",
-      paddingHorizontal: 10,
-      paddingVertical: 7,
-    },
-    levelText: {
-      color: "#a5f3fc",
-      fontSize: 10,
-      fontWeight: "900",
-      letterSpacing: 0.5,
-    },
     resetButton: {
       position: "absolute",
-      top: 52,
+      top: 12,
       right: 12,
       flexDirection: "row",
       alignItems: "center",
       gap: 6,
-      minHeight: 38,
+      minHeight: 44,
       borderRadius: 12,
       borderWidth: 1,
       borderColor:

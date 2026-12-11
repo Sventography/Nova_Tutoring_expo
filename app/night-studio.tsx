@@ -80,6 +80,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
 
   async function finish(challenge: Challenge) {
     if (!save || save.done.includes(challenge.id) || !lock()) return;
+    setStatus("Saving lesson to Journal…");
     try {
       const copy = buildJournalCopy("night-studio", challenge.id, challenge.title, challenge.lesson, "Night Studio");
       const saved = await saveJournalCopy(owner, copy);
@@ -87,7 +88,9 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       void recordPractice(owner, { kind: "night_studio", topic: challenge.title, outcome: "completed", durationSeconds: 0 });
       if (active.current) {
         setSave(next);
-        setStatus(saved.syncFailed ? "Lesson saved on this device. Journal sync can retry." : "Lesson filed in your Journal.");
+        setStatus(saved.reviews.some(review => review.id === copy.id)
+          ? "Lesson complete. Open Journal to review the saved copy."
+          : saved.syncFailed ? "Lesson saved on this device. Journal sync can retry." : "Lesson filed in your Journal.");
       }
     } catch {
       if (active.current) {
@@ -137,7 +140,20 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     finally { unlock(); }
   }
 
+  async function openNextLesson() {
+    if (!lock()) return;
+    try {
+      const next = await updateStudio(key, current => {
+        const lesson = challengesFor(bench).find(item => !current.done.includes(item.id));
+        return lesson ? { ...current, served: { ...current.served, [bench]: lesson.id } } : current;
+      });
+      if (active.current) setSave(next);
+    } catch { if (active.current) setStatus("Could not open the next lesson. Your completed lesson is saved; try again."); }
+    finally { unlock(); }
+  }
+
   const challenge = challengeById(save?.served[bench] ?? "");
+  const nextLesson = save && challengesFor(bench).find(item => !save.done.includes(item.id));
   const picking = !save || save.tonight.length !== 3 || changing;
   const ink = { color: tokens.text };
   const card = { backgroundColor: tokens.card, borderColor: tokens.border };
@@ -182,14 +198,20 @@ function NightStudioBody({ owner }: { owner: string | null }) {
           </Text>
           <Text style={[styles.heading, ink]}>{challenge.title}</Text>
           <Bench key={challenge.id + ":" + attempt} challenge={challenge} done={save.done.includes(challenge.id)} onSolved={() => void finish(challenge)} />
-          {save.done.includes(challenge.id) ? <Text style={[styles.body, ink]}>{challenge.lesson}</Text> : null}
+          {save.done.includes(challenge.id) ? <>
+            <Text accessibilityLiveRegion="polite" style={[styles.heading, ink]}>Lesson complete · saved to Journal</Text>
+            <Text style={[styles.body, ink]}>{challenge.lesson}</Text>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() =>
+              router.push({ pathname: "/journal", params: { studioNote: "night-studio-" + challenge.id } })} style={[styles.primary, { backgroundColor: tokens.accent }]}>
+              <Text style={styles.primaryText}>View saved lesson in Journal</Text>
+            </Pressable>
+            {nextLesson ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => void openNextLesson()} style={[styles.card, card]}>
+              <Text style={ink}>Next lesson: {nextLesson.title}</Text>
+            </Pressable> : <Text style={ink}>All three lessons on this bench are saved. Choose another bench to keep exploring.</Text>}
+          </> : null}
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => setChanging(true)}>
             <Text style={{ color: tokens.accent }}>Change tonight’s three</Text>
           </Pressable>
-          {save.done.includes(challenge.id) && <Pressable accessibilityRole="button" onPress={() =>
-            router.push({ pathname: "/journal", params: { studioNote: "night-studio-" + challenge.id } })}>
-            <Text style={{ color: tokens.accent }}>Open it in your journal</Text>
-          </Pressable>}
         </View>
       ) : null}
       {owner && save && save.done.filter(id => !save.paid.includes(id)).map(id => {

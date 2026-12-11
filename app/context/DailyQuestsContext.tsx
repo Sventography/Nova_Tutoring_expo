@@ -348,14 +348,22 @@ export function DailyQuestsProvider({
   serverOwnerRef.current = supabaseUserId;
   serverReplyRef.current = serverReply;
   const token = session?.user.id === supabaseUserId ? session?.access_token : undefined;
+  const serverTokenRef = useRef(token);
+  serverTokenRef.current = token;
   const syncServer = useCallback((claim?: DailyQuestId | 'bonus', force = false) => {
     const run = serverQueue.current.catch(() => {}).then(async () => {
     if (!supabaseUserId || !token) throw new Error('Signed-in session required.');
     const account = supabaseUserId;
+    const checkAccount = () => {
+      if (serverOwnerRef.current !== account || serverTokenRef.current !== token) throw new Error('Account changed.');
+    };
+    // A prior request can hold this queue through sign-out/account switching.
+    // Never start a queued mutation using that previous session's token.
+    checkAccount();
     const cached = serverReplyRef.current;
     if (!claim && !force && cached?.owner === account && Date.now() - lastStatusAt.current < 20000) return cached;
     const result = await fetchDailyQuests(token, claim);
-    if (serverOwnerRef.current !== account) throw new Error('Account changed.');
+    checkAccount();
     lastStatusAt.current = Date.now();
     setServerState({ ...result, owner: account });
     setQuestSync("live");
@@ -376,10 +384,12 @@ export function DailyQuestsProvider({
   syncRef.current = syncServer;
   useEffect(() => {
     if (!supabaseUserId || !token) { setQuestSync("local"); return; }
+    let cancelled = false;
     const refresh = (force = false) => {
       const visibility = AppState.currentState;
       if (!force && (visibility === "background" || visibility === "inactive")) return;
       void syncRef.current(undefined, force).catch(error => {
+        if (cancelled) return;
         setQuestSync("offline");
         noteTransportFailure();
         console.warn('[DailyQuests] sync unavailable', error);
@@ -389,7 +399,7 @@ export function DailyQuestsProvider({
     const timer = setInterval(() => refresh(false), 60000);
     const active = AppState.addEventListener('change', value => { if (value === 'active') refresh(false); });
     const progress = DeviceEventEmitter.addListener(DAILY_QUEST_PROGRESS_EVENT, () => refresh(true));
-    return () => { clearInterval(timer); active.remove(); progress.remove(); };
+    return () => { cancelled = true; clearInterval(timer); active.remove(); progress.remove(); };
   }, [supabaseUserId, token]);
 
   const owner =
@@ -906,20 +916,9 @@ export function DailyQuestsProvider({
         };
 
         try {
-          /*
-           * Persist claim state first.
-           * This avoids a rapid restart
-           * granting the same quest twice.
-           */
-          await persistStateNow(
-            next
-          );
-
-          DeviceEventEmitter.emit("companion:activity", {
-            activity: "daily_quest",
-            summary: "Daily Quest claimed.",
-            award: true,
-          });
+          // The guest wallet commits coins and the per-day receipt together.
+          // This separate board marker is only a display copy; retry recovers
+          // if the app closes after the credit but before this marker saves.
           await addCoins(
             reward,
             "daily_quest",
@@ -932,6 +931,13 @@ export function DailyQuestsProvider({
                 reward,
             }
           );
+
+          await persistStateNow(next);
+          DeviceEventEmitter.emit("companion:activity", {
+            activity: "daily_quest",
+            summary: "Daily Quest claimed.",
+            award: true,
+          });
 
           return reward;
         } catch (error) {
@@ -1026,16 +1032,6 @@ export function DailyQuestsProvider({
         };
 
         try {
-          await persistStateNow(
-            next
-          );
-
-          DeviceEventEmitter.emit("companion:activity", {
-            activity: "daily_quest",
-            summary: "Daily Quest bonus claimed.",
-            award: true,
-          });
-          DeviceEventEmitter.emit("companion:study-context", { type: "quest-bonus" });
           await addCoins(
             reward,
             "daily_quest_bonus",
@@ -1047,6 +1043,14 @@ export function DailyQuestsProvider({
                 reward,
             }
           );
+
+          await persistStateNow(next);
+          DeviceEventEmitter.emit("companion:activity", {
+            activity: "daily_quest",
+            summary: "Daily Quest bonus claimed.",
+            award: true,
+          });
+          DeviceEventEmitter.emit("companion:study-context", { type: "quest-bonus" });
 
           return reward;
         } catch (error) {

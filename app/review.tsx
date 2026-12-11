@@ -26,6 +26,7 @@ export default function SmartReview() {
   }, [topicId]);
   const [schedule, setSchedule] = useState<Record<string, ReviewRecord>>({});
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reviewed, setReviewed] = useState(0);
@@ -35,13 +36,14 @@ export default function SmartReview() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadFailed(false);
     setRevealed(false);
     setSchedule({});
     setReviewed(0);
     setError(null);
     AsyncStorage.getItem(key)
       .then(raw => { if (active) setSchedule(parseReviewSchedule(raw)); })
-      .catch(err => { console.warn("[SmartReview] read failed", err); if (active) setError("Review history could not be loaded."); })
+      .catch(err => { console.warn("[SmartReview] read failed", err); if (active) { setLoadFailed(true); setError("Review history could not be loaded."); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [key]);
@@ -49,7 +51,7 @@ export default function SmartReview() {
   const queue = useMemo(() => dueCards(cards, schedule), [cards, schedule]);
   const current = queue[0];
   const rate = async (rating: ReviewRating) => {
-    if (!current || !revealed || savingRef.current) return;
+    if (loading || loadFailed || !current || !revealed || savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     setError(null);
@@ -61,7 +63,7 @@ export default function SmartReview() {
       setReviewed(n => n + 1);
     } catch (err) {
       console.warn("[SmartReview] save failed", err);
-      setError("Couldn't save this review. Please try again.");
+      setError("Couldn't save this review. Your answer is still here; tap a rating to retry.");
     } finally {
       setSaving(false);
       savingRef.current = false;
@@ -77,19 +79,24 @@ export default function SmartReview() {
         <Text style={[S.heading, { color: tokens.text }]}>Smart Review</Text>
         <Text style={[S.subtitle, { color: tokens.cardText }]}>{title} · {reviewed} reviewed this session</Text>
         <Text style={[S.info, { color: tokens.cardText }]}>Answer from memory, then reveal the back. Cards you know return later; cards you miss return sooner.</Text>
-        {loading ? <ActivityIndicator color={tokens.accent} /> : cards.length === 0 ? (
+        {loading ? <ActivityIndicator color={tokens.accent} /> : loadFailed ? (
+          <View style={[S.card, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
+            <Text style={[S.prompt, { color: tokens.text }]}>Review paused</Text>
+            <Text style={[S.info, { color: tokens.cardText }]}>Go back to Flashcards, then reopen Smart Review to try again. Your saved schedule has not been changed.</Text>
+          </View>
+        ) : cards.length === 0 ? (
           <View style={[S.card, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
             <Text style={[S.prompt, { color: tokens.text }]}>No cards are available for this topic.</Text>
             <Text style={[S.info, { color: tokens.cardText }]}>Choose another topic from Flashcards.</Text>
           </View>
         ) : !current ? (
           <View style={[S.card, { backgroundColor: tokens.card, borderColor: tokens.accent }]}>
-            <Text style={[S.prompt, { color: tokens.text }]}>You're all caught up!</Text>
-            <Text style={[S.info, { color: tokens.cardText }]}>Great work. The cards you've reviewed will return when they're due.</Text>
+            <Text style={[S.prompt, { color: tokens.text }]}>{reviewed > 0 ? "Review complete for now" : "No cards due right now"}</Text>
+            <Text style={[S.info, { color: tokens.cardText }]}>{reviewed > 0 ? "Nice work recalling those answers. Your saved ratings set when these cards return." : "Your scheduled cards will return when they are due. Choose another topic in Flashcards if you want to keep practicing."}</Text>
           </View>
         ) : (
           <View style={[S.card, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
-            <Text style={[S.overline, { color: tokens.accent }]}>{queue.length} DUE · QUESTION</Text>
+            <Text accessibilityLiveRegion="polite" style={[S.overline, { color: tokens.accent }]}>{saving ? "Saving review…" : `${queue.length} DUE · QUESTION`}</Text>
             <Text style={[S.prompt, { color: tokens.text }]}>{current.front}</Text>
             {revealed ? (
               <>
@@ -97,11 +104,11 @@ export default function SmartReview() {
                 <Text style={[S.overline, { color: tokens.accent }]}>ANSWER</Text>
                 <Text style={[S.answer, { color: tokens.text }]}>{current.back}</Text>
                 <View style={S.buttons}>
-                  <Pressable disabled={saving} onPress={() => { void rate("again"); }} style={[S.rateButton, { borderColor: tokens.border }]}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Still learning, review in 10 minutes" accessibilityState={{ disabled: saving, busy: saving }} disabled={saving} onPress={() => { void rate("again"); }} style={[S.rateButton, { borderColor: tokens.border }]}>
                     <Text style={[S.rateText, { color: tokens.text }]}>Still learning</Text>
                     <Text style={[S.rateSub, { color: tokens.cardText }]}>Try in 10 min</Text>
                   </Pressable>
-                  <Pressable disabled={saving} onPress={() => { void rate("got-it"); }} style={[S.rateButton, { borderColor: tokens.accent }]}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Got it, review later" accessibilityState={{ disabled: saving, busy: saving }} disabled={saving} onPress={() => { void rate("got-it"); }} style={[S.rateButton, { borderColor: tokens.accent }]}>
                     <Text style={[S.rateText, { color: tokens.text }]}>Got it!</Text>
                     <Text style={[S.rateSub, { color: tokens.cardText }]}>Review later</Text>
                   </Pressable>
@@ -134,8 +141,8 @@ const S = StyleSheet.create({
   answer: { fontSize: 17, lineHeight: 26 },
   primary: { borderRadius: 12, minHeight: 48, justifyContent: "center", alignItems: "center" },
   primaryText: { color: "#05202a", fontWeight: "900", fontSize: 16 },
-  buttons: { flexDirection: "row", gap: 10 },
-  rateButton: { flex: 1, borderWidth: 1.5, padding: 12, alignItems: "center", borderRadius: 12, gap: 4 },
+  buttons: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  rateButton: { flexGrow: 1, flexShrink: 1, flexBasis: 140, minHeight: 48, borderWidth: 1.5, padding: 12, alignItems: "center", borderRadius: 12, gap: 4 },
   rateText: { fontWeight: "800", fontSize: 14 },
   rateSub: { fontSize: 12 },
   error: { borderRadius: 10, borderWidth: 1, borderColor: "#f97373", padding: 12 },

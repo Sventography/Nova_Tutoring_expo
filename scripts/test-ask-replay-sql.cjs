@@ -1,0 +1,41 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {PGlite}=require('@electric-sql/pglite');
+const A='00000000-0000-0000-0000-000000000001',B='00000000-0000-0000-0000-000000000002';
+const T='10000000-0000-4000-8000-000000000001',E='20000000-0000-4000-8000-000000000001',F='a'.repeat(64);
+async function main(){const db=new PGlite();try{
+ await db.exec('create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key)');
+ await db.query('insert into auth.users values($1),($2)',[A,B]);
+ for(const file of ['20261201000000_ask_memory_storage.sql','20261201000100_ask_disclosure_consent.sql','20261201000110_trim_ask_memory.sql','20261201080000_atomic_ask_turn.sql','20261211010000_ask_request_replay.sql']) await db.exec(fs.readFileSync(path.join(__dirname,'../supabase/migrations',file),'utf8'));
+ const row=async(sql,args=[])=> (await db.query(sql,args)).rows[0];
+ const rev=(await row("insert into nova_ai_consents(user_id,disclosure_version) values($1,'ask-openai-v1') returning memory_revision",[A])).memory_revision;
+ const revB=(await row("insert into nova_ai_consents(user_id,disclosure_version) values($1,'ask-openai-v1') returning memory_revision",[B])).memory_revision;
+ const claim=(owner=A,r=rev,t=T,f=F)=>row('select nova_ask_replay_claim($1,$2,$3,\'ask\',$4,$5) as r',[owner,r,t,f,E]).then(r=>r.r);
+ const read=(owner=A,r=rev,t=T)=>row('select nova_ask_replay_read($1,$2,$3,\'ask\') as r',[owner,r,t]).then(r=>r.r);
+ const done=(executor=E,body={answer:'private fixture'},r=rev)=>row('select nova_ask_replay_complete($1,$2,$3,\'ask\',$4,200,$5::jsonb) as r',[A,r,T,executor,JSON.stringify(body)]).then(r=>r.r);
+ for(const role of ['anon','authenticated']){await db.exec('set role '+role);await assert.rejects(db.query('select * from nova_ask_replays'),/permission denied/);await assert.rejects(claim(),/permission denied/);await db.exec('reset role');}
+ await db.exec('set role service_role');
+ assert.equal((await claim()).state,'acquired');
+ for(let i=0;i<12;i++)assert.equal((await claim()).state,'processing');
+ assert.equal((await claim(A,rev,T,'b'.repeat(64))).state,'conflict');
+ assert.equal((await read(B,revB)).state,'new');
+ assert.equal(await done('20000000-0000-4000-8000-000000000002'),false);
+ assert.equal(await done(),true);assert.equal(await done(),true);assert.equal(await done(E,{answer:'overwrite'}),false);
+ assert.equal((await read()).result.answer,'private fixture');assert.equal((await claim()).state,'complete');
+ assert.equal((await row('select count(*)::int n from nova_ask_replays')).n,1);
+ await db.query('select nova_clear_ask_memory($1)',[A]);
+ assert.equal((await read()).state,'revoked');assert.equal(await done(),false);
+ const fresh=(await row('select memory_revision from nova_ai_consents where user_id=$1',[A])).memory_revision;
+ assert.equal((await claim(A,fresh)).state,'revoked');assert.equal((await row('select result from nova_ask_replays')).result,null);
+ const next='10000000-0000-4000-8000-000000000002';assert.equal((await claim(A,fresh,next)).state,'acquired');
+ await db.query("update nova_ask_replays set expires_at=clock_timestamp()-interval '1 second' where turn_id=$1",[next]);
+ assert.equal((await claim(A,fresh,next)).state,'expired');
+ const third='10000000-0000-4000-8000-000000000003';assert.equal((await claim(A,fresh,third)).state,'acquired');
+ await db.query('delete from nova_ai_consents where user_id=$1',[A]);assert.equal((await row('select bool_and(result is null and state=\'revoked\') ok from nova_ask_replays')).ok,true);
+ await db.query("insert into nova_ai_consents(user_id,disclosure_version) values($1,'ask-openai-v1')",[A]);
+ const renewed=(await row('select memory_revision from nova_ai_consents where user_id=$1',[A])).memory_revision;
+ assert.equal((await claim(A,renewed,third)).state,'revoked','regrant cannot reuse a revoked key');
+ await db.exec('reset role');await db.exec('create role fixture_auth_admin;grant usage on schema auth to fixture_auth_admin;grant select,delete on auth.users to fixture_auth_admin;set role fixture_auth_admin');await db.query('delete from auth.users where id=$1',[A]);await db.exec('reset role');assert.equal((await row('select count(*)::int n from nova_ask_replays')).n,0);
+ console.log('PASS: real replay SQL claim/immutable result, lost acknowledgements, payload conflict, ACL/account isolation, expiry tombstones, clear/withdraw/regrant, account deletion.');
+}finally{await db.close();}}
+main().catch(e=>{console.error(e);process.exitCode=1;});

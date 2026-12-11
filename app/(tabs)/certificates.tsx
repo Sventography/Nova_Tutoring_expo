@@ -50,10 +50,13 @@ export default function CertificatesScreen() {
 
   const [images, setImages] = useState<SavedImage[]>([]);
   const [unlocked, setUnlocked] = useState<CertificateMeta[]>([]);
+  const [listStatus, setListStatus] = useState<"loading" | "ready" | "error">("loading");
 
   // Hidden export render
   const captureWrapperRef = useRef<View | null>(null);
   const [rendering, setRendering] = useState<CertificateMeta | null>(null);
+
+  const exportBusyRef = useRef(false);
 
   // Pending export request (so we can safely run capture in an effect)
   const [pendingExport, setPendingExport] = useState<{
@@ -83,11 +86,14 @@ export default function CertificatesScreen() {
   );
 
   const refreshUnlocked = useCallback(async () => {
+    setListStatus("loading");
     try {
       const list = await listCertificates();
       setUnlocked(Array.isArray(list) ? list : []);
+      setListStatus("ready");
     } catch (e) {
       console.warn("refreshUnlocked failed", e);
+      setListStatus("error");
     }
   }, []);
 
@@ -120,10 +126,6 @@ export default function CertificatesScreen() {
       }
     })();
   }, []);
-
-  useEffect(() => {
-    refreshUnlocked();
-  }, [refreshUnlocked]);
 
   useFocusEffect(
     useCallback(() => {
@@ -293,6 +295,7 @@ export default function CertificatesScreen() {
         alert("Sorry—couldn’t generate the certificate.");
       } finally {
         if (!cancelled) {
+          exportBusyRef.current = false;
           setRendering(null);
           setPendingExport(null);
         }
@@ -308,6 +311,8 @@ export default function CertificatesScreen() {
 
   // Called by buttons
   function exportRealCert(rec: CertificateMeta, mode: "share" | "print") {
+    if (exportBusyRef.current) return;
+    exportBusyRef.current = true;
     const displayName = getDisplayName(rec);
     setPendingExport({
       rec: { ...rec, name: displayName },
@@ -404,12 +409,14 @@ export default function CertificatesScreen() {
         </View>
 
         <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
-          <Pressable style={s.btnMuted} onPress={handlePreview}>
+          <Pressable accessibilityRole="button" accessibilityLabel="About the example certificate" style={s.btnMuted} onPress={handlePreview}>
             <Text style={s.btnMutedTxt}>Example only</Text>
           </Pressable>
 
           {Platform.OS === "web" ? (
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Print example preview"
               style={s.btn}
               onPress={async () => {
                 try {
@@ -429,7 +436,13 @@ export default function CertificatesScreen() {
 
       <Text style={s.sectionTitle}>Unlocked Certificates</Text>
 
-      {unlocked.length === 0 ? (
+      {listStatus === "loading" ? (
+        <Text style={s.empty}>Loading earned certificates…</Text>
+      ) : listStatus === "error" ? (
+        <Text accessibilityRole="alert" style={s.empty}>
+          Certificates could not be loaded. Leave this screen and reopen it to try again.
+        </Text>
+      ) : unlocked.length === 0 ? (
         <Text style={s.empty}>
           No unlocked certificates yet. Finish a quiz with 80%+ to unlock one.
         </Text>
@@ -441,7 +454,7 @@ export default function CertificatesScreen() {
               key={rec.id || `${rec.quizTitle}-${rec.dateISO ?? i}`}
               style={s.card}
             >
-              <View style={{ flex: 1 }}>
+              <View style={{ flexGrow: 1, flexBasis: "100%" }}>
                 <Text style={s.certTitle}>{rec.quizTitle}</Text>
                 <Text style={s.certMeta}>
                   {displayName} • {Math.round(rec.scorePct)}%
@@ -451,23 +464,33 @@ export default function CertificatesScreen() {
                 </Text>
               </View>
 
-              <View style={{ gap: 8 }}>
+              <View style={{ gap: 8, width: "100%" }}>
                 <Pressable
                   style={[s.btn, { minWidth: 170 }]}
+                  accessibilityRole="button"
+                  disabled={pendingExport !== null}
+                  accessibilityState={{ disabled: pendingExport !== null, busy: pendingExport !== null }}
+                  accessibilityLabel={`${Platform.OS === "web" ? "Download" : "Share"} certificate: ${rec.quizTitle}`}
                   onPress={() => exportRealCert(rec, "share")}
                 >
                   <Text style={s.btnTxt}>
-                    {Platform.OS === "web"
-                      ? "Generate & Download"
-                      : "Generate & Share"}
+                    {pendingExport?.rec.id === rec.id && pendingExport.mode === "share"
+                      ? "Preparing…"
+                      : Platform.OS === "web" ? "Generate & Download" : "Generate & Share"}
                   </Text>
                 </Pressable>
 
                 <Pressable
                   style={[s.btnOutline, { minWidth: 170 }]}
+                  disabled={pendingExport !== null}
+                  accessibilityState={{ disabled: pendingExport !== null, busy: pendingExport !== null }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Print certificate: ${rec.quizTitle}`}
                   onPress={() => exportRealCert(rec, "print")}
                 >
-                  <Text style={s.btnOutlineTxt}>Generate & Print</Text>
+                  <Text style={s.btnOutlineTxt}>
+                    {pendingExport?.rec.id === rec.id && pendingExport.mode === "print" ? "Preparing…" : "Generate & Print"}
+                  </Text>
                 </Pressable>
               </View>
             </View>
@@ -481,11 +504,13 @@ export default function CertificatesScreen() {
 
       {images.map((cert, i) => (
         <View key={`${cert.title}-${i}`} style={s.legacyCard}>
-          <Image source={{ uri: cert.image }} style={s.legacyImg} />
+          <Image accessibilityLabel={`Saved certificate: ${cert.title}`} source={{ uri: cert.image }} style={s.legacyImg} />
           <Text style={s.legacyTitle}>{cert.title}</Text>
 
           <View style={{ flexDirection: "row", gap: 10, marginTop: 10 }}>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Share saved image: ${cert.title}`}
               style={[s.btn, { flex: 1 }]}
               onPress={() =>
                 shareOut(cert.fileUri, `${slugify(cert.title)}.png`)
@@ -498,6 +523,8 @@ export default function CertificatesScreen() {
 
             {Platform.OS === "web" ? (
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Print saved image: ${cert.title}`}
                 style={[s.btnOutline, { flex: 1 }]}
                 onPress={async () => {
                   try {
@@ -512,6 +539,8 @@ export default function CertificatesScreen() {
               </Pressable>
             ) : (
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Print saved image: ${cert.title}`}
                 style={[s.btnOutline, { flex: 1 }]}
                 onPress={async () => printOutNative(cert.fileUri)}
               >
@@ -524,6 +553,8 @@ export default function CertificatesScreen() {
 
       {/* Hidden real capture area — off-screen but fully rendered */}
       <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
         style={{
           position: "absolute",
           top: -9999,
@@ -585,6 +616,7 @@ const s = StyleSheet.create({
 
   card: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "flex-start",
     gap: 12,
     backgroundColor: "#111",
@@ -615,6 +647,8 @@ const s = StyleSheet.create({
   },
 
   btn: {
+    minHeight: 48,
+    justifyContent: "center",
     backgroundColor: "#00e5ff",
     paddingVertical: 10,
     paddingHorizontal: 12,
@@ -624,6 +658,8 @@ const s = StyleSheet.create({
   btnTxt: { color: "black", fontWeight: "800", textAlign: "center" },
 
   btnOutline: {
+    minHeight: 48,
+    justifyContent: "center",
     borderWidth: 2,
     borderColor: "#00e5ff",
     paddingVertical: 9,
@@ -638,6 +674,8 @@ const s = StyleSheet.create({
   },
 
   btnMuted: {
+    minHeight: 48,
+    justifyContent: "center",
     backgroundColor: "#0b2a33",
     paddingVertical: 10,
     paddingHorizontal: 12,

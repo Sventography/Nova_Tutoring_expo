@@ -43,6 +43,15 @@ async function check(env, expected) {
     },
   };
   let respond;
+  // The transport envelope itself is tested in test-ask-replay-client.cjs.
+  imports["../_lib/askReplayClient"] = { replayAskFetch: async input => {
+    const options = { method: "POST", body: input.body(), headers: {
+      Authorization: "Bearer " + input.token, "X-Nova-AI-Disclosure": input.disclosure,
+      "Content-Type": input.contentType,
+    }};
+    calls.push({ url: input.base + "/api/ask", options });
+    return respond(options);
+  }};
   function load(source) {
     const context = {
       exports: {},

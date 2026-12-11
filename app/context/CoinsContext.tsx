@@ -326,7 +326,7 @@ export function CoinsProvider({
             const delta =
               next - previous;
 
-            const updated = withGuestCredit(wallet, next, reason, meta?.achievementId);
+            const updated = withGuestCredit(wallet, next, reason, meta?.achievementId, meta);
             if (updated === wallet) {
               applyCoins(wallet.value);
               return;

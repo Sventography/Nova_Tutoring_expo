@@ -50,6 +50,7 @@ import {
   ASK_PRIVACY_UNAVAILABLE,
   askConsentCard,
   clearAskMemory,
+  readAskPreference,
 } from "../_lib/askPrivacy";
 import { clearAskTranscript, loadAskTranscript, saveAskTranscript } from "../_lib/askTranscript";
 import { bubblePersonality, reconcileExperienceThread } from "../_lib/askExperience";
@@ -72,7 +73,9 @@ import {
   VOICE_RETRY_MESSAGE,
   VOICE_TRANSCRIBING_STATUS,
 } from "../_lib/voiceTurn";
-import { isOnline, subscribeConnectivity } from "../_lib/connectivity";
+import { replayAskFetch, voiceReplaySignature, pendingAskQuestion, acknowledgeAskAnswer, clearAskReplayIntents, type AskReplayMeta } from "../_lib/askReplayClient";
+import { AskTurnGate, AskRequestTimeout, withAskDeadline, ASK_CHECK_TIMEOUT_MS, ASK_RESPONSE_TIMEOUT_MS } from "../_lib/askRequest";
+import { isOnline, noteTransportSuccess, subscribeConnectivity } from "../_lib/connectivity";
 import type { Audio } from "expo-av";
 import { BACKEND_URL } from "../utils/ask";
 import {
@@ -214,6 +217,7 @@ type Msg = {
 };
 
 type AskApiResponse = {
+  ask_replay?: AskReplayMeta;
   answer?: string;
   error?: string;
   code?: string | null;
@@ -883,7 +887,9 @@ export type PersonalityKey =
 
 async function callTranscribeApi(
   accessToken: string,
-  voice: VoiceClip
+  voice: VoiceClip,
+  signal: AbortSignal,
+  owner: string,
 ): Promise<{ ok: boolean; transcript: string; code: string | null }> {
   try {
     if (typeof accessToken !== "string" || !accessToken) {
@@ -897,14 +903,9 @@ async function callTranscribeApi(
     } else {
       return { ok: false, transcript: "", code: null };
     }
-    const res = await fetch(`${BACKEND_BASE}/api/ask/transcribe`, {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + accessToken,
-        "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
-      },
-      body: form,
-    });
+    const res = await replayAskFetch({ base: BACKEND_BASE, owner, token: accessToken,
+      disclosure: ASK_DISCLOSURE, stage: "transcribe", signature: voiceReplaySignature(voice, "transcribe"),
+      signal, body: () => form });
     const responseText = await res.text();
     let json: any = {};
     try {
@@ -927,12 +928,15 @@ async function callAskApi(
   question: string,
   personality: PersonalityKey,
   accessToken: string,
-  voice?: VoiceClip
+  voice?: VoiceClip,
+  signal?: AbortSignal,
+  owner?: string,
 ): Promise<{
   ok: boolean;
   data?: AskApiResponse;
   error?: string;
   status?: number;
+  deliveryUncertain?: boolean;
 }> {
   try {
     if (typeof accessToken !== "string" || !accessToken) return { ok: false, error: "Online tutoring is unavailable." };
@@ -968,11 +972,10 @@ async function callAskApi(
       });
     }
 
-    const res = await fetch(url, {
-      method: "POST",
-      headers,
-      body: requestBody,
-    });
+    const res = await replayAskFetch({ base: BACKEND_BASE, owner, token: accessToken,
+      disclosure: ASK_DISCLOSURE, stage: voice ? "voice" : "ask", signal,
+      signature: voice ? voiceReplaySignature(voice, personality) : String(requestBody),
+      question: voice ? undefined : question, contentType: headers["Content-Type"], body: () => requestBody });
 
     const responseText = await res.text();
     let json: any = {};
@@ -1013,12 +1016,15 @@ async function callAskApi(
             ? "You've used all of your Nova AI questions for this period."
             : apiCode === "AI_GUEST_LIMIT_REACHED"
             ? "You've used both guest Nova AI questions. Create a free account to keep asking Nova."
+            : apiCode?.startsWith("ASK_") && typeof json.error === "string"
+            ? json.error
             : askErrorText(
                 rawError,
                 res.status
               ),
         data: {
           code: apiCode,
+          ask_replay: json.ask_replay,
           ai_plan_id:
             typeof json?.ai_plan_id === "string"
               ? json.ai_plan_id
@@ -1054,6 +1060,7 @@ async function callAskApi(
     return {
       ok: true,
       data: {
+        ask_replay: json.ask_replay,
         answer: json.answer,
         error: json.error,
         memory_saved: typeof json.memory_saved === "boolean" ? json.memory_saved : undefined,
@@ -1104,16 +1111,12 @@ async function callAskApi(
       },
     };
   } catch (e: any) {
-    console.warn(
-      "[Ask] request exception",
-      e
-    );
+    console.warn("[Ask] request exception");
 
     return {
       ok: false,
-      error: askErrorText(
-        e?.message || e
-      ),
+      error: askErrorText(e?.message || e),
+      deliveryUncertain: true,
     };
   }
 }
@@ -1802,6 +1805,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const activeExperience = getPersonalityOption(activePersonality);
 
   const [messages, setMessages] = useState<Msg[]>([]);
+  const latestMessages = useRef(messages);
+  latestMessages.current = messages;
   const [transcriptLoaded, setTranscriptLoaded] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -1826,7 +1831,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const [personalitySaving, setPersonalitySaving] = useState(false);
 
   const listRef = useRef<FlatList<Msg>>(null);
-  const sendLock = useRef(false);
+  const turnGate = useRef(new AskTurnGate());
+  const mounted = useRef(true);
+  const [waitLabel, setWaitLabel] = useState("");
+  const [slowReply, setSlowReply] = useState(false);
   const recordingRef = useRef<Audio.Recording | null>(null);
   const recordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submitRecordingRef = useRef<() => Promise<void>>(async () => {});
@@ -1839,6 +1847,34 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const accountId = isAiGuest ? null : session?.user?.id ?? null;
   const accountToken = accountId ? session?.access_token ?? null : null;
   currentAccount.current = accountId;
+  useEffect(() => {
+    mounted.current = true;
+    setInput("");
+    setError(null);
+    setErrorCode(null);
+    setLoading(false);
+    setTranscribing(false);
+    setRecording(false);
+    setVoiceRetryReady(false);
+    heldVoiceRef.current = null;
+    return () => {
+      mounted.current = false;
+      turnGate.current.cancel();
+      if (recordTimer.current) clearTimeout(recordTimer.current);
+      void discardRecording(recordingRef.current);
+      recordingRef.current = null;
+      heldVoiceRef.current = null;
+      stopSpeaking();
+    };
+  }, [accountId]);
+
+  useEffect(() => {
+    setSlowReply(false);
+    if (!loading) return;
+    const timer = setTimeout(() => setSlowReply(true), 8000);
+    return () => clearTimeout(timer);
+  }, [loading]);
+
   const appliedPersonalityRef = useRef<PersonalityKey | null>(null);
   const experienceGreetings = useMemo(
     () => Object.fromEntries(PERSONALITY_OPTIONS.map((option) => [option.key, option.greeting])),
@@ -1868,6 +1904,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     let live = true;
     setTranscriptLoaded(false);
     appliedPersonalityRef.current = null;
+    if (accountId) void pendingAskQuestion(accountId).then(question => {
+      if (live && question) setInput(current => current || question);
+    }).catch(() => {
+      if (live) setError("Your original Ask request could not be recovered. Nothing will be resent automatically.");
+    });
     void loadAskTranscript(transcriptOwner).then(saved => {
       if (!live) return;
       setMessages(saved?.length ? saved as Msg[] : []);
@@ -1898,7 +1939,13 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       setMessages(result.messages);
       return;
     }
-    void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
+    void saveAskTranscript(transcriptOwner, messages).then(async () => {
+      // Only a durably saved answer acknowledges a turn. A crash before this
+      // checkpoint must keep the original key for result recovery.
+      const last = messages[messages.length - 1];
+      const match = last?.role === "assistant" && /^turn-([0-9a-f-]{36})-answer$/.exec(last.id);
+      if (match && accountId) await acknowledgeAskAnswer(accountId, match[1]);
+    }).catch(() => undefined);
   }, [messages, transcriptLoaded, purchasesReady, activePersonality, transcriptOwner, experienceGreetings]);
 
   const visibleMessages = (!transcriptLoaded || purchasesReady === false)
@@ -1939,17 +1986,19 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const inArchiveEnding = lastMessage?.archiveFramed === true && lastMessage.text.endsWith(CHAPTER_PROMPT);
 
   const presentMeteredAsk = useCallback(async (
-    apiRes: { ok: boolean; data?: AskApiResponse; error?: string },
+    apiRes: { ok: boolean; data?: AskApiResponse; error?: string; deliveryUncertain?: boolean },
     fallbackText: string,
     existingMessageId: string | null,
     startedAt = Date.now(),
   ) => {
-    if (currentAccount.current !== accountId) return;
+    if (!mounted.current || currentAccount.current !== accountId) return;
     if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
-      setError(apiRes.error || "Something went wrong.");
+      setError((apiRes.error || "Nova could not answer.") + " Your question is still here. Nothing will be resent automatically." +
+        (apiRes.data?.ask_replay?.state === "complete" ? " This attempt has ended; change the question to start a new attempt." : "") +
+        (apiRes.deliveryUncertain ? " Tap Send to check the original request without sending it again or using another question." : ""));
       setErrorCode(apiRes.data?.code ?? null);
       const heard = apiRes.data?.transcript?.trim();
-      if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId && !heard) {
+      if (existingMessageId) {
         setMessages(current => current.filter(message => message.id !== existingMessageId));
         setInput(current => current || fallbackText);
       } else if (!existingMessageId && heard && apiRes.data?.code !== "AI_MONTHLY_LIMIT_REACHED") {
@@ -1963,6 +2012,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
     setErrorCode(null);
     const answer = apiRes.data.answer;
+    const replay = apiRes.data.ask_replay;
+    const answerId = replay ? `turn-${replay.turn_id}-answer` : `${Date.now() + 1}`;
+    if (replay && latestMessages.current.some(message => message.id === answerId)) {
+      setMessages(current => current.filter(message => message.id !== existingMessageId));
+      return;
+    }
     if (apiRes.data.memory_saved === false) {
       setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
     }
@@ -1972,13 +2027,18 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         : activePersonality;
     const userText = (apiRes.data.transcript || fallbackText).trim();
     setMessages((current) => {
-      const withUser = existingMessageId
-        ? current
+      if (current.some(message => message.id === answerId)) {
+        return current.filter(message => message.id !== existingMessageId);
+      }
+      const withoutProvisional = replay ? current.filter(message => message.id !== existingMessageId) : current;
+      const withUser = replay
+        ? [...withoutProvisional, { id: `turn-${replay.turn_id}-question`, role: "user" as const, text: userText }]
+        : existingMessageId ? current
         : [...current, { id: `${Date.now()}`, role: "user" as const, text: userText }];
       return [
         ...withUser,
         {
-          id: `${Date.now() + 1}`,
+          id: answerId,
           role: "assistant" as const,
           text: answer,
           personality: responsePersonality,
@@ -1987,14 +2047,30 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       ];
     });
 
-    if (apiRes.data.ask_memory_tier != null) setMemoryTier(apiRes.data.ask_memory_tier);
-    if (apiRes.data.ask_memory_limit != null) setMemoryLimit(apiRes.data.ask_memory_limit);
+    if (spokenRepliesRef.current && answer.trim()) {
+      setSpeaking(true);
+      speakAnswer(answer, () => setSpeaking(false));
+    }
+
+    if (!replay?.replayed && apiRes.data.ask_memory_tier != null) setMemoryTier(apiRes.data.ask_memory_tier);
+    if (!replay?.replayed && apiRes.data.ask_memory_limit != null) setMemoryLimit(apiRes.data.ask_memory_limit);
+
+    const responseQuestionsUsed = Number(apiRes.data.ai_questions_used);
+    const responseQuestionsReserved = Number(apiRes.data.ai_questions_reserved);
+    if (!replay?.replayed && Number.isFinite(responseQuestionsUsed) && Number.isFinite(responseQuestionsReserved)) {
+      applyAiUsageSnapshot({
+        questionsUsed: Math.max(0, Math.trunc(responseQuestionsUsed)),
+        questionsReserved: Math.max(0, Math.trunc(responseQuestionsReserved)),
+        periodEnd: apiRes.data.ai_period_end ?? aiPeriodEnd ?? null,
+      });
+    }
 
     if (!askAchievementsServerBacked) {
       console.warn("[AskAchievements] signed-in Ask returned without a server-backed user identity");
     } else {
       try {
         const askStatus = await refreshServerAskAchievements();
+        if (!mounted.current || currentAccount.current !== accountId) return;
         if (askStatus.achievementIds.length) {
           onServerQuizAchievementsEligible?.(askStatus.achievementIds);
         }
@@ -2004,22 +2080,16 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     }
 
     await refreshAiPlan();
-    const responseQuestionsUsed = Number(apiRes.data.ai_questions_used);
-    const responseQuestionsReserved = Number(apiRes.data.ai_questions_reserved);
-    if (Number.isFinite(responseQuestionsUsed) && Number.isFinite(responseQuestionsReserved)) {
-      applyAiUsageSnapshot({
-        questionsUsed: Math.max(0, Math.trunc(responseQuestionsUsed)),
-        questionsReserved: Math.max(0, Math.trunc(responseQuestionsReserved)),
-        periodEnd: apiRes.data.ai_period_end ?? aiPeriodEnd ?? null,
-      });
-    }
+    if (!mounted.current || currentAccount.current !== accountId) return;
+
 
     try {
-      await addIslandXp(2, "ask_answer", { source: "ask", length: answer.length });
+      if (!replay?.replayed) await addIslandXp(2, "ask_answer", { source: "ask", length: answer.length });
     } catch (xpError) {
       console.warn("[Island] addIslandXp from Ask failed", xpError);
     }
-    emitCompanionActivity({ activity: "ask", summary: "Ask Nova answered.", award: true });
+    if (!mounted.current || currentAccount.current !== accountId) return;
+    emitCompanionActivity({ activity: "ask", summary: "Ask Nova answered.", award: !replay?.replayed });
     emitCompanionStudyContext({ type: "ask-answer", text: answer });
 
     void recordPractice(accountId, {
@@ -2029,10 +2099,6 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       durationSeconds: Math.max(0, Math.round((Date.now() - startedAt) / 1000)),
     });
 
-    if (spokenRepliesRef.current && answer.trim()) {
-      setSpeaking(true);
-      speakAnswer(answer, () => setSpeaking(false));
-    }
   }, [
     accountId,
     activePersonality,
@@ -2046,7 +2112,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     validKeys,
   ]);
 
-  const blockLiveTutoring = useCallback(async () => {
+  const blockLiveTutoring = useCallback(async (signal?: AbortSignal) => {
     if (isolatedPreview) {
       setErrorCode(null);
       setError("Live tutoring is unavailable in this preview. Your question is still here.");
@@ -2082,7 +2148,9 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       setError(ASK_CONSENT_OFF);
       return true;
     }
-    const decision = await privacy.confirm();
+    setWaitLabel("Checking AI permission…");
+    const decision = await withAskDeadline(signal ?? new AbortController().signal,
+      ASK_CHECK_TIMEOUT_MS, () => privacy.confirm());
     if (currentAccount.current !== accountId) {
       setErrorCode("AI_ACCOUNT_REQUIRED");
       setError(ASK_ACCOUNT_REQUIRED);
@@ -2104,17 +2172,45 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     return true;
   }, [accountId, accountToken, privacy]);
 
+  const checkConnection = async () => {
+    if (!accountToken || isolatedPreview) return;
+    const turn = turnGate.current.begin();
+    if (!turn) return;
+    setLoading(true);
+    setWaitLabel("Checking connection…");
+    try {
+      // Native connectivity can remain offline after another screen's failed
+      // transport. Probe consent only; never replay a question or recording.
+      await withAskDeadline(turn.signal, ASK_CHECK_TIMEOUT_MS,
+        () => readAskPreference(accountToken, "GET"));
+      if (!turnGate.current.owns(turn)) return;
+      noteTransportSuccess();
+      setError("Connection restored. Tap Send or Retry when you're ready.");
+      setErrorCode(null);
+    } catch {
+      if (turnGate.current.owns(turn)) {
+        setError(ASK_PRIVACY_UNAVAILABLE);
+        setErrorCode("AI_PRIVACY_UNAVAILABLE");
+      }
+    } finally {
+      if (turnGate.current.owns(turn)) setLoading(false);
+      turnGate.current.finish(turn);
+    }
+  };
+
   const send = useCallback(
     async () => {
       const trimmed = input.trim();
-      if (!trimmed || sendLock.current || eraseState === "working") return;
-
-      sendLock.current = true;
+      if (!trimmed || eraseState === "working") return;
+      const turn = turnGate.current.begin();
+      if (!turn) return;
 
       setLoading(true);
+      setWaitLabel("Preparing your question…");
       setError(null);
       setErrorCode(null);
 
+      let dispatched = false;
       const userMsg: Msg = {
         id: `${Date.now()}`,
         role: "user",
@@ -2146,6 +2242,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
             return;
           }
           const receipt = await completeArchive(BACKEND_BASE, accountToken, { challenge: archiveChallenge.current, answer: evidence });
+          if (!turnGate.current.owns(turn)) return;
           archiveChallenge.current = receipt.challenge ?? null;
           setMessages(m => [...m, { ...userMsg, novaIntrusion: true }, {
             id: userMsg.id + "-proof", role: "assistant", novaIntrusion: true, archiveFramed: true,
@@ -2176,6 +2273,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           console.warn("[Archive] story lookup failed", storyError);
         }
 
+        if (!turnGate.current.owns(turn)) return;
         if (archive) {
           const answer: Msg = {
             id: userMsg.id + "-archive",
@@ -2190,7 +2288,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           if (archive.finished) {
             if (accountId && accountToken) {
               const receipt = await completeArchive(BACKEND_BASE, accountToken);
-              if (currentAccount.current === accountId) {
+              if (turnGate.current.owns(turn) && currentAccount.current === accountId) {
                 archiveChallenge.current = receipt.challenge ?? null;
                 const receiptText = archiveReceiptText(receipt);
                 setMessages((m) => m.map((message) => message.id === answer.id
@@ -2210,32 +2308,39 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           return;
         }
 
-        if (await blockLiveTutoring()) return;
+        if (!isOnline()) {
+          setError("You're offline. Your question stays here. Reconnect, then tap Send.");
+          return;
+        }
+        if (await blockLiveTutoring(turn.signal)) return;
         if (aiLimitReached) {
           setError("You've reached the Nova AI question limit for this period.");
           setErrorCode("AI_MONTHLY_LIMIT_REACHED");
           return;
         }
         if (!isOnline()) {
-          setError("You're offline. This question stays here. Nova answers when you reconnect.");
+          setError("You're offline. Your question stays here. Reconnect, then tap Send.");
           return;
         }
 
         setMessages(current => [...current, userMsg]);
         setInput("");
         const askedAt = Date.now();
-        const apiRes = await callAskApi(
-          trimmed,
-          activePersonality,
-          accountToken
-        );
-        await presentMeteredAsk(apiRes, trimmed, userMsg.id, askedAt);
+        setWaitLabel("Waiting for Nova’s answer…");
+        dispatched = true;
+        const apiRes = await withAskDeadline(turn.signal, ASK_RESPONSE_TIMEOUT_MS,
+          signal => callAskApi(trimmed, activePersonality, accountToken, undefined, signal, accountId));
+        if (!turnGate.current.owns(turn)) return;
+        void presentMeteredAsk(apiRes, trimmed, userMsg.id, askedAt).catch(() => undefined);
       } catch (e: any) {
-        setErrorCode(null);
-        setError(e?.message || "Something went wrong.");
+        if (!turnGate.current.owns(turn)) return;
+        setMessages(current => current.filter(message => message.id !== userMsg.id));
+        setInput(current => current || trimmed);
+        setErrorCode(e instanceof AskRequestTimeout ? "ASK_TIMEOUT" : null);
+        setError(e instanceof AskRequestTimeout ? (dispatched ? e.message : "AI permission check timed out. Your question is still here and was not sent. Tap Send to check again.") : "Nova could not connect. Your question is still here. Reconnect, then tap Send; it will not resend automatically.");
       } finally {
-        sendLock.current = false;
-        setLoading(false);
+        if (turnGate.current.owns(turn)) setLoading(false);
+        turnGate.current.finish(turn);
       }
     },
     [
@@ -2285,27 +2390,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   };
 
   const sendVoiceClip = async (clip: VoiceClip) => {
-    if (sendLock.current) {
-      holdVoiceClip(clip);
-      return;
-    }
-    if (await blockLiveTutoring()) {
-      holdVoiceClip(clip);
-      return;
-    }
-    if (aiLimitReached) {
-      holdVoiceClip(clip);
-      setError("You've reached the Nova AI question limit for this period.");
-      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
-      return;
-    }
-    if (!isOnline()) {
-      holdVoiceClip(clip);
-      setErrorCode("VOICE_TRANSCRIPT_FAILED");
-      setError("You're offline. This recording is still here. Tap Retry when Nova reconnects.");
-      return;
-    }
-    sendLock.current = true;
+    const turn = turnGate.current.begin();
+    if (!turn) return;
     setLoading(true);
     setTranscribing(true);
     setVoiceRetryReady(false);
@@ -2313,39 +2399,77 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     setErrorCode(null);
     stopSpeaking();
     setSpeaking(false);
+    let transcript = "";
+    let userId: string | null = null;
     try {
+      if (!isOnline()) {
+        holdVoiceClip(clip);
+        setErrorCode("VOICE_TRANSCRIPT_FAILED");
+        setError("You're offline. This recording is still here. Reconnect, then tap Retry. It will not send automatically.");
+        return;
+      }
+      if (await blockLiveTutoring(turn.signal)) {
+        holdVoiceClip(clip);
+        return;
+      }
+      if (aiLimitReached) {
+        holdVoiceClip(clip);
+        setError("You've reached the Nova AI question limit for this period.");
+        setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+        return;
+      }
       const askedAt = Date.now();
-      const transcribed = await callTranscribeApi(accountToken, clip);
-      if (currentAccount.current !== accountId) return;
-      const plan = planVoiceTurn({
-        ok: transcribed.ok,
-        transcript: transcribed.transcript,
-      });
+      setWaitLabel(VOICE_TRANSCRIBING_STATUS);
+      const transcribed = await withAskDeadline(turn.signal, ASK_RESPONSE_TIMEOUT_MS,
+        signal => callTranscribeApi(accountToken, clip, signal, accountId));
+      if (!turnGate.current.owns(turn)) return;
+      const plan = planVoiceTurn({ ok: transcribed.ok, transcript: transcribed.transcript });
       if (plan.retry || !plan.transcript) {
         holdVoiceClip(clip);
         setErrorCode("VOICE_TRANSCRIPT_FAILED");
-        setError(VOICE_RETRY_MESSAGE);
+        setError(transcribed.code === "ASK_TURN_PENDING"
+          ? "Your recording is still processing. Retry checks the original recording without sending it again." : VOICE_RETRY_MESSAGE);
         return;
       }
+      transcript = plan.transcript;
       clearHeldVoice();
-      const userId = `voice-${askedAt}`;
-      setMessages((current) => (
-        current.some((message) => message.id === userId)
-          ? current
-          : [...current, { id: userId, role: "user" as const, text: plan.transcript }]
-      ));
+      setInput(current => current || transcript);
       setTranscribing(false);
-      const apiRes = await callAskApi(plan.transcript, activePersonality, accountToken);
-      if (currentAccount.current !== accountId) return;
-      await presentMeteredAsk(apiRes, plan.transcript, userId, askedAt);
-    } catch {
-      holdVoiceClip(clip);
-      setErrorCode("VOICE_TRANSCRIPT_FAILED");
-      setError(VOICE_RETRY_MESSAGE);
+      // Consent may have changed while the recording was being transcribed.
+      if (!isOnline()) {
+        setError("You're offline. Your transcribed question is still here. Reconnect, then tap Send.");
+        return;
+      }
+      if (await blockLiveTutoring(turn.signal)) return;
+      if (!turnGate.current.owns(turn)) return;
+      userId = `voice-${askedAt}`;
+      setMessages(current => [...current, { id: userId!, role: "user" as const, text: transcript }]);
+      setInput(current => current === transcript ? "" : current);
+      setWaitLabel("Waiting for Nova’s answer…");
+      const apiRes = await withAskDeadline(turn.signal, ASK_RESPONSE_TIMEOUT_MS,
+        signal => callAskApi(transcript, activePersonality, accountToken, undefined, signal, accountId));
+      if (!turnGate.current.owns(turn)) return;
+      void presentMeteredAsk(apiRes, transcript, userId, askedAt).catch(() => undefined);
+    } catch (failure) {
+      if (!turnGate.current.owns(turn)) return;
+      if (transcript) {
+        setMessages(current => current.filter(message => message.id !== userId));
+        setInput(current => current || transcript);
+        setErrorCode(failure instanceof AskRequestTimeout ? "ASK_TIMEOUT" : null);
+        setError(failure instanceof AskRequestTimeout ? failure.message : "Your transcribed question is still here. Tap Send to try again.");
+      } else {
+        holdVoiceClip(clip);
+        setErrorCode("VOICE_TRANSCRIPT_FAILED");
+        setError(failure instanceof AskRequestTimeout
+          ? "Transcription took too long. Your recording is still here. Reconnect, then tap Retry; nothing will be resent automatically."
+          : VOICE_RETRY_MESSAGE);
+      }
     } finally {
-      sendLock.current = false;
-      setLoading(false);
-      setTranscribing(false);
+      if (turnGate.current.owns(turn)) {
+        setLoading(false);
+        setTranscribing(false);
+      }
+      turnGate.current.finish(turn);
     }
   };
 
@@ -2355,12 +2479,19 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     stopRecordingTimer();
     setRecording(false);
     if (!active) return;
+    const turn = turnGate.current.begin();
+    if (!turn) { void discardRecording(active); return; }
+    setLoading(true);
+    setWaitLabel("Preparing your recording…");
     let clip: VoiceClip | null = null;
     try {
       clip = await finishRecording(active);
     } catch {
       clip = null;
     }
+    if (!turnGate.current.owns(turn)) return;
+    turnGate.current.finish(turn);
+    setLoading(false);
     if (!clip) {
       setErrorCode(null);
       setError("We couldn't hear a question. Try again, or type it.");
@@ -2377,41 +2508,61 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       await submitRecording();
       return;
     }
-    if (await blockLiveTutoring()) return;
-    if (aiLimitReached) {
-      setError("You've reached the Nova AI question limit for this period.");
-      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
-      return;
-    }
-    if (!isOnline()) {
-      setError("You're offline. Voice questions are not sent until Nova reconnects.");
-      return;
-    }
-    const access = await requestMicrophoneAccess();
-    if (access !== "granted") {
-      setErrorCode("MIC_DENIED");
-      setError(access === "denied"
-        ? "Microphone access is off. You can still type your question."
-        : "Voice recording isn't available here. You can still type your question.");
-      return;
-    }
+    const turn = turnGate.current.begin();
+    if (!turn) return;
+    setLoading(true);
+    setWaitLabel("Preparing microphone…");
     try {
-      stopSpeaking();
-      setSpeaking(false);
-      const next = await beginRecording();
-      recordingRef.current = next;
-      clearHeldVoice();
-      setRecording(true);
-      setError(null);
-      setErrorCode(null);
-      recordTimer.current = setTimeout(() => {
-        void submitRecordingRef.current();
-      }, MAX_VOICE_MS);
-    } catch {
-      recordingRef.current = null;
-      setRecording(false);
-      setErrorCode("MIC_DENIED");
-      setError("Voice recording isn't available here. You can still type your question.");
+      if (!isOnline()) {
+        setError("You're offline. Reconnect, then tap the microphone. No recording was sent.");
+        return;
+      }
+      if (await blockLiveTutoring(turn.signal)) return;
+      if (aiLimitReached) {
+        setError("You've reached the Nova AI question limit for this period.");
+        setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+        return;
+      }
+      if (!isOnline()) {
+        setError("You're offline. Voice questions are not sent until Nova reconnects.");
+        return;
+      }
+      const access = await requestMicrophoneAccess();
+      if (!turnGate.current.owns(turn)) return;
+      if (access !== "granted") {
+        setErrorCode("MIC_DENIED");
+        setError(access === "denied"
+          ? "Microphone access is off. You can still type your question."
+          : "Voice recording isn't available here. You can still type your question.");
+        return;
+      }
+      try {
+        stopSpeaking();
+        setSpeaking(false);
+        const next = await beginRecording();
+        if (!turnGate.current.owns(turn)) { void discardRecording(next); return; }
+        recordingRef.current = next;
+        clearHeldVoice();
+        setRecording(true);
+        setError(null);
+        setErrorCode(null);
+        recordTimer.current = setTimeout(() => {
+          void submitRecordingRef.current();
+        }, MAX_VOICE_MS);
+      } catch {
+        recordingRef.current = null;
+        setRecording(false);
+        setErrorCode("MIC_DENIED");
+        setError("Voice recording isn't available here. You can still type your question.");
+      }
+    } catch (failure) {
+      if (turnGate.current.owns(turn)) {
+        setErrorCode(null);
+        setError(failure instanceof AskRequestTimeout ? "AI permission check timed out. No recording was sent. Try again." : ASK_PRIVACY_UNAVAILABLE);
+      }
+    } finally {
+      if (turnGate.current.owns(turn)) setLoading(false);
+      turnGate.current.finish(turn);
     }
   };
 
@@ -2994,6 +3145,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
             />
 
             <View style={{ paddingHorizontal: 10, paddingTop: 4, paddingBottom: 8 }}>
+              {loading ? (
+                <Text accessibilityLiveRegion="polite" accessibilityRole="text" style={{ color: tokens.text, marginBottom: 8 }}>
+                  {slowReply ? "Still waiting. Nothing will be sent again automatically." : waitLabel}
+                </Text>
+              ) : null}
               {speaking ? (
                 <Pressable
                   accessibilityRole="button"
@@ -3008,9 +3164,19 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 </Pressable>
               ) : null}
               {!online ? (
+                <View>
                 <Text accessibilityLiveRegion="polite" style={{ color: tokens.text, marginBottom: 8 }}>
-                  You're offline. Saved answers stay on this screen. New questions, including voice, wait until Nova reconnects.
+                  You're offline. Saved answers stay on this screen. Reconnect, then tap Send or Retry. Nothing is sent automatically.
                 </Text>
+                {!!accountToken && !isolatedPreview ? (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Check Ask connection"
+                    disabled={loading} accessibilityState={{ disabled: loading }}
+                    onPress={() => { void checkConnection(); }}
+                    style={{ minHeight: 44, justifyContent: "center" }}>
+                    <Text style={{ color: tokens.accent, fontWeight: "700" }}>Check connection</Text>
+                  </Pressable>
+                ) : null}
+                </View>
               ) : null}
               {recording ? (
                 <Text style={{ color: tokens.text, marginBottom: 8 }}>
@@ -3116,7 +3282,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                     color="#FCA5A5"
                   />
 
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1 }} accessibilityLiveRegion="polite">
                     <Text
                       style={{
                         color: "#FECACA",
@@ -3125,7 +3291,9 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                         marginBottom: 3,
                       }}
                     >
-                      {errorCode === "AI_GUEST_LIMIT_REACHED"
+                      {errorCode === "ASK_TURN_PENDING"
+                        ? "Your original question is still processing."
+                        : errorCode === "AI_GUEST_LIMIT_REACHED"
                         ? "Your guest Nova AI trial is complete."
                         : errorCode === "AI_MONTHLY_LIMIT_REACHED"
                         ? "You've reached this period's Nova AI limit."
@@ -3160,6 +3328,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Retry recording"
+                        disabled={loading}
+                        accessibilityState={{ disabled: loading }}
                         onPress={() => {
                           const clip = heldVoiceRef.current;
                           if (clip) void sendVoiceClip(clip);
@@ -3249,6 +3419,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   try {
                     await clearAskMemory(accountToken, accountId);
                     await clearAskTranscript(accountId);
+                    await clearAskReplayIntents(accountId);
                     if (currentAccount.current !== accountId) return;
                     setMessages([]); setEraseState("done");
                   } catch { setEraseState("failed"); }

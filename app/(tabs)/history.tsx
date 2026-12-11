@@ -467,10 +467,10 @@ function HistoryBody({ owner }: { owner: string | null }) {
     }));
   }, []);
 
-  const toggleTopic = useCallback((key: string) => {
+  const toggleTopic = useCallback((key: string, defaultExpanded: boolean) => {
     setExpandedTopics((current) => ({
       ...current,
-      [key]: !current[key],
+      [key]: !(current[key] ?? defaultExpanded),
     }));
   }, []);
 
@@ -525,9 +525,11 @@ function HistoryBody({ owner }: { owner: string | null }) {
           {records.length > 0 ? (
             <>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Focus Practice"
               onPress={() => router.push("/focus-practice" as any)}
               style={{
-                minHeight: 40,
+                minHeight: 48,
                 borderRadius: 12,
                 borderWidth: 1,
                 borderColor: "rgba(0,229,255,0.38)",
@@ -550,7 +552,7 @@ function HistoryBody({ owner }: { owner: string | null }) {
               </Text>
             </Pressable>
 
-            <Pressable style={styles.clearButton} onPress={askClear}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Clear quiz history" style={styles.clearButton} onPress={askClear}>
               <Text style={styles.clearButtonText}>Clear</Text>
             </Pressable>
                       </>
@@ -558,17 +560,20 @@ function HistoryBody({ owner }: { owner: string | null }) {
         </View>
 
         <View style={styles.summaryRow}>
-          <SummaryCard label="Attempts" value={String(records.length)} />
-          <SummaryCard label="Subjects" value={String(uniqueSubjects)} />
-          <SummaryCard label="Topics" value={String(uniqueTopics)} />
+          <SummaryCard label="Attempts" value={loading || loadFailed ? "—" : String(records.length)} />
+          <SummaryCard label="Subjects" value={loading || loadFailed ? "—" : String(uniqueSubjects)} />
+          <SummaryCard label="Topics" value={loading || loadFailed ? "—" : String(uniqueTopics)} />
           <SummaryCard
             label="Best"
-            value={overallBest == null ? "—" : `${overallBest}%`}
+            value={loading || loadFailed || overallBest == null ? "—" : `${overallBest}%`}
           />
         </View>
 
         <View style={styles.segment}>
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="By Subject"
+            accessibilityState={{ selected: mode === "subject" }}
             style={[
               styles.segmentButton,
               mode === "subject" && styles.segmentButtonActive,
@@ -586,6 +591,9 @@ function HistoryBody({ owner }: { owner: string | null }) {
           </Pressable>
 
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Recent"
+            accessibilityState={{ selected: mode === "recent" }}
             style={[
               styles.segmentButton,
               mode === "recent" && styles.segmentButtonActive,
@@ -628,6 +636,9 @@ function HistoryBody({ owner }: { owner: string | null }) {
               return (
                 <View key={subject.subject} style={styles.subjectCard}>
                   <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={subject.label}
+                    accessibilityState={{ expanded }}
                     style={styles.subjectHeader}
                     onPress={() => toggleSubject(subject.subject)}
                   >
@@ -674,8 +685,11 @@ function HistoryBody({ owner }: { owner: string | null }) {
                                 style={styles.topicCard}
                               >
                                 <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={topic.title}
+                                  accessibilityState={{ expanded: topicExpanded }}
                                   style={styles.topicHeader}
-                                  onPress={() => toggleTopic(topicExpandKey)}
+                                  onPress={() => toggleTopic(topicExpandKey, topic.attempts.length <= 2)}
                                 >
                                   <View style={styles.topicCopy}>
                                     <Text style={styles.topicTitle}>
@@ -795,12 +809,14 @@ const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "flex-start",
     justifyContent: "space-between",
     gap: 12,
   },
   headerCopy: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: "100%",
   },
   eyebrow: {
     color: MUTED,
@@ -824,6 +840,8 @@ const styles = StyleSheet.create({
     maxWidth: 560,
   },
   clearButton: {
+    minHeight: 48,
+    justifyContent: "center",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.24)",
     borderRadius: 12,
@@ -873,7 +891,7 @@ const styles = StyleSheet.create({
   },
   segmentButton: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 12,

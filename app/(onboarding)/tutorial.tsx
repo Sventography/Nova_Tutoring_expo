@@ -1,22 +1,27 @@
 // app/(onboarding)/tutorial.tsx
 
 import React, {
+  useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import {
+  AccessibilityInfo,
+  BackHandler,
   FlatList,
   Image,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BACK_TAP_TARGET, topSafePadding } from "../_lib/screenChrome";
 import * as Haptics from "expo-haptics";
@@ -32,7 +37,6 @@ type Slide = {
   body: string;
   image: any;
   slot: Slot;
-  stageH: number;
   offsetY: number;
 };
 
@@ -47,13 +51,17 @@ function justifyFor(
 export default function Tutorial() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { width, height } =
+  const { width, height, fontScale } =
     useWindowDimensions();
+
+  const compactLayout = fontScale >= 1.5 || height < 520;
 
   const listRef =
     useRef<FlatList<Slide> | null>(null);
 
   const [index, setIndex] = useState(0);
+  const currentIndexRef = useRef(index);
+  currentIndexRef.current = index;
   const [finishing, setFinishing] =
     useState(false);
 
@@ -63,80 +71,72 @@ export default function Tutorial() {
         key: "welcome",
         title: "Welcome to Nova",
         body:
-          "Here’s a quick tour. You can replay it later from the start screen.",
+          "Try a free lesson in Discover. No account needed.",
         image: require("../assets/tutorial/nova_welcome.png"),
         slot: "top",
-        stageH: 0.58,
         offsetY: 0,
       },
       {
         key: "login",
         title: "Your Profile",
         body:
-          "Log in, register, set your name, and pick an avatar anytime.",
+          "Learn as a guest, or log in for your saved account progress.",
         image: require("../assets/tutorial/nova_login.png"),
         slot: "center",
-        stageH: 0.6,
         offsetY: 0,
       },
       {
         key: "tabs",
         title: "Tabs",
         body:
-          "Everything lives in tabs so it’s always easy to find.",
+          "Use the tabs to return to lessons, your Island and Journal.",
         image: require("../assets/tutorial/nova_tabs.png"),
         slot: "center",
-        stageH: 0.64,
         offsetY: 0,
       },
       {
         key: "ask",
         title: "Ask",
         body:
-          "Ask anything by voice or typing, and Nova answers.",
+          "Ask by typing or voice. AI needs consent and available questions.",
         image: require("../assets/tutorial/nova_questions.png"),
         slot: "center",
-        stageH: 0.62,
         offsetY: -6,
       },
       {
         key: "earn",
         title: "Earn Coins",
         body:
-          "Coins come from learning through quizzes, brainteasers, and more.",
+          "Nova Coins are the only currency you earn by learning.",
         image: require("../assets/tutorial/nova_earn_coins.png"),
         slot: "center",
-        stageH: 0.62,
         offsetY: -6,
       },
       {
         key: "usecoins",
         title: "Use Coins",
         body:
-          "Spend coins on digital themes, cursors, companions, and other in-app items.",
+          "Spend Nova Coins on digital items in the Shop.",
         image: require("../assets/tutorial/nova_use_coins.png"),
         slot: "center",
-        stageH: 0.62,
         offsetY: -8,
       },
       {
         key: "shipping",
-        title: "Checkout & Shipping",
+        title: "Shipping",
         body:
-          "Nova Coins are the only currency you earn by learning. Physical merchandise has a separate checkout for payment and shipping.",
+          "Physical items use a separate checkout for payment and shipping.",
         image: require("../assets/tutorial/nova_shipping_screen.png"),
         slot: "bottom",
-        stageH: 0.68,
         offsetY: -10,
       },
       {
         key: "lunis",
         title: "Meet Lunis",
         body:
-          "Lunis helps guide your progress and rewards.",
+          "Lunis helps guide your learning and progress.",
         image: require("../assets/tutorial/nova_lunis_intro.png"),
         slot: "center",
-        stageH: 0.62,
         offsetY: 0,
       },
     ],
@@ -191,6 +191,28 @@ export default function Tutorial() {
     setIndex(clamped);
   };
 
+  // Match the visible Previous control without intercepting Back at the first slide.
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== "android") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (finishing) return true;
+      if (index === 0) return false;
+      void goTo(index - 1);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [index, finishing, width]));
+
+  useEffect(() => {
+    listRef.current?.scrollToOffset({ offset: currentIndexRef.current * width, animated: false });
+  }, [width]);
+
+  useEffect(() => {
+    if (index > 0) AccessibilityInfo.announceForAccessibility(
+      `Step ${index + 1} of ${slides.length}. ${slides[index].title}. ${slides[index].body}`
+    );
+  }, [index, slides]);
+
   const next = async () => {
     if (finishing) return;
 
@@ -233,19 +255,20 @@ export default function Tutorial() {
             event.nativeEvent.contentOffset.x /
               width
           );
-          setIndex(nextIndex);
+          setIndex(Math.max(0, Math.min(slides.length - 1, nextIndex)));
         }}
         renderItem={({ item }) => (
-          <View
-            style={[
-              styles.page,
-              { width },
-            ]}
+          <ScrollView
+            testID={`tutorial-page-${item.key}`}
+            style={{ width }}
+            contentContainerStyle={styles.page}
+            accessibilityElementsHidden={item.key !== slides[index].key}
+            importantForAccessibility={item.key === slides[index].key ? "auto" : "no-hide-descendants"}
           >
-            <Text style={styles.title}>
+            <Text accessibilityRole="header" style={styles.title}>
               {item.title}
             </Text>
-            <Text style={styles.body}>
+            <Text testID="tutorial-copy" style={styles.body}>
               {item.body}
             </Text>
 
@@ -256,13 +279,15 @@ export default function Tutorial() {
                   justifyContent: justifyFor(
                     item.slot
                   ),
-                  height: Math.floor(
-                    height * item.stageH
-                  ),
+                  height: Math.max(120, Math.min(280, height * 0.34 / Math.max(1, fontScale))),
                 },
               ]}
             >
               <Image
+                testID={`tutorial-illustration-${item.key}`}
+                accessible={false}
+                accessibilityElementsHidden
+                importantForAccessibility="no"
                 source={item.image}
                 resizeMode="contain"
                 style={[
@@ -278,12 +303,13 @@ export default function Tutorial() {
                 ]}
               />
             </View>
-          </View>
+          </ScrollView>
         )}
       />
 
-      <View style={styles.footer}>
-        <View style={styles.dots}>
+      <View testID="tutorial-actions" style={[styles.footer, { paddingBottom: Math.max(12, insets.bottom) }]}>
+        <Text style={styles.progress}>{`Step ${index + 1} of ${slides.length}`}</Text>
+        <View style={[styles.dots, compactLayout && styles.hidden]} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           {slides.map(
             (slide, dotIndex) => (
               <View
@@ -299,6 +325,8 @@ export default function Tutorial() {
         </View>
 
         <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: finishing, busy: finishing }}
           onPress={next}
           disabled={finishing}
           style={[
@@ -311,20 +339,37 @@ export default function Tutorial() {
               ? "Opening Nova…"
               : index ===
                 slides.length - 1
-              ? "Continue to Login / Register"
+              ? "Finish tour"
               : "Next"}
           </Text>
         </Pressable>
 
+        <View style={styles.secondaryActions}>
+        {index > 0 && <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Previous step"
+          onPress={() => void goTo(index - 1)}
+          disabled={finishing}
+          accessibilityState={{ disabled: finishing }}
+          style={[styles.skipButton, styles.secondaryAction]}
+        >
+          <Text style={styles.skip}>Back</Text>
+        </Pressable>}
+
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Skip tour"
+          accessibilityHint="Returns to the start screen, where you can continue as a guest."
+          accessibilityState={{ disabled: finishing, busy: finishing }}
           onPress={finish}
           disabled={finishing}
-          style={styles.skipButton}
+          style={[styles.skipButton, styles.secondaryAction]}
         >
           <Text style={styles.skip}>
             Skip
           </Text>
         </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -336,7 +381,7 @@ const styles = StyleSheet.create({
     backgroundColor: "black",
   },
   page: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: "center",
     paddingHorizontal: 18,
   },
@@ -347,10 +392,11 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   body: {
-    color: "#aaa",
+    color: "#c7d5e4",
+    fontSize: 16,
     marginTop: 12,
     textAlign: "center",
-    lineHeight: 20,
+    lineHeight: 24,
     maxWidth: 380,
   },
   stage: {
@@ -362,11 +408,16 @@ const styles = StyleSheet.create({
     width: "94%",
     height: "100%",
   },
+  hidden: { display: "none" },
+  secondaryActions: { flexDirection: "row", gap: 12 },
+  secondaryAction: { flex: 1 },
   footer: {
-    paddingHorizontal: 22,
-    paddingBottom: 22,
-    gap: 12,
+    flexShrink: 0,
+    paddingTop: 8,
+    paddingHorizontal: 18,
+    gap: 8,
   },
+  progress: { color: "#c7d5e4", fontSize: 14, textAlign: "center" },
   dots: {
     minHeight: 12,
     flexDirection: "row",
@@ -386,21 +437,25 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     backgroundColor: "#00e5ff",
+    minHeight: 48,
+    paddingHorizontal: 16,
     paddingVertical: 14,
     borderRadius: 14,
     alignItems: "center",
   },
   primaryText: {
+    textAlign: "center",
     fontWeight: "800",
     color: "black",
     fontSize: 16,
   },
   skipButton: {
-    minHeight: BACK_TAP_TARGET,
+    minHeight: Math.max(48, BACK_TAP_TARGET),
     justifyContent: "center",
   },
   skip: {
-    color: "#888",
+    color: "#c7d5e4",
+    fontSize: 16,
     textAlign: "center",
     fontWeight: "700",
   },

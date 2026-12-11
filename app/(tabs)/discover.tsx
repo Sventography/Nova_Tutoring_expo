@@ -393,6 +393,8 @@ function DiscoverBody({ owner }: { owner: string | null }) {
 
   const backToday = useCallback(() => {
     setChosen(null);
+    setExpanded(false);
+    setEntryStep(0);
   }, []);
 
   if (!loaded) {
@@ -464,6 +466,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                   onToggleSave={() => updateJourney(old => setDiscoverySaved(old, current.id, !savedCurrent))}
                   onGarden={() => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never)}
                   onAsk={() => router.push({ pathname: "/ask", params: { discovery: current.id } } as never)}
+                  onQuiz={() => router.push("/quiz" as never)}
                   onBack={backToday}
                   reflection={<DiscoveryReflection discoveryId={current.id} owner={owner} onOpenJournal={openJournal} />}
                   related={relatedDiscoveries(current.id)[0] ?? null}
@@ -530,6 +533,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
             <Text accessibilityLiveRegion="polite" style={[s.small, muted]}>
               {ordered.length} {ordered.length === 1 ? "discovery" : "discoveries"} found
             </Text>
+            {expanded && <ActionButton primary tokens={tokens} title={`Resume: ${current.title}`} onPress={() => scrollTo("lesson")} />}
 
             <View>
               <Text accessibilityRole="header" style={[s.heading, ink]}>School & study tools</Text>

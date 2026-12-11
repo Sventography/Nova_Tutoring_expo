@@ -114,6 +114,7 @@ export default function SignInScreen() {
     useState(false);
   const [sendingReset, setSendingReset] = useState(false);
   const inFlight = useRef(false);
+  const passwordRef = useRef<TextInput>(null);
   const authBusy = loading || sendingReset;
 
   const [
@@ -321,22 +322,14 @@ export default function SignInScreen() {
   const isSignup =
     mode === "signup";
 
-  const subtitle = isSignup
-    ? REGISTRATION_PAUSED
-    : "Log in to see your saved progress!";
-
   const inputStyle = {
-    borderColor: tokens.border,
-    backgroundColor:
-      tokens.card,
-    color: tokens.text,
+    borderColor: "#71869c",
+    backgroundColor: "#101f30",
+    color: "#ffffff",
   } as const;
 
   const cardBackground = {
-    backgroundColor:
-      tokens.isDark
-        ? "rgba(0, 8, 16, 0.92)"
-        : "rgba(255,255,255,0.94)",
+    backgroundColor: "#07121f",
   } as const;
 
   return (
@@ -349,15 +342,16 @@ export default function SignInScreen() {
         behavior={
           Platform.OS === "ios"
             ? "padding"
-            : undefined
+            : Platform.OS === "android" ? "height" : undefined
         }
       >
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingTop: topSafePadding(insets.top, 40) },
+            { paddingTop: topSafePadding(insets.top, 16), paddingBottom: 12 },
           ]}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
         >
           <View
             style={[
@@ -365,7 +359,7 @@ export default function SignInScreen() {
               cardBackground,
               {
                 borderColor:
-                  tokens.border,
+                  "#71869c",
               },
             ]}
           >
@@ -374,7 +368,7 @@ export default function SignInScreen() {
                 styles.headerRow,
                 {
                   borderColor:
-                    tokens.border,
+                    "#71869c",
                 },
               ]}
             >
@@ -390,16 +384,15 @@ export default function SignInScreen() {
                   )
                 }
                 disabled={authBusy}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: isSignup, disabled: authBusy }}
               >
                 <Text
                   style={[
                     styles.headerTabText,
                     {
                       color:
-                        isSignup
-                          ? tokens.text
-                          : tokens
-                              .cardText,
+                        "#ffffff",
                     },
                   ]}
                 >
@@ -419,16 +412,15 @@ export default function SignInScreen() {
                   )
                 }
                 disabled={authBusy}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: !isSignup, disabled: authBusy }}
               >
                 <Text
                   style={[
                     styles.headerTabText,
                     {
                       color:
-                        !isSignup
-                          ? tokens.text
-                          : tokens
-                              .cardText,
+                        "#ffffff",
                     },
                   ]}
                 >
@@ -437,17 +429,19 @@ export default function SignInScreen() {
               </Pressable>
             </View>
 
+            {isSignup && (
             <Text
               style={[
                 styles.subtitle,
                 {
                   color:
-                    tokens.cardText,
+                    "#c7d5e4",
                 },
               ]}
             >
-              {subtitle}
+              {REGISTRATION_PAUSED}
             </Text>
+            )}
 
             {!ready ? (
               <Text
@@ -455,7 +449,7 @@ export default function SignInScreen() {
                   styles.syncText,
                   {
                     color:
-                      tokens.cardText,
+                      "#c7d5e4",
                   },
                 ]}
               >
@@ -464,15 +458,7 @@ export default function SignInScreen() {
               </Text>
             ) : null}
 
-            {isSignup ? (
-              <Pressable
-                accessibilityRole="button"
-                style={styles.primaryBtn}
-                onPress={() => router.replace("/(tabs)/discover")}
-              >
-                <Text style={[styles.primaryBtnText, { color: tokens.text }]}>Explore Discover</Text>
-              </Pressable>
-            ) : (
+            {!isSignup && (
               <View
                 style={styles.form}
               >
@@ -481,71 +467,41 @@ export default function SignInScreen() {
                     styles.label,
                     {
                       color:
-                        tokens.cardText,
+                        "#c7d5e4",
                     },
                   ]}
                 >
                   Email
                 </Text>
 
-                <View
-                  style={[
-                    styles.loginEmailShell,
-                    {
-                      borderColor:
-                        tokens.border,
-                      backgroundColor:
-                        tokens.card,
-                    },
-                  ]}
-                >
-                  <Text
-                    pointerEvents="none"
-                    numberOfLines={1}
-                    style={[
-                      styles.loginEmailMirror,
-                      {
-                        color: liEmail
-                          ? tokens.text
-                          : "#6b7685",
-                      },
-                    ]}
-                  >
-                    {liEmail ||
-                      "you@example.com"}
-                  </Text>
-
-                  <TextInput
-                    value={liEmail}
-                    onChangeText={
-                      setLiEmail
-                    }
-                    style={
-                      styles.loginEmailNativeInput
-                    }
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    spellCheck={false}
-                    keyboardType="email-address"
-                    inputMode="email"
-                    autoComplete="off"
-                    textContentType="none"
-                    importantForAutofill="no"
-                    editable={!authBusy}
-                    returnKeyType="next"
-                    selectionColor={
-                      tokens.accent
-                    }
-                    accessibilityLabel="Login email"
-                  />
-                </View>
+                <TextInput
+                  value={liEmail}
+                  onChangeText={setLiEmail}
+                  placeholder="Email address"
+                  placeholderTextColor="#a9b9ca"
+                  style={[styles.input, inputStyle]}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  spellCheck={false}
+                  keyboardType="email-address"
+                  inputMode="email"
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="no"
+                  editable={!authBusy}
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => passwordRef.current?.focus()}
+                  selectionColor={tokens.accent}
+                  accessibilityLabel="Login email"
+                />
 
                 <Text
                   style={[
                     styles.label,
                     {
                       color:
-                        tokens.cardText,
+                        "#c7d5e4",
                     },
                   ]}
                 >
@@ -553,12 +509,15 @@ export default function SignInScreen() {
                 </Text>
 
                 <TextInput
+                  ref={passwordRef}
+                  accessibilityLabel="Password"
+                  returnKeyType="go"
                   value={liPassword}
                   onChangeText={
                     setLiPassword
                   }
                   placeholder="••••••••"
-                  placeholderTextColor="#6b7685"
+                  placeholderTextColor="#a9b9ca"
                   style={[
                     styles.input,
                     inputStyle,
@@ -576,58 +535,13 @@ export default function SignInScreen() {
                     }
                   }}
                 />
-
-                <Pressable
-                  onPress={() =>
-                    void handleLogin()
-                  }
-                  disabled={authBusy}
-                  style={({ pressed }) => [
-                    styles.primaryBtn,
-                    {
-                      backgroundColor:
-                        tokens.accent,
-                    },
-                    pressed &&
-                      styles.pressed,
-                    authBusy &&
-                      styles.disabled,
-                  ]}
-                >
-                  <Text
-                    style={
-                      styles.primaryBtnText
-                    }
-                  >
-                    {loading
-                      ? "Logging in…"
-                      : "Log In"}
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  disabled={authBusy}
-                  onPress={() =>
-                    void sendResetEmail(
-                      liEmail
-                    )
-                  }
-                  style={
-                    styles.linkButton
-                  }
-                >
-                  <Text
-                    style={
-                      styles.linkText
-                    }
-                  >
-                    {sendingReset ? "Sending reset email…" : "Forgot Password?"}
-                  </Text>
-                </Pressable>
               </View>
             )}
 
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Join the Nova Tutoring Discord"
+              accessibilityState={{ disabled: authBusy }}
               onPress={() =>
                 setDiscordVisible(
                   true
@@ -643,28 +557,66 @@ export default function SignInScreen() {
                   styles.discordText
                 }
               >
-                💬 Join the Nova
-                Tutoring Discord
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() =>
-                (router as any).replace(
-                  "/"
-                )
-              }
-              disabled={authBusy}
-              style={styles.backButton}
-            >
-              <Text
-                style={styles.backText}
-              >
-                ← Back to Home
+                Nova community
               </Text>
             </Pressable>
           </View>
         </ScrollView>
+        <View
+          testID="signin-actions"
+          style={[styles.actions, { paddingBottom: Math.max(12, insets.bottom) }]}
+        >
+          {isSignup ? (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.primaryBtn}
+              onPress={() => router.replace("/(tabs)/discover")}
+            >
+              <Text style={styles.primaryBtnText}>Explore Discover</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: authBusy, busy: loading }}
+              onPress={() => void handleLogin()}
+              disabled={authBusy}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                pressed && styles.pressed,
+                authBusy && styles.disabled,
+              ]}
+            >
+              <Text style={styles.primaryBtnText}>
+                {loading ? "Logging in…" : "Log In"}
+              </Text>
+            </Pressable>
+          )}
+          <View style={styles.actionLinks}>
+            {!isSignup && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={sendingReset ? "Sending reset email…" : "Forgot Password?"}
+                accessibilityHint="Uses the email address entered above."
+                accessibilityState={{ disabled: authBusy, busy: sendingReset }}
+                disabled={authBusy}
+                onPress={() => void sendResetEmail(liEmail)}
+                style={[styles.linkButton, styles.footerLink]}
+              >
+                <Text style={styles.linkText}>{sendingReset ? "Sending…" : "Reset"}</Text>
+              </Pressable>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Back to Home"
+              accessibilityState={{ disabled: authBusy }}
+              onPress={() => (router as any).replace("/")}
+              disabled={authBusy}
+              style={[styles.backButton, styles.footerLink]}
+            >
+              <Text style={styles.backText}>Home</Text>
+            </Pressable>
+          </View>
+        </View>
       </KeyboardAvoidingView>
 
       <Modal
@@ -684,11 +636,15 @@ export default function SignInScreen() {
             style={
               styles.modalCard
             }
+            accessibilityViewIsModal
+            accessibilityLabel="Nova Tutoring Discord"
           >
+            <ScrollView>
             <Text
               style={
                 styles.modalTitle
               }
+              accessibilityRole="header"
             >
               Join the Nova
               Tutoring Discord
@@ -709,6 +665,7 @@ export default function SignInScreen() {
               }
             >
               <Pressable
+                accessibilityRole="button"
                 onPress={() =>
                   setDiscordVisible(
                     false
@@ -731,6 +688,7 @@ export default function SignInScreen() {
               </Pressable>
 
               <Pressable
+                accessibilityRole="button"
                 onPress={() =>
                   void handleOpenDiscord()
                 }
@@ -750,6 +708,7 @@ export default function SignInScreen() {
                 </Text>
               </Pressable>
             </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -764,14 +723,14 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: "center",
-    paddingHorizontal: 16,
-    paddingBottom: 40,
+    justifyContent: "flex-start",
+    paddingHorizontal: 12,
+    paddingBottom: 12,
   },
   card: {
     borderWidth: 1.5,
     borderRadius: 20,
-    padding: 18,
+    padding: 12,
   },
   headerRow: {
     flexDirection: "row",
@@ -781,7 +740,10 @@ const styles = StyleSheet.create({
   },
   headerTab: {
     flex: 1,
-    paddingVertical: 12,
+    minHeight: 48,
+    paddingHorizontal: 4,
+    paddingVertical: 10,
+    justifyContent: "center",
     alignItems: "center",
   },
   headerTabActive: {
@@ -800,15 +762,14 @@ const styles = StyleSheet.create({
   syncText: {
     marginTop: 8,
     textAlign: "center",
-    fontSize: 11,
-    opacity: 0.75,
+    fontSize: 14,
   },
   form: {
-    marginTop: 20,
+    marginTop: 8,
   },
   label: {
-    marginTop: 12,
-    marginBottom: 7,
+    marginTop: 8,
+    marginBottom: 4,
     fontSize: 14,
     fontWeight: "700",
   },
@@ -817,54 +778,53 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 14,
+    paddingVertical: 12,
     fontSize: 16,
   },
-  loginEmailShell: {
-    minHeight: 50,
-    borderWidth: 1,
-    borderRadius: 12,
-    overflow: "hidden",
-    justifyContent: "center",
+  actions: {
+    flexShrink: 0,
+    backgroundColor: "#07121f",
+    borderTopWidth: 1,
+    borderTopColor: "#71869c",
+    paddingTop: 10,
+    paddingHorizontal: 16,
+    gap: 4,
   },
-  loginEmailMirror: {
-    position: "absolute",
-    left: 14,
-    right: 14,
-    fontSize: 16,
-    lineHeight: 22,
-    zIndex: 1,
-  },
-  loginEmailNativeInput: {
-    minHeight: 50,
-    paddingHorizontal: 14,
-    fontSize: 16,
-    color: "transparent",
-    backgroundColor: "transparent",
-    zIndex: 2,
-  },
+  actionLinks: { flexDirection: "row", gap: 12 },
+  footerLink: { flex: 1, minHeight: 48, paddingVertical: 8 },
   primaryBtn: {
-    marginTop: 22,
+    backgroundColor: "#00e5ff",
+    paddingHorizontal: 12,
+    paddingVertical: 14,
+    marginTop: 0,
     minHeight: 52,
     borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
   },
   primaryBtnText: {
+    textAlign: "center",
     color: "#001018",
     fontSize: 16,
     fontWeight: "900",
   },
   linkButton: {
+    minHeight: 48,
+    justifyContent: "center",
     alignSelf: "center",
     paddingVertical: 14,
     paddingHorizontal: 12,
   },
   linkText: {
     color: "#70dfff",
+    fontSize: 16,
+    textAlign: "center",
     fontWeight: "800",
   },
   discordButton: {
-    marginTop: 18,
+    minHeight: 48,
+    justifyContent: "center",
+    marginTop: 10,
     alignSelf: "center",
     paddingVertical: 12,
     paddingHorizontal: 10,
@@ -877,12 +837,14 @@ const styles = StyleSheet.create({
   },
   backButton: {
     alignSelf: "center",
-    minHeight: BACK_TAP_TARGET,
+    minHeight: Math.max(48, BACK_TAP_TARGET),
     justifyContent: "center",
     paddingHorizontal: 10,
   },
   backText: {
-    color: "#9aa5b1",
+    color: "#c7d5e4",
+    fontSize: 16,
+    textAlign: "center",
     fontWeight: "700",
   },
   pressed: {
@@ -902,6 +864,7 @@ const styles = StyleSheet.create({
   modalCard: {
     width: "100%",
     maxWidth: 420,
+    maxHeight: "90%",
     padding: 22,
     borderRadius: 20,
     borderWidth: 1,
@@ -924,12 +887,12 @@ const styles = StyleSheet.create({
   },
   modalButtons: {
     marginTop: 22,
-    flexDirection: "row",
     gap: 12,
   },
   modalButton: {
     flex: 1,
-    minHeight: 46,
+    minHeight: 48,
+    padding: 12,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
@@ -943,10 +906,14 @@ const styles = StyleSheet.create({
   },
   secondaryModalText: {
     color: "#ffffff",
+    fontSize: 16,
+    textAlign: "center",
     fontWeight: "800",
   },
   primaryModalText: {
     color: "#001018",
+    fontSize: 16,
+    textAlign: "center",
     fontWeight: "900",
   },
 });

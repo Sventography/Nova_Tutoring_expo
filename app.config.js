@@ -29,6 +29,11 @@ function checkPublicAuthConfig(url, key) {
 }
 
 export default ({ config }) => {
+  // Only this Android test profile is allowed to use the isolated test services.
+  // Fail before embedding production fallbacks when its public inputs are absent.
+  if (process.env.EAS_BUILD_PROFILE === "android-closed-test") {
+    require("./scripts/android-closed-test-config.cjs")(process.env);
+  }
   checkPublicAuthConfig(process.env.EXPO_PUBLIC_SUPABASE_URL?.trim(), process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim());
   // This branch builds the production app only. Staging/preview entitlements
   // belong to the isolated staging app and must not enter this release.

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 from urllib.parse import urlsplit
 
-from flask import Flask, g, request, jsonify, Response
+from flask import Flask, g, request, jsonify, Response, has_request_context
 from flask_cors import CORS
 import requests  # used for Supabase REST + Resend HTTP
 
@@ -34,6 +34,7 @@ from apple_subscriptions import (
   register_apple_subscription_routes,
 )
 from ask_privacy import AskPrivacy
+from ask_replay import AskReplay
 from ask_voice import (
   ask_turn_cost_usd,
   parse_voice_upload,
@@ -1539,7 +1540,7 @@ def rebuild_memory_summary(
 
   _require_current_ai_permission(user_id)
   completion = (
-    openai_client
+    _ask_provider()
     .chat.completions.create(
       model=OPENAI_MODEL,
       messages=summary_messages,
@@ -2204,7 +2205,7 @@ def _classify_nova_archive_intent(
   )
 
   try:
-    completion = openai_client.chat.completions.create(
+    completion = _ask_provider().chat.completions.create(
       model=OPENAI_MODEL,
       temperature=0,
       max_tokens=18,
@@ -2474,6 +2475,13 @@ def _provider_error_message(error):
   return " ".join(text.split())[:300]
 
 
+def _ask_provider():
+  if has_request_context() and getattr(g, "ask_replay_keyed", False):
+    # SDK retries after ambiguous provider failures would defeat the receipt.
+    return openai_client.with_options(max_retries=0)
+  return openai_client
+
+
 def _ask_logic():
   user_id, failure = ask_privacy.permitted_account()
   if failure:
@@ -2489,7 +2497,7 @@ def _ask_logic():
   voice_audio = None
 
   if voice_turn:
-    voice_audio, voice_failure = parse_voice_upload(request)
+    voice_audio, voice_failure = (g.ask_replay_voice, None) if hasattr(g, "ask_replay_voice") else parse_voice_upload(request)
     if voice_failure:
       body, status = voice_failure
       return jsonify(body), status
@@ -2506,7 +2514,9 @@ def _ask_logic():
       return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 415
     if request.content_length is not None and request.content_length > 160_000:
       return jsonify(ok=False, error="Ask text is too long."), 413
-    raw = request.stream.read(160_001)
+    raw = getattr(g, "ask_replay_raw_body", None)
+    if raw is None:
+      raw = request.stream.read(160_001)
     if len(raw) > 160_000:
       return jsonify(ok=False, error="Ask text is too long."), 413
     try:
@@ -2878,7 +2888,7 @@ def _ask_logic():
       if user_id:
         _require_current_ai_permission(user_id)
       question, voice_extra_cost = transcribe_question_audio(
-        openai_client,
+        _ask_provider(),
         voice_audio,
       )
       if len(question) > 12_000:
@@ -2919,7 +2929,7 @@ def _ask_logic():
       ).strip()
     else:
       _require_current_ai_permission(user_id)
-      completion = openai_client.chat.completions.create(
+      completion = _ask_provider().chat.completions.create(
         model=OPENAI_MODEL,
         messages=messages,
         temperature=personality_temperature,
@@ -3292,26 +3302,38 @@ def ask_guest_usage():
   return ask_privacy.denied(403, "AI_ACCOUNT_REQUIRED")
 
 
+ask_replay = AskReplay(ask_privacy, lambda: (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY), parse_voice_upload)
+
+
+@app.get("/api/ask/turns/<turn>")
+def ask_turn_status(turn):
+  return ask_replay.status(turn, request.args.get("stage", "ask"))
+
+
 @app.post("/ask")
 def ask():
-  return _ask_logic()
+  return ask_replay.run("ask", _ask_logic)
 
 
 @app.post("/api/ask")
 def ask_api():
-  return _ask_logic()
+  return ask_replay.run("ask", _ask_logic)
 
 
 @app.post("/ask/voice")
 @app.post("/api/ask/voice")
 def ask_voice():
   # Same consent, eligibility, reservation, and finalization as typed Ask.
-  return _ask_logic()
+  return ask_replay.run("voice", _ask_logic)
 
 
 @app.post("/ask/transcribe")
 @app.post("/api/ask/transcribe")
 def ask_transcribe():
+  return ask_replay.run("transcribe", _transcribe_logic)
+
+
+def _transcribe_logic():
   # Words only. A failed transcription must not reserve or charge a question.
   # The following typed /api/ask is the single charge for this voice turn.
   user_id, failure = ask_privacy.permitted_account()
@@ -3320,7 +3342,7 @@ def ask_transcribe():
   if not openai_client:
     return jsonify(ok=False, error="OpenAI not configured on server"), 500
 
-  voice_audio, voice_failure = parse_voice_upload(request)
+  voice_audio, voice_failure = (g.ask_replay_voice, None) if hasattr(g, "ask_replay_voice") else parse_voice_upload(request)
   if voice_failure:
     body, status = voice_failure
     return jsonify(body), status
@@ -3328,7 +3350,7 @@ def ask_transcribe():
   try:
     if user_id:
       _require_current_ai_permission(user_id)
-    question, _transcription_cost = transcribe_question_audio(openai_client, voice_audio)
+    question, _transcription_cost = transcribe_question_audio(_ask_provider(), voice_audio)
   except _AiPermissionChanged:
     return ask_privacy.denied(403, "AI_CONSENT_REQUIRED")
   except Exception as error:
