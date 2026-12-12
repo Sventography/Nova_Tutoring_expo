@@ -1,6 +1,7 @@
 import React,{useLayoutEffect,useRef} from "react";
 import {Box3,Group,InstancedMesh,Matrix4,Mesh,Object3D,Vector3} from "three";
 import {useThree} from "../../components/islandFiber";
+import {SHORE_LIFT} from "../../app/_lib/islandBridges";
 import {DISTRICT_SHORE_X as x} from "./districts";
 
 // Reserve all three final-stage plots and both approach bridges, even for one interest.
@@ -37,5 +38,5 @@ export default function ShoreClearance({children,revision,onResult}:{
   shore.visible=clear;
   onResult(clear);
  },[scene,onResult,...revision]);
- return <group ref={root} position={[x,0,0]}>{children}</group>;
+ return <group ref={root} position={[x,SHORE_LIFT,0]}>{children}</group>;
 }

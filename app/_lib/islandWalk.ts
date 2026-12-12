@@ -1,10 +1,9 @@
 /**
- * Phase 1 walking on the current Nova island.
+ * Walking on the current Nova island.
  *
- * The home pad is the main grass disk. Bridges and extra pads are part of
- * the world description so a later phase can connect expansion islands
- * without rewriting movement. This module is pure: no React, no rendering,
- * no learner data.
+ * The home pad is the main grass disk. Shore pads and bridges are filled in
+ * by islandBridges.ts for the districts on screen. This module is pure:
+ * no React, no rendering, no learner data.
  */
 import { NOVA_MAIN_BUILD_RADIUS } from "./islandBuilderBounds";
 
@@ -405,6 +404,44 @@ export function hasGround(point: WalkPoint, world: WalkWorld): boolean {
   });
 }
 
+/**
+ * When a step leaves the ground and neither axis fits, take the walkable
+ * direction closest to the push. Two equal tangents mean a head-on hit, so
+ * the walker stays put instead of drifting.
+ */
+function slideAlongEdge(
+  point: WalkPoint,
+  vx: number,
+  vz: number,
+  world: WalkWorld
+): WalkPoint | null {
+  const length = Math.hypot(vx, vz);
+  if (length < 1e-8) return null;
+  let best: WalkPoint | null = null;
+  let bestDot = -Infinity;
+  let secondDot = -Infinity;
+  const samples = 12;
+  for (let index = 0; index < samples; index += 1) {
+    const angle = (index / samples) * Math.PI * 2;
+    const cx = Math.cos(angle);
+    const cz = Math.sin(angle);
+    if (!isWalkable({ x: point.x + cx * length, z: point.z + cz * length }, world)) {
+      continue;
+    }
+    const dot = cx * vx + cz * vz;
+    if (dot > bestDot) {
+      secondDot = bestDot;
+      bestDot = dot;
+      best = { x: point.x + cx * length, z: point.z + cz * length };
+    } else if (dot > secondDot) {
+      secondDot = dot;
+    }
+  }
+  if (!best || bestDot <= 0) return null;
+  if (!(bestDot > secondDot + length * 0.02)) return null;
+  return best;
+}
+
 function hitsBlocker(point: WalkPoint, world: WalkWorld): boolean {
   for (const blocker of world.blockers) {
     if (!Number.isFinite(blocker.radius) || blocker.radius <= 0) continue;
@@ -518,6 +555,15 @@ function moveSlice(
     const alongZ = { x: nextPoint.x, z: next.z };
     if (isWalkable(alongX, world)) nextPoint = alongX;
     else if (isWalkable(alongZ, world)) nextPoint = alongZ;
+    else {
+      const slid = slideAlongEdge(
+        nextPoint,
+        next.x - nextPoint.x,
+        next.z - nextPoint.z,
+        world
+      );
+      if (slid) nextPoint = slid;
+    }
   }
   return nextPoint;
 }
