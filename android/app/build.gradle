@@ -88,12 +88,18 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace 'com.sventography.novatutoring'
+
+    // app.json is the store version. app.config.js reads the same values.
+    // versionCode 4 is the next code after the checked-in 3 and the last
+    // uploaded Play bundle (versionCode 2).
+    def expoConfig = new groovy.json.JsonSlurper().parse(file("../../app.json")).expo
+
     defaultConfig {
         applicationId 'com.sventography.novatutoring'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "1.5.0"
+        versionCode expoConfig.android.versionCode
+        versionName expoConfig.version
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -104,15 +110,19 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            // EAS Build writes credentials.json and appends
+            // `apply from: "./eas-build.gradle"`, the EAS-injected credentials
+            // script, which fills this config from the remote upload keystore.
+            // Leave it empty so a release build cannot fall back to debug.
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds

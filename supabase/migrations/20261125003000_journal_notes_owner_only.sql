@@ -1,5 +1,5 @@
 begin;
-create table public.journal_notes (
+create table if not exists public.journal_notes (
   user_id uuid not null references auth.users(id) on delete cascade,
   id text not null check (char_length(id) between 1 and 100),
   title text not null check (char_length(title) between 1 and 160),
@@ -14,8 +14,12 @@ alter table public.journal_notes enable row level security;
 revoke all on public.journal_notes from public, anon, authenticated;
 grant select, insert, update, delete on public.journal_notes to authenticated;
 grant all on public.journal_notes to service_role;
+drop policy if exists journal_read_own on public.journal_notes;
 create policy journal_read_own on public.journal_notes for select to authenticated using (user_id = (select auth.uid()));
+drop policy if exists journal_insert_own on public.journal_notes;
 create policy journal_insert_own on public.journal_notes for insert to authenticated with check (user_id = (select auth.uid()));
+drop policy if exists journal_update_own on public.journal_notes;
 create policy journal_update_own on public.journal_notes for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+drop policy if exists journal_delete_own on public.journal_notes;
 create policy journal_delete_own on public.journal_notes for delete to authenticated using (user_id = (select auth.uid()));
 commit;

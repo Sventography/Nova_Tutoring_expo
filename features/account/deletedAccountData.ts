@@ -1,16 +1,18 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { clearJournalOwner } from "../../app/_lib/journalStorage";
+import { clearOwnerContentCache, contentCacheOwnerPrefix } from "../../app/_lib/deviceCache";
 import { clearLearningHistoryOwner } from "../learning/historyStore";
 import { clearArgOwner } from "../../app/utils/argState";
-import { discoveryStorageKey } from "../../app/_lib/discoveryModel";
+import { discoveryStorageKey } from "../../app/_lib/discoveryStorageKey";
 import { discoveryOpenedKey, discoveryStreakKey } from "../../app/_lib/discoveryEngagement";
-import { journeyKey } from "../../app/_lib/journeyModel";
-import { profileKey } from "../adaptiveIsland/preferences";
+import { journeyKey } from "../../app/_lib/journeyKey";
+import { profileKey } from "../adaptiveIsland/profileKey";
 import { collectionKey } from "../collections/store";
 import { withStorageLock } from "../storage/withStorageLock";
 
-import { studioKey } from "../nightStudio/progress";
+import { studioKey } from "../nightStudio/studioKey";
 import { clearAdventureOwner } from "../discover/adventureCheckpoint";
+import { parentCornerStorageKeys } from "../parentCorner/activity";
 
 const accountSessionKey = "nova.supabase.auth.v3";
 const cleanupPrefix = "@nova/deleted-account/v1/";
@@ -53,21 +55,28 @@ async function clearOwnerData(owner: string) {
     "@nova/ask/pending-withdrawal/" + encodeURIComponent(owner),
     ...["@nova/companion.active/", "@nova/active-companion/", "@nova/companion.friendship.v1/",
       "@nova/companion.friendship.daily.v1/"].map(prefix => prefix + owner),
+    "@nova/companion.pinnedCard.v1/" + owner,
     "@nova/coins:user:" + owner, "@nova/coins:user:" + owner + ":meta:v2",
     "@island/state.v2:" + owner, "@island/daily_login_xp_date.v2:" + owner,
     "@nova/dailyGreeting.v1:" + owner, "@nova/islandGuide.v2:" + owner,
     "@nova/islandAliveSignal.v1:" + owner, "@nova/islandAliveSeen.v1:" + owner,
     "@nova/dailyQuestCelebration.v1:" + owner, "@nova/achievements.quizVariety.v1:" + owner,
     ...["meta", "logs", "axolotlLastUsed"].map(name => "@nova/streak." + name + ".user." + owner + ".v1"),
+    ...parentCornerStorageKeys(owner),
   ]);
   const prefixes = ["@nova/study-expedition:completed:v1:", "@nova/spaced-review:v1:",
     "@nova/eventIntro.v1:", "@nova/astral-topic-certificate-bonus:v1:"].map(base => base + owner + ":");
   prefixes.push("@nova/verified-quiz-complete/v1/" + owner + "/");
+  prefixes.push(contentCacheOwnerPrefix(owner));
+  prefixes.push("@nova/dailyQuests.v1:" + owner + ":");
+  prefixes.push("@nova/companion.dailyCheckIn.v1/" + owner + "/");
+  prefixes.push("@nova/companion.bondAction.v1/" + owner + "/");
   const owned = keys.filter(key => exact.has(key) || prefixes.some(prefix => key.startsWith(prefix)) ||
     (key.startsWith("@achieve/") && key.endsWith(".user." + owner)));
   await Promise.all([
     withStorageLock(studioKey(owner), () => AsyncStorage.removeItem(studioKey(owner))), clearAdventureOwner(owner),
     clearJournalOwner(owner), clearLearningHistoryOwner(owner), clearArgOwner(owner), clearPersistedIdentity(owner),
+    clearOwnerContentCache(owner),
     // An in-flight first save might not be present in getAllKeys yet.
     withStorageLock(interests, () => AsyncStorage.removeItem(interests)),
     withStorageLock(journey, () => AsyncStorage.removeItem(journey)),
@@ -76,6 +85,8 @@ async function clearOwnerData(owner: string) {
     withStorageLock(streak, () => AsyncStorage.multiRemove([streak, discoveryOpenedKey(owner)])),
     AsyncStorage.multiRemove(owned),
   ]);
+  // A display-cache write that began before deletion can land during the first pass.
+  await clearOwnerContentCache(owner);
 }
 
 export async function cleanDeletedAccount(owner: string) {

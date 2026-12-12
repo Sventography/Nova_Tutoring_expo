@@ -14,6 +14,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { DeviceEventEmitter } from "react-native";
 
 import { supabase, SUPABASE_URL } from "../lib/supabase";
+import { batchProfileRead } from "../_lib/profileReadBatch";
 import { usesAuthoritativeIslandProgress, readAuthoritativeIslandProgress, isCurrentIslandLoad } from "../_lib/islandProgressAuthority";
 import { useUser } from "./UserContext";
 import type { CompanionActivityKey } from "../_lib/commonCompanionFriendship";
@@ -508,11 +509,9 @@ export function IslandProvider({ children }: { children: ReactNode }) {
       if (authoritative) {
         // No account cache reads or writes: old snapshots remain available for
         // reconciliation, never for unlocking or promoting server progress.
-        const { data, error } = await supabase
-          .from("profiles")
-          .select("island_xp,island_level")
-          .eq("id", userId)
-          .maybeSingle();
+        // This shares the live profile row with other startup readers.
+        const { data, error } = await batchProfileRead(userId, "island_xp,island_level", select =>
+          supabase.from("profiles").select(select).eq("id", userId).maybeSingle());
         if (!current()) return;
         if (error) throw error;
         const remote = readAuthoritativeIslandProgress(data);
@@ -578,11 +577,8 @@ export function IslandProvider({ children }: { children: ReactNode }) {
       let shouldSyncLocalProgressToRemote = false;
 
       if (userId) {
-        const { data, error } = await supabase
-          .from("profiles")
-          .select("island_xp,island_level")
-          .eq("id", userId)
-          .maybeSingle();
+        const { data, error } = await batchProfileRead(userId, "island_xp,island_level", select =>
+          supabase.from("profiles").select(select).eq("id", userId).maybeSingle());
 
         if (!error && data) {
           const remoteProgress = {
@@ -628,7 +624,15 @@ export function IslandProvider({ children }: { children: ReactNode }) {
       };
 
       if (!current()) return;
+      const previousLevel = progressRef.current.level;
       progressRef.current = snapshot;
+      if (snapshot.level > previousLevel) {
+        DeviceEventEmitter.emit(COMPANION_ACTIVITY_EVENT, {
+          activity: "island_level_up",
+          summary: "The island reached a new level.",
+          award: false,
+        });
+      }
       gainRef.current = gain;
 
       setXp(snapshot.xp);

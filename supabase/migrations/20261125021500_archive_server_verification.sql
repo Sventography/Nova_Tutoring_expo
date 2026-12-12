@@ -1,7 +1,7 @@
 begin;
 
 -- Only the trusted server can issue and evaluate a challenge. No raw answers or journal text are retained.
-create table public.nova_archive_verification (
+create table if not exists public.nova_archive_verification (
   user_id uuid primary key references auth.users(id) on delete cascade,
   question_order integer[] not null,
   step integer not null default 1 check (step between 1 and 5),
@@ -12,12 +12,12 @@ create table public.nova_archive_verification (
 );
 alter table public.nova_archive_verification enable row level security;
 revoke all on public.nova_archive_verification from public, anon, authenticated, service_role;
-grant select on public.nova_archive_verification to service_role;
+grant select, delete on public.nova_archive_verification to service_role;
 
 -- This verifies knowledge of the story; it cannot prove how a human obtained it.
 -- Fixed question IDs and answers never come from the browser. Only the current
 -- prompt and an account-bound, rotating challenge ID are returned.
-create function public.nova_verify_archive(p_user_id uuid, p_challenge uuid default null, p_answer text default null)
+create or replace function public.nova_verify_archive(p_user_id uuid, p_challenge uuid default null, p_answer text default null)
 returns jsonb
 language plpgsql security definer set search_path = ''
 as $$

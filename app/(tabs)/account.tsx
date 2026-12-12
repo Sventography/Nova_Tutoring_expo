@@ -166,15 +166,21 @@ export default function AccountScreen() {
       if (Platform.OS === "web") {
         storedUri = await pickAvatarWeb();
       } else {
-        const permission =
-          await ImagePicker.requestMediaLibraryPermissionsAsync();
+        // Android uses the system photo picker, which does not need storage
+        // permission. Requesting it on API 24-32 asks for READ/WRITE_EXTERNAL_STORAGE,
+        // and those permissions are removed from this release, so the request would
+        // fail and the picker would never open. iOS still asks for photo access.
+        if (Platform.OS === "ios") {
+          const permission =
+            await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-        if (!permission.granted) {
-          alert(
-            "Permission required",
-            "Please allow Nova Tutoring to access your photos."
-          );
-          return;
+          if (!permission.granted) {
+            alert(
+              "Permission required",
+              "Please allow Nova Tutoring to access your photos."
+            );
+            return;
+          }
         }
 
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -425,6 +431,20 @@ export default function AccountScreen() {
         <Text style={[S.h1, { color: tokens.accent }]}>
           Account Settings
         </Text>
+
+        <Pressable
+          onPress={() => router.push("/parent-corner")}
+          style={[
+            S.card,
+            { borderColor: tokens.border, backgroundColor: tokens.card },
+          ]}
+        >
+          <Text style={[S.sectionTitle, { color: tokens.text }]}>Parent Corner</Text>
+          <Text style={[S.smallNote, { color: tokens.cardText }]}>
+            Weekly progress for this account. A PIN keeps it private on a shared device.
+          </Text>
+          <Text style={S.textLink}>Open weekly progress</Text>
+        </Pressable>
 
         <View
           style={[

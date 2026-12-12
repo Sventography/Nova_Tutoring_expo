@@ -28,7 +28,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 
 import CursorOverlay from "../overlays/CursorOverlay";
-import TouchCursorOverlay from "../overlays/TouchCursorOverlay";
+import TouchCursorOverlay, { type TouchCursorHandle } from "../overlays/TouchCursorOverlay";
 import ScrollableTabBar from "../components/ScrollableTabBar";
 import HeaderBar from "../components/HeaderBar";
 import StarTrailOverlay from "../components/StarTrailOverlay";
@@ -38,8 +38,17 @@ import AchievementsAutoTracker from "../context/AchievementsAutoTracker";
 import AchievementsCoinsBridge from "../context/AchievementsCoinsBridge";
 import FxOverlay from "../components/FxOverlay";
 import GlobalTextDefaults from "../components/GlobalTextDefaults";
+import CompanionMoments from "../components/CompanionMoments";
+import CompanionPresence from "../components/CompanionPresence";
+import CompanionDock from "../components/CompanionDock";
+import {
+  presenceMotionFor,
+  stageFrameFor,
+} from "../components/companionStageArt";
 import { useUser } from "../context/UserContext";
 import { useCompanion } from "../context/CompanionContext";
+import { usePurchases } from "../context/PurchasesContext";
+import { recordCompanionBond } from "../_lib/companionServer";
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { AchieveEmitter } from "../context/AchievementsContext"; // 🌟 listen for celebrate events
 import {
@@ -59,8 +68,6 @@ import type {
   CompanionInteractionResult,
 } from "../context/CompanionContext";
 
-
-type Pt = { x: number; y: number };
 
 // use a namespaced key so it doesn't collide with anything else
 const CURSOR_EQUIPPED_KEY = "@nova/cursor.equipped.v1";
@@ -1153,6 +1160,9 @@ function activityLabel(
     relax: "Relax",
     island_level_up: "Island level-up",
     daily_login: "Daily login",
+    daily_quest: "Daily Quest",
+    expedition: "Expedition",
+    adventure: "Adventure",
   };
 
   return labels[activity];
@@ -1680,7 +1690,11 @@ function FriendshipProgressModal({
  * commonCompanionFriendship.ts. Legendary companions therefore keep their
  * previous interaction cycle and are not included in this system.
  */
-function FloatingCompanionOverlay() {
+function FloatingCompanionOverlay({
+  headerHeight,
+}: {
+  headerHeight: number;
+}) {
   const pathname = usePathname();
   const {
     activeCompanion,
@@ -1690,6 +1704,16 @@ function FloatingCompanionOverlay() {
     recordCompanionInteraction,
     recordCompanionActivity,
   } = useCompanion();
+  const { isOwned } = usePurchases();
+  const auroraBurst = isOwned("cosmetic:aurora-burst");
+  const { supabaseUserId } = useUser() as { supabaseUserId?: string | null };
+  const bondOwnerRef = useRef<string | null>(supabaseUserId ?? null);
+  bondOwnerRef.current = supabaseUserId ?? null;
+  const syncBond = (id: string, kind: "tap" | "pet" | "activity") => {
+    const userId = bondOwnerRef.current;
+    if (!userId) return;
+    void recordCompanionBond(userId, id, kind).catch(() => {});
+  };
 
   const bob = useRef(
     new Animated.Value(0)
@@ -1731,6 +1755,12 @@ function FloatingCompanionOverlay() {
     );
   const [burstKey, setBurstKey] =
     useState(0);
+  const [presenceCue, setPresenceCue] =
+    useState<{
+      kind: ReturnType<typeof presenceMotionFor>;
+      token: number;
+    }>({ kind: "idle", token: 0 });
+  const presenceTokenRef = useRef(0);
   const [speech, setSpeech] =
     useState<string | null>(null);
   const [speechKind, setSpeechKind] =
@@ -1824,7 +1854,8 @@ function FloatingCompanionOverlay() {
     useRef<
       (
         activity: CompanionActivityKey,
-        award: boolean
+        award: boolean,
+        summary?: string
       ) => void
     >(() => {});
   const legendaryPresentationRef =
@@ -1895,7 +1926,7 @@ function FloatingCompanionOverlay() {
     icons: string[],
     animation: CompanionAnimationKey
   ) => {
-    setBurstIcons(icons);
+    setBurstIcons(auroraBurst ? ["✦", "✧", "✶", "✦"] : icons);
     setBurstAnimation(animation);
     setBurstKey((key) => key + 1);
   };
@@ -1920,259 +1951,11 @@ function FloatingCompanionOverlay() {
     animation: CompanionAnimationKey
   ) => {
     resetTransforms();
-
-    const timing = (
-      value: Animated.Value,
-      toValue: number,
-      duration: number
-    ) =>
-      Animated.timing(value, {
-        toValue,
-        duration,
-        easing: Easing.inOut(Easing.quad),
-        useNativeDriver: false,
-      });
-
-    const hopSequence = (
-      height: number,
-      repeats = 1
-    ) =>
-      Animated.sequence(
-        Array.from(
-          { length: repeats },
-          () => [
-            timing(hop, -height, 125),
-            Animated.spring(hop, {
-              toValue: 0,
-              friction: 4,
-              useNativeDriver: false,
-            }),
-          ]
-        ).flat()
-      );
-
-    const wiggle = (
-      amount = 7,
-      repeats = 2
-    ) =>
-      Animated.sequence(
-        Array.from(
-          { length: repeats },
-          () => [
-            timing(shake, amount, 70),
-            timing(shake, -amount, 70),
-          ]
-        )
-          .flat()
-          .concat([timing(shake, 0, 70)])
-      );
-
-    const pulse = (
-      low = 0.9,
-      high = 1.16
-    ) =>
-      Animated.sequence([
-        timing(scale, low, 110),
-        timing(scale, high, 150),
-        timing(scale, 1, 180),
-      ]);
-
-    const spin = (duration = 420) =>
-      Animated.sequence([
-        timing(rotate, 1, duration),
-        timing(rotate, 0, 0),
-      ]);
-
-    const tiltSequence = (
-      amount = 0.75
-    ) =>
-      Animated.sequence([
-        timing(tilt, amount, 150),
-        timing(tilt, -amount, 150),
-        timing(tilt, 0, 130),
-      ]);
-
-    switch (animation) {
-      case "gentle_bob":
-        pulse(0.97, 1.04).start();
-        break;
-      case "happy_bounce":
-        hopSequence(15).start();
-        break;
-      case "big_hop":
-        hopSequence(29).start();
-        break;
-      case "double_hop":
-        hopSequence(20, 2).start();
-        break;
-      case "ear_wiggle":
-      case "page_turn":
-        wiggle(5, 3).start();
-        break;
-      case "paw_wave":
-      case "book_nod":
-        tiltSequence(0.7).start();
-        break;
-      case "float_up":
-        Animated.sequence([
-          timing(hop, -34, 330),
-          timing(hop, 0, 430),
-        ]).start();
-        break;
-      case "balloon_sway":
-        Animated.parallel([
-          tiltSequence(0.85),
-          Animated.sequence([
-            timing(hop, -12, 280),
-            timing(hop, 0, 320),
-          ]),
-        ]).start();
-        break;
-      case "balloon_spin":
-      case "party_spin":
-      case "streamer_spin":
-      case "coin_flip":
-        spin(
-          animation === "coin_flip"
-            ? 320
-            : 460
-        ).start();
-        break;
-      case "heart_pulse":
-      case "star_breath":
-        pulse(0.9, 1.18).start();
-        break;
-      case "heart_twirl":
-        Animated.parallel([
-          pulse(0.92, 1.13),
-          spin(480),
-        ]).start();
-        break;
-      case "heart_trail":
-      case "star_gust":
-        Animated.parallel([
-          timing(driftX, -20, 360),
-          pulse(0.94, 1.1),
-        ]).start(() =>
-          driftX.setValue(0)
-        );
-        break;
-      case "sleepy_tilt":
-        Animated.sequence([
-          timing(tilt, 0.8, 260),
-          Animated.delay(220),
-          timing(tilt, 0, 260),
-        ]).start();
-        break;
-      case "yawn":
-        Animated.sequence([
-          timing(scale, 0.84, 240),
-          timing(scale, 1.12, 260),
-          timing(scale, 1, 220),
-        ]).start();
-        break;
-      case "curl_up":
-        Animated.parallel([
-          Animated.sequence([
-            timing(scale, 0.72, 260),
-            Animated.delay(330),
-            timing(scale, 1, 280),
-          ]),
-          Animated.sequence([
-            timing(tilt, 0.85, 260),
-            Animated.delay(330),
-            timing(tilt, 0, 280),
-          ]),
-        ]).start();
-        break;
-      case "star_puff":
-        pulse(0.78, 1.24).start();
-        break;
-      case "compress":
-        pulse(0.67, 1.2).start();
-        break;
-      case "shake":
-        wiggle(9, 4).start();
-        break;
-      case "star_burst":
-        Animated.parallel([
-          pulse(0.64, 1.28),
-          wiggle(8, 3),
-        ]).start();
-        break;
-      case "star_arc":
-        Animated.parallel([
-          timing(driftX, -25, 400),
-          hopSequence(14),
-        ]).start(() =>
-          driftX.setValue(0)
-        );
-        break;
-      case "star_toss":
-      case "target_toss":
-        Animated.parallel([
-          spin(350),
-          timing(
-            driftX,
-            animation === "target_toss"
-              ? -34
-              : -24,
-            360
-          ),
-          hopSequence(
-            animation === "target_toss"
-              ? 20
-              : 13
-          ),
-        ]).start(() =>
-          driftX.setValue(0)
-        );
-        break;
-      case "party_shimmy":
-        wiggle(10, 4).start();
-        break;
-      case "victory_dance":
-        Animated.parallel([
-          hopSequence(18, 2),
-          wiggle(7, 4),
-          pulse(0.92, 1.12),
-        ]).start();
-        break;
-      case "neon_dance":
-        Animated.parallel([
-          wiggle(8, 3),
-          pulse(0.88, 1.16),
-        ]).start();
-        break;
-      case "light_show":
-        Animated.parallel([
-          spin(700),
-          pulse(0.82, 1.24),
-          wiggle(5, 4),
-        ]).start();
-        break;
-      case "coin_toss":
-        hopSequence(23).start();
-        break;
-      case "coin_rain":
-        Animated.parallel([
-          hopSequence(18),
-          spin(420),
-        ]).start();
-        break;
-      case "reading_pose":
-        Animated.sequence([
-          timing(scale, 0.9, 220),
-          timing(tilt, 0.35, 180),
-          Animated.delay(420),
-          timing(tilt, 0, 180),
-          timing(scale, 1, 200),
-        ]).start();
-        break;
-      default:
-        pulse().start();
-        break;
-    }
+    presenceTokenRef.current += 1;
+    setPresenceCue({
+      kind: presenceMotionFor(animation),
+      token: presenceTokenRef.current,
+    });
   };
 
   const friendshipResultText = (
@@ -2263,9 +2046,18 @@ function FloatingCompanionOverlay() {
         performAnimation("heart_twirl");
       }
 
-      setLegendEffectKey(
-        (key) => key + 1
-      );
+      if (!legendary) {
+        const quietLines = [
+          "I'm right here.",
+          "One thing at a time.",
+          "That was a nice tap.",
+        ];
+        showSpeech(
+          quietLines[mode % quietLines.length],
+          "tap",
+          2200
+        );
+      }
       return;
     }
 
@@ -2274,6 +2066,7 @@ function FloatingCompanionOverlay() {
         currentProfile.id,
         "tap"
       );
+    syncBond(currentProfile.id, "tap");
     const effectivePoints =
       result.points;
     const currentReward =
@@ -2357,6 +2150,7 @@ function FloatingCompanionOverlay() {
         currentProfile.id,
         "tap"
       );
+    syncBond(currentProfile.id, "tap");
     const animation =
       specialReward.animations[
         specialReward.animations.length - 1
@@ -2407,6 +2201,7 @@ function FloatingCompanionOverlay() {
         currentProfile.id,
         "pet"
       );
+    syncBond(currentProfile.id, "pet");
     const lines = getUnlockedDialogue(
       currentProfile.id,
       result.points,
@@ -2432,7 +2227,8 @@ function FloatingCompanionOverlay() {
 
   const reactToActivity = async (
     activity: CompanionActivityKey,
-    award: boolean
+    award: boolean,
+    summary?: string
   ) => {
     const currentProfile =
       profileRef.current;
@@ -2445,7 +2241,10 @@ function FloatingCompanionOverlay() {
       ? await recordActivityRef.current(
           currentProfile.id,
           activity
-        )
+        ).then((result) => {
+          syncBond(currentProfile.id, "activity");
+          return result;
+        })
       : {
           points: beforePoints,
           level:
@@ -2471,19 +2270,14 @@ function FloatingCompanionOverlay() {
     );
 
     if (!lines.length) {
-      if (
-        award &&
-        result.awardedPoints > 0
-      ) {
-        showSpeech(
-          `${activityLabel(
-            activity
-          )} together · Friendship +${
-            result.awardedPoints
-          }`,
-          "activity",
-          2400
-        );
+      const fallback = [
+        summary,
+        award && result.awardedPoints > 0
+          ? `${activityLabel(activity)} together · Friendship +${result.awardedPoints}`
+          : "",
+      ].filter(Boolean).join("\n");
+      if (fallback) {
+        showSpeech(fallback, "activity", 2800);
       }
 
       return;
@@ -2508,7 +2302,7 @@ function FloatingCompanionOverlay() {
     );
 
     showSpeech(
-      [randomLine(lines), resultLine]
+      [summary, randomLine(lines), resultLine]
         .filter(Boolean)
         .join("\n"),
       "activity",
@@ -2555,9 +2349,6 @@ function FloatingCompanionOverlay() {
     performAnimation(
       presentation.powerAnimation
     );
-    setLegendEffectKey(
-      (key) => key + 1
-    );
     showSpeech(
       presentation.activationLine,
       "activity",
@@ -2580,11 +2371,13 @@ function FloatingCompanionOverlay() {
 
   activityHandlerRef.current = (
     activity,
-    award
+    award,
+    summary
   ) => {
     void reactToActivity(
       activity,
-      award
+      award,
+      summary
     );
   };
 
@@ -2640,42 +2433,6 @@ function FloatingCompanionOverlay() {
   };
 
   useEffect(() => {
-    bob.stopAnimation();
-    bob.setValue(0);
-
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(bob, {
-          toValue: isLegendary
-            ? -10
-            : -6,
-          duration: isLegendary
-            ? 1450
-            : 900,
-          easing: Easing.inOut(
-            Easing.sin
-          ),
-          useNativeDriver: false,
-        }),
-        Animated.timing(bob, {
-          toValue: 0,
-          duration: isLegendary
-            ? 1450
-            : 900,
-          easing: Easing.inOut(
-            Easing.sin
-          ),
-          useNativeDriver: false,
-        }),
-      ])
-    );
-
-    loop.start();
-
-    return () => loop.stop();
-  }, [bob, isLegendary]);
-
-  useEffect(() => {
     if (!activeCompanion) {
       setSpeech(null);
       setFriendshipOpen(false);
@@ -2683,12 +2440,7 @@ function FloatingCompanionOverlay() {
       return;
     }
 
-    const effect =
-      getCompanionEffect(activeId);
-    setLegendEffect(effect);
-    setLegendEffectKey(
-      (key) => key + 1
-    );
+    setLegendEffect(getCompanionEffect(activeId));
     setSpeech(null);
     setFriendshipOpen(false);
     speechVisibleRef.current = false;
@@ -2710,9 +2462,6 @@ function FloatingCompanionOverlay() {
         performAnimation(
           legendaryPresentation
             .powerAnimation
-        );
-        setLegendEffectKey(
-          (key) => key + 1
         );
         showSpeech(
           legendaryPresentation
@@ -2824,11 +2573,14 @@ function FloatingCompanionOverlay() {
         COMPANION_ACTIVITY_EVENT,
         (payload: {
           activity?: CompanionActivityKey;
+          summary?: string;
+          award?: boolean;
         }) => {
           if (payload?.activity) {
             activityHandlerRef.current(
               payload.activity,
-              true
+              payload.award !== false,
+              payload.summary
             );
             legendaryPowerHandlerRef.current(
               payload.activity
@@ -2961,128 +2713,6 @@ function FloatingCompanionOverlay() {
     };
   }, []);
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder:
-        () => true,
-      onMoveShouldSetPanResponder:
-        () => true,
-
-      onPanResponderGrant: () => {
-        tapCandidateRef.current = true;
-        draggingRef.current = false;
-        longPressTriggeredRef.current =
-          false;
-
-        if (longPressTimerRef.current) {
-          clearTimeout(
-            longPressTimerRef.current
-          );
-        }
-
-        if (profileRef.current) {
-          longPressTimerRef.current =
-            setTimeout(() => {
-              longPressTriggeredRef.current =
-                true;
-              tapCandidateRef.current = false;
-              void handlePet();
-            }, 560);
-        }
-      },
-
-      onPanResponderMove: (
-        _event,
-        gesture
-      ) => {
-        if (
-          Math.abs(gesture.dx) > 8 ||
-          Math.abs(gesture.dy) > 8
-        ) {
-          tapCandidateRef.current = false;
-          draggingRef.current = true;
-
-          if (
-            longPressTimerRef.current
-          ) {
-            clearTimeout(
-              longPressTimerRef.current
-            );
-            longPressTimerRef.current =
-              null;
-          }
-        }
-
-        pan.setValue({
-          x:
-            offsetRef.current.x +
-            gesture.dx,
-          y:
-            offsetRef.current.y +
-            gesture.dy,
-        });
-      },
-
-      onPanResponderRelease: () => {
-        if (longPressTimerRef.current) {
-          clearTimeout(
-            longPressTimerRef.current
-          );
-          longPressTimerRef.current = null;
-        }
-
-        if (
-          tapCandidateRef.current &&
-          !longPressTriggeredRef.current
-        ) {
-          try {
-            if (Platform.OS !== "web") {
-              void Haptics.impactAsync(
-                Haptics
-                  .ImpactFeedbackStyle
-                  .Light
-              );
-            }
-          } catch {}
-
-          queueTap();
-        } else if (
-          draggingRef.current
-        ) {
-          const current:
-            | { x: number; y: number }
-            | undefined = (
-            pan as any
-          ).__getValue?.();
-
-          if (current) {
-            offsetRef.current = current;
-          }
-        }
-
-        draggingRef.current = false;
-        longPressTriggeredRef.current =
-          false;
-      },
-
-      onPanResponderTerminate: () => {
-        if (longPressTimerRef.current) {
-          clearTimeout(
-            longPressTimerRef.current
-          );
-          longPressTimerRef.current = null;
-        }
-
-        draggingRef.current = false;
-        longPressTriggeredRef.current =
-          false;
-      },
-
-      onPanResponderTerminationRequest:
-        () => false,
-    })
-  ).current;
-
   if (!activeCompanion) return null;
 
   const speechAccent =
@@ -3095,11 +2725,17 @@ function FloatingCompanionOverlay() {
       ? "#a78bfa"
       : profile?.accent || "#22d3ee");
 
-  const legendaryEntranceScale =
-    legendaryEntrance.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0.34, 1],
-    });
+  const frame = stageFrameFor(
+    activeId,
+    isLegendary
+  );
+
+  const perkWidth = isLegendary ? 188 : frame.width;
+  const columnWidth = Math.max(frame.width, perkWidth);
+  const resetLane = 32;
+  const perkBlock = isLegendary ? 78 : 0;
+  const stackHeight =
+    resetLane + frame.height + perkBlock;
 
   const legendaryEntranceOpacity =
     legendaryEntrance.interpolate({
@@ -3109,50 +2745,45 @@ function FloatingCompanionOverlay() {
 
   return (
     <>
-      <Animated.View
-        style={[
-          S.companionWrap,
-          isLegendary &&
-            S.legendaryCompanionWrap,
-          {
-            opacity: isLegendary
-              ? legendaryEntranceOpacity
-              : 1,
-            transform: [
-              {
-                translateX: Animated.add(
-                  Animated.add(
-                    pan.x,
-                    shake
-                  ),
-                  driftX
-                ),
-              },
-              {
-                translateY: Animated.add(
-                  Animated.add(
-                    bob,
-                    pan.y
-                  ),
-                  hop
-                ),
-              },
-              { scale },
-              {
-                scale: isLegendary
-                  ? legendaryEntranceScale
-                  : 1,
-              },
-              { rotate: rotation },
-              {
-                rotate: tiltRotation,
-              },
-            ],
-          },
-        ]}
+      <CompanionDock
+        screenKey={pathname || "/"}
+        ownerKey={supabaseUserId || "guest"}
+        baseWidth={columnWidth}
+        baseHeight={stackHeight}
+        topInset={headerHeight}
+        bottomExtra={
+          String(pathname || "").includes("ask")
+            ? 78
+            : 8
+        }
+        onTap={() => {
+          try {
+            if (Platform.OS !== "web") {
+              void Haptics.impactAsync(
+                Haptics.ImpactFeedbackStyle.Light
+              );
+            }
+          } catch {}
+          queueTap();
+        }}
+        onLongPress={
+          profile
+            ? () => {
+                void handlePet();
+              }
+            : undefined
+        }
       >
-        {(profile || isLegendary) &&
-        speech ? (
+      <Animated.View
+        style={{
+          width: columnWidth,
+          height: stackHeight,
+          opacity: isLegendary
+            ? legendaryEntranceOpacity
+            : 1,
+        }}
+      >
+        {speech ? (
           <View
             pointerEvents="none"
             style={[
@@ -3164,6 +2795,7 @@ function FloatingCompanionOverlay() {
                   speechAccent,
                 shadowColor:
                   speechAccent,
+                bottom: stackHeight + 8,
               },
             ]}
           >
@@ -3203,89 +2835,57 @@ function FloatingCompanionOverlay() {
         ) : null}
 
         <View
-          {...panResponder.panHandlers}
-          style={[
-            S.companionDragTarget,
-            isLegendary &&
-              S.legendaryDragTarget,
-          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`${
+            activeCompanion.title || "Companion"
+          }. Tap for a reaction. Drag to move. Pinch to resize.`}
+          style={{
+            marginTop: resetLane,
+            width: frame.width,
+            height: frame.height,
+            alignSelf: "center",
+          }}
         >
-          <View
-            style={[
-              S.companionBadge,
-              isLegendary &&
-                S.legendaryCompanionBadge,
+          <CompanionPresence
+            companionId={activeId}
+            image={
+              (activeCompanion as any).image
+            }
+            legendary={
               legendaryPresentation
                 ? {
-                    borderColor:
-                      legendaryPresentation
-                        .accent,
-                    backgroundColor:
-                      legendaryPresentation
-                        .background,
-                    shadowColor:
-                      legendaryPresentation
-                        .accent,
+                    accent:
+                      legendaryPresentation.accent,
+                    accentSoft:
+                      legendaryPresentation.accentSoft,
+                    secondary:
+                      legendaryPresentation.secondary,
                   }
-                : null,
-            ]}
-          >
-            {legendaryPresentation ? (
-              <LegendaryAura
-                presentation={
-                  legendaryPresentation
-                }
-                activationKey={
-                  legendEffectKey
-                }
-              />
-            ) : null}
-
-            <View
-              pointerEvents="none"
-              style={
-                StyleSheet.absoluteFillObject
+                : null
+            }
+            motion={presenceCue.kind}
+            motionToken={presenceCue.token}
+          />
+          {profile ? (
+            <Pressable
+              onPress={() =>
+                setFriendshipOpen(true)
               }
-            >
-              {profile ? (
-                <CompanionIconBurst
-                  icons={burstIcons}
-                  burstKey={burstKey}
-                  animation={
-                    burstAnimation
-                  }
-                />
-              ) : (
-                <CompanionEffectOverlay
-                  type={legendEffect}
-                  effectKey={
-                    legendEffectKey
-                  }
-                />
-              )}
-            </View>
-
-            <View
-              style={[
-                S.companionPortraitMask,
-                isLegendary &&
-                  S.legendaryCompanionPortraitMask,
+              style={({ pressed }) => [
+                S.companionFriendshipBadge,
+                {
+                  borderColor: profile.accent,
+                  opacity: pressed ? 0.72 : 1,
+                },
               ]}
+              hitSlop={8}
             >
-              <Image
-                source={
-                  (activeCompanion as any)
-                    .image
-                }
-                style={[
-                  S.companionImage,
-                  isLegendary &&
-                    S.legendaryCompanionImage,
-                ]}
-                resizeMode="contain"
-              />
-            </View>
-          </View>
+              <Text style={S.companionFriendshipText}>
+                {profile.friendshipEmoji}{" "}
+                {friendshipProgress.level}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {legendaryPresentation ? (
@@ -3303,10 +2903,18 @@ function FloatingCompanionOverlay() {
                 backgroundColor:
                   legendaryPresentation
                     .background,
+                top: resetLane + frame.height + 6,
+                left: 0,
+                right: undefined,
+                width: columnWidth,
+                minWidth: 0,
+                maxWidth: columnWidth,
+                borderRadius: 18,
               },
             ]}
           >
             <Text
+              numberOfLines={2}
               style={[
                 S.legendaryStatusTitle,
                 {
@@ -3326,7 +2934,6 @@ function FloatingCompanionOverlay() {
               style={
                 S.legendaryStatusAbility
               }
-              numberOfLines={1}
             >
               {
                 legendaryPresentation
@@ -3335,35 +2942,8 @@ function FloatingCompanionOverlay() {
             </Text>
           </View>
         ) : null}
-
-        {profile ? (
-          <Pressable
-            onPress={() =>
-              setFriendshipOpen(true)
-            }
-            style={({ pressed }) => [
-              S.companionFriendshipBadge,
-              {
-                borderColor:
-                  profile.accent,
-                opacity: pressed
-                  ? 0.72
-                  : 1,
-              },
-            ]}
-            hitSlop={8}
-          >
-            <Text
-              style={
-                S.companionFriendshipText
-              }
-            >
-              {profile.friendshipEmoji}{" "}
-              {friendshipProgress.level}
-            </Text>
-          </Pressable>
-        ) : null}
       </Animated.View>
+      </CompanionDock>
 
       {profile ? (
         <FriendshipProgressModal
@@ -3387,6 +2967,7 @@ function FloatingCompanionOverlay() {
 function AchievementCelebrationOverlay() {
   const [visible, setVisible] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!AchieveEmitter) return;
@@ -3408,18 +2989,18 @@ function AchievementCelebrationOverlay() {
 
       setMessage(msg);
       setVisible(true);
-
-      const timeout = setTimeout(() => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      hideTimer.current = setTimeout(() => {
+        hideTimer.current = null;
         setVisible(false);
       }, 2600);
-
-      return () => clearTimeout(timeout);
     };
 
     (AchieveEmitter as any).on?.("celebrate", handler);
     (AchieveEmitter as any).addListener?.("celebrate", handler);
 
     return () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
       (AchieveEmitter as any).off?.("celebrate", handler);
       (AchieveEmitter as any).removeListener?.("celebrate", handler);
     };
@@ -3479,8 +3060,7 @@ function InnerTabsLayout() {
     );
   }, [estimatedHeaderHeight]);
 
-  const [p, setP] = useState<Pt>({ x: -1, y: -1 });
-  const [down, setDown] = useState(false);
+  const cursorRef = useRef<TouchCursorHandle | null>(null);
 
   const { ready } = useUser();
 
@@ -3523,28 +3103,22 @@ function InnerTabsLayout() {
         Platform.OS === "web"
           ? undefined
           : (e) => {
-              setDown(true);
-              setP({
-                x: e.nativeEvent.pageX,
-                y: e.nativeEvent.pageY,
-              });
+              cursorRef.current?.setDown(true);
+              cursorRef.current?.move(e.nativeEvent.pageX, e.nativeEvent.pageY);
             }
       }
       onTouchMove={
         Platform.OS === "web"
           ? undefined
           : (e) => {
-              setP({
-                x: e.nativeEvent.pageX,
-                y: e.nativeEvent.pageY,
-              });
+              cursorRef.current?.move(e.nativeEvent.pageX, e.nativeEvent.pageY);
             }
       }
       onTouchEnd={
-        Platform.OS === "web" ? undefined : () => setDown(false)
+        Platform.OS === "web" ? undefined : () => cursorRef.current?.setDown(false)
       }
       onTouchCancel={
-        Platform.OS === "web" ? undefined : () => setDown(false)
+        Platform.OS === "web" ? undefined : () => cursorRef.current?.setDown(false)
       }
     >
       <AchievementCelebrationOverlay />
@@ -3611,7 +3185,11 @@ function InnerTabsLayout() {
               {...props}
               onPress={(e) => {
                 if (Platform.OS !== "web") {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                  try {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                  } catch {
+                    // A missing haptics engine should not take down the tab press.
+                  }
                 }
                 props.onPress?.(e);
               }}
@@ -3768,9 +3346,10 @@ function InnerTabsLayout() {
         <FxOverlay />
         {Platform.OS === "web" ? <StarTrailOverlay /> : null}
         {Platform.OS !== "web" ? (
-          <TouchCursorOverlay p={p} down={down} />
+          <TouchCursorOverlay ref={cursorRef} />
         ) : null}
-        <FloatingCompanionOverlay />
+        <FloatingCompanionOverlay headerHeight={headerHeight} />
+        <CompanionMoments />
       </View>
     </View>
   );
@@ -3820,8 +3399,8 @@ export const S = StyleSheet.create({
     right: 18,
     bottom:
       Platform.OS === "web"
-        ? 132
-        : 122,
+        ? 156
+        : 148,
   },
   companionBadge: {
     width: 64,
@@ -3970,17 +3549,21 @@ export const S = StyleSheet.create({
     elevation: 15,
   },
   legendaryStatusTitle: {
-    fontSize: 9,
-    lineHeight: 12,
+    fontSize: 10,
+    lineHeight: 13,
     fontWeight: "900",
-    letterSpacing: 0.65,
+    letterSpacing: 0.4,
+    textAlign: "center",
+    width: "100%",
   },
   legendaryStatusAbility: {
     color: "#F8FAFC",
-    fontSize: 9,
-    lineHeight: 12,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: "800",
-    marginTop: 1,
+    marginTop: 2,
+    textAlign: "center",
+    width: "100%",
   },
   companionSpeechBubble: {
     position: "absolute",
@@ -4033,8 +3616,8 @@ export const S = StyleSheet.create({
   },
   companionFriendshipBadge: {
     position: "absolute",
-    right: -10,
-    bottom: -10,
+    top: 0,
+    right: 0,
     minWidth: 39,
     height: 25,
     borderRadius: 999,

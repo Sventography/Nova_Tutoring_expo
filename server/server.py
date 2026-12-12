@@ -34,9 +34,15 @@ from apple_subscriptions import (
   register_apple_subscription_routes,
 )
 from ask_privacy import AskPrivacy
+from ask_voice import (
+  ask_turn_cost_usd,
+  parse_voice_upload,
+  transcribe_question_audio,
+)
 from archive_completion import register_archive_routes
 from wallet_routes import register_wallet_routes
 from daily_quest_routes import register_daily_quest_routes
+from companion_routes import register_companion_routes
 from collector_redemption import register_collector_routes
 from merch_checkout import (
   merch_checkout_configuration_status,
@@ -463,6 +469,14 @@ register_archive_routes(
 )
 
 register_daily_quest_routes(
+  app,
+  supabase_url=SUPABASE_URL,
+  extract_bearer_token=_extract_bearer_token,
+  verify_access_token=_verify_supabase_access_token,
+  headers_for_service=supabase_headers,
+)
+
+register_companion_routes(
   app,
   supabase_url=SUPABASE_URL,
   extract_bearer_token=_extract_bearer_token,
@@ -2418,6 +2432,48 @@ def _require_current_ai_permission(user_id):
     raise _AiPermissionChanged()
 
 
+def _release_reserved_ask(quota_is_guest, request_id, error_code):
+  if not request_id:
+    return
+  try:
+    release_kwargs = {
+      "supabase_url": SUPABASE_URL,
+      "service_role_key": SUPABASE_SERVICE_ROLE_KEY,
+      "request_id": request_id,
+      "error_code": error_code,
+    }
+    if quota_is_guest:
+      release_guest_ai_question(**release_kwargs)
+    else:
+      release_ai_question(**release_kwargs)
+  except Exception as release_error:
+    print(
+      "[ask] reservation release failed:",
+      type(release_error).__name__,
+    )
+
+
+# OpenAI-style keys (sk-* and sk-proj-*), Bearer tokens, and long
+# base64 / base64url blobs. Ordinary words and the audio marker stay.
+_PROVIDER_SECRET = re.compile(
+  r"sk-(?:proj-)?[A-Za-z0-9*._~+/=-]{8,}"
+  r"|\bBearer\s+[A-Za-z0-9*._~+/=-]{8,}"
+  r"|\b[A-Za-z0-9+/]{40,}={0,2}(?!\w)"
+  r"|\b[A-Za-z0-9_-]{48,}(?!\w)",
+  re.IGNORECASE,
+)
+
+
+def _provider_error_message(error):
+  # The type alone hid the client-side file rejection. Keep the message,
+  # and keep audio bytes and credentials out of the log line.
+  raw = getattr(error, "message", None)
+  text = raw if isinstance(raw, str) and raw.strip() else str(error)
+  text = "".join(ch if ch.isprintable() else " " for ch in text)
+  text = _PROVIDER_SECRET.sub("[redacted]", text)
+  return " ".join(text.split())[:300]
+
+
 def _ask_logic():
   user_id, failure = ask_privacy.permitted_account()
   if failure:
@@ -2428,48 +2484,68 @@ def _ask_logic():
       error="OpenAI not configured on server",
     ), 500
 
-  if not request.is_json:
-    return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 415
-  if request.content_length is not None and request.content_length > 160_000:
-    return jsonify(ok=False, error="Ask text is too long."), 413
-  raw = request.stream.read(160_001)
-  if len(raw) > 160_000:
-    return jsonify(ok=False, error="Ask text is too long."), 413
-  try:
-    body = json.loads(raw)
-  except (ValueError, UnicodeError, RecursionError):
-    return jsonify(ok=False, error="Invalid tutoring request."), 400
-  allowed_fields = {"question", "prompt", "q", "history", "personality", "archive_client_managed"}
-  if not isinstance(body, dict) or set(body) - allowed_fields:
-    return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 400
-  question = body.get("question") or body.get("prompt") or body.get("q") or ""
-  if not isinstance(question, str):
-    return jsonify(ok=False, error="Ask accepts text questions only."), 400
-  question = question.strip()
-  history = body.get("history", [])
-  if not isinstance(history, list) or any(
-    not isinstance(item, dict) or set(item) - {"role", "content"} or
-    item.get("role") not in ("user", "assistant") or not isinstance(item.get("content"), str)
-    for item in history
-  ):
-    return jsonify(ok=False, error="Invalid tutoring history."), 400
+  voice_turn = request.path.rstrip("/").endswith("/voice")
+  voice_extra_cost = 0.0
+  voice_audio = None
 
-  if len(question) > 12_000 or len(history) > 100 or any(len(item["content"]) > 12_000 for item in history):
-    return jsonify(ok=False, error="Ask text is too long."), 413
-  if not question:
-    return jsonify(
-      ok=False,
-      error="missing question",
-    ), 400
+  if voice_turn:
+    voice_audio, voice_failure = parse_voice_upload(request)
+    if voice_failure:
+      body, status = voice_failure
+      return jsonify(body), status
+    question = ""
+    history = []
+    body = {
+      "personality": voice_audio.personality,
+      "archive_client_managed": voice_audio.archive_client_managed,
+      "history": [],
+    }
+    requested_personality = voice_audio.personality
+  else:
+    if not request.is_json:
+      return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 415
+    if request.content_length is not None and request.content_length > 160_000:
+      return jsonify(ok=False, error="Ask text is too long."), 413
+    raw = request.stream.read(160_001)
+    if len(raw) > 160_000:
+      return jsonify(ok=False, error="Ask text is too long."), 413
+    try:
+      body = json.loads(raw)
+    except (ValueError, UnicodeError, RecursionError):
+      return jsonify(ok=False, error="Invalid tutoring request."), 400
+    allowed_fields = {"question", "prompt", "q", "history", "personality", "archive_client_managed"}
+    if not isinstance(body, dict) or set(body) - allowed_fields:
+      return jsonify(ok=False, error="Ask accepts text tutoring requests only."), 400
+    question = body.get("question") or body.get("prompt") or body.get("q") or ""
+    if not isinstance(question, str):
+      return jsonify(ok=False, error="Ask accepts text questions only."), 400
+    question = question.strip()
+    history = body.get("history", [])
+    if not isinstance(history, list) or any(
+      not isinstance(item, dict) or set(item) - {"role", "content"} or
+      item.get("role") not in ("user", "assistant") or not isinstance(item.get("content"), str)
+      for item in history
+    ):
+      return jsonify(ok=False, error="Invalid tutoring history."), 400
 
-  requested_personality = body.get("personality")
-  if requested_personality is not None and (not isinstance(requested_personality, str) or len(requested_personality) > 80):
-    return jsonify(ok=False, error="Invalid tutoring style."), 400
+    if len(question) > 12_000 or len(history) > 100 or any(len(item["content"]) > 12_000 for item in history):
+      return jsonify(ok=False, error="Ask text is too long."), 413
+    if not question:
+      return jsonify(
+        ok=False,
+        error="missing question",
+      ), 400
+
+    requested_personality = body.get("personality")
+    if requested_personality is not None and (not isinstance(requested_personality, str) or len(requested_personality) > 80):
+      return jsonify(ok=False, error="Invalid tutoring style."), 400
 
   print(
     "[server] /ask request:",
     {
       "has_question": bool(question),
+      "voice": voice_turn,
+      "voice_bytes": len(voice_audio.payload) if voice_audio else 0,
       "history_count": (
         len(history)
         if isinstance(history, list)
@@ -2662,11 +2738,6 @@ def _ask_logic():
         "content": content,
       })
 
-  messages.append({
-    "role": "user",
-    "content": question,
-  })
-
   quota_request_id = None
   quota_reservation = None
   quota_is_guest = False
@@ -2803,6 +2874,31 @@ def _ask_logic():
       ), 429
 
   try:
+    if voice_turn:
+      if user_id:
+        _require_current_ai_permission(user_id)
+      question, voice_extra_cost = transcribe_question_audio(
+        openai_client,
+        voice_audio,
+      )
+      if len(question) > 12_000:
+        question = question[:12_000]
+      if not question:
+        _release_reserved_ask(
+          quota_is_guest,
+          quota_request_id,
+          "empty_transcript",
+        )
+        return jsonify(
+          ok=False,
+          error="We couldn't hear a question. Try again, or type it.",
+        ), 400
+
+    messages.append({
+      "role": "user",
+      "content": question,
+    })
+
     nova_archive_reply = {}
     if body.get("archive_client_managed") is not True:
       _require_current_ai_permission(user_id)
@@ -2930,8 +3026,11 @@ def _ask_logic():
           "completion_tokens": token_usage[
             "completion_tokens"
           ],
-          "cost_usd_snapshot": estimate_openai_cost_usd(
-            token_usage
+          "cost_usd_snapshot": ask_turn_cost_usd(
+            estimate_openai_cost_usd(
+              token_usage
+            ),
+            voice_extra_cost,
           ),
         }
 
@@ -3096,6 +3195,14 @@ def _ask_logic():
         if user_id
         else None
       ),
+      **(
+        {
+          "transcript": question,
+          "input_channel": "voice",
+        }
+        if voice_turn
+        else {}
+      ),
     )
 
   except Exception as error:
@@ -3117,7 +3224,7 @@ def _ask_logic():
         "type": error_type,
         "status": status_code,
         "code": error_code,
-
+        "message": _provider_error_message(error),
       },
     )
 
@@ -3153,14 +3260,17 @@ def _ask_logic():
 
     # Never expose provider messages, API links,
     # keys, quota details, or raw JSON to users.
-    return jsonify(
-      ok=False,
-      code="AI_SERVICE_UNAVAILABLE",
-      error=(
+    error_body = {
+      "ok": False,
+      "code": "AI_SERVICE_UNAVAILABLE",
+      "error": (
         "Nova is temporarily unavailable. "
         "Please try again in a few moments."
       ),
-    ), 503
+    }
+    if voice_turn and question:
+      error_body["transcript"] = question
+    return jsonify(error_body), 503
 
 
 # -------------------------------------------------
@@ -3190,6 +3300,61 @@ def ask():
 @app.post("/api/ask")
 def ask_api():
   return _ask_logic()
+
+
+@app.post("/ask/voice")
+@app.post("/api/ask/voice")
+def ask_voice():
+  # Same consent, eligibility, reservation, and finalization as typed Ask.
+  return _ask_logic()
+
+
+@app.post("/ask/transcribe")
+@app.post("/api/ask/transcribe")
+def ask_transcribe():
+  # Words only. A failed transcription must not reserve or charge a question.
+  # The following typed /api/ask is the single charge for this voice turn.
+  user_id, failure = ask_privacy.permitted_account()
+  if failure:
+    return failure
+  if not openai_client:
+    return jsonify(ok=False, error="OpenAI not configured on server"), 500
+
+  voice_audio, voice_failure = parse_voice_upload(request)
+  if voice_failure:
+    body, status = voice_failure
+    return jsonify(body), status
+
+  try:
+    if user_id:
+      _require_current_ai_permission(user_id)
+    question, _transcription_cost = transcribe_question_audio(openai_client, voice_audio)
+  except _AiPermissionChanged:
+    return ask_privacy.denied(403, "AI_CONSENT_REQUIRED")
+  except Exception as error:
+    print(
+      "[ask] transcription failed:",
+      {
+        "type": type(error).__name__,
+        "message": _provider_error_message(error),
+      },
+    )
+    return jsonify(
+      ok=False,
+      code="VOICE_TRANSCRIPT_FAILED",
+      error="We couldn't transcribe that recording.",
+    ), 503
+
+  question = str(question or "").strip()
+  if len(question) > 12_000:
+    question = question[:12_000]
+  if not question:
+    return jsonify(
+      ok=False,
+      code="VOICE_TRANSCRIPT_FAILED",
+      error="We couldn't hear a question. Try again, or type it.",
+    ), 400
+  return jsonify(ok=True, transcript=question)
 
 # -------------------------------------------------
 # Fulfillment endpoint for Stripe redirects (/checkout/success)

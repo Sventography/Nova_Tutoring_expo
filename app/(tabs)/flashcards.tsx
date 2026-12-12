@@ -22,6 +22,9 @@ import {
 import { useCollections } from "../context/CollectionsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useAchievements } from "../context/AchievementsContext";
+import { emitCompanionStudyContext } from "../_lib/companionActivity";
+import { useUser } from "../context/UserContext";
+import { usePracticeSession } from "../parentCorner/usePracticeSession";
 
 type Topic = { id: string; title: string; count?: number };
 
@@ -37,7 +40,7 @@ function makeCardKey(c: { front?: string; back?: string }) {
   return `${f}:::${b}`;
 }
 
-function TopicChip({
+const TopicChip = React.memo(function TopicChip({
   t,
   active,
   onPress,
@@ -45,7 +48,7 @@ function TopicChip({
 }: {
   t: Topic;
   active: boolean;
-  onPress: () => void;
+  onPress: (id: string) => void;
   savedCount?: number;
 }) {
   const countLine = `${t.count ?? 0} cards${
@@ -54,7 +57,7 @@ function TopicChip({
 
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => onPress(t.id)}
       style={[styles.topicChip, active && styles.topicChipActive]}
     >
       <Text style={[styles.topicTitle, active && styles.topicTitleActive]}>
@@ -65,28 +68,31 @@ function TopicChip({
       </Text>
     </Pressable>
   );
-}
+});
 
-function CardRow({
+const CardRow = React.memo(function CardRow({
   c,
   saved,
   onSave,
 }: {
   c: Card;
   saved: boolean;
-  onSave: () => void;
+  onSave: (card: Card) => void;
 }) {
   const [flip, setFlip] = useState(false);
   const side = flip ? c.back : c.front;
 
   const handleFlip = () => {
     Haptics.selectionAsync();
-    setFlip((v) => !v);
+    setFlip((v) => {
+      if (!v) emitCompanionStudyContext({ type: "flashcard", front: c.front || "", back: c.back || "" });
+      return !v;
+    });
   };
 
   const handleSavePress = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    onSave();
+    onSave(c);
   };
 
   return (
@@ -119,7 +125,7 @@ function CardRow({
       </View>
     </View>
   );
-}
+});
 
 export default function Flashcards() {
   const router = useRouter();
@@ -137,6 +143,7 @@ export default function Flashcards() {
   const collectionTopics = (coll.topics as any) ?? [];
 
   const { onFlashcardSaved } = useAchievements();
+  const { session } = useUser();
 
   const allTopics = useMemo(getTopics, []);
 
@@ -149,6 +156,8 @@ export default function Flashcards() {
   );
 
   const [showSavedModal, setShowSavedModal] = useState(false);
+  const practiceTopic = allTopics.find(topic => topic.id === activeId)?.title ?? null;
+  usePracticeSession(session?.user?.id ?? null, "flashcards", practiceTopic, Boolean(activeId));
 
   // 🔢 Build a map: topic title -> saved card count from Collections
   const savedCountsByTitle = useMemo(() => {
@@ -346,18 +355,14 @@ export default function Flashcards() {
           keyExtractor={(t) => t.id}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ paddingVertical: 4 }}
-          renderItem={({ item }) => {
-            const key = normalizeTitle(item.title);
-            const savedCount = savedCountsByTitle.get(key) ?? 0;
-            return (
-              <TopicChip
-                t={item}
-                active={item.id === activeId}
-                onPress={() => handleSelectTopic(item.id)}
-                savedCount={savedCount}
-              />
-            );
-          }}
+          renderItem={({ item }) => (
+            <TopicChip
+              t={item}
+              active={item.id === activeId}
+              onPress={handleSelectTopic}
+              savedCount={savedCountsByTitle.get(normalizeTitle(item.title)) ?? 0}
+            />
+          )}
         />
       </View>
 
@@ -376,17 +381,13 @@ export default function Flashcards() {
         <FlatList
           data={cards}
           keyExtractor={(c, idx) => `${(c as any).id ?? c.front}-${idx}`}
-          renderItem={({ item }) => {
-            const key = makeCardKey(item as any);
-            const isSaved = key ? savedCardKeys.has(key) : false;
-            return (
-              <CardRow
-                c={item}
-                saved={isSaved}
-                onSave={() => handleSaveCard(item)}
-              />
-            );
-          }}
+          renderItem={({ item }) => (
+            <CardRow
+              c={item}
+              saved={savedCardKeys.has(makeCardKey(item as any))}
+              onSave={handleSaveCard}
+            />
+          )}
           contentContainerStyle={{ paddingBottom: 24 }}
         />
       </View>

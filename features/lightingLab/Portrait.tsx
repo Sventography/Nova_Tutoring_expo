@@ -14,7 +14,7 @@ export default function Portrait({ setup }: { setup: Setup }) {
   const gradient = `${id}-light`;
   const drape = `${id}-drape`;
   const result = lighting(setup);
-  const { left, right, forehead, neck, side, noseX, noseY, shadow, triangle } = result;
+  const { left, right, forehead, neck, side, noseX, noseY, shadow, triangle, rim } = result;
   const far = side <= 0 ? 1 : -1;
   const x = (distance: number) => 128 + far * distance;
   const trianglePath = `M${x(10)} 110 Q${x(20)} 115 ${x(32)} 111 Q${x(30)} 126 ${x(24)} 132 Q${x(19)} 122 ${x(10)} 110 Z`;
@@ -59,6 +59,8 @@ export default function Portrait({ setup }: { setup: Setup }) {
         <Path d="M111 150 Q121 144 128 147 Q135 145 145 150 Q132 159 126 158 Q118 156 111 150Z"
           fill={skin((left + right) * 0.33)} />
         <Path d="M112 150 Q128 153 144 150" stroke="#542d30" strokeWidth="1.5" fill="none" />
+        {rim > 0.05 && <Path d={`M${far > 0 ? 168 : 88} 70 Q${far > 0 ? 188 : 68} 110 ${far > 0 ? 170 : 86} 150`}
+          stroke="#fff4d2" strokeWidth={3 + rim * 4} fill="none" opacity={rim} />}
         {[103, 153].map((eye, i) => (
           <G key={eye}>
             <Path d={`M${eye - 13} 94 Q${eye} 86 ${eye + 12} 94`} stroke="#382733" strokeWidth="3" fill="none" />

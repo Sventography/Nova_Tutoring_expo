@@ -941,7 +941,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
           await AsyncStorage.removeItem(SUPABASE_JWT_KEY);
         }
         if (sess?.user && version === ownerVersion.current) {
-          await hydrateProfileFromSupabase(sess.user.id, sess.user);
+          // Cached profile is already restored. Do not hold the first screen on this request.
+          void hydrateProfileFromSupabase(sess.user.id, sess.user);
         }
       } catch (e) {
         console.warn("[UserContext] init error:", e);

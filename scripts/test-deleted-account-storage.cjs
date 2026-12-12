@@ -45,7 +45,12 @@ function exampleKeys(id) {
     '@nova/verified-quiz-complete/v1/' + id + '/attempt-fixture',
     '@nova/companion.active/' + id, '@nova/active-companion/' + id,
     '@nova/companion.friendship.v1/' + id, '@nova/companion.friendship.daily.v1/' + id,
+    '@nova/companion.pinnedCard.v1/' + id,
+    '@nova/companion.dailyCheckIn.v1/' + id + '/2026-12-09',
+    '@nova/companion.bondAction.v1/' + id + '/2026-12-09/similar_question',
     '@nova/coins:user:' + id, '@nova/coins:user:' + id + ':meta:v2',
+    '@nova/content-cache/v1/' + encodeURIComponent(id) + '/ask-transcript',
+    '@nova/dailyQuests.v1:' + id + ':2026-12-08:lineup',
   ];
 }
 async function eraseWhileJourneySaveIsPending() {
@@ -77,12 +82,27 @@ async function eraseWhileJourneySaveIsPending() {
   }
 }
 (async () => {
+  const { discoveryStorageKey } = require('../app/_lib/discoveryModel.ts');
+  const { discoveryStorageKey: startupDiscoveryKey } = require('../app/_lib/discoveryStorageKey.ts');
+  const { journeyKey } = require('../app/_lib/journeyModel.ts');
+  const { journeyKey: startupJourneyKey } = require('../app/_lib/journeyKey.ts');
+  const { profileKey } = require('../features/adaptiveIsland/preferences.ts');
+  const { profileKey: startupProfileKey } = require('../features/adaptiveIsland/profileKey.ts');
+  const { studioKey } = require('../features/nightStudio/progress.ts');
+  const { studioKey: startupStudioKey } = require('../features/nightStudio/studioKey.ts');
+  for (const owner of [null, 'guest', 'A', 'a/b']) {
+    assert.equal(startupDiscoveryKey(owner), discoveryStorageKey(owner));
+    assert.equal(startupJourneyKey(owner), journeyKey(owner));
+    assert.equal(startupProfileKey(owner), profileKey(owner));
+    assert.equal(startupStudioKey(owner), studioKey(owner));
+  }
   await eraseWhileJourneySaveIsPending();
   const erased = exampleKeys('A');
   const retained = [...exampleKeys('AB'), '@nova/journal/v1/guest', '@nova/coins:guest:v4',
     '@nova/discover/journey.v1/guest', '@nova/spaced-review:v1:guest:science', '@nova/companion.active/guest',
     '@nova/purchases/guest', '@nova/themeId.guest', '@nova/cursor.equipped.v1.guest',
-    '@nova/quizHistory.v1', 'app.ui.preferences'];
+    '@nova/quizHistory.v1', 'app.ui.preferences',
+    '@nova/content-cache/v1/guest/ask-transcript', '@nova/dailyQuests.v1/guest'];
   for (const key of [...erased, ...retained]) disk.set(key, 'fixture');
   disk.set('nova.supabase.auth.v3', JSON.stringify({user: {id: 'A'}, access_token: 'synthetic-token'}));
   disk.set('auth.supabase.jwt', 'synthetic-token');

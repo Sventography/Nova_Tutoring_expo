@@ -8,6 +8,6 @@ export const COMPANIONS: Companion[] = [
   {
     id: "nova_bunny",
     name: "Nova Bunny",
-    image: require("../assets/companions/nova_bunny_coin.png"),
+    image: require("../assets/companions/stage/nova_bunny_coin.png"),
   },
 ];

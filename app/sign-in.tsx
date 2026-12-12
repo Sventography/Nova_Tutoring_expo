@@ -21,6 +21,8 @@ import {
   useLocalSearchParams,
   useRouter,
 } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import * as Haptics from "expo-haptics";
 import * as Linking from "expo-linking";
 
@@ -56,6 +58,7 @@ function errorMessage(
 
 export default function SignInScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { alert, feedback } = useAuthAlert();
 
   const params =
@@ -350,9 +353,10 @@ export default function SignInScreen() {
         }
       >
         <ScrollView
-          contentContainerStyle={
-            styles.scrollContent
-          }
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingTop: topSafePadding(insets.top, 40) },
+          ]}
           keyboardShouldPersistTaps="handled"
         >
           <View
@@ -762,7 +766,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: "center",
     paddingHorizontal: 16,
-    paddingVertical: 40,
+    paddingBottom: 40,
   },
   card: {
     borderWidth: 1.5,
@@ -873,7 +877,8 @@ const styles = StyleSheet.create({
   },
   backButton: {
     alignSelf: "center",
-    paddingVertical: 12,
+    minHeight: BACK_TAP_TARGET,
+    justifyContent: "center",
     paddingHorizontal: 10,
   },
   backText: {

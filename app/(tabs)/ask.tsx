@@ -17,6 +17,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { discoveryForId } from "../_lib/discoveryModel";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import { useCoins } from "../context/CoinsContext";
@@ -25,6 +26,7 @@ import { completeArchive, archiveReceiptText } from "../_lib/archiveReward";
 import { CHAPTER_PROMPT } from "../_lib/archiveArtifacts";
 import { makeJournalNote } from "../_lib/journalModel";
 import { commitJournalNote } from "../_lib/journalStorage";
+import { recordPractice } from "../../features/parentCorner/activityStore";
 import { showToast } from "../utils/toast";
 
 import { LinearGradient } from "expo-linear-gradient";
@@ -38,7 +40,40 @@ import { useUser } from "../context/UserContext";
 import { useIsland } from "../context/IslandContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useAiPlan } from "../context/AiPlanContext";
-import { ASK_DISCLOSURE, clearAskMemory } from "../_lib/askPrivacy";
+import {
+  ASK_ACCOUNT_REQUIRED,
+  ASK_CONSENT_OFF,
+  ASK_DISCLOSURE,
+  ASK_NOT_ENABLED,
+  ASK_NOT_ENABLED_NEXT,
+  ASK_PRIVACY_NOTICE,
+  ASK_PRIVACY_UNAVAILABLE,
+  askConsentCard,
+  clearAskMemory,
+} from "../_lib/askPrivacy";
+import { clearAskTranscript, loadAskTranscript, saveAskTranscript } from "../_lib/askTranscript";
+import { bubblePersonality, reconcileExperienceThread } from "../_lib/askExperience";
+import { emitCompanionActivity, emitCompanionStudyContext } from "../_lib/companionActivity";
+import {
+  beginRecording,
+  discardRecording,
+  finishRecording,
+  loadSpokenReplies,
+  MAX_VOICE_MS,
+  requestMicrophoneAccess,
+  saveSpokenReplies,
+  speakAnswer,
+  stopSpeaking,
+  type VoiceClip,
+} from "../_lib/askVoice";
+import {
+  planVoiceTurn,
+  VOICE_RECORDING_STATUS,
+  VOICE_RETRY_MESSAGE,
+  VOICE_TRANSCRIBING_STATUS,
+} from "../_lib/voiceTurn";
+import { isOnline, subscribeConnectivity } from "../_lib/connectivity";
+import type { Audio } from "expo-av";
 import { BACKEND_URL } from "../utils/ask";
 import {
   type ArgDiscoveryState,
@@ -194,6 +229,7 @@ type AskApiResponse = {
   ai_questions_remaining?: number | null;
   ai_period_end?: string | null;
   nova_intrusion?: boolean;
+  transcript?: string | null;
 };
 
 function normalizeArgPrompt(value: string): string {
@@ -845,10 +881,53 @@ export type PersonalityKey =
   | "playful"
   | "storyteller";
 
+async function callTranscribeApi(
+  accessToken: string,
+  voice: VoiceClip
+): Promise<{ ok: boolean; transcript: string; code: string | null }> {
+  try {
+    if (typeof accessToken !== "string" || !accessToken) {
+      return { ok: false, transcript: "", code: null };
+    }
+    const form = new FormData();
+    if (voice.blob) {
+      form.append("audio", voice.blob, voice.name);
+    } else if (voice.uri) {
+      form.append("audio", { uri: voice.uri, name: voice.name, type: voice.type } as any);
+    } else {
+      return { ok: false, transcript: "", code: null };
+    }
+    const res = await fetch(`${BACKEND_BASE}/api/ask/transcribe`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + accessToken,
+        "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
+      },
+      body: form,
+    });
+    const responseText = await res.text();
+    let json: any = {};
+    try {
+      json = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      json = {};
+    }
+    const transcript = typeof json?.transcript === "string" ? json.transcript.trim() : "";
+    return {
+      ok: res.ok && json?.ok !== false && transcript.length > 0,
+      transcript,
+      code: typeof json?.code === "string" ? json.code : null,
+    };
+  } catch {
+    return { ok: false, transcript: "", code: null };
+  }
+}
+
 async function callAskApi(
   question: string,
   personality: PersonalityKey,
-  accessToken: string
+  accessToken: string,
+  voice?: VoiceClip
 ): Promise<{
   ok: boolean;
   data?: AskApiResponse;
@@ -857,21 +936,42 @@ async function callAskApi(
 }> {
   try {
     if (typeof accessToken !== "string" || !accessToken) return { ok: false, error: "Online tutoring is unavailable." };
-    const headers = {
-      "Content-Type": "application/json", Authorization: "Bearer " + accessToken,
+    const headers: Record<string, string> = {
+      Authorization: "Bearer " + accessToken,
       "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
     };
+    let requestBody: BodyInit;
+    let url = `${BACKEND_BASE}/api/ask`;
+    if (voice) {
+      const form = new FormData();
+      if (voice.blob) {
+        form.append("audio", voice.blob, voice.name);
+      } else if (voice.uri) {
+        form.append("audio", {
+          uri: voice.uri,
+          name: voice.name,
+          type: voice.type,
+        } as any);
+      } else {
+        return { ok: false, error: "We couldn't hear a question. Try again, or type it." };
+      }
+      form.append("personality", personality);
+      form.append("archive_client_managed", "true");
+      requestBody = form;
+      url = `${BACKEND_BASE}/api/ask/voice`;
+    } else {
+      headers["Content-Type"] = "application/json";
+      requestBody = JSON.stringify({
+        question,
+        personality,
+        archive_client_managed: true,
+      });
+    }
 
-    const body = {
-      question,
-      personality,
-      archive_client_managed: true,
-    };
-
-    const res = await fetch(`${BACKEND_BASE}/api/ask`, {
+    const res = await fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify(body),
+      body: requestBody,
     });
 
     const responseText = await res.text();
@@ -943,6 +1043,10 @@ async function callAskApi(
             typeof json?.ai_period_end === "string"
               ? json.ai_period_end
               : null,
+          transcript:
+            typeof json?.transcript === "string"
+              ? json.transcript
+              : null,
         },
       };
     }
@@ -993,6 +1097,10 @@ async function callAskApi(
             : null,
         nova_intrusion:
           json.nova_intrusion === true,
+        transcript:
+          typeof json.transcript === "string"
+            ? json.transcript
+            : null,
       },
     };
   } catch (e: any) {
@@ -1150,7 +1258,7 @@ const PERSONALITY_OPTIONS: PersonalityOption[] = [
 ];
 
 function getPersonalityOption(
-  key: PersonalityKey | null | undefined
+  key: string | null | undefined
 ): PersonalityOption {
   return (
     PERSONALITY_OPTIONS.find((option) => option.key === key) ??
@@ -1630,6 +1738,7 @@ export default function Ask() {
 }
 function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { discovery } = useLocalSearchParams<{ discovery?: string }>();
   const discoveryPrompt = discoveryForId(discovery);
   const { refreshCoins } = useCoins();
@@ -1692,21 +1801,24 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const activeExperience = getPersonalityOption(activePersonality);
 
-  const [messages, setMessages] = useState<Msg[]>([
-    {
-      id: "sys1",
-      role: "assistant",
-      text: getPersonalityOption("encouraging").greeting,
-      personality: "encouraging",
-    },
-  ]);
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [transcriptLoaded, setTranscriptLoaded] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [usageExpanded, setUsageExpanded] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [spokenReplies, setSpokenReplies] = useState(true);
+  const [speaking, setSpeaking] = useState(false);
+  const [online, setOnline] = useState(() => isOnline());
 
-  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [chromeOpen, setChromeOpen] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [privacySheet, setPrivacySheet] = useState<null | "consent" | "manage">(null);
+  useEffect(() => {
+    if (privacy.granted && privacySheet === "consent") setPrivacySheet(null);
+  }, [privacy.granted, privacySheet]);
   const [eraseState, setEraseState] = useState<"idle" | "confirm" | "working" | "done" | "failed">("idle");
 
   const [memoryTier, setMemoryTier] = useState<string | null>(null);
@@ -1715,18 +1827,54 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const listRef = useRef<FlatList<Msg>>(null);
   const sendLock = useRef(false);
+  const recordingRef = useRef<Audio.Recording | null>(null);
+  const recordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submitRecordingRef = useRef<() => Promise<void>>(async () => {});
+  const heldVoiceRef = useRef<VoiceClip | null>(null);
+  const [transcribing, setTranscribing] = useState(false);
+  const [voiceRetryReady, setVoiceRetryReady] = useState(false);
+  const spokenRepliesRef = useRef(true);
   const archiveChallenge = useRef<string | null>(null);
   const currentAccount = useRef<string | null>(null);
   const accountId = isAiGuest ? null : session?.user?.id ?? null;
   const accountToken = accountId ? session?.access_token ?? null : null;
   currentAccount.current = accountId;
-  const initializedExperienceRef = useRef(false);
-  const previousExperienceRef =
-    useRef<PersonalityKey>("encouraging");
+  const appliedPersonalityRef = useRef<PersonalityKey | null>(null);
+  const experienceGreetings = useMemo(
+    () => Object.fromEntries(PERSONALITY_OPTIONS.map((option) => [option.key, option.greeting])),
+    []
+  );
 
   useEffect(() => {
     void removeLegacyLocalAskCounts();
+    void loadSpokenReplies().then((enabled) => {
+      spokenRepliesRef.current = enabled;
+      setSpokenReplies(enabled);
+    });
+    return subscribeConnectivity(setOnline);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimer.current) clearTimeout(recordTimer.current);
+      void discardRecording(recordingRef.current);
+      recordingRef.current = null;
+      stopSpeaking();
+    };
+  }, []);
+
+  const transcriptOwner = accountId ?? "guest";
+  useEffect(() => {
+    let live = true;
+    setTranscriptLoaded(false);
+    appliedPersonalityRef.current = null;
+    void loadAskTranscript(transcriptOwner).then(saved => {
+      if (!live) return;
+      setMessages(saved?.length ? saved as Msg[] : []);
+      setTranscriptLoaded(true);
+    }).catch(() => { if (live) setTranscriptLoaded(true); });
+    return () => { live = false; };
+  }, [transcriptOwner]);
 
   useEffect(() => {
     setMemoryTier(askMemoryTier || "free");
@@ -1734,65 +1882,227 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   }, [askMemoryTier, askMemoryLimit]);
 
   useEffect(() => {
-    const experience = getPersonalityOption(activePersonality);
-
-    if (!initializedExperienceRef.current) {
-      initializedExperienceRef.current = true;
-      previousExperienceRef.current = activePersonality;
-
-      setMessages((current) => {
-        const hasConversation = current.some(
-          (message) => message.role === "user"
-        );
-
-        if (hasConversation) return current;
-
-        return [
-          {
-            id: "sys1",
-            role: "assistant",
-            text: experience.greeting,
-            personality: activePersonality,
-          },
-        ];
-      });
-
+    // Wait until the saved transcript and purchase ownership have both landed.
+    // Committing the first personality (often the encouraging fallback, or a
+    // cached experience) and then treating the real selection as a switch left
+    // the previous greeting on screen.
+    if (!transcriptLoaded || purchasesReady === false) return;
+    const result = reconcileExperienceThread(
+      messages,
+      activePersonality,
+      appliedPersonalityRef.current,
+      experienceGreetings
+    );
+    appliedPersonalityRef.current = result.previousPersonality as PersonalityKey;
+    if (result.messages !== messages) {
+      setMessages(result.messages);
       return;
     }
+    void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
+  }, [messages, transcriptLoaded, purchasesReady, activePersonality, transcriptOwner, experienceGreetings]);
 
-    if (previousExperienceRef.current === activePersonality) {
-      return;
-    }
-
-    previousExperienceRef.current = activePersonality;
-
-    setMessages((current) => [
-      ...current,
-      {
-        id: `mode-${Date.now()}`,
-        role: "system",
-        text: `${experience.label} Nova activated — ${experience.switchMessage}`,
-        personality: activePersonality,
-      },
-    ]);
-  }, [activePersonality]);
+  const visibleMessages = (!transcriptLoaded || purchasesReady === false)
+    ? []
+    : reconcileExperienceThread(
+        messages,
+        activePersonality,
+        appliedPersonalityRef.current,
+        experienceGreetings
+      ).messages;
 
   useEffect(() => {
-    const showSub = Keyboard.addListener("keyboardDidShow", () => {
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const revealLatest = () => {
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
+    };
+    const showSub = Keyboard.addListener(showEvent, () => {
+      setKeyboardOpen(true);
+      setChromeOpen(false);
+      revealLatest();
     });
-    return () => showSub.remove();
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
   }, []);
 
   useEffect(() => {
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
-  }, [messages]);
+  }, [visibleMessages]);
 
   const visibleError = error;
   const aiLimitReached = !aiPlanLoading && questionsRemaining <= 0;
 
-  const lastMessage = messages[messages.length - 1];
+  const lastMessage = visibleMessages[visibleMessages.length - 1];
   const inArchiveEnding = lastMessage?.archiveFramed === true && lastMessage.text.endsWith(CHAPTER_PROMPT);
+
+  const presentMeteredAsk = useCallback(async (
+    apiRes: { ok: boolean; data?: AskApiResponse; error?: string },
+    fallbackText: string,
+    existingMessageId: string | null,
+    startedAt = Date.now(),
+  ) => {
+    if (currentAccount.current !== accountId) return;
+    if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
+      setError(apiRes.error || "Something went wrong.");
+      setErrorCode(apiRes.data?.code ?? null);
+      const heard = apiRes.data?.transcript?.trim();
+      if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId && !heard) {
+        setMessages(current => current.filter(message => message.id !== existingMessageId));
+        setInput(current => current || fallbackText);
+      } else if (!existingMessageId && heard && apiRes.data?.code !== "AI_MONTHLY_LIMIT_REACHED") {
+        setInput(current => current || heard);
+      }
+      if (apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED") {
+        await refreshAiPlan();
+      }
+      return;
+    }
+
+    setErrorCode(null);
+    const answer = apiRes.data.answer;
+    if (apiRes.data.memory_saved === false) {
+      setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
+    }
+    const responsePersonality =
+      apiRes.data.ask_personality && validKeys.includes(apiRes.data.ask_personality)
+        ? apiRes.data.ask_personality
+        : activePersonality;
+    const userText = (apiRes.data.transcript || fallbackText).trim();
+    setMessages((current) => {
+      const withUser = existingMessageId
+        ? current
+        : [...current, { id: `${Date.now()}`, role: "user" as const, text: userText }];
+      return [
+        ...withUser,
+        {
+          id: `${Date.now() + 1}`,
+          role: "assistant" as const,
+          text: answer,
+          personality: responsePersonality,
+          novaIntrusion: false,
+        },
+      ];
+    });
+
+    if (apiRes.data.ask_memory_tier != null) setMemoryTier(apiRes.data.ask_memory_tier);
+    if (apiRes.data.ask_memory_limit != null) setMemoryLimit(apiRes.data.ask_memory_limit);
+
+    if (!askAchievementsServerBacked) {
+      console.warn("[AskAchievements] signed-in Ask returned without a server-backed user identity");
+    } else {
+      try {
+        const askStatus = await refreshServerAskAchievements();
+        if (askStatus.achievementIds.length) {
+          onServerQuizAchievementsEligible?.(askStatus.achievementIds);
+        }
+      } catch (achievementError) {
+        console.warn("[AskAchievements] eligibility refresh failed", achievementError);
+      }
+    }
+
+    await refreshAiPlan();
+    const responseQuestionsUsed = Number(apiRes.data.ai_questions_used);
+    const responseQuestionsReserved = Number(apiRes.data.ai_questions_reserved);
+    if (Number.isFinite(responseQuestionsUsed) && Number.isFinite(responseQuestionsReserved)) {
+      applyAiUsageSnapshot({
+        questionsUsed: Math.max(0, Math.trunc(responseQuestionsUsed)),
+        questionsReserved: Math.max(0, Math.trunc(responseQuestionsReserved)),
+        periodEnd: apiRes.data.ai_period_end ?? aiPeriodEnd ?? null,
+      });
+    }
+
+    try {
+      await addIslandXp(2, "ask_answer", { source: "ask", length: answer.length });
+    } catch (xpError) {
+      console.warn("[Island] addIslandXp from Ask failed", xpError);
+    }
+    emitCompanionActivity({ activity: "ask", summary: "Ask Nova answered.", award: true });
+    emitCompanionStudyContext({ type: "ask-answer", text: answer });
+
+    void recordPractice(accountId, {
+      kind: "ask",
+      topic: null,
+      outcome: "completed",
+      durationSeconds: Math.max(0, Math.round((Date.now() - startedAt) / 1000)),
+    });
+
+    if (spokenRepliesRef.current && answer.trim()) {
+      setSpeaking(true);
+      speakAnswer(answer, () => setSpeaking(false));
+    }
+  }, [
+    accountId,
+    activePersonality,
+    addIslandXp,
+    aiPeriodEnd,
+    applyAiUsageSnapshot,
+    askAchievementsServerBacked,
+    onServerQuizAchievementsEligible,
+    refreshAiPlan,
+    refreshServerAskAchievements,
+    validKeys,
+  ]);
+
+  const blockLiveTutoring = useCallback(async () => {
+    if (isolatedPreview) {
+      setErrorCode(null);
+      setError("Live tutoring is unavailable in this preview. Your question is still here.");
+      return true;
+    }
+    if (!accountToken || currentAccount.current !== accountId) {
+      setErrorCode("AI_ACCOUNT_REQUIRED");
+      setError(ASK_ACCOUNT_REQUIRED);
+      return true;
+    }
+    if (!privacy.checked) {
+      setErrorCode(null);
+      setError("Checking whether online tutoring is turned on for this account.");
+      return true;
+    }
+    if (privacy.failure === "ineligible") {
+      setErrorCode("AI_INELIGIBLE");
+      setError(ASK_NOT_ENABLED + " " + ASK_NOT_ENABLED_NEXT);
+      return true;
+    }
+    if (!privacy.eligible) {
+      setErrorCode("AI_ACCOUNT_REQUIRED");
+      setError(ASK_ACCOUNT_REQUIRED);
+      return true;
+    }
+    if (privacy.failure === "unavailable") {
+      setErrorCode("AI_PRIVACY_UNAVAILABLE");
+      setError(ASK_PRIVACY_UNAVAILABLE);
+      return true;
+    }
+    if (!privacy.granted) {
+      setErrorCode("AI_CONSENT_REQUIRED");
+      setError(ASK_CONSENT_OFF);
+      return true;
+    }
+    const decision = await privacy.confirm();
+    if (currentAccount.current !== accountId) {
+      setErrorCode("AI_ACCOUNT_REQUIRED");
+      setError(ASK_ACCOUNT_REQUIRED);
+      return true;
+    }
+    if (decision === "ok") return false;
+    if (decision === "consent") {
+      setErrorCode("AI_CONSENT_REQUIRED");
+      setError(ASK_CONSENT_OFF);
+      return true;
+    }
+    if (decision === "unavailable") {
+      setErrorCode("AI_PRIVACY_UNAVAILABLE");
+      setError(ASK_PRIVACY_UNAVAILABLE);
+      return true;
+    }
+    setErrorCode("AI_INELIGIBLE");
+    setError(ASK_NOT_ENABLED + " " + ASK_NOT_ENABLED_NEXT);
+    return true;
+  }, [accountId, accountToken, privacy]);
 
   const send = useCallback(
     async () => {
@@ -1812,6 +2122,18 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       };
 
       try {
+        if (recordingRef.current) {
+          const active = recordingRef.current;
+          recordingRef.current = null;
+          if (recordTimer.current) {
+            clearTimeout(recordTimer.current);
+            recordTimer.current = null;
+          }
+          setRecording(false);
+          void discardRecording(active);
+        }
+        stopSpeaking();
+        setSpeaking(false);
         // Explicit, free archive replies never enter the tutoring API or earn repeatable XP.
         if (/^archive\s*:/i.test(trimmed)) {
           const evidence = trimmed.replace(/^archive\s*:/i, "").trim();
@@ -1843,7 +2165,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           const followingArchive = lastMessage?.role === "assistant" && lastMessage.novaIntrusion === true;
           archive = await resolveArchiveReply(trimmed, inArchiveEnding, followingArchive, archiveOwner);
           if (!archive && isLegacyArchiveQuestion(trimmed, followingArchive)) {
-            localReply = await resolveLocalArgReply(trimmed, messages, archiveOwner);
+            localReply = await resolveLocalArgReply(trimmed, visibleMessages, archiveOwner);
           }
           if (localReply) {
             archive = localReply === ARG_ACT1_FINALE_REPLY
@@ -1888,184 +2210,26 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           return;
         }
 
-        if (isolatedPreview) {
-          setError("Live tutoring is unavailable in this preview. Your question is still here.");
-          return;
-        }
-
-        if (!accountToken || !privacy.granted || !(await privacy.authorize()) || currentAccount.current !== accountId) {
-          setError("Online tutoring requires an eligible account and current AI permission. You can still explore clues and curated lessons.");
-          return;
-        }
+        if (await blockLiveTutoring()) return;
         if (aiLimitReached) {
           setError("You've reached the Nova AI question limit for this period.");
+          setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+          return;
+        }
+        if (!isOnline()) {
+          setError("You're offline. This question stays here. Nova answers when you reconnect.");
           return;
         }
 
         setMessages(current => [...current, userMsg]);
         setInput("");
+        const askedAt = Date.now();
         const apiRes = await callAskApi(
           trimmed,
           activePersonality,
           accountToken
         );
-
-        if (currentAccount.current !== accountId) return;
-        if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
-          setError(apiRes.error || "Something went wrong.");
-          setErrorCode(apiRes.data?.code ?? null);
-          if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE") {
-            setMessages(current => current.filter(message => message.id !== userMsg.id));
-            setInput(current => current || trimmed);
-          }
-
-          if (
-            apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED"
-          ) {
-            await refreshAiPlan();
-          }
-        } else {
-          setErrorCode(null);
-
-          // All canonical ARG dialogue was resolved above the metered API.
-          const answer = apiRes.data.answer;
-          if (apiRes.data.memory_saved === false) {
-            setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
-          }
-          const isArgReply = false;
-
-          const responsePersonality =
-            apiRes.data.ask_personality &&
-            validKeys.includes(apiRes.data.ask_personality)
-              ? apiRes.data.ask_personality
-              : activePersonality;
-
-          setMessages((m) => [
-            ...m,
-            {
-              id: `${Date.now() + 1}`,
-              role: "assistant",
-              text: answer,
-              personality: responsePersonality,
-              novaIntrusion: isArgReply,
-            },
-          ]);
-
-          if (apiRes.data.ask_memory_tier != null) {
-            setMemoryTier(apiRes.data.ask_memory_tier);
-          }
-
-          if (apiRes.data.ask_memory_limit != null) {
-            setMemoryLimit(apiRes.data.ask_memory_limit);
-          }
-
-          /*
-           * Signed-in Ask achievement progress is now server-owned.
-           * The trusted backend finalizes ai_usage_events before it
-           * returns a successful answer. We only fetch eligibility here;
-           * the client never increments the signed-in Ask counter.
-           */
-          if (!askAchievementsServerBacked) {
-            console.warn(
-              "[AskAchievements] signed-in Ask returned without a server-backed user identity"
-            );
-          } else {
-            try {
-              const askStatus =
-                await refreshServerAskAchievements();
-
-              if (
-                askStatus.achievementIds.length
-              ) {
-                onServerQuizAchievementsEligible?.(
-                  askStatus.achievementIds
-                );
-              }
-
-              if (__DEV__) {
-                console.log(
-                  "[AskAchievements] server progress",
-                  {
-                    successfulQuestions:
-                      askStatus.successfulQuestions,
-                    achievements:
-                      askStatus.achievementIds,
-                  }
-                );
-              }
-            } catch (achievementError) {
-              /*
-               * Keep a valid AI answer even if the immediate achievement
-               * refresh fails. The server already recorded progress, and
-               * Phase 3D pending-eligibility recovery can surface it after
-               * reconnect/restart.
-               */
-              console.warn(
-                "[AskAchievements] eligibility refresh failed",
-                achievementError
-              );
-            }
-          }
-
-          // Supabase remains authoritative for signed-in Nova AI usage.
-          await refreshAiPlan();
-
-          /*
-           * /api/ask returns the post-finalization usage counters from the
-           * trusted backend. Apply them after the broader refresh so the UI
-           * cannot remain one successful request behind.
-           */
-          const responseQuestionsUsed =
-            Number(
-              apiRes.data
-                .ai_questions_used
-            );
-
-          const responseQuestionsReserved =
-            Number(
-              apiRes.data
-                .ai_questions_reserved
-            );
-
-          if (
-            Number.isFinite(
-              responseQuestionsUsed
-            ) &&
-            Number.isFinite(
-              responseQuestionsReserved
-            )
-          ) {
-            applyAiUsageSnapshot({
-              questionsUsed:
-                Math.max(
-                  0,
-                  Math.trunc(
-                    responseQuestionsUsed
-                  )
-                ),
-              questionsReserved:
-                Math.max(
-                  0,
-                  Math.trunc(
-                    responseQuestionsReserved
-                  )
-                ),
-              periodEnd:
-                apiRes.data
-                  .ai_period_end ??
-                aiPeriodEnd ??
-                null,
-            });
-          }
-
-          // XP drip is okay to keep (Island bar will be greyed in v1 anyway)
-          try {
-            await addIslandXp(2, "ask_answer", { source: "ask", length: answer.length });
-          } catch (e) {
-            console.warn("[Island] addIslandXp from Ask failed", e);
-          }
-
-        }
+        await presentMeteredAsk(apiRes, trimmed, userMsg.id, askedAt);
       } catch (e: any) {
         setErrorCode(null);
         setError(e?.message || "Something went wrong.");
@@ -2084,7 +2248,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       lastMessage,
       refreshCoins,
       refreshArchiveOwnership,
-      messages,
+      visibleMessages,
         onServerQuizAchievementsEligible,
       askAchievementsServerBacked,
       refreshServerAskAchievements,
@@ -2095,18 +2259,168 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       effectiveMemoryMessageLimit,
       aiLimitReached,
       privacy,
+      blockLiveTutoring,
       refreshAiPlan,
       applyAiUsageSnapshot,
       aiPeriodEnd,
+      presentMeteredAsk,
     ]
   );
+
+  const stopRecordingTimer = () => {
+    if (recordTimer.current) {
+      clearTimeout(recordTimer.current);
+      recordTimer.current = null;
+    }
+  };
+
+  const holdVoiceClip = (clip: VoiceClip) => {
+    heldVoiceRef.current = clip;
+    setVoiceRetryReady(true);
+  };
+
+  const clearHeldVoice = () => {
+    heldVoiceRef.current = null;
+    setVoiceRetryReady(false);
+  };
+
+  const sendVoiceClip = async (clip: VoiceClip) => {
+    if (sendLock.current) {
+      holdVoiceClip(clip);
+      return;
+    }
+    if (await blockLiveTutoring()) {
+      holdVoiceClip(clip);
+      return;
+    }
+    if (aiLimitReached) {
+      holdVoiceClip(clip);
+      setError("You've reached the Nova AI question limit for this period.");
+      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+      return;
+    }
+    if (!isOnline()) {
+      holdVoiceClip(clip);
+      setErrorCode("VOICE_TRANSCRIPT_FAILED");
+      setError("You're offline. This recording is still here. Tap Retry when Nova reconnects.");
+      return;
+    }
+    sendLock.current = true;
+    setLoading(true);
+    setTranscribing(true);
+    setVoiceRetryReady(false);
+    setError(null);
+    setErrorCode(null);
+    stopSpeaking();
+    setSpeaking(false);
+    try {
+      const askedAt = Date.now();
+      const transcribed = await callTranscribeApi(accountToken, clip);
+      if (currentAccount.current !== accountId) return;
+      const plan = planVoiceTurn({
+        ok: transcribed.ok,
+        transcript: transcribed.transcript,
+      });
+      if (plan.retry || !plan.transcript) {
+        holdVoiceClip(clip);
+        setErrorCode("VOICE_TRANSCRIPT_FAILED");
+        setError(VOICE_RETRY_MESSAGE);
+        return;
+      }
+      clearHeldVoice();
+      const userId = `voice-${askedAt}`;
+      setMessages((current) => (
+        current.some((message) => message.id === userId)
+          ? current
+          : [...current, { id: userId, role: "user" as const, text: plan.transcript }]
+      ));
+      setTranscribing(false);
+      const apiRes = await callAskApi(plan.transcript, activePersonality, accountToken);
+      if (currentAccount.current !== accountId) return;
+      await presentMeteredAsk(apiRes, plan.transcript, userId, askedAt);
+    } catch {
+      holdVoiceClip(clip);
+      setErrorCode("VOICE_TRANSCRIPT_FAILED");
+      setError(VOICE_RETRY_MESSAGE);
+    } finally {
+      sendLock.current = false;
+      setLoading(false);
+      setTranscribing(false);
+    }
+  };
+
+  const submitRecording = async () => {
+    const active = recordingRef.current;
+    recordingRef.current = null;
+    stopRecordingTimer();
+    setRecording(false);
+    if (!active) return;
+    let clip: VoiceClip | null = null;
+    try {
+      clip = await finishRecording(active);
+    } catch {
+      clip = null;
+    }
+    if (!clip) {
+      setErrorCode(null);
+      setError("We couldn't hear a question. Try again, or type it.");
+      return;
+    }
+    await sendVoiceClip(clip);
+  };
+
+  submitRecordingRef.current = submitRecording;
+
+  const onMic = async () => {
+    if (loading || eraseState === "working") return;
+    if (recordingRef.current) {
+      await submitRecording();
+      return;
+    }
+    if (await blockLiveTutoring()) return;
+    if (aiLimitReached) {
+      setError("You've reached the Nova AI question limit for this period.");
+      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+      return;
+    }
+    if (!isOnline()) {
+      setError("You're offline. Voice questions are not sent until Nova reconnects.");
+      return;
+    }
+    const access = await requestMicrophoneAccess();
+    if (access !== "granted") {
+      setErrorCode("MIC_DENIED");
+      setError(access === "denied"
+        ? "Microphone access is off. You can still type your question."
+        : "Voice recording isn't available here. You can still type your question.");
+      return;
+    }
+    try {
+      stopSpeaking();
+      setSpeaking(false);
+      const next = await beginRecording();
+      recordingRef.current = next;
+      clearHeldVoice();
+      setRecording(true);
+      setError(null);
+      setErrorCode(null);
+      recordTimer.current = setTimeout(() => {
+        void submitRecordingRef.current();
+      }, MAX_VOICE_MS);
+    } catch {
+      recordingRef.current = null;
+      setRecording(false);
+      setErrorCode("MIC_DENIED");
+      setError("Voice recording isn't available here. You can still type your question.");
+    }
+  };
 
   const renderItem = ({ item }: { item: Msg }) => {
     const isUser = item.role === "user";
 
     if (item.role === "system") {
       const systemExperience = getPersonalityOption(
-        item.personality ?? activePersonality
+        bubblePersonality(item.personality)
       );
 
       return (
@@ -2141,7 +2455,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     }
 
     const bubbleExperience = getPersonalityOption(
-      item.personality ?? activePersonality
+      bubblePersonality(item.personality)
     );
     const align = isUser ? "flex-end" : "flex-start";
 
@@ -2307,118 +2621,115 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const aiUsageWidth = `${aiUsedPercent}%` as `${number}%`;
   const aiResetLabel = prettyPeriodEnd(aiPeriodEnd);
+  const consentCard = askConsentCard({
+    granted: !!privacy.granted,
+    eligible: !!privacy.eligible,
+    checked: privacy.checked !== false,
+    failure: privacy.failure || "",
+    hasAccount: !!accountToken,
+  });
+  const closePrivacySheet = () => {
+    setPrivacySheet(null);
+    setEraseState("idle");
+  };
 
   return (
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={115}
+        keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 56 : 0}
       >
         <View style={{ flex: 1, minHeight: 0 }}>
-          <View style={{ flex: 1, minHeight: 0 }}>
-            <View
-              style={{
-                padding: 12,
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "flex-end",
-              }}
-            >
-              <View style={{ flex: 1, paddingRight: 12 }}>
-                <Text
-                  style={{
-                    color: tokens.text,
-                    fontWeight: "800",
-                    fontSize: 20,
-                  }}
-                >
-                  Ask Nova
-                </Text>
-
-                <View style={S.headerExperienceRow}>
-                  <View
-                    style={[
-                      S.headerExperienceBadge,
-                      {
-                        borderColor: activeExperience.accent,
-                        backgroundColor: tokens.isDark
-                          ? activeExperience.tintDark
-                          : activeExperience.tintLight,
-                      },
-                    ]}
+            {!keyboardOpen && (
+              <View style={{ paddingHorizontal: 12, paddingTop: 6 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={chromeOpen ? "Hide Ask details" : "Show Ask details"}
+                    onPress={() => setChromeOpen((open) => !open)}
+                    style={{
+                      flex: 1,
+                      minHeight: 44,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      borderWidth: 1,
+                      borderColor: activeExperience.accent,
+                      borderRadius: 999,
+                      paddingHorizontal: 12,
+                      backgroundColor: tokens.isDark ? activeExperience.tintDark : activeExperience.tintLight,
+                    }}
                   >
-                    <Ionicons
-                      name={activeExperience.icon as any}
-                      size={13}
-                      color={activeExperience.accent}
-                    />
-                    <Text
-                      style={[
-                        S.headerExperienceText,
-                        { color: activeExperience.accent },
-                      ]}
-                    >
+                    <Ionicons name={activeExperience.icon as any} size={16} color={activeExperience.accent} />
+                    <Text numberOfLines={1} style={{ flex: 1, color: tokens.text, fontWeight: "800" }}>
                       {activeExperience.label} Nova
+                      {privacy.granted
+                        ? ` · ${aiPlanLoading ? "Updating…" : `${questionsRemaining} of ${monthlyQuestionLimit} left`}`
+                        : ""}
                     </Text>
-                  </View>
-                </View>
-
-                <Text
-                  style={{
-                    color: tokens.cardText,
-                    fontWeight: "600",
-                    fontSize: 11,
-                    marginTop: 4,
-                  }}
-                >
-                  {memoryText}
-                </Text>
-              </View>
-            </View>
-
-            <View style={{ paddingHorizontal: 12, paddingVertical: 6, gap: 6 }}>
-              <Text style={{ color: tokens.text }}>
-                {privacy.granted ? "Online tutoring is on." : "Study locally with Discover, practice tools and story clues."}
-              </Text>
-              <Pressable accessibilityRole="button" onPress={() => setShowPrivacy(open => !open)}>
-                <Text style={{ color: tokens.accent }}>AI privacy</Text>
-              </Pressable>
-              {showPrivacy && <View style={{ gap: 6 }}>
-                <Text style={{ color: tokens.text }}>
-                  Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
-                </Text>
-                {privacy.eligible && !privacy.granted && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("PUT")}>
-                  <Text style={{ color: tokens.accent }}>Allow sharing with OpenAI</Text>
-                </Pressable>}
-                {accountToken && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")}>
-                  <Text style={{ color: tokens.accent }}>Withdraw AI permission</Text>
-                </Pressable>}
-                {accountToken && <View style={{ gap: 6 }}>
-                  <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
-                    if (!accountId) return;
-                    if (eraseState !== "confirm") { setEraseState("confirm"); return; }
-                    setEraseState("working");
-                    try {
-                      await clearAskMemory(accountToken, accountId);
-                      if (currentAccount.current !== accountId) return;
-                      setMessages([]); setEraseState("done");
-                    } catch { setEraseState("failed"); }
-                  }}>
-                    <Text style={{ color: tokens.accent }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
+                    <Ionicons name={chromeOpen ? "chevron-up" : "chevron-down"} size={18} color={activeExperience.accent} />
                   </Pressable>
-                  {eraseState === "confirm" && <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
-                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
-                  </Pressable>}
-                  {eraseState === "done" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text>}
-                  {eraseState === "failed" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text>}
-                </View>}
-                <Pressable accessibilityRole="button" onPress={() => { setShowPrivacy(false); setEraseState("idle"); }}>
-                  <Text style={{ color: tokens.accent }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
-                </Pressable>
-                {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
-              </View>}
-            </View>
+                  {privacy.granted ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="AI privacy"
+                      onPress={() => setPrivacySheet("manage")}
+                      style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+                    >
+                      <Ionicons name="shield-checkmark-outline" size={22} color={tokens.accent} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            )}
+            {consentCard.kind !== "hidden" ? (
+              <View
+                style={{
+                  marginHorizontal: 12,
+                  marginTop: 8,
+                  borderWidth: 1,
+                  borderColor: tokens.border,
+                  borderRadius: 16,
+                  padding: 14,
+                  gap: 10,
+                  backgroundColor: tokens.isDark ? "rgba(2,6,23,0.55)" : "rgba(255,255,255,0.72)",
+                }}
+              >
+                <Text style={{ color: tokens.text, fontSize: 15, lineHeight: 21 }}>{consentCard.line}</Text>
+                {consentCard.kind === "offer" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Turn on online tutoring"
+                    disabled={privacy.busy}
+                    onPress={() => setPrivacySheet("consent")}
+                    style={{
+                      minHeight: 48,
+                      borderRadius: 12,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: tokens.accent,
+                      opacity: privacy.busy ? 0.6 : 1,
+                    }}
+                  >
+                    <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Turn on online tutoring</Text>
+                  </Pressable>
+                ) : null}
+                {privacy.failure === "unavailable" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Try AI privacy again"
+                    disabled={privacy.busy}
+                    onPress={() => void privacy.change("GET")}
+                    style={{ minHeight: 44, justifyContent: "center" }}
+                  >
+                    <Text style={{ color: tokens.accent, fontWeight: "800" }}>Try AI privacy again</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+            {!keyboardOpen && chromeOpen ? (
+            <ScrollView style={{ maxHeight: 240 }} keyboardShouldPersistTaps="handled">
             {privacy.granted && (
               <Pressable
                 onPress={() => setUsageExpanded((current) => !current)}
@@ -2589,6 +2900,46 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 }
               }}
             />
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: spokenReplies }}
+              accessibilityLabel={spokenReplies ? "Read answers aloud, on" : "Read answers aloud, off"}
+              onPress={() => {
+                const next = !spokenRepliesRef.current;
+                spokenRepliesRef.current = next;
+                setSpokenReplies(next);
+                void saveSpokenReplies(next);
+                if (!next) {
+                  stopSpeaking();
+                  setSpeaking(false);
+                  return;
+                }
+                const latest = [...visibleMessages].reverse().find(
+                  (message) => message.role === "assistant" && message.text.trim()
+                );
+                if (latest) {
+                  setSpeaking(true);
+                  void speakAnswer(latest.text, () => setSpeaking(false));
+                }
+              }}
+              style={{
+                minHeight: 44,
+                marginHorizontal: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <Text style={{ color: tokens.text, fontWeight: "700" }}>Read answers aloud</Text>
+              <Text style={{ color: spokenReplies ? tokens.accent : tokens.cardText, fontWeight: "800" }}>
+                {spokenReplies ? "On" : "Off"}
+              </Text>
+            </Pressable>
+            <Text style={{ color: tokens.cardText, fontSize: 12, marginHorizontal: 12, marginBottom: 8 }}>
+              {memoryText}
+            </Text>
+            </ScrollView>
+            ) : null}
 
             <FlatList
               ref={listRef}
@@ -2596,7 +2947,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 flex: 1,
                 minHeight: 0,
               }}
-              data={messages}
+              data={visibleMessages}
               keyExtractor={(m) => m.id}
               renderItem={renderItem}
               contentContainerStyle={{
@@ -2613,7 +2964,26 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               }
               onScrollBeginDrag={Keyboard.dismiss}
               ListFooterComponent={
-                loading ? (
+                recording || transcribing ? (
+                  <View style={{ alignItems: "flex-end", paddingHorizontal: 12, marginVertical: 6 }}>
+                    <View
+                      accessibilityLiveRegion="polite"
+                      style={{
+                        maxWidth: "88%",
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        borderColor: tokens.border,
+                        paddingHorizontal: 12,
+                        paddingVertical: 11,
+                        backgroundColor: tokens.isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.06)",
+                      }}
+                    >
+                      <Text style={{ color: tokens.text, fontWeight: "700" }}>
+                        {recording ? VOICE_RECORDING_STATUS : VOICE_TRANSCRIBING_STATUS}
+                      </Text>
+                    </View>
+                  </View>
+                ) : loading ? (
                   <NovaThinking
                     key={activeExperience.key}
                     experience={activeExperience}
@@ -2623,7 +2993,30 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               keyboardShouldPersistTaps="handled"
             />
 
-            <View style={{ padding: 10 }}>
+            <View style={{ paddingHorizontal: 10, paddingTop: 4, paddingBottom: 8 }}>
+              {speaking ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Stop reading"
+                  onPress={() => {
+                    stopSpeaking();
+                    setSpeaking(false);
+                  }}
+                  style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-end", marginBottom: 8 }}
+                >
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Stop</Text>
+                </Pressable>
+              ) : null}
+              {!online ? (
+                <Text accessibilityLiveRegion="polite" style={{ color: tokens.text, marginBottom: 8 }}>
+                  You're offline. Saved answers stay on this screen. New questions, including voice, wait until Nova reconnects.
+                </Text>
+              ) : null}
+              {recording ? (
+                <Text style={{ color: tokens.text, marginBottom: 8 }}>
+                  {VOICE_RECORDING_STATUS} Recording stops after one minute.
+                </Text>
+              ) : null}
               {discoveryPrompt && (
                 <View style={{ borderWidth: 1, borderColor: tokens.border, borderRadius: 12, padding: 10, marginBottom: 8, gap: 6 }}>
                   <Text style={{ color: tokens.text, fontWeight: "700" }}>Continue discovering: {discoveryPrompt.title}</Text>
@@ -2648,6 +3041,19 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   paddingHorizontal: 8,
                 }}
               >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={recording ? "Stop and send voice question" : "Ask by voice"}
+                  onPress={() => { void onMic(); }}
+                  disabled={loading || eraseState === "working"}
+                  style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+                >
+                  <Ionicons
+                    name={recording ? "stop" : "mic"}
+                    size={24}
+                    color={recording ? "#FB7185" : activeExperience.accent}
+                  />
+                </Pressable>
                 <TextInput
                   placeholder={
                     !privacy.granted ? "Explore a local clue" : aiLimitReached
@@ -2723,6 +3129,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                         ? "Your guest Nova AI trial is complete."
                         : errorCode === "AI_MONTHLY_LIMIT_REACHED"
                         ? "You've reached this period's Nova AI limit."
+                        : errorCode === "VOICE_TRANSCRIPT_FAILED"
+                        ? "We couldn't transcribe that recording."
+                        : errorCode === "MIC_DENIED"
+                        ? "Voice input is unavailable."
                         : "Nova could not answer that just now."}
                     </Text>
 
@@ -2735,12 +3145,37 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                     >
                       {visibleError}
                     </Text>
+                    {errorCode === "AI_MONTHLY_LIMIT_REACHED" ? (
+                      <Pressable
+                        accessibilityRole="link"
+                        onPress={() => router.push("/(tabs)/shop")}
+                        style={{ marginTop: 8, minHeight: 44, justifyContent: "center" }}
+                      >
+                        <Text style={{ color: "#FDE68A", fontWeight: "800", textDecorationLine: "underline" }}>
+                          See Nova AI plans in the Shop
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {voiceRetryReady ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry recording"
+                        onPress={() => {
+                          const clip = heldVoiceRef.current;
+                          if (clip) void sendVoiceClip(clip);
+                        }}
+                        style={{ marginTop: 8, minHeight: 44, justifyContent: "center" }}
+                      >
+                        <Text style={{ color: "#FDE68A", fontWeight: "800" }}>Retry</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
 
                   <Pressable
                     onPress={() => {
                       setError(null);
                       setErrorCode(null);
+                      clearHeldVoice();
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Dismiss error"
@@ -2755,9 +3190,87 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 </View>
               ) : null}
             </View>
-          </View>
         </View>
       </KeyboardAvoidingView>
+      <Modal
+        visible={privacySheet != null}
+        transparent
+        animationType="slide"
+        onRequestClose={closePrivacySheet}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close AI privacy"
+          onPress={closePrivacySheet}
+          style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.55)" }}
+        >
+          <Pressable
+            onPress={(event) => event.stopPropagation()}
+            style={{
+              borderTopLeftRadius: 20,
+              borderTopRightRadius: 20,
+              paddingHorizontal: 18,
+              paddingTop: 16,
+              paddingBottom: Math.max(24, insets.bottom + 16),
+              gap: 12,
+              backgroundColor: tokens.isDark ? "#071018" : "#f8fafc",
+            }}
+          >
+            <Text style={{ color: tokens.text, fontWeight: "900", fontSize: 18 }}>AI privacy</Text>
+            <Text style={{ color: tokens.text, fontSize: 15, lineHeight: 22 }}>{ASK_PRIVACY_NOTICE}</Text>
+            {privacySheet === "consent" && privacy.eligible && !privacy.granted ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={privacy.busy}
+                onPress={() => void privacy.change("PUT")}
+                style={{
+                  minHeight: 48,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: tokens.accent,
+                  opacity: privacy.busy ? 0.6 : 1,
+                }}
+              >
+                <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Allow sharing with OpenAI</Text>
+              </Pressable>
+            ) : null}
+            {privacySheet === "manage" && accountToken ? (
+              <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")} style={{ minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ color: tokens.accent, fontWeight: "800" }}>Withdraw AI permission</Text>
+              </Pressable>
+            ) : null}
+            {privacySheet === "manage" && accountToken ? (
+              <View style={{ gap: 6 }}>
+                <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
+                  if (!accountId) return;
+                  if (eraseState !== "confirm") { setEraseState("confirm"); return; }
+                  setEraseState("working");
+                  try {
+                    await clearAskMemory(accountToken, accountId);
+                    await clearAskTranscript(accountId);
+                    if (currentAccount.current !== accountId) return;
+                    setMessages([]); setEraseState("done");
+                  } catch { setEraseState("failed"); }
+                }}>
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
+                </Pressable>
+                {eraseState === "confirm" ? (
+                  <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
+                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
+                  </Pressable>
+                ) : null}
+                {eraseState === "done" ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text> : null}
+                {eraseState === "failed" ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text> : null}
+              </View>
+            ) : null}
+            <Pressable accessibilityRole="button" onPress={closePrivacySheet} style={{ minHeight: 44, justifyContent: "center" }}>
+              <Text style={{ color: tokens.accent, fontWeight: "800" }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
+            </Pressable>
+            {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </LinearGradient>
   );
 }

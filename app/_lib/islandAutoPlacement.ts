@@ -7,16 +7,16 @@ import { ISLAND_BUILDER_CATALOG_BY_ID } from "./islandBuilderCatalog";
 export type GroundObstacle = { x: number; z: number; radius: number };
 export type GroundPoint = { x: number; z: number };
 
-// Decorations and Nova share the island's parent group. Coordinates here are
-// group-local, matching NOVA_PEDESTAL_WORLD in NovaIsland3DScene.tsx.
+// Decorations stay off the early spirit waypoint, where the flat Nova
+// pedestal used to stand. Coordinates are group-local.
 export const NOVA_PEDESTAL_GROUND_OBSTACLE: GroundObstacle = {
   x: -3,
   z: 1.6,
   radius: 2.75,
 };
 
-// A visually separate place for the unique castle, opposite Nova and
-// her pedestal at the default camera azimuth.
+// A visually separate place for the unique castle, opposite that waypoint
+// at the default camera azimuth.
 export const COLLECTOR_CASTLE_PREFERRED_GROUND: GroundPoint = {
   x: 10,
   z: -10,

@@ -26,6 +26,10 @@
         "EXPO_PUBLIC_COLLECTOR_STAGING_MODE": "false",
         "EXPO_PUBLIC_COLLECTOR_STAGING_WEB_PREVIEW": "false",
         "EXPO_PUBLIC_NORAS_LANTERN_PREVIEW": "false"
+      },
+      "android": {
+        "buildType": "app-bundle",
+        "credentialsSource": "remote"
       }
     }
   },
@@ -33,6 +37,13 @@
     "testflight": {
       "ios": {
         "ascAppId": "6758673903"
+      }
+    },
+    "play": {
+      "android": {
+        "serviceAccountKeyPath": "./secrets/google-play-service-account.json",
+        "track": "internal",
+        "releaseStatus": "draft"
       }
     }
   }

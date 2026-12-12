@@ -2,7 +2,7 @@ begin;
 
 -- A temporary, content-free receipt handles a lost response even if a later
 -- turn already trimmed both messages. Withdrawal/account erasure cascades.
-create table public.nova_ask_write_receipts (
+create table if not exists public.nova_ask_write_receipts (
   user_id uuid not null references public.nova_ai_consents(user_id) on delete cascade,
   request_id uuid not null,
   expires_at timestamptz not null,
@@ -12,7 +12,7 @@ alter table public.nova_ask_write_receipts enable row level security;
 revoke all on public.nova_ask_write_receipts from public, anon, authenticated;
 grant select, insert, delete on public.nova_ask_write_receipts to service_role;
 
-create function public.nova_save_ask_turn(p_owner uuid, p_revision uuid, p_request uuid,
+create or replace function public.nova_save_ask_turn(p_owner uuid, p_revision uuid, p_request uuid,
   p_started_at timestamptz, p_question text, p_answer text, p_limit integer)
 returns boolean language plpgsql security invoker set search_path = '' as $$
 begin
@@ -53,8 +53,8 @@ $$;
 
 -- A repeated clear acknowledges the original intent. A clear started against a
 -- different revision must be confirmed again before it may erase newer turns.
-alter table public.nova_ai_consents add column last_memory_clear uuid;
-create function public.nova_begin_ask_clear(p_owner uuid) returns jsonb
+alter table public.nova_ai_consents add column if not exists last_memory_clear uuid;
+create or replace function public.nova_begin_ask_clear(p_owner uuid) returns jsonb
 language plpgsql security invoker set search_path = '' as $$
 declare revision uuid;
 begin
@@ -64,7 +64,7 @@ begin
   return jsonb_build_object('revision', revision, 'request_id', gen_random_uuid());
 end;
 $$;
-create function public.nova_finish_ask_clear(p_owner uuid, p_revision uuid, p_request uuid) returns boolean
+create or replace function public.nova_finish_ask_clear(p_owner uuid, p_revision uuid, p_request uuid) returns boolean
 language plpgsql security invoker set search_path = '' as $$
 declare current_revision uuid; last_request uuid;
 begin

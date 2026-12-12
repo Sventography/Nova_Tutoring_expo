@@ -3,7 +3,9 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { useTheme } from "./context/ThemeContext";
 import { useIsland } from "./context/IslandContext";
 import { useUser } from "./context/UserContext";
@@ -11,12 +13,14 @@ import {
   expeditionForDate,
   localExpeditionDateKey,
 } from "./_lib/studyExpeditions";
+import { emitCompanionActivity } from "./_lib/companionActivity";
 
 const DAILY_REWARD_XP = 5;
 const STATE_PREFIX = "@nova/study-expedition:completed:v1:";
 
 export default function StudyExpeditionsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { tokens } = useTheme();
   const { addIslandXp, ready: islandReady, loading: islandLoading, refreshIsland } = useIsland();
   const { supabaseUserId } = useUser() as { supabaseUserId?: string | null };
@@ -103,12 +107,20 @@ export default function StudyExpeditionsScreen() {
       // This is a small, local-only beta reward; cross-device grants need a
       // server-side idempotency key before the feature is promoted.
       const already = await AsyncStorage.getItem(storageKey);
+      let xpWarning = false;
       if (already !== expedition.id) {
         await AsyncStorage.setItem(storageKey, expedition.id);
-        await addIslandXp(DAILY_REWARD_XP, "study_expedition", { dateKey, expeditionId: expedition.id });
+        try {
+          await addIslandXp(DAILY_REWARD_XP, "study_expedition", { dateKey, expeditionId: expedition.id });
+        } catch (xpError) {
+          console.warn("[StudyExpeditions] island XP was not credited", xpError);
+          xpWarning = true;
+        }
       }
       setCompleted(true);
       setReviewing(false);
+      emitCompanionActivity({ activity: "expedition", summary: "Today's expedition is done.", award: true });
+      if (xpWarning) setError("Your expedition was saved. The Island XP may not have been credited.");
     } catch (cause) {
       console.warn("[StudyExpeditions] could not finish", cause);
       const marked = await AsyncStorage.getItem(storageKey).catch(() => null);
@@ -139,7 +151,7 @@ export default function StudyExpeditionsScreen() {
 
   return (
     <LinearGradient colors={tokens.gradient} style={S.screen}>
-      <ScrollView contentContainerStyle={S.content}>
+      <ScrollView contentContainerStyle={[S.content, { paddingTop: topSafePadding(insets.top, 18) }]}>
         <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace("/quiz")} accessibilityRole="button" style={S.back}>
           <Ionicons name="arrow-back" color={tokens.text} size={18} />
           <Text style={[S.backText, { color: tokens.text }]}>Back to learning</Text>
@@ -215,7 +227,7 @@ export default function StudyExpeditionsScreen() {
 const S = StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: 18, paddingBottom: 64, maxWidth: 640, width: "100%", alignSelf: "center", gap: 12 },
-  back: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
+  back: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: BACK_TAP_TARGET },
   backText: { fontSize: 14, fontWeight: "700" },
   eyebrow: { fontSize: 12, fontWeight: "800", letterSpacing: 1.6, marginTop: 8 },
   title: { fontSize: 28, fontWeight: "900" },
