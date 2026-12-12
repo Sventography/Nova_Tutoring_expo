@@ -241,6 +241,23 @@ assert.ok(
   Math.hypot(relocated.pose.x - walk.WALK_START.x, relocated.pose.z - walk.WALK_START.z) > 1
 );
 
+const sealed = walk.makeWalkWorld([{ id: "seal", x: 0, z: 0, radius: 80 }]);
+assert.equal(walk.freeWalkSpot(sealed), null);
+const repeatStart = Date.now();
+for (let step = 0; step < 40; step += 1) {
+  assert.equal(walk.freeWalkSpot(sealed), null);
+  const stuck = walk.applyStick({ x: 0, z: 0, yaw: 0 }, { x: 0, y: 1 }, 0.05, sealed);
+  assert.equal(stuck.moving, false);
+  assert.equal(stuck.pose.x, 0);
+  assert.equal(stuck.pose.z, 0);
+}
+const repeatMs = Date.now() - repeatStart;
+assert.ok(repeatMs < 80, "cached empty-world search took " + repeatMs + " ms");
+const reopened = walk.makeWalkWorld();
+const reopenedSpot = walk.freeWalkSpot(reopened);
+assert.ok(reopenedSpot);
+assert.ok(walk.isWalkable(reopenedSpot, reopened));
+
 const eye = walk.eyePose({ x: 1, z: 2, yaw: 0 });
 assert.ok(Math.abs(eye.y - (walk.WALK_GROUND_Y + walk.EYE_HEIGHT)) < 1e-9);
 assert.ok(eye.lookZ < eye.z);

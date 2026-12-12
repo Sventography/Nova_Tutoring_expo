@@ -449,8 +449,11 @@ export function nearestWalkable(
   return null;
 }
 
-/** A walkable cell on a pad. Does not return the start spot when that spot is blocked. */
-export function freeWalkSpot(world: WalkWorld): WalkPoint | null {
+let spawnWorld: WalkWorld | null = null;
+let spawnSpot: WalkPoint | null = null;
+let spawnKnown = false;
+
+function findFreeWalkSpot(world: WalkWorld): WalkPoint | null {
   const nearStart = nearestWalkable(WALK_START, world);
   if (nearStart) return nearStart;
   for (const pad of world.pads) {
@@ -469,6 +472,22 @@ export function freeWalkSpot(world: WalkWorld): WalkPoint | null {
     }
   }
   return null;
+}
+
+/**
+ * A walkable cell on a pad. The full scan runs once per world object.
+ * A miss is remembered too, so a sealed island does not rescan every frame.
+ */
+export function freeWalkSpot(world: WalkWorld): WalkPoint | null {
+  if (spawnKnown && spawnWorld === world) return spawnSpot;
+  spawnWorld = world;
+  spawnSpot = findFreeWalkSpot(world);
+  spawnKnown = true;
+  return spawnSpot;
+}
+
+function worldHasNoFloor(world: WalkWorld): boolean {
+  return spawnKnown && spawnWorld === world && spawnSpot === null;
 }
 
 /**
@@ -516,6 +535,9 @@ export function applyStick(
     z: Number.isFinite(pose.z) ? pose.z : WALK_START.z,
   };
   if (!isWalkable(point, world)) {
+    if (worldHasNoFloor(world)) {
+      return { pose: { x: point.x, z: point.z, yaw }, moving: false };
+    }
     const rescued = nearestWalkable(point, world) ?? freeWalkSpot(world);
     if (!rescued) return { pose: { x: point.x, z: point.z, yaw }, moving: false };
     point = rescued;
