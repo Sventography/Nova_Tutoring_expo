@@ -277,10 +277,18 @@ export function yawToward(from: WalkPoint, to: WalkPoint): number {
   return Math.atan2(-dx, -dz);
 }
 
+const forwardScratch: WalkPoint = { x: 0, z: -1 };
+
 /** yaw 0 looks down local -Z, matching a Three.js object before it yaws. */
 export function forwardFromYaw(yaw: number): WalkPoint {
-  if (!Number.isFinite(yaw)) return { x: 0, z: -1 };
-  return { x: -Math.sin(yaw), z: -Math.cos(yaw) };
+  if (!Number.isFinite(yaw)) {
+    forwardScratch.x = 0;
+    forwardScratch.z = -1;
+    return forwardScratch;
+  }
+  forwardScratch.x = -Math.sin(yaw);
+  forwardScratch.z = -Math.cos(yaw);
+  return forwardScratch;
 }
 
 export function eyePose(pose: WalkPose): {
@@ -653,6 +661,18 @@ function moveSlice(
   return point;
 }
 
+const stickPoint: WalkPoint = { x: 0, z: 0 };
+const stickPose: WalkPose = { x: 0, z: 0, yaw: 0 };
+const stickStep: { pose: WalkPose; moving: boolean } = { pose: stickPose, moving: false };
+
+function finishStick(x: number, z: number, yaw: number, moving: boolean) {
+  stickPose.x = x;
+  stickPose.z = z;
+  stickPose.yaw = yaw;
+  stickStep.moving = moving;
+  return stickStep;
+}
+
 export function applyStick(
   pose: WalkPose,
   stick: WalkStick,
@@ -661,24 +681,23 @@ export function applyStick(
 ): { pose: WalkPose; moving: boolean } {
   const duration = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
   let yaw = Number.isFinite(pose.yaw) ? pose.yaw : 0;
-  let point: WalkPoint = {
-    x: Number.isFinite(pose.x) ? pose.x : WALK_START.x,
-    z: Number.isFinite(pose.z) ? pose.z : WALK_START.z,
-  };
-  if (!isWalkable(point, world)) {
+  stickPoint.x = Number.isFinite(pose.x) ? pose.x : WALK_START.x;
+  stickPoint.z = Number.isFinite(pose.z) ? pose.z : WALK_START.z;
+  if (!isWalkable(stickPoint, world)) {
     if (worldHasNoFloor(world)) {
-      return { pose: { x: point.x, z: point.z, yaw }, moving: false };
+      return finishStick(stickPoint.x, stickPoint.z, yaw, false);
     }
-    const rescued = nearestWalkable(point, world) ?? freeWalkSpot(world);
-    if (!rescued) return { pose: { x: point.x, z: point.z, yaw }, moving: false };
-    point = rescued;
+    const rescued = nearestWalkable(stickPoint, world) ?? freeWalkSpot(world);
+    if (!rescued) return finishStick(stickPoint.x, stickPoint.z, yaw, false);
+    stickPoint.x = rescued.x;
+    stickPoint.z = rescued.z;
   }
 
   const turn = Math.abs(clampUnit(stick.x)) < STICK_DEADZONE ? 0 : clampUnit(stick.x);
   const throttle =
     Math.abs(clampUnit(stick.y)) < STICK_DEADZONE ? 0 : clampUnit(stick.y);
   if (duration === 0 || (turn === 0 && throttle === 0)) {
-    return { pose: { x: point.x, z: point.z, yaw }, moving: false };
+    return finishStick(stickPoint.x, stickPoint.z, yaw, false);
   }
 
   // Slice a slow frame instead of throwing away the time past 50 ms.
@@ -687,8 +706,8 @@ export function applyStick(
     const dt = Math.min(MAX_FRAME_SECONDS, remaining);
     remaining -= dt;
     yaw -= turn * TURN_SPEED * dt;
-    point = moveSlice(point, yaw, throttle, dt, world);
+    moveSlice(stickPoint, yaw, throttle, dt, world);
   }
 
-  return { pose: { x: point.x, z: point.z, yaw }, moving: true };
+  return finishStick(stickPoint.x, stickPoint.z, yaw, true);
 }

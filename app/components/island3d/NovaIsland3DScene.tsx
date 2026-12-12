@@ -3,6 +3,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,10 +33,12 @@ import {
   ISLAND_GROUP_YAW,
   SHORE_LIFT,
   blockersOutsideLanes,
+  setApproachLaneShift,
   shoreOverviewPose,
   shoreWalkLayout,
   type ShoreOverviewPose,
 } from "../../_lib/islandBridges";
+import { ISLAND_BASE_NAME } from "../../_lib/shoreClearance";
 import { habitatComment, HABITAT_LEVEL, HABITAT_WALKS, LEGENDARY_VISITS } from "../../_lib/habitatVisit";
 import { useStreak } from "../../context/StreakContext";
 import type {Interest} from "../../_lib/discoveryModel";
@@ -1460,6 +1463,7 @@ function IslandBase({
 }) {
   return (
     <group
+      name={ISLAND_BASE_NAME}
       onClick={(event) => {
         event.stopPropagation();
         onDeselect?.();
@@ -14150,6 +14154,10 @@ export default function NovaIsland3DScene({
   const walkRef = useRef<IslandWalkControl>(createIslandWalkControl());
   const walkWorldRef = useRef<WalkWorld>(makeWalkWorld());
   const [shoreClear, setShoreClear] = useState(false);
+  useLayoutEffect(() => {
+    setApproachLaneShift(districtIds.length > 0);
+    return () => setApproachLaneShift(false);
+  }, [districtIds]);
   // Phase 3 can set locked. Every district on screen is open in this phase.
   const shoreLayout = useMemo(
     () =>

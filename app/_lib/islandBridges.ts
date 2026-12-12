@@ -63,8 +63,12 @@ export const SHORE_LIFT = WALK_GROUND_Y - DISTRICT_GRASS_TOP;
  */
 export const BRIDGE_MOUTH_RADIUS = 28;
 
-/** Deck corridor checked for unexpected meshes. Starts outside the grass disk. */
-export const DECK_CLEARANCE_MIN_X = 30.35;
+/**
+ * Deck corridor checked for unexpected meshes. The island group's yaw of -0.08
+ * grows the grass cylinder's world box to about x = +/-32.3, so the corridor
+ * starts past that box. The island base is also skipped by name.
+ */
+export const DECK_CLEARANCE_MIN_X = 33;
 
 const SHORE_FEATURES: readonly { x: number; z: number; radius: number; minStage: number; id: string }[] = [
   // Trunk sits at local (-1.14, -0.32) in DistrictShore's landscape.
@@ -178,6 +182,13 @@ export function approachLane(): WalkBridge {
 
 const APPROACH_LANE = approachLane();
 
+/** New placements slide off the mouth only while a district shore is on screen. */
+let approachShiftEnabled = false;
+
+export function setApproachLaneShift(enabled: boolean): void {
+  approachShiftEnabled = enabled;
+}
+
 /**
  * True when a round footprint leaves no passable gap on the lane.
  * A default decoration (radius 0.8) on the centerline does this.
@@ -208,6 +219,7 @@ export function placementOffApproachLane(
   z: number,
   radius: number
 ): WalkPoint {
+  if (!approachShiftEnabled) return { x, z };
   if (!closesBridgeLane(x, z, radius, [APPROACH_LANE])) return { x, z };
   const dx = APPROACH_LANE.to.x - APPROACH_LANE.from.x;
   const dz = APPROACH_LANE.to.z - APPROACH_LANE.from.z;

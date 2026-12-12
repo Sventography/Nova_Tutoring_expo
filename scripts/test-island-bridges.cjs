@@ -20,7 +20,7 @@ function load(filename) {
   const exports = {};
   const dirname = path.dirname(filename);
   new Function("exports", "require", output.outputText)(exports, (name) => {
-    if (!name.startsWith(".")) throw new Error("unexpected import " + name);
+    if (!name.startsWith(".")) return require(name);
     const resolved = path.resolve(dirname, name.endsWith(".ts") ? name : name + ".ts");
     return load(resolved);
   });
@@ -39,6 +39,8 @@ const scene = fs.readFileSync(
   "utf8"
 );
 assert.match(scene, /ISLAND_GROUP_YAW/);
+assert.match(scene, /ISLAND_BASE_NAME/);
+assert.match(scene, /setApproachLaneShift/);
 assert.match(scene, /shoreWalkLayout/);
 assert.match(scene, /locked:\s*false/);
 assert.equal(walk.IOS_WALK_FPS, 30);
@@ -76,7 +78,8 @@ function steer(world, start, goal, frames) {
   };
   let traveled = 0;
   for (let step = 0; step < frames; step += 1) {
-    const before = pose;
+    const beforeX = pose.x;
+    const beforeZ = pose.z;
     pose = walk.applyStick(
       { x: pose.x, z: pose.z, yaw: walk.yawToward(pose, goal) },
       { x: 0, y: 1 },
@@ -84,7 +87,7 @@ function steer(world, start, goal, frames) {
       world
     ).pose;
     assert.equal(walk.isWalkable(pose, world), true, "left the walkable ground");
-    const hop = Math.hypot(pose.x - before.x, pose.z - before.z);
+    const hop = Math.hypot(pose.x - beforeX, pose.z - beforeZ);
     assert.ok(hop <= walk.WALK_SPEED * 0.05 + 0.02, "step jumped " + hop);
     traveled += hop;
     if (Math.hypot(pose.x - goal.x, pose.z - goal.z) < 0.45) break;
@@ -139,10 +142,11 @@ for (const ids of sets) {
   let straight = { x: origin.x, z: origin.z, yaw: walk.yawToward(origin, far) };
   let along = 0;
   for (let step = 0; step < 80; step += 1) {
-    const before = straight;
+    const beforeX = straight.x;
+    const beforeZ = straight.z;
     straight = walk.applyStick(straight, { x: 0, y: 1 }, 0.05, world).pose;
     assert.equal(walk.isWalkable(straight, world), true);
-    const hop = Math.hypot(straight.x - before.x, straight.z - before.z);
+    const hop = Math.hypot(straight.x - beforeX, straight.z - beforeZ);
     assert.ok(hop <= walk.WALK_SPEED * 0.05 + 0.02);
     const nextAlong = Math.hypot(straight.x, straight.z);
     assert.ok(nextAlong + 1e-4 >= along, "centerline walk reversed");
@@ -190,10 +194,11 @@ for (const ids of sets) {
   let pose = start;
   let traveled = 0;
   for (let step = 0; step < 40; step += 1) {
-    const before = pose;
+    const beforeX = pose.x;
+    const beforeZ = pose.z;
     pose = walk.applyStick(pose, { x: 0, y: 1 }, 0.05, world).pose;
     assert.equal(walk.isWalkable(pose, world), true);
-    const hop = Math.hypot(pose.x - before.x, pose.z - before.z);
+    const hop = Math.hypot(pose.x - beforeX, pose.z - beforeZ);
     assert.ok(hop <= walk.WALK_SPEED * 0.05 + 0.02);
     traveled += hop;
   }
@@ -434,8 +439,8 @@ const round = bridges.islandLocalToWorld(bridges.worldToIslandLocal({ x: 76, z: 
 assert.ok(Math.abs(round.x - 76) < 1e-6);
 assert.ok(Math.abs(round.z) < 1e-6);
 
-assert.ok(bridges.DISTRICT_SHORE_X - 6.2 - bridges.DECK_CLEARANCE_MIN_X > 42);
-assert.ok(bridges.DECK_CLEARANCE_MIN_X > 30 && bridges.DECK_CLEARANCE_MIN_X < 31);
+assert.ok(bridges.DISTRICT_SHORE_X - 6.2 - bridges.DECK_CLEARANCE_MIN_X > 40);
+assert.ok(bridges.DECK_CLEARANCE_MIN_X >= 33);
 
 // A default decoration on the mouth must not seal the lane.
 {
@@ -443,7 +448,13 @@ assert.ok(bridges.DECK_CLEARANCE_MIN_X > 30 && bridges.DECK_CLEARANCE_MIN_X < 31
   const span = Math.hypot(ray.x, ray.z);
   const mouth = { x: (ray.x / span) * bridges.BRIDGE_MOUTH_RADIUS, z: (ray.z / span) * bridges.BRIDGE_MOUTH_RADIUS };
   assert.equal(bridges.closesBridgeLane(mouth.x, mouth.z, 0.8), true);
+  bridges.setApproachLaneShift(false);
+  const held = bridges.placementOffApproachLane(mouth.x, mouth.z, 0.8);
+  assert.equal(held.x, mouth.x);
+  assert.equal(held.z, mouth.z);
+  bridges.setApproachLaneShift(true);
   const shifted = bridges.placementOffApproachLane(mouth.x, mouth.z, 0.8);
+  bridges.setApproachLaneShift(false);
   assert.equal(bridges.closesBridgeLane(shifted.x, shifted.z, 0.8), false);
   const { layout } = worldFor(["music"], 1);
   const open = walk.makeWalkWorld(
@@ -552,11 +563,12 @@ assert.ok(bridges.DECK_CLEARANCE_MIN_X > 30 && bridges.DECK_CLEARANCE_MIN_X < 31
   assert.equal(walk.isWalkable(pose, world), true);
   let traveled = 0;
   for (let step = 0; step < 400; step += 1) {
-    const before = pose;
+    const beforeX = pose.x;
+    const beforeZ = pose.z;
     const moved = walk.applyStick(pose, { x: 0, y: 1 }, 0.05, world);
     pose = moved.pose;
     assert.equal(walk.isWalkable(pose, world), true);
-    const hop = Math.hypot(pose.x - before.x, pose.z - before.z);
+    const hop = Math.hypot(pose.x - beforeX, pose.z - beforeZ);
     assert.ok(hop <= walk.WALK_SPEED * 0.05 + 0.02, "rim step jumped");
     traveled += hop;
   }
@@ -596,19 +608,20 @@ assert.ok(bridges.DECK_CLEARANCE_MIN_X > 30 && bridges.DECK_CLEARANCE_MIN_X < 31
         };
         let sawLane = false;
         for (let step = 0; step < 180; step += 1) {
-          const before = pose;
+          const beforeX = pose.x;
+          const beforeZ = pose.z;
           const goal = {
             x: dir.x * (Math.hypot(pose.x, pose.z) + 6),
             z: dir.z * (Math.hypot(pose.x, pose.z) + 6),
           };
           pose = walk.applyStick(
-            { x: pose.x, z: pose.z, yaw: walk.yawToward(pose, goal) + bias * 0.15 },
+            { x: beforeX, z: beforeZ, yaw: walk.yawToward(pose, goal) + bias * 0.15 },
             { x: 0, y: 1 },
             0.05,
             world
           ).pose;
           if (!walk.isWalkable(pose, world)) offGround += 1;
-          const hop = Math.hypot(pose.x - before.x, pose.z - before.z);
+          const hop = Math.hypot(pose.x - beforeX, pose.z - beforeZ);
           if (hop > walk.WALK_SPEED * 0.05 + 0.02) jumps += 1;
           if (walk.distanceToSegment(pose, lane.from, lane.to) <= lane.halfWidth - walk.PLAYER_RADIUS) {
             if (Math.hypot(pose.x, pose.z) > 30) sawLane = true;
@@ -626,6 +639,41 @@ assert.ok(bridges.DECK_CLEARANCE_MIN_X > 30 && bridges.DECK_CLEARANCE_MIN_X < 31
   assert.equal(jumps, 0);
   assert.equal(requiredEntered, required, "missed the lane on " + (required - requiredEntered) + " of " + required);
   assert.ok(entered / attempts >= 0.85, "only " + entered + " of " + attempts + " approaches entered");
+}
+
+// The yawed disk and cone must miss the deck box, and a bare island stays shore-clear.
+{
+  const THREE = require("three");
+  const clearance = load(path.join(root, "app/_lib/shoreClearance.ts"));
+  const scene3 = new THREE.Scene();
+  const island = new THREE.Group();
+  island.name = clearance.ISLAND_BASE_NAME;
+  island.rotation.y = bridges.ISLAND_GROUP_YAW;
+  const disk = new THREE.Mesh(new THREE.CylinderGeometry(30, 29.3, 1.08));
+  disk.position.set(0, 0.15, 0);
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(29.3, 17.8));
+  cone.position.set(0, -8.25, 0);
+  cone.rotation.x = Math.PI;
+  island.add(disk, cone);
+  scene3.add(island);
+  const shore = new THREE.Group();
+  scene3.add(shore);
+  scene3.updateMatrixWorld(true);
+  for (const mesh of [disk, cone]) {
+    mesh.geometry.computeBoundingBox();
+    const box = mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+    assert.equal(clearance.hitsShoreParcel(box), false, mesh.geometry.type + " hits the deck");
+  }
+  assert.equal(clearance.sceneBlocksShore(scene3, shore), false, "default island blocked the shore");
+  const decoration = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 1.2));
+  decoration.position.set(50, 0.8, 0);
+  scene3.add(decoration);
+  scene3.updateMatrixWorld(true);
+  assert.equal(clearance.sceneBlocksShore(scene3, shore), true, "deck decoration was ignored");
+  scene3.remove(decoration);
+  island.add(decoration);
+  scene3.updateMatrixWorld(true);
+  assert.equal(clearance.sceneBlocksShore(scene3, shore), false, "base mesh counted as a decoration");
 }
 
 console.log("island bridge tests passed");

@@ -65,11 +65,12 @@ const slideStart = { x: 2.4, z: -1.5 + blockedReach + 0.15, yaw: walk.yawToward(
 let slid = slideStart;
 let slidSomewhere = false;
 for (let step = 0; step < 50; step += 1) {
-  const before = slid;
+  const beforeX = slid.x;
+  const beforeZ = slid.z;
   const moved = walk.applyStick(slid, { x: 0, y: 1 }, 0.05, library);
   slid = moved.pose;
   assert.ok(walk.isWalkable(slid, library));
-  if (Math.hypot(slid.x - before.x, slid.z - before.z) > 0.01) slidSomewhere = true;
+  if (Math.hypot(slid.x - beforeX, slid.z - beforeZ) > 0.01) slidSomewhere = true;
 }
 assert.equal(slidSomewhere, true);
 assert.ok(Math.hypot(slid.x - 0.2, slid.z + 1.5) >= blockedReach - 0.02);
@@ -129,12 +130,17 @@ const startPose = {
 };
 const parked = walk.applyStick(startPose, { x: 0.1, y: -0.1 }, 0.05, home);
 assert.equal(parked.moving, false);
-assert.deepEqual(parked.pose, startPose);
-const turned = walk.applyStick(parked.pose, { x: 1, y: 0 }, 0.05, home);
+assert.equal(parked.pose.x, startPose.x);
+assert.equal(parked.pose.z, startPose.z);
+assert.equal(parked.pose.yaw, startPose.yaw);
+const parkedX = parked.pose.x;
+const parkedZ = parked.pose.z;
+const parkedYaw = parked.pose.yaw;
+const turned = walk.applyStick({ x: parkedX, z: parkedZ, yaw: parkedYaw }, { x: 1, y: 0 }, 0.05, home);
 assert.equal(turned.moving, true);
-assert.ok(Math.abs(turned.pose.x - parked.pose.x) < 1e-9);
-assert.ok(Math.abs(turned.pose.z - parked.pose.z) < 1e-9);
-assert.ok(turned.pose.yaw < parked.pose.yaw);
+assert.ok(Math.abs(turned.pose.x - parkedX) < 1e-9);
+assert.ok(Math.abs(turned.pose.z - parkedZ) < 1e-9);
+assert.ok(turned.pose.yaw < parkedYaw);
 
 const forward = walk.forwardFromYaw(0);
 assert.ok(Math.abs(forward.x) < 1e-9);
