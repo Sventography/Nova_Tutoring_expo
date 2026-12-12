@@ -159,7 +159,8 @@ function normalizeRotation(value: number): number {
 
 function normalizeTransform(
   itemId: string,
-  input?: Partial<IslandDecorationTransform>
+  input?: Partial<IslandDecorationTransform>,
+  shiftLane = false
 ): IslandDecorationTransform {
   const item = ISLAND_DECORATION_CATALOG_BY_ID[itemId];
   const minScale = item?.minScale ?? 0.5;
@@ -175,12 +176,12 @@ function normalizeTransform(
   const x = Number.isFinite(rawX) ? rawX : 0;
   const z = Number.isFinite(rawZ) ? rawZ : 0;
   const next = clampIslandBuildPosition(x, z, scale, itemId);
-  const shifted = placementOffApproachLane(
-    next.x,
-    next.z,
-    decorationGroundRadius(itemId, scale)
-  );
-  const placed = clampIslandBuildPosition(shifted.x, shifted.z, scale, itemId);
+  const shifted = shiftLane
+    ? placementOffApproachLane(next.x, next.z, decorationGroundRadius(itemId, scale))
+    : next;
+  const placed = shiftLane
+    ? clampIslandBuildPosition(shifted.x, shifted.z, scale, itemId)
+    : next;
 
   return {
     x: placed.x,
@@ -309,7 +310,7 @@ function normalizeState(raw: unknown): DecorationState {
 
 function spawnTransform(itemId: string): IslandDecorationTransform {
   if (itemId === COLLECTOR_REWARD_ID) {
-    return normalizeTransform(itemId, { ...COLLECTOR_CASTLE_PREFERRED_GROUND, rotationY: 0 });
+    return normalizeTransform(itemId, { ...COLLECTOR_CASTLE_PREFERRED_GROUND, rotationY: 0 }, true);
   }
   const angle = Math.random() * Math.PI * 2;
   const radius = 1.2 + Math.random() * 4.2;
@@ -318,7 +319,7 @@ function spawnTransform(itemId: string): IslandDecorationTransform {
     x: Math.cos(angle) * radius,
     z: Math.sin(angle) * radius,
     rotationY: Math.random() * Math.PI * 2,
-  });
+  }, true);
 }
 
 // Local snapshots remember a layout, never the right to own this unique reward.
@@ -875,7 +876,21 @@ export function IslandDecorationProvider({ children }: { children: ReactNode }) 
         const p = state.placements.find((item) => item.placementId === id);
         if (!p) return false;
         if (!canUseItem(p.itemId)) return false;
-        const next = normalizeTransform(p.itemId, { ...p.transform, ...transform });
+        const normalized = normalizeTransform(p.itemId, { ...p.transform, ...transform });
+        const moving = transform.x !== undefined || transform.z !== undefined;
+        const shifted = moving
+          ? placementOffApproachLane(
+              normalized.x,
+              normalized.z,
+              decorationGroundRadius(p.itemId, normalized.scale)
+            )
+          : normalized;
+        const clamped = moving
+          ? clampIslandBuildPosition(shifted.x, shifted.z, normalized.scale, p.itemId)
+          : null;
+        const next = clamped
+          ? { ...normalized, x: clamped.x, z: clamped.z }
+          : normalized;
         const castle = state.placements.find((item) => item.itemId === COLLECTOR_REWARD_ID && item.placementId !== id);
         if (p.itemId === COLLECTOR_REWARD_ID || (castle && collectorVerifiedRef.current)) {
           const obstacles = p.itemId === COLLECTOR_REWARD_ID

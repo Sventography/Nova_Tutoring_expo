@@ -14759,7 +14759,7 @@ const selectLegendary =
 
                 if (pinch > 0 && s.pinchDistance > 0) {
                   const ratio = pinch / s.pinchDistance;
-                  const maxDistance = shoreFrameRef.current ? 180 : 90;
+                  const maxDistance = shoreFrameRef.current ? 150 : 90;
                   controlsRef.current.desiredDistance =
                     clamp(s.distance / Math.pow(ratio, 0.82), 6.5, maxDistance);
                 }

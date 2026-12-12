@@ -241,7 +241,22 @@ for (const ids of sets) {
     );
   }
 
-  const back = steer(world, pose, localOf({ x: 24, z: 0 }), 500);
+  const span = Math.hypot(pad.x, pad.z) || 1;
+  const ux = pad.x / span;
+  const uz = pad.z / span;
+  let gate = null;
+  for (const sign of [1, -1]) {
+    const point = {
+      x: pad.x - ux * 0.85 + -uz * 0.75 * sign,
+      z: pad.z - uz * 0.85 + ux * 0.75 * sign,
+    };
+    if (walk.isWalkable(point, world)) {
+      gate = point;
+      break;
+    }
+  }
+  assert.ok(gate, "no clear exit beside the trunk");
+  const back = steer(world, gate, localOf({ x: 24, z: 0 }), 500);
   assert.ok(Math.hypot(back.pose.x, back.pose.z) < 26, "could not leave the pad for home");
 
   const gap = {
@@ -375,9 +390,9 @@ function framePoints(includeLegendaries) {
 
 for (const legendaries of [false, true]) {
   const pose = bridges.shoreOverviewPose(legendaries);
-  assert.ok(pose.distance <= 180, "pinch zoom would clamp this overview");
+  assert.ok(pose.distance <= 150, "pinch zoom would clamp this overview");
   assert.ok(pose.polar <= 1.34 && pose.polar >= 0.38);
-  assert.equal(pose.far, 420);
+  assert.equal(pose.far, 400);
   assert.ok(pose.fogNear >= 50 && pose.fogNear <= 120);
   assert.ok(pose.fogFar > pose.distance + 80, "fog swallows the far disk");
   assert.ok(pose.fogFar < pose.distance * 3, "fog never catches the long span");
@@ -385,8 +400,12 @@ for (const legendaries of [false, true]) {
     const ndc = maxNdc(pose, framePoints(legendaries), aspect);
     assert.ok(ndc < 0.96, "overview clips the world " + ndc + " legendaries=" + legendaries);
   }
-  const portrait = maxNdc(pose, diskRim(), 0.46);
-  assert.ok(portrait < 0.98, "portrait clips the disk " + portrait + " legendaries=" + legendaries);
+  const portrait = maxNdc(pose, portraitFrame(), 0.46);
+  if (!legendaries) {
+    assert.ok(portrait >= 0.92 && portrait <= 0.95, "portrait margin " + portrait);
+  } else {
+    assert.ok(portrait < 0.98, "portrait clips disk and shores " + portrait);
+  }
 }
 
 function diskRim() {
@@ -397,6 +416,17 @@ function diskRim() {
     points.push({ x: Math.cos(angle) * 30, y: 2.2, z: Math.sin(angle) * 30 });
   }
   points.push({ x: 0, y: 1, z: 0 });
+  return points;
+}
+
+function portraitFrame() {
+  const points = diskRim();
+  for (let index = 0; index < 3; index += 1) {
+    const plot = bridges.districtWorldPoint(index);
+    points.push({ x: plot.x, y: bridges.SHORE_LIFT + 2.4, z: plot.z });
+    points.push({ x: plot.x, y: bridges.SHORE_LIFT + 0.4, z: plot.z + 1.8 });
+    points.push({ x: plot.x, y: bridges.SHORE_LIFT + 0.4, z: plot.z - 1.8 });
+  }
   return points;
 }
 
@@ -434,6 +464,66 @@ assert.ok(bridges.DECK_CLEARANCE_MIN_X > 30 && bridges.DECK_CLEARANCE_MIN_X < 31
   assert.equal(walk.isWalkable(back, home), true);
   assert.ok(Math.hypot(back.x, back.z) <= walk.HOME_PAD.radius - walk.PLAYER_RADIUS + 1e-6);
   assert.ok(Math.hypot(back.x - walk.WALK_START.x, back.z - walk.WALK_START.z) > 8);
+}
+
+// A spot just beside the lane should use the nearby ring, not the far disk hit.
+{
+  const { world } = worldFor(["music"], 1);
+  const ray = localOf({ x: 1, z: 0 });
+  const span = Math.hypot(ray.x, ray.z);
+  const ux = ray.x / span;
+  const uz = ray.z / span;
+  const beside = { x: ux * 40 + -uz * 1.5, z: uz * 40 + ux * 1.5 };
+  const rescued = walk.nearestWalkable(beside, world);
+  assert.ok(rescued);
+  const distance = Math.hypot(rescued.x - beside.x, rescued.z - beside.z);
+  assert.ok(Math.abs(distance - 1.05) < 0.08, "beside-lane rescue was " + distance);
+  assert.equal(walk.isWalkable(rescued, world), true);
+}
+
+// Every walkable cell on a plot stays connected to the lane. No sealed pockets.
+{
+  const step = 0.35;
+  for (const level of [1, 3, 6, 10]) {
+    const { layout, world } = worldFor(["music"], level);
+    const pad = layout.pads[0];
+    const lane = layout.bridges[0];
+    const limit = pad.radius - walk.PLAYER_RADIUS;
+    const cells = [];
+    for (let ix = -limit; ix <= limit + 1e-6; ix += step) {
+      for (let iz = -limit; iz <= limit + 1e-6; iz += step) {
+        if (ix * ix + iz * iz > limit * limit) continue;
+        const point = { x: pad.x + ix, z: pad.z + iz };
+        if (walk.isWalkable(point, world)) cells.push(point);
+      }
+    }
+    const key = (point) => Math.round(point.x / step) + ":" + Math.round(point.z / step);
+    const seen = new Set();
+    const queue = [];
+    for (const cell of cells) {
+      if (walk.distanceToSegment(cell, lane.from, lane.to) > lane.halfWidth - walk.PLAYER_RADIUS + 0.05) {
+        continue;
+      }
+      seen.add(key(cell));
+      queue.push(cell);
+    }
+    assert.ok(queue.length > 0, "lane does not meet the pad at level " + level);
+    const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    for (let index = 0; index < queue.length; index += 1) {
+      const current = queue[index];
+      for (const [dx, dz] of neighbors) {
+        const next = { x: current.x + dx * step, z: current.z + dz * step };
+        const id = key(next);
+        if (seen.has(id)) continue;
+        if (Math.hypot(next.x - pad.x, next.z - pad.z) > limit + 0.05) continue;
+        if (!walk.isWalkable(next, world)) continue;
+        seen.add(id);
+        queue.push(next);
+      }
+    }
+    const sealed = cells.filter((cell) => !seen.has(key(cell)));
+    assert.equal(sealed.length, 0, "sealed pockets at level " + level + ": " + sealed.length);
+  }
 }
 
 // Trees, houses, and the resident on a shore pad are solid.

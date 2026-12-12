@@ -540,16 +540,21 @@ export function nearestWalkable(
       bestZ = found.z;
     }
   }
-  if (best < Infinity) return { x: bestX, z: bestZ };
   for (let radius = 0.35; radius <= 10; radius += 0.35) {
+    if (radius >= best) break;
     const samples = Math.max(12, Math.ceil((2 * Math.PI * radius) / 0.35));
     for (let index = 0; index < samples; index += 1) {
       const angle = (index / samples) * Math.PI * 2;
       probe.x = origin.x + Math.cos(angle) * radius;
       probe.z = origin.z + Math.sin(angle) * radius;
-      if (isWalkable(probe, world)) return { x: probe.x, z: probe.z };
+      if (!isWalkable(probe, world)) continue;
+      best = radius;
+      bestX = probe.x;
+      bestZ = probe.z;
+      break;
     }
   }
+  if (best < Infinity) return { x: bestX, z: bestZ };
   if (isWalkable(WALK_START, world)) return { x: WALK_START.x, z: WALK_START.z };
   return null;
 }

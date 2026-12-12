@@ -67,12 +67,13 @@ export const BRIDGE_MOUTH_RADIUS = 28;
 export const DECK_CLEARANCE_MIN_X = 30.35;
 
 const SHORE_FEATURES: readonly { x: number; z: number; radius: number; minStage: number; id: string }[] = [
-  { id: "tree", x: -1.15, z: -0.9, radius: 0.36, minStage: 1 },
-  { id: "resident", x: -0.15, z: 0.9, radius: 0.28, minStage: 1 },
-  { id: "exhibit", x: 0.4, z: 0.95, radius: 0.4, minStage: 1 },
-  { id: "house", x: 0.9, z: -0.7, radius: 0.38, minStage: 2 },
-  { id: "wing", x: -0.55, z: -0.95, radius: 0.4, minStage: 3 },
-  { id: "tower", x: 0.2, z: -1.15, radius: 0.36, minStage: 4 },
+  // Trunk sits at local (-1.14, -0.32) in DistrictShore's landscape.
+  { id: "tree", x: -1.15, z: -0.32, radius: 0.22, minStage: 1 },
+  { id: "resident", x: -0.15, z: 0.95, radius: 0.26, minStage: 1 },
+  { id: "exhibit", x: 0.55, z: 1.0, radius: 0.36, minStage: 1 },
+  { id: "house", x: 0.95, z: -0.85, radius: 0.34, minStage: 2 },
+  { id: "wing", x: 0.15, z: -1.2, radius: 0.32, minStage: 3 },
+  { id: "tower", x: 0.45, z: -1.15, radius: 0.3, minStage: 4 },
 ];
 
 const PLANK_THICKNESS = 0.09;
@@ -445,14 +446,14 @@ export function bridgeInstances(decks: readonly ShoreDeck[]): {
  */
 export function shoreOverviewPose(includeLegendaries: boolean): ShoreOverviewPose {
   return {
-    targetX: 28,
+    targetX: 36,
     targetY: 1,
-    targetZ: 0,
-    azimuth: 1.35,
-    polar: 1.05,
-    distance: includeLegendaries ? 176 : 168,
-    far: 420,
-    fogNear: 90,
-    fogFar: 360,
+    targetZ: -4,
+    azimuth: 1.7,
+    polar: 1,
+    distance: includeLegendaries ? 148 : 140,
+    far: 400,
+    fogNear: 72,
+    fogFar: 300,
   };
 }
