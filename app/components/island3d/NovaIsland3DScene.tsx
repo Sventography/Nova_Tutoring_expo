@@ -28,6 +28,14 @@ import {
 import ShoreClearance from "../../../features/adaptiveIsland/ShoreClearance";
 import DistrictShore from "../../../features/adaptiveIsland/DistrictShore";
 import {districts,DISTRICT_SHORE_X,stageAt,stageNames} from "../../../features/adaptiveIsland/districts";
+import {
+  ISLAND_GROUP_YAW,
+  SHORE_LIFT,
+  blockersOutsideLanes,
+  shoreOverviewPose,
+  shoreWalkLayout,
+  type ShoreOverviewPose,
+} from "../../_lib/islandBridges";
 import { habitatComment, HABITAT_LEVEL, HABITAT_WALKS, LEGENDARY_VISITS } from "../../_lib/habitatVisit";
 import { useStreak } from "../../context/StreakContext";
 import type {Interest} from "../../_lib/discoveryModel";
@@ -35,6 +43,7 @@ import * as THREE from "three";
 import ChibiResidentBody from "../../../components/island3d/ChibiResidentBody";
 import {
   DAILY_QUEST_STATION_BLOCKER,
+  HOME_PAD,
   ISLAND_WALK_FPS_ENABLED,
   LANDMARK_FOOTPRINTS,
   clearWalkStick,
@@ -49,6 +58,7 @@ import {
 } from "../../_lib/islandWalk";
 import { decorationGroundRadius } from "../../_lib/islandAutoPlacement";
 import IslandWalkRig from "./IslandWalkRig";
+import IslandShoreBridges from "./IslandShoreBridges";
 import WalkJoystick from "./WalkJoystick";
 import IslandWalkFps from "./IslandWalkFps";
 
@@ -649,10 +659,12 @@ function CameraRig({
   controlsRef,
   velocityRef,
   walkRef,
+  cameraFar = 100,
 }: {
   controlsRef: React.MutableRefObject<OrbitControlsState>;
   velocityRef: React.MutableRefObject<OrbitVelocityState>;
   walkRef: React.MutableRefObject<IslandWalkControl>;
+  cameraFar?: number;
 }) {
   const currentTarget =
     useRef(
@@ -664,6 +676,10 @@ function CameraRig({
 
   useFrame(
     ({ camera }, delta) => {
+      if (camera.far !== cameraFar) {
+        camera.far = cameraFar;
+        camera.updateProjectionMatrix();
+      }
       const walk = walkRef.current;
       if (walk.ownsCamera) return;
       if (walk.snap !== seenSnap.current) {
@@ -13340,6 +13356,9 @@ function IslandWorld({
   velocityRef,
   walkRef,
   walkWorldRef,
+  fogNear = 40,
+  fogFar = 110,
+  cameraFar = 100,
 }: {
   reduceResidentMotion: boolean;
   level: number;
@@ -13387,6 +13406,9 @@ function IslandWorld({
   velocityRef: React.MutableRefObject<OrbitVelocityState>;
   walkRef: React.MutableRefObject<IslandWalkControl>;
   walkWorldRef: React.MutableRefObject<WalkWorld>;
+  fogNear?: number;
+  fogFar?: number;
+  cameraFar?: number;
 }) {
   const builderEnabled =
     Array.isArray(
@@ -13416,8 +13438,8 @@ function IslandWorld({
         attach="fog"
         args={[
           palette.skyTop,
-          40,
-          110,
+          fogNear,
+          fogFar,
         ]}
       />
 
@@ -13568,7 +13590,7 @@ function IslandWorld({
       <group
         rotation={[
           0,
-          -0.08,
+          ISLAND_GROUP_YAW,
           0,
         ]}
       >
@@ -13774,15 +13796,16 @@ function IslandWorld({
         />
       </group>
 
-      <CameraRig
-        controlsRef={
-          controlsRef
-        }
-        velocityRef={
-          velocityRef
-        }
-        walkRef={walkRef}
-      />
+        <CameraRig
+          controlsRef={
+            controlsRef
+          }
+          velocityRef={
+            velocityRef
+          }
+          walkRef={walkRef}
+          cameraFar={cameraFar}
+        />
     </>
   );
 }
@@ -14013,16 +14036,34 @@ export default function NovaIsland3DScene({
     if (selectedLegendaryId) {
       return;
     }
+    if (!builderEditing && shoreFrameRef.current) {
+      return;
+    }
 
     controlsRef.current.desiredDistance =
       fullViewDistance;
   }, [
+    builderEditing,
     fullViewDistance,
     selectedLegendaryId,
   ]);
 
   useEffect(() => {
     if (selectedLegendaryId) {
+      return;
+    }
+
+    const frame = builderEditing ? null : shoreFrameRef.current;
+    if (frame) {
+      controlsRef.current.desiredTarget = [
+        frame.targetX,
+        frame.targetY,
+        frame.targetZ,
+      ];
+      controlsRef.current.desiredDistance = frame.distance;
+      controlsRef.current.desiredAzimuth = frame.azimuth;
+      controlsRef.current.desiredPolar = frame.polar;
+      velocityRef.current = { azimuth: 0, polar: 0 };
       return;
     }
 
@@ -14081,26 +14122,24 @@ export default function NovaIsland3DScene({
       []
     );
 
+  const shoreFrameRef = useRef<ShoreOverviewPose | null>(null);
+
   const resetView =
     useCallback(() => {
-      controlsRef.current.desiredTarget =
-        [
-          ...DEFAULT_TARGET,
-        ];
+      const frame = builderEditing ? null : shoreFrameRef.current;
+      controlsRef.current.desiredTarget = frame
+        ? [frame.targetX, frame.targetY, frame.targetZ]
+        : [...DEFAULT_TARGET];
 
-      controlsRef.current.desiredDistance =
-        builderEditing
-          ? Math.max(
-              fullViewDistance,
-              32
-            )
+      controlsRef.current.desiredDistance = frame
+        ? frame.distance
+        : builderEditing
+          ? Math.max(fullViewDistance, 32)
           : fullViewDistance;
 
-      controlsRef.current.desiredAzimuth =
-        0.58;
+      controlsRef.current.desiredAzimuth = frame ? frame.azimuth : 0.58;
 
-      controlsRef.current.desiredPolar =
-        0.98;
+      controlsRef.current.desiredPolar = frame ? frame.polar : 0.98;
 
       velocityRef.current = {
         azimuth: 0,
@@ -14110,6 +14149,24 @@ export default function NovaIsland3DScene({
 
   const walkRef = useRef<IslandWalkControl>(createIslandWalkControl());
   const walkWorldRef = useRef<WalkWorld>(makeWalkWorld());
+  const [shoreClear, setShoreClear] = useState(false);
+  // Phase 3 can set locked. Every district on screen is open in this phase.
+  const shoreLayout = useMemo(
+    () =>
+      shoreWalkLayout(
+        (shoreClear ? districtIds : []).map((id) => ({
+          id,
+          locked: false,
+        })),
+        level
+      ),
+    [districtIds, shoreClear, level]
+  );
+  const shorePose =
+    shoreClear && districtIds.length > 0
+      ? shoreOverviewPose(legendaryCompanionIds.length > 0)
+      : null;
+  shoreFrameRef.current = shorePose;
   const frameSamplesRef = useRef<number[]>([]);
   const wakeWalkRef = useRef<() => void>(() => {});
   const resetWalkKnobRef = useRef<() => void>(() => {});
@@ -14155,11 +14212,17 @@ export default function NovaIsland3DScene({
         Number.isFinite(item.radius) &&
         item.radius > 0
     );
-    return makeWalkWorld(
+    const laneFree = blockersOutsideLanes(
       [...obstacles.blockers, ...extras],
-      obstacles.solids
+      shoreLayout.bridges.length > 0 ? shoreLayout.bridges : []
     );
-  }, [builderPlacements, decorationPlacements, level, placedKeepsakes]);
+    return makeWalkWorld(
+      [...laneFree, ...shoreLayout.blockers],
+      obstacles.solids,
+      shoreLayout.bridges,
+      [HOME_PAD, ...shoreLayout.pads]
+    );
+  }, [builderPlacements, decorationPlacements, level, placedKeepsakes, shoreLayout]);
   walkWorldRef.current = walkWorld;
 
   const wakeWalk = useCallback(() => {
@@ -14244,7 +14307,6 @@ export default function NovaIsland3DScene({
     control.activity = control.mode === "off" ? "ambient" : "idle";
   }, [sceneActive]);
 
-  const [shoreClear,setShoreClear]=useState(false);
   const wasAtShore=useRef(false);
   const focusIndex=focusedDistrict?districtIds.indexOf(focusedDistrict):-1;
   const shoreTarget=DISTRICT_SHORE_X+(focusIndex<0?(districtIds.length-1)/2-1:focusIndex-1)*4;
@@ -14254,10 +14316,25 @@ export default function NovaIsland3DScene({
   const portraitFit = viewportWidth > 0 ? Math.max(1, height / viewportWidth) : 1;
   const shoreDistance = focusIndex < 0 ? Math.min(28, overviewDistance * portraitFit) : 7.8;
   useEffect(()=>{
-    if(visitingShore && shoreClear){focusPosition([shoreTarget,0,0],shoreDistance);}
+    if(visitingShore && shoreClear){focusPosition([shoreTarget,SHORE_LIFT,0],shoreDistance);}
     else if(wasAtShore.current){resetView();}
     wasAtShore.current=visitingShore && shoreClear;
   },[visitingShore,shoreClear,shoreTarget,shoreDistance,focusPosition,resetView]);
+
+  const shorePoseKey = shorePose
+    ? `${shorePose.distance}:${shorePose.azimuth}:${districtIds.length}`
+    : "";
+  useEffect(() => {
+    const pose = shoreFrameRef.current;
+    if (!pose || visitingShore || builderEditing) return;
+    if (walkRef.current.ownsCamera) return;
+    const controls = controlsRef.current;
+    controls.desiredTarget = [pose.targetX, pose.targetY, pose.targetZ];
+    controls.desiredDistance = pose.distance;
+    controls.desiredAzimuth = pose.azimuth;
+    controls.desiredPolar = pose.polar;
+    velocityRef.current = { azimuth: 0, polar: 0 };
+  }, [shorePoseKey, visitingShore, builderEditing]);
 
   const selectMilestone =
     useCallback(
@@ -14682,8 +14759,9 @@ const selectLegendary =
 
                 if (pinch > 0 && s.pinchDistance > 0) {
                   const ratio = pinch / s.pinchDistance;
+                  const maxDistance = shoreFrameRef.current ? 150 : 90;
                   controlsRef.current.desiredDistance =
-                    clamp(s.distance / Math.pow(ratio, 0.82), 6.5, 90);
+                    clamp(s.distance / Math.pow(ratio, 0.82), 6.5, maxDistance);
                 }
 
                 velocityRef.current = { azimuth: 0, polar: 0 };
@@ -15051,7 +15129,7 @@ const selectLegendary =
             wakeRef={wakeWalkRef}
           />
         )}
-        {districtIds.length>0 && <ShoreClearance revision={[level,builderPlacements,decorationPlacements,placedKeepsakes,districtIds,legendaryCompanionIds,builderEditing]} onResult={setShoreClear}><DistrictShore ids={districtIds} level={level} activity={visitingShore&&residentMotion} celebrate={visitingShore&&construction} onExplore={visitingShore?onDistrictPress:undefined}/></ShoreClearance>}
+        {districtIds.length>0 && <ShoreClearance revision={[level,builderPlacements,decorationPlacements,placedKeepsakes,districtIds,legendaryCompanionIds,builderEditing]} onResult={setShoreClear}><DistrictShore ids={districtIds} level={level} activity={visitingShore&&residentMotion} celebrate={visitingShore&&construction} onExplore={visitingShore?onDistrictPress:undefined}/><IslandShoreBridges decks={shoreLayout.decks}/></ShoreClearance>}
         <IslandWorld
           reduceResidentMotion={reduceResidentMotion}
           level={level}
@@ -15143,6 +15221,9 @@ const selectLegendary =
           }
           walkRef={walkRef}
           walkWorldRef={walkWorldRef}
+          fogNear={shorePose ? shorePose.fogNear : 40}
+          fogFar={shorePose ? shorePose.fogFar : 110}
+          cameraFar={shorePose ? shorePose.far : 100}
         />
       </Canvas>
       ) : null}

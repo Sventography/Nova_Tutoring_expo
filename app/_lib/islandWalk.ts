@@ -1,10 +1,9 @@
 /**
- * Phase 1 walking on the current Nova island.
+ * Walking on the current Nova island.
  *
- * The home pad is the main grass disk. Bridges and extra pads are part of
- * the world description so a later phase can connect expansion islands
- * without rewriting movement. This module is pure: no React, no rendering,
- * no learner data.
+ * The home pad is the main grass disk. Shore pads and bridges are filled in
+ * by islandBridges.ts for the districts on screen. This module is pure:
+ * no React, no rendering, no learner data.
  */
 import { NOVA_MAIN_BUILD_RADIUS } from "./islandBuilderBounds";
 
@@ -393,16 +392,73 @@ export function distanceToSegment(
 
 export function hasGround(point: WalkPoint, world: WalkWorld): boolean {
   if (!finitePoint(point)) return false;
-  const onPad = world.pads.some((pad) => {
-    if (!Number.isFinite(pad.radius) || pad.radius <= PLAYER_RADIUS) return false;
-    return Math.hypot(point.x - pad.x, point.z - pad.z) <= pad.radius - PLAYER_RADIUS;
-  });
-  if (onPad) return true;
-  return world.bridges.some((bridge) => {
+  const pads = world.pads;
+  for (let index = 0; index < pads.length; index += 1) {
+    const pad = pads[index];
+    if (!Number.isFinite(pad.radius) || pad.radius <= PLAYER_RADIUS) continue;
+    const dx = point.x - pad.x;
+    const dz = point.z - pad.z;
+    const limit = pad.radius - PLAYER_RADIUS;
+    if (dx * dx + dz * dz <= limit * limit) return true;
+  }
+  const bridges = world.bridges;
+  for (let index = 0; index < bridges.length; index += 1) {
+    const bridge = bridges[index];
     const limit = bridge.halfWidth - PLAYER_RADIUS;
-    if (!Number.isFinite(limit) || limit <= 0) return false;
-    return distanceToSegment(point, bridge.from, bridge.to) <= limit;
-  });
+    if (!Number.isFinite(limit) || limit <= 0) continue;
+    if (distanceToSegment(point, bridge.from, bridge.to) <= limit) return true;
+  }
+  return false;
+}
+
+/** Reused by the slide and the substep probe. Never returned to callers. */
+const probe = { x: 0, z: 0 };
+
+/**
+ * Rotate the push off the wall in 6° steps, alternating sides.
+ * Both sides open at the same angle means a head-on hit, so stay put.
+ * Writes into `out` and does not allocate.
+ */
+function slideAlongEdge(
+  px: number,
+  pz: number,
+  vx: number,
+  vz: number,
+  world: WalkWorld,
+  out: WalkPoint
+): boolean {
+  const length = Math.hypot(vx, vz);
+  if (length < 1e-8) return false;
+  const ux = vx / length;
+  const uz = vz / length;
+  for (let turn = 1; turn <= 14; turn += 1) {
+    const angle = (turn * 6 * Math.PI) / 180;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const move = length * c;
+    const leftX = px + (ux * c - uz * s) * move;
+    const leftZ = pz + (ux * s + uz * c) * move;
+    probe.x = leftX;
+    probe.z = leftZ;
+    const leftOpen = isWalkable(probe, world);
+    const rightX = px + (ux * c + uz * s) * move;
+    const rightZ = pz + (-ux * s + uz * c) * move;
+    probe.x = rightX;
+    probe.z = rightZ;
+    const rightOpen = isWalkable(probe, world);
+    if (leftOpen && rightOpen) return false;
+    if (leftOpen) {
+      out.x = leftX;
+      out.z = leftZ;
+      return true;
+    }
+    if (rightOpen) {
+      out.x = rightX;
+      out.z = rightZ;
+      return true;
+    }
+  }
+  return false;
 }
 
 function hitsBlocker(point: WalkPoint, world: WalkWorld): boolean {
@@ -426,6 +482,41 @@ export function isWalkable(point: WalkPoint, world: WalkWorld): boolean {
   return hasGround(point, world) && !hitsBlocker(point, world);
 }
 
+const LANE_RESCUE_STEP = 0.45;
+
+/** First walkable sample from `from` toward a target, including a long shore lane. */
+function firstWalkableToward(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+  world: WalkWorld
+): WalkPoint | null {
+  const dx = toX - fromX;
+  const dz = toZ - fromZ;
+  const span = Math.hypot(dx, dz);
+  if (span < 1e-6) return null;
+  const steps = Math.ceil(span / LANE_RESCUE_STEP);
+  let bestX = 0;
+  let bestZ = 0;
+  let best = Infinity;
+  for (let index = 1; index <= steps; index += 1) {
+    const t = index / steps;
+    probe.x = fromX + dx * t;
+    probe.z = fromZ + dz * t;
+    if (!isWalkable(probe, world)) continue;
+    const distance = Math.hypot(probe.x - fromX, probe.z - fromZ);
+    if (distance < best) {
+      best = distance;
+      bestX = probe.x;
+      bestZ = probe.z;
+    }
+    break;
+  }
+  if (best === Infinity) return null;
+  return { x: bestX, z: bestZ };
+}
+
 export function nearestWalkable(
   point: WalkPoint,
   world: WalkWorld
@@ -434,17 +525,36 @@ export function nearestWalkable(
     return { x: point.x, z: point.z };
   }
   const origin = finitePoint(point) ? point : WALK_START;
+  let bestX = 0;
+  let bestZ = 0;
+  let best = Infinity;
+  const pads = world.pads;
+  for (let index = 0; index < pads.length; index += 1) {
+    const pad = pads[index];
+    const found = firstWalkableToward(origin.x, origin.z, pad.x, pad.z, world);
+    if (!found) continue;
+    const distance = Math.hypot(found.x - origin.x, found.z - origin.z);
+    if (distance < best) {
+      best = distance;
+      bestX = found.x;
+      bestZ = found.z;
+    }
+  }
   for (let radius = 0.35; radius <= 10; radius += 0.35) {
+    if (radius >= best) break;
     const samples = Math.max(12, Math.ceil((2 * Math.PI * radius) / 0.35));
     for (let index = 0; index < samples; index += 1) {
       const angle = (index / samples) * Math.PI * 2;
-      const candidate = {
-        x: origin.x + Math.cos(angle) * radius,
-        z: origin.z + Math.sin(angle) * radius,
-      };
-      if (isWalkable(candidate, world)) return candidate;
+      probe.x = origin.x + Math.cos(angle) * radius;
+      probe.z = origin.z + Math.sin(angle) * radius;
+      if (!isWalkable(probe, world)) continue;
+      best = radius;
+      bestX = probe.x;
+      bestZ = probe.z;
+      break;
     }
   }
+  if (best < Infinity) return { x: bestX, z: bestZ };
   if (isWalkable(WALK_START, world)) return { x: WALK_START.x, z: WALK_START.z };
   return null;
 }
@@ -507,19 +617,40 @@ function moveSlice(
   const dx = forward.x * distance;
   const dz = forward.z * distance;
   const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MAX_SUBSTEP));
-  let nextPoint = point;
+  const stepX = dx / steps;
+  const stepZ = dz / steps;
+  let x = point.x;
+  let z = point.z;
   for (let step = 0; step < steps; step += 1) {
-    const next = { x: nextPoint.x + dx / steps, z: nextPoint.z + dz / steps };
-    if (isWalkable(next, world)) {
-      nextPoint = next;
+    const nextX = x + stepX;
+    const nextZ = z + stepZ;
+    probe.x = nextX;
+    probe.z = nextZ;
+    if (isWalkable(probe, world)) {
+      x = nextX;
+      z = nextZ;
       continue;
     }
-    const alongX = { x: next.x, z: nextPoint.z };
-    const alongZ = { x: nextPoint.x, z: next.z };
-    if (isWalkable(alongX, world)) nextPoint = alongX;
-    else if (isWalkable(alongZ, world)) nextPoint = alongZ;
+    probe.x = nextX;
+    probe.z = z;
+    if (isWalkable(probe, world)) {
+      x = nextX;
+      continue;
+    }
+    probe.x = x;
+    probe.z = nextZ;
+    if (isWalkable(probe, world)) {
+      z = nextZ;
+      continue;
+    }
+    if (slideAlongEdge(x, z, stepX, stepZ, world, probe)) {
+      x = probe.x;
+      z = probe.z;
+    }
   }
-  return nextPoint;
+  point.x = x;
+  point.z = z;
+  return point;
 }
 
 export function applyStick(

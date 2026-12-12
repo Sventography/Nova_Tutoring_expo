@@ -17,3 +17,9 @@ export const stageNames=["Seed","Growing","Thriving","Landmark"] as const;
 // Retain the prototype's first two upgrades. Level 10 already exists in Island progression.
 export function stageAt(level:number) {return level>=10?4:level>=6?3:level>=3?2:1;}
 export const DISTRICT_SHORE_X=80;
+/** DistrictShore plot i sits at local x = (i - 1) * this. */
+export const DISTRICT_SLOT_SPACING = 4;
+/** Grass drum on each plot. Cylinder radius 0.5, scaled by twice this on X and Z. */
+export const DISTRICT_GRASS_RADIUS = 1.77;
+/** Top of that grass drum in shore-local Y. Center 0.01, height scale 0.055. */
+export const DISTRICT_GRASS_TOP = 0.0375;

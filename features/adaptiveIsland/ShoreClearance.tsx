@@ -1,11 +1,14 @@
 import React,{useLayoutEffect,useRef} from "react";
 import {Box3,Group,InstancedMesh,Matrix4,Mesh,Object3D,Vector3} from "three";
 import {useThree} from "../../components/islandFiber";
-import {DISTRICT_SHORE_X as x} from "./districts";
+import {SHORE_LIFT, DECK_CLEARANCE_MIN_X, DISTRICT_SHORE_X} from "../../app/_lib/islandBridges";
 
-// Reserve all three final-stage plots and both approach bridges, even for one interest.
-// Zero ownership mutations: an unexpected mesh in this parcel defers the whole shore.
-const parcel=new Box3(new Vector3(x-6.2,-.6,-2.2),new Vector3(x+6.2,3.2,2.2));
+// Plots at the shore, plus the deck corridor back toward the main disk.
+// The corridor starts outside the grass cylinder so the island itself does not defer the shore.
+// Bridge meshes are children of this group and are skipped. Anything else in either box defers the shore.
+const plot=new Box3(new Vector3(DISTRICT_SHORE_X-6.2,-.6,-2.2),new Vector3(DISTRICT_SHORE_X+6.2,3.2,2.2));
+const deck=new Box3(new Vector3(DECK_CLEARANCE_MIN_X,-.6,-2.2),new Vector3(DISTRICT_SHORE_X-6.2,3.2,2.2));
+function hitsParcel(box:Box3){return plot.intersectsBox(box)||deck.intersectsBox(box);}
 export default function ShoreClearance({children,revision,onResult}:{
  children:React.ReactNode;revision:readonly unknown[];onResult:(clear:boolean)=>void;
 }){
@@ -27,9 +30,9 @@ export default function ShoreClearance({children,revision,onResult}:{
     if(node instanceof InstancedMesh){
      for(let i=0;clear&&i<node.count;i++){
        node.getMatrixAt(i,instance);
-       if(parcel.intersectsBox(bounds.copy(g.boundingBox).applyMatrix4(instance).applyMatrix4(node.matrixWorld)))clear=false;
+       if(hitsParcel(bounds.copy(g.boundingBox).applyMatrix4(instance).applyMatrix4(node.matrixWorld)))clear=false;
      }
-    }else if(parcel.intersectsBox(bounds.copy(g.boundingBox).applyMatrix4(node.matrixWorld)))clear=false;
+    }else if(hitsParcel(bounds.copy(g.boundingBox).applyMatrix4(node.matrixWorld)))clear=false;
    });
   } catch {
    clear=false;
@@ -37,5 +40,5 @@ export default function ShoreClearance({children,revision,onResult}:{
   shore.visible=clear;
   onResult(clear);
  },[scene,onResult,...revision]);
- return <group ref={root} position={[x,0,0]}>{children}</group>;
+ return <group ref={root} position={[DISTRICT_SHORE_X,SHORE_LIFT,0]}>{children}</group>;
 }

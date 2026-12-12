@@ -4,7 +4,7 @@ import { useFrame,useThree } from "../../components/islandFiber";
 import ChibiHead from "../../components/island3d/ChibiHead";
 import {mergePaintedParts,type PaintedPart} from "../../components/island3d/chibiGeometry";
 import type { Interest } from "../../app/_lib/discoveryModel";
-import { districts,stageAt } from "./districts";
+import { districts,stageAt,DISTRICT_GRASS_RADIUS,DISTRICT_SLOT_SPACING } from "./districts";
 
 type Vec=[number,number,number];
 type Shape="box"|"ball"|"ring"|"cone"|"drum";
@@ -116,7 +116,7 @@ function Resident({id,arm}:{id:Interest;arm:React.RefObject<Group|null>}){
 function Landscape({id}:{id:Interest}){
  const tint=districts[id].color;
  const parts=useMemo<Part[]>(()=>[
-  ["drum",[0,-.20,0],[3.45,.43,3.45],"#8e7866"],["drum",[0,.01,0],[3.54,.055,3.54],"#a1b783"],
+  ["drum",[0,-.20,0],[3.45,.43,3.45],"#8e7866"],["drum",[0,.01,0],[DISTRICT_GRASS_RADIUS*2,.055,DISTRICT_GRASS_RADIUS*2],"#a1b783"],
   ["drum",[0,.04,.04],[1.52,.012,.97],"#829671"],["box",[0,.055,.42],[3.4,.028,.35],"#dfc9a3"],
   ["box",[.47,.061,-.10],[.31,.025,1],"#dfc9a3"],["drum",[-1.14,.37,-.32],[.16,.68,.16],"#937756"],
   ["ball",[-1.24,.86,-.32],[.73,.86,.63],"#759376"],["ball",[-.98,.96,-.27],[.49,.56,.46],"#9cb582"],
@@ -152,6 +152,6 @@ function District({id,stage,activity,celebrate}:{id:Interest;stage:number;activi
  </group>;
 }
 export default function DistrictShore({ids,level,activity=false,celebrate=false,onExplore}:{ids:Interest[];level:number;activity?:boolean;celebrate?:boolean;onExplore?:(id:Interest)=>void}){
- return <group>{ids.map((id,i)=><group key={id} position={[(i-1)*4,0,0]} onClick={e=>{if(onExplore && e.delta<=5){e.stopPropagation();onExplore(id);}}}><District id={id} stage={stageAt(level)} activity={activity} celebrate={celebrate}/></group>)}
- {ids.slice(1).map((id,i)=><Model key={id} tint="#b19873" part={["box",[(i-.5)*4,.014,.42],[1.14,.11,.38]]}/>)}</group>;
+ return <group>{ids.map((id,i)=><group key={id} position={[(i-1)*DISTRICT_SLOT_SPACING,0,0]} onClick={e=>{if(onExplore && e.delta<=5){e.stopPropagation();onExplore(id);}}}><District id={id} stage={stageAt(level)} activity={activity} celebrate={celebrate}/></group>)}
+ {ids.slice(1).map((id,i)=><Model key={id} tint="#b19873" part={["box",[(i-.5)*DISTRICT_SLOT_SPACING,.014,.42],[1.14,.11,.38]]}/>)}</group>;
 }
