@@ -18,6 +18,7 @@ import {
   type IslandDecorationCatalogItem,
 } from "../_lib/islandDecorationCatalog";
 import { clampIslandBuildPosition } from "../_lib/islandBuilderBounds";
+import { placementOffApproachLane } from "../_lib/islandBridges";
 import { ARCHIVE_STAR_ID, getArchiveAwardDate } from "../_lib/archiveReward";
 import { COLLECTOR_REWARD_ID, fetchCollectorEntitlements } from "../_lib/collectorClient";
 import {
@@ -174,10 +175,16 @@ function normalizeTransform(
   const x = Number.isFinite(rawX) ? rawX : 0;
   const z = Number.isFinite(rawZ) ? rawZ : 0;
   const next = clampIslandBuildPosition(x, z, scale, itemId);
+  const shifted = placementOffApproachLane(
+    next.x,
+    next.z,
+    decorationGroundRadius(itemId, scale)
+  );
+  const placed = clampIslandBuildPosition(shifted.x, shifted.z, scale, itemId);
 
   return {
-    x: next.x,
-    z: next.z,
+    x: placed.x,
+    z: placed.z,
     rotationY: normalizeRotation(Number(input?.rotationY ?? 0)),
     scale,
   };

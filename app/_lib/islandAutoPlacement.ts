@@ -1,6 +1,7 @@
 // Collision-aware ground placement. Existing saved layouts are never moved.
 // Approximate circular footprints are intentionally conservative and cheap on mobile.
 import { NOVA_MAIN_BUILD_RADIUS, isIslandBuildPositionValid } from "./islandBuilderBounds";
+import { closesBridgeLane } from "./islandBridges";
 import { ISLAND_DECORATION_CATALOG_BY_ID } from "./islandDecorationCatalog";
 import { ISLAND_BUILDER_CATALOG_BY_ID } from "./islandBuilderCatalog";
 
@@ -57,7 +58,8 @@ export function findNearestFreeGround(
       const dx = x - o.x, dz = z - o.z;
       const separation = radius + o.radius + gap;
       return dx * dx + dz * dz >= separation * separation;
-    });
+    }) &&
+    !closesBridgeLane(x, z, radius);
   if (fits(preferred.x, preferred.z)) return { ...preferred };
   for (let distance = step; distance <= maxDistance; distance += step) {
     const samples = Math.max(12, Math.ceil(2 * Math.PI * distance / step));

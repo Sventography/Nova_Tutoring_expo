@@ -31,6 +31,7 @@ import {districts,DISTRICT_SHORE_X,stageAt,stageNames} from "../../../features/a
 import {
   ISLAND_GROUP_YAW,
   SHORE_LIFT,
+  blockersOutsideLanes,
   shoreOverviewPose,
   shoreWalkLayout,
   type ShoreOverviewPose,
@@ -658,10 +659,12 @@ function CameraRig({
   controlsRef,
   velocityRef,
   walkRef,
+  cameraFar = 100,
 }: {
   controlsRef: React.MutableRefObject<OrbitControlsState>;
   velocityRef: React.MutableRefObject<OrbitVelocityState>;
   walkRef: React.MutableRefObject<IslandWalkControl>;
+  cameraFar?: number;
 }) {
   const currentTarget =
     useRef(
@@ -673,6 +676,10 @@ function CameraRig({
 
   useFrame(
     ({ camera }, delta) => {
+      if (camera.far !== cameraFar) {
+        camera.far = cameraFar;
+        camera.updateProjectionMatrix();
+      }
       const walk = walkRef.current;
       if (walk.ownsCamera) return;
       if (walk.snap !== seenSnap.current) {
@@ -13351,6 +13358,7 @@ function IslandWorld({
   walkWorldRef,
   fogNear = 40,
   fogFar = 110,
+  cameraFar = 100,
 }: {
   reduceResidentMotion: boolean;
   level: number;
@@ -13400,6 +13408,7 @@ function IslandWorld({
   walkWorldRef: React.MutableRefObject<WalkWorld>;
   fogNear?: number;
   fogFar?: number;
+  cameraFar?: number;
 }) {
   const builderEnabled =
     Array.isArray(
@@ -13787,15 +13796,16 @@ function IslandWorld({
         />
       </group>
 
-      <CameraRig
-        controlsRef={
-          controlsRef
-        }
-        velocityRef={
-          velocityRef
-        }
-        walkRef={walkRef}
-      />
+        <CameraRig
+          controlsRef={
+            controlsRef
+          }
+          velocityRef={
+            velocityRef
+          }
+          walkRef={walkRef}
+          cameraFar={cameraFar}
+        />
     </>
   );
 }
@@ -14147,9 +14157,10 @@ export default function NovaIsland3DScene({
         (shoreClear ? districtIds : []).map((id) => ({
           id,
           locked: false,
-        }))
+        })),
+        level
       ),
-    [districtIds, shoreClear]
+    [districtIds, shoreClear, level]
   );
   const shorePose =
     shoreClear && districtIds.length > 0
@@ -14201,8 +14212,12 @@ export default function NovaIsland3DScene({
         Number.isFinite(item.radius) &&
         item.radius > 0
     );
-    return makeWalkWorld(
+    const laneFree = blockersOutsideLanes(
       [...obstacles.blockers, ...extras],
+      shoreLayout.bridges.length > 0 ? shoreLayout.bridges : []
+    );
+    return makeWalkWorld(
+      [...laneFree, ...shoreLayout.blockers],
       obstacles.solids,
       shoreLayout.bridges,
       [HOME_PAD, ...shoreLayout.pads]
@@ -14744,8 +14759,9 @@ const selectLegendary =
 
                 if (pinch > 0 && s.pinchDistance > 0) {
                   const ratio = pinch / s.pinchDistance;
+                  const maxDistance = shoreFrameRef.current ? 180 : 90;
                   controlsRef.current.desiredDistance =
-                    clamp(s.distance / Math.pow(ratio, 0.82), 6.5, 90);
+                    clamp(s.distance / Math.pow(ratio, 0.82), 6.5, maxDistance);
                 }
 
                 velocityRef.current = { azimuth: 0, polar: 0 };
@@ -15098,7 +15114,7 @@ const selectLegendary =
         camera={{
           fov: 46,
           near: 0.1,
-          far: 240,
+          far: 100,
           position: [
             7,
             8,
@@ -15207,6 +15223,7 @@ const selectLegendary =
           walkWorldRef={walkWorldRef}
           fogNear={shorePose ? shorePose.fogNear : 40}
           fogFar={shorePose ? shorePose.fogFar : 110}
+          cameraFar={shorePose ? shorePose.far : 100}
         />
       </Canvas>
       ) : null}

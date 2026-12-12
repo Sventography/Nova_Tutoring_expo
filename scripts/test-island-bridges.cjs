@@ -48,11 +48,19 @@ assert.equal(walk.MAX_FRAME_SECONDS, 0.05);
 assert.equal(walk.walkPaintIntervalMs("ios"), 1000 / 30);
 assert.equal(walk.walkPaintIntervalMs("android"), 1000 / 45);
 
-function worldFor(ids) {
-  const layout = bridges.shoreWalkLayout(ids.map((id) => ({ id, locked: false })));
+function worldFor(ids, level = 10) {
+  const layout = bridges.shoreWalkLayout(
+    ids.map((id) => ({ id, locked: false })),
+    level
+  );
   return {
     layout,
-    world: walk.makeWalkWorld([], [], layout.bridges, [walk.HOME_PAD, ...layout.pads]),
+    world: walk.makeWalkWorld(
+      layout.blockers,
+      [],
+      layout.bridges,
+      [walk.HOME_PAD, ...layout.pads]
+    ),
   };
 }
 
@@ -106,10 +114,12 @@ for (const ids of sets) {
   assert.ok(Math.hypot(pose.x - mouth.x, pose.z - mouth.z) < 0.5, "missed the bridge mouth");
 
   for (const pad of layout.pads) {
-    const outbound = steer(world, pose, pad, 500);
+    const outbound = steer(world, pose, pad, 800);
     pose = outbound.pose;
+    assert.ok(walk.isWalkable(pose, world), pad.id);
     assert.ok(
-      Math.hypot(pose.x - pad.x, pose.z - pad.z) < 0.5,
+      Math.hypot(pose.x - pad.x, pose.z - pad.z) <
+        pad.radius - walk.PLAYER_RADIUS + 0.05,
       "did not reach " + pad.id
     );
     assert.ok(outbound.traveled > 1);
@@ -199,12 +209,28 @@ for (const ids of sets) {
   const acrossLen = Math.hypot(across.x, across.z);
   const perp = { x: -across.z / acrossLen, z: across.x / acrossLen };
   const rim = bridges.DISTRICT_GRASS_RADIUS - walk.PLAYER_RADIUS - 0.05;
-  let pose = {
-    x: pad.x + perp.x * rim,
-    z: pad.z + perp.z * rim,
-    yaw: walk.yawToward(pad, { x: pad.x + perp.x, z: pad.z + perp.z }),
-  };
-  assert.equal(walk.isWalkable(pose, world), true);
+  let pose = null;
+  let bestAlign = Infinity;
+  for (let index = 0; index < 24; index += 1) {
+    const angle = (index / 24) * Math.PI * 2;
+    const outwardX = Math.cos(angle);
+    const outwardZ = Math.sin(angle);
+    const candidate = {
+      x: pad.x + outwardX * rim,
+      z: pad.z + outwardZ * rim,
+      yaw: walk.yawToward(pad, {
+        x: pad.x + outwardX,
+        z: pad.z + outwardZ,
+      }),
+    };
+    if (!walk.isWalkable(candidate, world)) continue;
+    const align = Math.abs(outwardX * across.x + outwardZ * across.z) / acrossLen;
+    if (align < bestAlign) {
+      bestAlign = align;
+      pose = candidate;
+    }
+  }
+  assert.ok(pose, "no open rim on the pad");
   for (let step = 0; step < 25; step += 1) {
     const moved = walk.applyStick(pose, { x: 0, y: 1 }, 0.05, world);
     pose = moved.pose;
@@ -349,17 +375,167 @@ function framePoints(includeLegendaries) {
 
 for (const legendaries of [false, true]) {
   const pose = bridges.shoreOverviewPose(legendaries);
-  assert.ok(pose.distance <= 90, "pinch zoom would clamp this overview");
+  assert.ok(pose.distance <= 180, "pinch zoom would clamp this overview");
   assert.ok(pose.polar <= 1.34 && pose.polar >= 0.38);
-  assert.equal(pose.far, 240);
+  assert.equal(pose.far, 420);
+  assert.ok(pose.fogNear >= 50 && pose.fogNear <= 120);
+  assert.ok(pose.fogFar > pose.distance + 80, "fog swallows the far disk");
+  assert.ok(pose.fogFar < pose.distance * 3, "fog never catches the long span");
   for (const aspect of [0.75, 1.55]) {
     const ndc = maxNdc(pose, framePoints(legendaries), aspect);
     assert.ok(ndc < 0.96, "overview clips the world " + ndc + " legendaries=" + legendaries);
   }
+  const portrait = maxNdc(pose, diskRim(), 0.46);
+  assert.ok(portrait < 0.98, "portrait clips the disk " + portrait + " legendaries=" + legendaries);
+}
+
+function diskRim() {
+  const points = [];
+  for (let index = 0; index < 16; index += 1) {
+    const angle = (index / 16) * Math.PI * 2;
+    points.push({ x: Math.cos(angle) * 30, y: 0.7, z: Math.sin(angle) * 30 });
+    points.push({ x: Math.cos(angle) * 30, y: 2.2, z: Math.sin(angle) * 30 });
+  }
+  points.push({ x: 0, y: 1, z: 0 });
+  return points;
 }
 
 const round = bridges.islandLocalToWorld(bridges.worldToIslandLocal({ x: 76, z: 0 }));
 assert.ok(Math.abs(round.x - 76) < 1e-6);
 assert.ok(Math.abs(round.z) < 1e-6);
+
+assert.ok(bridges.DISTRICT_SHORE_X - 6.2 - bridges.DECK_CLEARANCE_MIN_X > 42);
+assert.ok(bridges.DECK_CLEARANCE_MIN_X > 30 && bridges.DECK_CLEARANCE_MIN_X < 31);
+
+// A default decoration on the mouth must not seal the lane.
+{
+  const ray = localOf({ x: 1, z: 0 });
+  const span = Math.hypot(ray.x, ray.z);
+  const mouth = { x: (ray.x / span) * bridges.BRIDGE_MOUTH_RADIUS, z: (ray.z / span) * bridges.BRIDGE_MOUTH_RADIUS };
+  assert.equal(bridges.closesBridgeLane(mouth.x, mouth.z, 0.8), true);
+  const shifted = bridges.placementOffApproachLane(mouth.x, mouth.z, 0.8);
+  assert.equal(bridges.closesBridgeLane(shifted.x, shifted.z, 0.8), false);
+  const { layout } = worldFor(["music"], 1);
+  const open = walk.makeWalkWorld(
+    bridges.blockersOutsideLanes([{ id: "decor", x: mouth.x, z: mouth.z, radius: 0.8 }], layout.bridges),
+    [],
+    layout.bridges,
+    [walk.HOME_PAD, ...layout.pads]
+  );
+  assert.equal(walk.isWalkable(mouth, open), true, "decoration sealed the bridge mouth");
+}
+
+// Losing the shore mid-bridge projects back along the lane, not to the spawn.
+{
+  const stranded = localOf({ x: 52, z: 0 });
+  const home = walk.makeWalkWorld();
+  const back = walk.nearestWalkable(stranded, home);
+  assert.ok(back);
+  assert.equal(walk.isWalkable(back, home), true);
+  assert.ok(Math.hypot(back.x, back.z) <= walk.HOME_PAD.radius - walk.PLAYER_RADIUS + 1e-6);
+  assert.ok(Math.hypot(back.x - walk.WALK_START.x, back.z - walk.WALK_START.z) > 8);
+}
+
+// Trees, houses, and the resident on a shore pad are solid.
+{
+  const { layout, world } = worldFor(["music"], 10);
+  assert.ok(layout.blockers.length >= 4);
+  for (const blocker of layout.blockers) {
+    assert.equal(walk.isWalkable(blocker, world), false, blocker.id);
+  }
+  const pad = layout.pads[0];
+  let open = false;
+  for (let index = 0; index < 12; index += 1) {
+    const angle = (index / 12) * Math.PI * 2;
+    if (walk.isWalkable({
+      x: pad.x + Math.cos(angle) * 1.05,
+      z: pad.z + Math.sin(angle) * 1.05,
+    }, world)) open = true;
+  }
+  assert.equal(open, true, "pad still has a path around the buildings");
+}
+
+// Rim beside the mouth used to freeze: 30° samples missed the lane at yaw -0.08.
+{
+  const { world } = worldFor(["music"], 1);
+  let pose = { x: 28.65, z: -0.52, yaw: -1.07 };
+  assert.equal(walk.isWalkable(pose, world), true);
+  let traveled = 0;
+  for (let step = 0; step < 400; step += 1) {
+    const before = pose;
+    const moved = walk.applyStick(pose, { x: 0, y: 1 }, 0.05, world);
+    pose = moved.pose;
+    assert.equal(walk.isWalkable(pose, world), true);
+    const hop = Math.hypot(pose.x - before.x, pose.z - before.z);
+    assert.ok(hop <= walk.WALK_SPEED * 0.05 + 0.02, "rim step jumped");
+    traveled += hop;
+  }
+  assert.ok(traveled > 2, "walker froze on the rim, moved " + traveled);
+}
+
+// Steered approaches from both sides of the mouth stay on the ground and enter the lane.
+{
+  const { world } = worldFor(["music", "art", "writing"], 1);
+  const ray = localOf({ x: 1, z: 0 });
+  const span = Math.hypot(ray.x, ray.z);
+  const dir = { x: ray.x / span, z: ray.z / span };
+  const side = { x: -dir.z, z: dir.x };
+  const lane = world.bridges[0];
+  let attempts = 0;
+  let entered = 0;
+  let required = 0;
+  let requiredEntered = 0;
+  let offGround = 0;
+  let jumps = 0;
+  for (let offset = 0.9; offset <= 1.8 + 1e-6; offset += 0.15) {
+    for (const sign of [-1, 1]) {
+      for (const bias of [-0.55, -0.25, 0, 0.3, 0.55]) {
+        const radius = 27.8;
+        const start = {
+          x: dir.x * radius + side.x * offset * sign,
+          z: dir.z * radius + side.z * offset * sign,
+        };
+        if (!walk.isWalkable(start, world)) continue;
+        attempts += 1;
+        const mustEnter = Math.abs(bias) <= 0.3;
+        if (mustEnter) required += 1;
+        let pose = {
+          x: start.x,
+          z: start.z,
+          yaw: Math.atan2(-dir.x, -dir.z) + bias,
+        };
+        let sawLane = false;
+        for (let step = 0; step < 180; step += 1) {
+          const before = pose;
+          const goal = {
+            x: dir.x * (Math.hypot(pose.x, pose.z) + 6),
+            z: dir.z * (Math.hypot(pose.x, pose.z) + 6),
+          };
+          pose = walk.applyStick(
+            { x: pose.x, z: pose.z, yaw: walk.yawToward(pose, goal) + bias * 0.15 },
+            { x: 0, y: 1 },
+            0.05,
+            world
+          ).pose;
+          if (!walk.isWalkable(pose, world)) offGround += 1;
+          const hop = Math.hypot(pose.x - before.x, pose.z - before.z);
+          if (hop > walk.WALK_SPEED * 0.05 + 0.02) jumps += 1;
+          if (walk.distanceToSegment(pose, lane.from, lane.to) <= lane.halfWidth - walk.PLAYER_RADIUS) {
+            if (Math.hypot(pose.x, pose.z) > 30) sawLane = true;
+          }
+        }
+        if (sawLane) {
+          entered += 1;
+          if (mustEnter) requiredEntered += 1;
+        }
+      }
+    }
+  }
+  assert.ok(attempts >= 40, "too few approach samples " + attempts);
+  assert.equal(offGround, 0);
+  assert.equal(jumps, 0);
+  assert.equal(requiredEntered, required, "missed the lane on " + (required - requiredEntered) + " of " + required);
+  assert.ok(entered / attempts >= 0.85, "only " + entered + " of " + attempts + " approaches entered");
+}
 
 console.log("island bridge tests passed");
