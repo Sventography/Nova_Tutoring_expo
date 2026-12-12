@@ -1,0 +1,208 @@
+// Movement and collision for island walking. Run: node scripts/test-island-walk.cjs
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const ts = require("typescript");
+const root = path.resolve(__dirname, "..");
+
+function load(filename) {
+  const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    reportDiagnostics: true,
+  });
+  assert.equal(
+    output.diagnostics.length,
+    0,
+    filename + " " + output.diagnostics.map((item) => item.messageText).join("; ")
+  );
+  const exports = {};
+  const dirname = path.dirname(filename);
+  new Function("exports", "require", output.outputText)(exports, (name) => {
+    if (!name.startsWith(".")) throw new Error("unexpected import " + name);
+    const resolved = path.resolve(dirname, name.endsWith(".ts") ? name : name + ".ts");
+    return load(resolved);
+  });
+  return exports;
+}
+
+const walk = load(path.join(root, "app/_lib/islandWalk.ts"));
+const bounds = load(path.join(root, "app/_lib/islandBuilderBounds.ts"));
+
+const home = walk.makeWalkWorld();
+assert.equal(home.pads.length, 1);
+assert.equal(home.pads[0].id, "home");
+assert.equal(home.pads[0].radius, bounds.NOVA_MAIN_BUILD_RADIUS);
+assert.deepEqual(home.bridges, []);
+assert.ok(walk.isWalkable({ x: 0, z: 0 }, home));
+assert.ok(walk.isWalkable(walk.WALK_START, home));
+assert.equal(walk.isWalkable({ x: 40, z: 0 }, home), false);
+assert.equal(walk.isWalkable({ x: Number.NaN, z: 0 }, home), false);
+
+const library = walk.makeWalkWorld([
+  { id: "nova_library", x: 0.2, z: -1.5, radius: walk.LANDMARK_FOOTPRINTS.nova_library },
+]);
+const blockedReach = walk.LANDMARK_FOOTPRINTS.nova_library + walk.PLAYER_RADIUS;
+assert.equal(walk.isWalkable({ x: 0.2, z: -1.5 }, library), false);
+assert.equal(
+  walk.isWalkable({ x: 0.2, z: -1.5 + blockedReach - 0.05 }, library),
+  false
+);
+assert.ok(walk.isWalkable({ x: 0.2, z: -1.5 + blockedReach + 0.08 }, library));
+
+let pose = { x: 0.2, z: -1.5 + blockedReach + 0.2, yaw: 0 };
+for (let step = 0; step < 40; step += 1) {
+  const moved = walk.applyStick(pose, { x: 0, y: 1 }, 0.05, library);
+  pose = moved.pose;
+  assert.ok(walk.isWalkable(pose, library), "walker entered the library");
+  assert.equal(moved.moving, true);
+}
+assert.ok(pose.z > -1.5 + blockedReach - 0.02);
+assert.ok(Math.abs(pose.x - 0.2) < 0.05);
+
+// A diagonal into the library slides along the free axis instead of sticking.
+const slideStart = { x: 2.4, z: -1.5 + blockedReach + 0.15, yaw: walk.yawToward({ x: 2.4, z: 0.2 }, { x: 0.2, z: -1.5 }) };
+let slid = slideStart;
+let slidSomewhere = false;
+for (let step = 0; step < 50; step += 1) {
+  const before = slid;
+  const moved = walk.applyStick(slid, { x: 0, y: 1 }, 0.05, library);
+  slid = moved.pose;
+  assert.ok(walk.isWalkable(slid, library));
+  if (Math.hypot(slid.x - before.x, slid.z - before.z) > 0.01) slidSomewhere = true;
+}
+assert.equal(slidSomewhere, true);
+assert.ok(Math.hypot(slid.x - 0.2, slid.z + 1.5) >= blockedReach - 0.02);
+
+const pads = [
+  { id: "home", x: 0, z: 0, radius: 4 },
+  { id: "east", x: 14, z: 0, radius: 3 },
+];
+const bridges = [{ id: "east-bridge", from: { x: 4, z: 0 }, to: { x: 14, z: 0 }, halfWidth: 1.2 }];
+const linked = walk.makeWalkWorld([], [], bridges, pads);
+assert.ok(walk.isWalkable({ x: 0, z: 0 }, linked));
+assert.ok(walk.isWalkable({ x: 8, z: 0 }, linked));
+assert.ok(walk.isWalkable({ x: 14, z: 0 }, linked));
+assert.equal(walk.isWalkable({ x: 8, z: 2 }, linked), false);
+const unlinked = walk.makeWalkWorld([], [], [], pads);
+assert.equal(walk.hasGround({ x: 8, z: 0 }, unlinked), false);
+
+let crossing = { x: 3.2, z: 0, yaw: -Math.PI / 2 };
+for (let step = 0; step < 80; step += 1) {
+  crossing = walk.applyStick(crossing, { x: 0, y: 1 }, 0.05, linked).pose;
+  assert.ok(walk.isWalkable(crossing, linked));
+}
+assert.ok(crossing.x > 10, "walker should cross the bridge toward the east pad");
+
+const solid = {
+  id: "castle_reach_connector",
+  from: { x: -9.05, z: -0.88 },
+  to: { x: -5.05, z: -0.72 },
+  radius: 0.72,
+};
+const withConnector = walk.makeWalkWorld([], [solid]);
+const connectorMid = { x: -7.05, z: -0.8 };
+assert.ok(walk.hasGround(connectorMid, withConnector));
+assert.equal(walk.isWalkable(connectorMid, withConnector), false);
+assert.ok(walk.isWalkable({ x: -7.05, z: 1.4 }, withConnector));
+
+const present = walk.obstaclesForLandmarks([
+  { id: "nova_library", x: 0.2, z: -1.5, scale: 1 },
+  { id: "castle_reach", x: -9.15, z: -0.95, scale: 1 },
+  { id: "not_a_landmark", x: 1, z: 1 },
+]);
+assert.equal(present.blockers.length, 2);
+assert.ok(present.solids.some((item) => item.id === "castle_reach_connector"));
+assert.equal(
+  walk.obstaclesForLandmarks([{ id: "nova_library", x: 0.2, z: -1.5 }]).solids.length,
+  0
+);
+assert.equal(
+  walk.obstaclesForLandmarks([{ id: "castle_reach", x: Number.NaN, z: 0 }]).blockers.length,
+  0
+);
+
+const startPose = {
+  x: walk.WALK_START.x,
+  z: walk.WALK_START.z,
+  yaw: walk.yawToward(walk.WALK_START, { x: 0, z: 0 }),
+};
+const parked = walk.applyStick(startPose, { x: 0.1, y: -0.1 }, 0.05, home);
+assert.equal(parked.moving, false);
+assert.deepEqual(parked.pose, startPose);
+const turned = walk.applyStick(parked.pose, { x: 1, y: 0 }, 0.05, home);
+assert.equal(turned.moving, true);
+assert.ok(Math.abs(turned.pose.x - parked.pose.x) < 1e-9);
+assert.ok(Math.abs(turned.pose.z - parked.pose.z) < 1e-9);
+assert.ok(turned.pose.yaw < parked.pose.yaw);
+
+const forward = walk.forwardFromYaw(0);
+assert.ok(Math.abs(forward.x) < 1e-9);
+assert.ok(Math.abs(forward.z + 1) < 1e-9);
+const stepped = walk.applyStick({ x: 1, z: 4, yaw: 0 }, { x: 0, y: 1 }, 0.05, home);
+assert.ok(stepped.pose.z < 4);
+assert.ok(Math.abs(stepped.pose.x - 1) < 1e-6);
+
+const ignored = walk.applyStick(walk.WALK_START, { x: Number.NaN, y: Number.POSITIVE_INFINITY }, -4, home);
+assert.equal(ignored.moving, false);
+assert.equal(ignored.pose.x, walk.WALK_START.x);
+
+const rescued = walk.nearestWalkable({ x: 0.2, z: -1.5 }, library);
+assert.ok(rescued);
+assert.ok(walk.isWalkable(rescued, library));
+const escaped = walk.applyStick({ x: 0.2, z: -1.5, yaw: 0 }, { x: 0, y: 0 }, 0.05, library);
+assert.ok(walk.isWalkable(escaped.pose, library));
+
+const rim = { x: bounds.NOVA_MAIN_BUILD_RADIUS - walk.PLAYER_RADIUS - 0.05, z: 0, yaw: -Math.PI / 2 };
+let edged = rim;
+for (let step = 0; step < 30; step += 1) {
+  edged = walk.applyStick(edged, { x: 0, y: 1 }, 0.05, home).pose;
+  assert.ok(walk.isWalkable(edged, home));
+}
+assert.ok(Math.hypot(edged.x, edged.z) <= bounds.NOVA_MAIN_BUILD_RADIUS - walk.PLAYER_RADIUS + 1e-6);
+
+const eye = walk.eyePose({ x: 1, z: 2, yaw: 0 });
+assert.ok(Math.abs(eye.y - (walk.WALK_GROUND_Y + walk.EYE_HEIGHT)) < 1e-9);
+assert.ok(eye.lookZ < eye.z);
+assert.ok(eye.lookY < eye.y);
+const above = walk.orbitCameraPosition({ x: 0, y: 0.45, z: 0 }, 0, 0, 10);
+assert.ok(Math.abs(above.x) < 1e-9);
+assert.ok(Math.abs(above.z) < 1e-9);
+assert.ok(Math.abs(above.y - 10.45) < 1e-9);
+assert.equal(walk.smoothstep(0), 0);
+assert.equal(walk.smoothstep(1), 1);
+assert.ok(walk.smoothstep(0.5) > 0.45 && walk.smoothstep(0.5) < 0.55);
+assert.equal(walk.smoothstep(Number.NaN), 0);
+
+assert.equal(walk.frameActivity({ ownsCamera: false, mode: "walk", moving: true }), "ambient");
+assert.equal(walk.frameActivity({ ownsCamera: true, mode: "off", moving: true }), "ambient");
+assert.equal(walk.frameActivity({ ownsCamera: true, mode: "walk", moving: true }), "walk");
+assert.equal(walk.frameActivity({ ownsCamera: true, mode: "enter", moving: false }), "walk");
+assert.equal(walk.frameActivity({ ownsCamera: true, mode: "exit", moving: false }), "walk");
+assert.equal(walk.frameActivity({ ownsCamera: true, mode: "walk", moving: false }), "idle");
+
+assert.equal(walk.isIslandWalkFpsEnabled(false, "1"), false);
+assert.equal(walk.isIslandWalkFpsEnabled(false, "true"), false);
+assert.equal(walk.isIslandWalkFpsEnabled(true, undefined), false);
+assert.equal(walk.isIslandWalkFpsEnabled(true, ""), false);
+assert.equal(walk.isIslandWalkFpsEnabled(true, "0"), false);
+assert.equal(walk.isIslandWalkFpsEnabled(true, "1"), true);
+assert.equal(walk.isIslandWalkFpsEnabled(true, " YES "), true);
+
+const control = walk.createIslandWalkControl();
+assert.equal(control.mode, "off");
+assert.equal(control.activity, "ambient");
+assert.equal(control.ownsCamera, false);
+control.stickX = 0.4;
+control.claimed = true;
+walk.clearWalkStick(control);
+assert.equal(control.stickX, 0);
+assert.equal(control.claimed, false);
+
+const facing = walk.forwardFromYaw(walk.yawToward(walk.WALK_START, { x: 0, z: 0 }));
+const toward = { x: -walk.WALK_START.x, z: -walk.WALK_START.z };
+const towardLength = Math.hypot(toward.x, toward.z);
+const alignment = (facing.x * toward.x + facing.z * toward.z) / towardLength;
+assert.ok(alignment > 0.99);
+
+console.log("island walk tests passed");

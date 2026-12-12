@@ -33,6 +33,22 @@ import { useStreak } from "../../context/StreakContext";
 import type {Interest} from "../../_lib/discoveryModel";
 import * as THREE from "three";
 import ChibiResidentBody from "../../../components/island3d/ChibiResidentBody";
+import {
+  ISLAND_WALK_FPS_ENABLED,
+  LANDMARK_FOOTPRINTS,
+  clearWalkStick,
+  createIslandWalkControl,
+  makeWalkWorld,
+  noteWalkActivity,
+  obstaclesForLandmarks,
+  orbitCameraPosition,
+  type IslandWalkControl,
+  type WalkWorld,
+} from "../../_lib/islandWalk";
+import { decorationGroundRadius } from "../../_lib/islandAutoPlacement";
+import IslandWalkRig from "./IslandWalkRig";
+import WalkJoystick from "./WalkJoystick";
+import IslandWalkFps from "./IslandWalkFps";
 
 import {
   ISLAND_MILESTONES,
@@ -166,58 +182,68 @@ const DEFAULT_TARGET: Vec3 = [
 
 /*
  * Expo GL on phones can become GPU-bound long before the React side looks
- * busy. Keep the Island continuously animated, but cap native rendering to
- * 30 FPS. The web build can continue rendering at 60 FPS.
+ * busy. The overview stays animated, capped at 30 FPS on native and at the
+ * display rate on web. Walking paints every frame only while the player or
+ * the camera is moving, then parks so an idle stroll does not keep the GPU
+ * awake.
  */
-function IslandFrameDriver() {
+function IslandFrameDriver({
+  controlRef,
+  samplesRef,
+  wakeRef,
+}: {
+  controlRef: React.MutableRefObject<IslandWalkControl>;
+  samplesRef: React.MutableRefObject<number[]>;
+  wakeRef: React.MutableRefObject<() => void>;
+}) {
   const { invalidate } = useThree();
 
   useEffect(() => {
     let frame = 0;
     let lastPaint = 0;
-    const targetFps =
-      Platform.OS === "web"
-        ? 60
-        : 30;
-    const interval =
-      1000 / targetFps;
-
     let stopped = false;
-    const tick = (
-      now: number
-    ) => {
+    const ambientInterval = Platform.OS === "web" ? 0 : 1000 / 30;
+
+    const tick = (now: number) => {
       if (stopped) return;
-      if (
-        now - lastPaint >=
-        interval
-      ) {
+      if (controlRef.current.activity === "idle") {
+        frame = 0;
+        return;
+      }
+      const minInterval =
+        controlRef.current.activity === "walk" ? 0 : ambientInterval;
+      if (now - lastPaint >= minInterval) {
+        if (lastPaint > 0 && ISLAND_WALK_FPS_ENABLED) {
+          const samples = samplesRef.current;
+          samples.push(now - lastPaint);
+          if (samples.length > 90) samples.splice(0, samples.length - 90);
+        }
         lastPaint = now;
         try {
           invalidate();
         } catch {
           stopped = true;
+          frame = 0;
           return;
         }
       }
-
-      frame =
-        requestAnimationFrame(
-          tick
-        );
+      frame = requestAnimationFrame(tick);
     };
 
-    frame =
-      requestAnimationFrame(
-        tick
-      );
+    const wake = () => {
+      if (stopped || frame !== 0) return;
+      lastPaint = 0;
+      frame = requestAnimationFrame(tick);
+    };
+    wakeRef.current = wake;
+    wake();
 
     return () => {
       stopped = true;
-      cancelAnimationFrame(
-        frame
-      );
+      wakeRef.current = () => {};
+      if (frame) cancelAnimationFrame(frame);
     };
-  }, [invalidate]);
+  }, [controlRef, invalidate, samplesRef, wakeRef]);
 
   return null;
 }
@@ -617,9 +643,11 @@ function paletteForDate(
 function CameraRig({
   controlsRef,
   velocityRef,
+  walkRef,
 }: {
   controlsRef: React.MutableRefObject<OrbitControlsState>;
   velocityRef: React.MutableRefObject<OrbitVelocityState>;
+  walkRef: React.MutableRefObject<IslandWalkControl>;
 }) {
   const currentTarget =
     useRef(
@@ -627,9 +655,27 @@ function CameraRig({
         ...DEFAULT_TARGET
       )
     );
+  const seenSnap = useRef(0);
 
   useFrame(
     ({ camera }, delta) => {
+      const walk = walkRef.current;
+      if (walk.ownsCamera) return;
+      if (walk.snap !== seenSnap.current) {
+        seenSnap.current = walk.snap;
+        const snapped = controlsRef.current;
+        snapped.azimuth = snapped.desiredAzimuth;
+        snapped.polar = snapped.desiredPolar;
+        snapped.distance = snapped.desiredDistance;
+        currentTarget.current.set(
+          snapped.desiredTarget[0],
+          snapped.desiredTarget[1],
+          snapped.desiredTarget[2]
+        );
+        velocityRef.current.azimuth = 0;
+        velocityRef.current.polar = 0;
+      }
+
       const controls =
         controlsRef.current;
 
@@ -714,38 +760,21 @@ function CameraRig({
           )
       );
 
-      const sinPolar =
-        Math.sin(
-          controls.polar
-        );
-
-      const x =
-        currentTarget.current.x +
-        controls.distance *
-          sinPolar *
-          Math.sin(
-            controls.azimuth
-          );
-
-      const y =
-        currentTarget.current.y +
-        controls.distance *
-          Math.cos(
-            controls.polar
-          );
-
-      const z =
-        currentTarget.current.z +
-        controls.distance *
-          sinPolar *
-          Math.cos(
-            controls.azimuth
-          );
+      const orbitPosition = orbitCameraPosition(
+        {
+          x: currentTarget.current.x,
+          y: currentTarget.current.y,
+          z: currentTarget.current.z,
+        },
+        controls.azimuth,
+        controls.polar,
+        controls.distance
+      );
 
       camera.position.set(
-        x,
-        y,
-        z
+        orbitPosition.x,
+        orbitPosition.y,
+        orbitPosition.z
       );
 
       camera.lookAt(
@@ -13304,6 +13333,8 @@ function IslandWorld({
   onSelectLegendary,
   controlsRef,
   velocityRef,
+  walkRef,
+  walkWorldRef,
 }: {
   reduceResidentMotion: boolean;
   level: number;
@@ -13349,6 +13380,8 @@ function IslandWorld({
   ) => void;
   controlsRef: React.MutableRefObject<OrbitControlsState>;
   velocityRef: React.MutableRefObject<OrbitVelocityState>;
+  walkRef: React.MutableRefObject<IslandWalkControl>;
+  walkWorldRef: React.MutableRefObject<WalkWorld>;
 }) {
   const builderEnabled =
     Array.isArray(
@@ -13729,6 +13762,11 @@ function IslandWorld({
             />
           )
         )}
+        <IslandWalkRig
+          controlRef={walkRef}
+          worldRef={walkWorldRef}
+          controlsRef={controlsRef}
+        />
       </group>
 
       <CameraRig
@@ -13738,6 +13776,7 @@ function IslandWorld({
         velocityRef={
           velocityRef
         }
+        walkRef={walkRef}
       />
     </>
   );
@@ -14064,6 +14103,116 @@ export default function NovaIsland3DScene({
       };
     }, [builderEditing, fullViewDistance]);
 
+  const walkRef = useRef<IslandWalkControl>(createIslandWalkControl());
+  const walkWorldRef = useRef<WalkWorld>(makeWalkWorld());
+  const frameSamplesRef = useRef<number[]>([]);
+  const wakeWalkRef = useRef<() => void>(() => {});
+  const [walking, setWalking] = useState(false);
+  const walkWorld = useMemo(() => {
+    const placed = new Map(
+      (builderPlacements ?? []).map((placement) => [placement.itemId, placement])
+    );
+    const landmarks = ISLAND_MILESTONES.filter(
+      (milestone) =>
+        level >= milestone.level &&
+        LANDMARK_FOOTPRINTS[milestone.id] &&
+        LANDMARK_POSITIONS[milestone.id]
+    ).map((milestone) => {
+      const spot = placed.get(milestone.id);
+      const fallback = LANDMARK_POSITIONS[milestone.id];
+      return {
+        id: milestone.id,
+        x: spot ? spot.transform.x : fallback[0],
+        z: spot ? spot.transform.z : fallback[2],
+        scale: spot?.transform.scale ?? 1,
+      };
+    });
+    const obstacles = obstaclesForLandmarks(landmarks);
+    const extras = [
+      ...decorationPlacements.map((decor) => ({
+        id: decor.placementId,
+        x: decor.transform.x,
+        z: decor.transform.z,
+        radius: decorationGroundRadius(decor.itemId, decor.transform.scale),
+      })),
+      ...placedKeepsakes.map((keepsake) => ({
+        id: keepsake.key,
+        x: keepsake.transform.x,
+        z: keepsake.transform.z,
+        radius: 0.5 * Math.max(0.2, keepsake.transform.scale || 1),
+      })),
+    ].filter(
+      (item) =>
+        Number.isFinite(item.x) &&
+        Number.isFinite(item.z) &&
+        Number.isFinite(item.radius) &&
+        item.radius > 0
+    );
+    return makeWalkWorld(
+      [...obstacles.blockers, ...extras],
+      obstacles.solids
+    );
+  }, [builderPlacements, decorationPlacements, level, placedKeepsakes]);
+  walkWorldRef.current = walkWorld;
+
+  const wakeWalk = useCallback(() => {
+    wakeWalkRef.current();
+  }, []);
+
+  const stopWalk = useCallback(() => {
+    const control = walkRef.current;
+    if (control.mode === "off" || control.mode === "exit") {
+      setWalking(false);
+      return;
+    }
+    resetView();
+    control.mode = "exit";
+    control.blend = 0;
+    control.ownsCamera = true;
+    control.moving = true;
+    noteWalkActivity(control);
+    clearWalkStick(control);
+    setWalking(false);
+    wakeWalkRef.current();
+  }, [resetView]);
+
+  const startWalk = useCallback(() => {
+    if (builderEditing || visitingShore) return;
+    const control = walkRef.current;
+    control.mode = "enter";
+    control.blend = 0;
+    control.ownsCamera = true;
+    control.moving = true;
+    noteWalkActivity(control);
+    setWalking(true);
+    wakeWalkRef.current();
+  }, [builderEditing, visitingShore]);
+
+  useEffect(() => {
+    if (!builderEditing && !visitingShore) return;
+    const control = walkRef.current;
+    if (control.mode === "off") return;
+    control.mode = "off";
+    control.ownsCamera = false;
+    control.moving = false;
+    control.activity = "ambient";
+    clearWalkStick(control);
+    control.snap += 1;
+    setWalking(false);
+    wakeWalkRef.current();
+  }, [builderEditing, visitingShore]);
+
+  useEffect(
+    () => () => {
+      const control = walkRef.current;
+      control.mode = "off";
+      control.ownsCamera = false;
+      control.activity = "ambient";
+      clearWalkStick(control);
+    },
+    []
+  );
+
   const [shoreClear,setShoreClear]=useState(false);
   const wasAtShore=useRef(false);
   const focusIndex=focusedDistrict?districtIds.indexOf(focusedDistrict):-1;
@@ -14366,6 +14515,9 @@ const selectLegendary =
               event,
               gesture
             ) => {
+              if (walkRef.current.ownsCamera || walkRef.current.claimed) {
+                return false;
+              }
               const touches =
                 event.nativeEvent
                   .touches;
@@ -14387,6 +14539,9 @@ const selectLegendary =
               event,
               gesture
             ) => {
+              if (walkRef.current.ownsCamera || walkRef.current.claimed) {
+                return false;
+              }
               const touches =
                 event.nativeEvent
                   .touches;
@@ -14858,7 +15013,13 @@ const selectLegendary =
           ],
         }}
       >
-        {sceneActive && !glStopping && <IslandFrameDriver />}
+        {sceneActive && !glStopping && (
+          <IslandFrameDriver
+            controlRef={walkRef}
+            samplesRef={frameSamplesRef}
+            wakeRef={wakeWalkRef}
+          />
+        )}
         {districtIds.length>0 && <ShoreClearance revision={[level,builderPlacements,decorationPlacements,placedKeepsakes,districtIds,legendaryCompanionIds,builderEditing]} onResult={setShoreClear}><DistrictShore ids={districtIds} level={level} activity={visitingShore&&residentMotion} celebrate={visitingShore&&construction} onExplore={visitingShore?onDistrictPress:undefined}/></ShoreClearance>}
         <IslandWorld
           reduceResidentMotion={reduceResidentMotion}
@@ -14949,6 +15110,8 @@ const selectLegendary =
           velocityRef={
             velocityRef
           }
+          walkRef={walkRef}
+          walkWorldRef={walkWorldRef}
         />
       </Canvas>
       ) : null}
@@ -15007,7 +15170,17 @@ const selectLegendary =
         </View>
 
         <Pressable
-          onPress={visitingShore&&shoreClear?()=>focusPosition([shoreTarget,0,0],shoreDistance):resetView}
+          onPress={() => {
+            if (walkRef.current.mode !== "off") {
+              stopWalk();
+              return;
+            }
+            if (visitingShore && shoreClear) {
+              focusPosition([shoreTarget, 0, 0], shoreDistance);
+            } else {
+              resetView();
+            }
+          }}
           style={({ pressed }) => [
             styles.resetButton,
             {
@@ -15031,6 +15204,42 @@ const selectLegendary =
           </Text>
         </Pressable>
 
+        {!builderEditing && !visitingShore ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              walking
+                ? "Return to the island overview"
+                : "Walk around the island at eye level"
+            }
+            onPress={() => {
+              if (walking || walkRef.current.mode !== "off") stopWalk();
+              else startWalk();
+            }}
+            style={({ pressed }) => [
+              styles.walkButton,
+              { opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Ionicons
+              name={walking ? "eye-outline" : "walk-outline"}
+              color="#e0f2fe"
+              size={18}
+            />
+            <Text style={styles.resetText}>
+              {walking ? "Overview" : "Walk"}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {walking ? (
+          <View style={styles.joystickDock}>
+            <WalkJoystick controlRef={walkRef} wake={wakeWalk} />
+          </View>
+        ) : null}
+
+        <IslandWalkFps samplesRef={frameSamplesRef} />
+
         {visitingShore && shoreClear && <View style={{position:"absolute",top:90,right:8,gap:3}}>
           {(["Turn view","Zoom closer","Zoom out"] as const).map(label=><Pressable key={label}
             accessibilityRole="button" onPress={()=>{
@@ -15043,9 +15252,10 @@ const selectLegendary =
         </View>}
         <View
           pointerEvents="none"
-          style={
-            styles.selectedCard
-          }
+          style={[
+            styles.selectedCard,
+            walking ? { opacity: 0 } : null,
+          ]}
         >
           <View
             style={
@@ -15120,9 +15330,10 @@ const selectLegendary =
 
         <View
           pointerEvents="none"
-          style={
-            styles.hint
-          }
+          style={[
+            styles.hint,
+            walking ? styles.hintWhileWalking : null,
+          ]}
         >
           <Ionicons
             name="hand-left-outline"
@@ -15134,7 +15345,11 @@ const selectLegendary =
               styles.hintText
             }
           >
-            {visitingShore?"Drag to pan · Two fingers to rotate or zoom · Tap to focus":"Drag to pan · Pinch to zoom · Tap to explore"}
+            {walking
+              ? "Slide up to walk · Slide sideways to turn · Overview brings the full island back"
+              : visitingShore
+              ? "Drag to pan · Two fingers to rotate or zoom · Tap to focus"
+              : "Drag to pan · Pinch to zoom · Tap to explore"}
           </Text>
         </View>
       </View>
@@ -15215,6 +15430,29 @@ const styles =
       color: "#e0f2fe",
       fontSize: 10,
       fontWeight: "800",
+    },
+    walkButton: {
+      position: "absolute",
+      top: 98,
+      right: 12,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      minHeight: 38,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: "rgba(246,214,111,0.55)",
+      backgroundColor: "rgba(2,6,23,0.72)",
+      paddingHorizontal: 10,
+    },
+    joystickDock: {
+      position: "absolute",
+      left: 12,
+      bottom: 16,
+    },
+    hintWhileWalking: {
+      left: 142,
+      right: 12,
     },
     selectedCard: {
       position: "absolute",
