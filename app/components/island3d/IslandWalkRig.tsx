@@ -4,7 +4,6 @@ import { useFrame } from "../../../components/islandFiber";
 import {
   ENTER_BLEND_SECONDS,
   EXIT_BLEND_SECONDS,
-  MAX_FRAME_SECONDS,
   STICK_DEADZONE,
   WALK_GROUND_Y,
   WALK_START,
@@ -60,9 +59,7 @@ export default function IslandWalkRig({
 
   useFrame(({ camera }, delta) => {
     const control = controlRef.current;
-    const dt = Number.isFinite(delta)
-      ? Math.min(MAX_FRAME_SECONDS, Math.max(0, delta))
-      : 0;
+    const dt = Number.isFinite(delta) ? Math.max(0, delta) : 0;
 
     if (control.mode === "off") {
       blendMode.current = "";

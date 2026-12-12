@@ -161,6 +161,53 @@ for (let step = 0; step < 30; step += 1) {
 }
 assert.ok(Math.hypot(edged.x, edged.z) <= bounds.NOVA_MAIN_BUILD_RADIUS - walk.PLAYER_RADIUS + 1e-6);
 
+const station = walk.DAILY_QUEST_STATION_BLOCKER;
+assert.equal(station.radius, 1);
+assert.equal(station.x, 4.15);
+assert.equal(station.z, 0.55);
+const questWorld = walk.makeWalkWorld([station]);
+assert.equal(walk.isWalkable({ x: station.x, z: station.z }, questWorld), false);
+const questEdge = station.radius + walk.PLAYER_RADIUS;
+assert.equal(
+  walk.isWalkable({ x: station.x, z: station.z + questEdge - 0.05 }, questWorld),
+  false
+);
+assert.ok(
+  walk.isWalkable({ x: station.x, z: station.z + questEdge + 0.15 }, questWorld)
+);
+let towardQuest = {
+  x: station.x,
+  z: station.z + questEdge + 0.4,
+  yaw: 0,
+};
+for (let step = 0; step < 30; step += 1) {
+  const moved = walk.applyStick(towardQuest, { x: 0, y: 1 }, 0.05, questWorld);
+  towardQuest = moved.pose;
+  assert.ok(walk.isWalkable(towardQuest, questWorld), "walker entered the quest station");
+}
+assert.ok(towardQuest.z > station.z + questEdge - 0.02);
+
+function walkedDistance(frameSeconds, frames) {
+  let pose = { x: 0, z: 8, yaw: 0 };
+  for (let step = 0; step < frames; step += 1) {
+    pose = walk.applyStick(pose, { x: 0, y: 1 }, frameSeconds, home).pose;
+  }
+  return Math.abs(pose.z - 8);
+}
+const fineDistance = walkedDistance(0.05, 8);
+const slowDistance = walkedDistance(0.2, 2);
+assert.ok(Math.abs(fineDistance - slowDistance) < 0.02);
+assert.ok(slowDistance > walk.WALK_SPEED * 0.35);
+const oneSlowFrame = walkedDistance(0.2, 1);
+const oneFineFrame = walkedDistance(0.05, 1);
+assert.ok(oneSlowFrame > oneFineFrame * 3);
+const turnedSlow = walk.applyStick({ x: 0, z: 8, yaw: 1 }, { x: 1, y: 0 }, 0.2, home);
+assert.ok(Math.abs(turnedSlow.pose.yaw - (1 - walk.TURN_SPEED * 0.2)) < 1e-6);
+
+assert.equal(walk.walkPaintIntervalMs("android"), 1000 / 45);
+assert.equal(walk.walkPaintIntervalMs("ios"), 0);
+assert.equal(walk.walkPaintIntervalMs("web"), 0);
+
 const eye = walk.eyePose({ x: 1, z: 2, yaw: 0 });
 assert.ok(Math.abs(eye.y - (walk.WALK_GROUND_Y + walk.EYE_HEIGHT)) < 1e-9);
 assert.ok(eye.lookZ < eye.z);

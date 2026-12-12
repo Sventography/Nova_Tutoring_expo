@@ -84,12 +84,35 @@ export const WALK_SPEED = 6.2;
 export const TURN_SPEED = 2.65;
 export const STICK_DEADZONE = 0.16;
 export const MAX_SUBSTEP = 0.09;
+/**
+ * Length of one integration slice. A slow frame is split into slices of this
+ * size so collision stays stable. The slices add up to the real elapsed time,
+ * so a frame slower than 20 FPS does not shorten the step.
+ */
 export const MAX_FRAME_SECONDS = 0.05;
+/** Android walk paints stay under the GPU limit. iOS and web follow the display. */
+export const ANDROID_WALK_FPS = 45;
 export const ENTER_BLEND_SECONDS = 0.7;
 export const EXIT_BLEND_SECONDS = 0.85;
 
 /** Open lawn south-east of the central landmarks, facing the middle. */
 export const WALK_START: WalkPoint = { x: 2.35, z: 5.55 };
+
+/**
+ * Daily quest pavilion. Matches the DailyQuestStation group at local
+ * (4.15, 0.55) on the island. Radius is the solid footprint before the walker.
+ */
+export const DAILY_QUEST_STATION_BLOCKER: WalkBlocker = {
+  id: "daily_quest_station",
+  x: 4.15,
+  z: 0.55,
+  radius: 1,
+};
+
+export function walkPaintIntervalMs(platform: string): number {
+  if (platform === "android") return 1000 / ANDROID_WALK_FPS;
+  return 0;
+}
 
 export const HOME_PAD: WalkPad = {
   id: "home",
@@ -407,15 +430,41 @@ export function nearestWalkable(
  * Right on the stick turns. Up walks forward along the current facing.
  * Turning in place counts as motion so the camera keeps rendering.
  */
+function moveSlice(
+  point: WalkPoint,
+  yaw: number,
+  throttle: number,
+  dt: number,
+  world: WalkWorld
+): WalkPoint {
+  const distance = throttle * WALK_SPEED * dt;
+  if (distance === 0) return point;
+  const forward = forwardFromYaw(yaw);
+  const dx = forward.x * distance;
+  const dz = forward.z * distance;
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MAX_SUBSTEP));
+  let nextPoint = point;
+  for (let step = 0; step < steps; step += 1) {
+    const next = { x: nextPoint.x + dx / steps, z: nextPoint.z + dz / steps };
+    if (isWalkable(next, world)) {
+      nextPoint = next;
+      continue;
+    }
+    const alongX = { x: next.x, z: nextPoint.z };
+    const alongZ = { x: nextPoint.x, z: next.z };
+    if (isWalkable(alongX, world)) nextPoint = alongX;
+    else if (isWalkable(alongZ, world)) nextPoint = alongZ;
+  }
+  return nextPoint;
+}
+
 export function applyStick(
   pose: WalkPose,
   stick: WalkStick,
   elapsed: number,
   world: WalkWorld
 ): { pose: WalkPose; moving: boolean } {
-  const dt = Number.isFinite(elapsed)
-    ? Math.min(MAX_FRAME_SECONDS, Math.max(0, elapsed))
-    : 0;
+  const duration = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
   let yaw = Number.isFinite(pose.yaw) ? pose.yaw : 0;
   let point: WalkPoint = {
     x: Number.isFinite(pose.x) ? pose.x : WALK_START.x,
@@ -430,30 +479,17 @@ export function applyStick(
   const turn = Math.abs(clampUnit(stick.x)) < STICK_DEADZONE ? 0 : clampUnit(stick.x);
   const throttle =
     Math.abs(clampUnit(stick.y)) < STICK_DEADZONE ? 0 : clampUnit(stick.y);
-  if (dt === 0 || (turn === 0 && throttle === 0)) {
+  if (duration === 0 || (turn === 0 && throttle === 0)) {
     return { pose: { x: point.x, z: point.z, yaw }, moving: false };
   }
 
-  yaw -= turn * TURN_SPEED * dt;
-  const distance = throttle * WALK_SPEED * dt;
-  if (distance === 0) {
-    return { pose: { x: point.x, z: point.z, yaw }, moving: true };
-  }
-
-  const forward = forwardFromYaw(yaw);
-  const dx = forward.x * distance;
-  const dz = forward.z * distance;
-  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MAX_SUBSTEP));
-  for (let step = 0; step < steps; step += 1) {
-    const next = { x: point.x + dx / steps, z: point.z + dz / steps };
-    if (isWalkable(next, world)) {
-      point = next;
-      continue;
-    }
-    const alongX = { x: next.x, z: point.z };
-    const alongZ = { x: point.x, z: next.z };
-    if (isWalkable(alongX, world)) point = alongX;
-    else if (isWalkable(alongZ, world)) point = alongZ;
+  // Slice a slow frame instead of throwing away the time past 50 ms.
+  let remaining = duration;
+  while (remaining > 1e-8) {
+    const dt = Math.min(MAX_FRAME_SECONDS, remaining);
+    remaining -= dt;
+    yaw -= turn * TURN_SPEED * dt;
+    point = moveSlice(point, yaw, throttle, dt, world);
   }
 
   return { pose: { x: point.x, z: point.z, yaw }, moving: true };

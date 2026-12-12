@@ -34,6 +34,7 @@ import type {Interest} from "../../_lib/discoveryModel";
 import * as THREE from "three";
 import ChibiResidentBody from "../../../components/island3d/ChibiResidentBody";
 import {
+  DAILY_QUEST_STATION_BLOCKER,
   ISLAND_WALK_FPS_ENABLED,
   LANDMARK_FOOTPRINTS,
   clearWalkStick,
@@ -42,6 +43,7 @@ import {
   noteWalkActivity,
   obstaclesForLandmarks,
   orbitCameraPosition,
+  walkPaintIntervalMs,
   type IslandWalkControl,
   type WalkWorld,
 } from "../../_lib/islandWalk";
@@ -183,9 +185,9 @@ const DEFAULT_TARGET: Vec3 = [
 /*
  * Expo GL on phones can become GPU-bound long before the React side looks
  * busy. The overview stays animated, capped at 30 FPS on native and at the
- * display rate on web. Walking paints every frame only while the player or
- * the camera is moving, then parks so an idle stroll does not keep the GPU
- * awake.
+ * display rate on web. Walking paints only while the player or the camera is
+ * moving. Android walk frames are capped near 45 FPS because the island is
+ * GPU-bound above that. An idle stroll parks the loop.
  */
 function IslandFrameDriver({
   controlRef,
@@ -203,6 +205,7 @@ function IslandFrameDriver({
     let lastPaint = 0;
     let stopped = false;
     const ambientInterval = Platform.OS === "web" ? 0 : 1000 / 30;
+    const walkInterval = walkPaintIntervalMs(Platform.OS);
 
     const tick = (now: number) => {
       if (stopped) return;
@@ -211,7 +214,7 @@ function IslandFrameDriver({
         return;
       }
       const minInterval =
-        controlRef.current.activity === "walk" ? 0 : ambientInterval;
+        controlRef.current.activity === "walk" ? walkInterval : ambientInterval;
       if (now - lastPaint >= minInterval) {
         if (lastPaint > 0 && ISLAND_WALK_FPS_ENABLED) {
           const samples = samplesRef.current;
@@ -14107,6 +14110,7 @@ export default function NovaIsland3DScene({
   const walkWorldRef = useRef<WalkWorld>(makeWalkWorld());
   const frameSamplesRef = useRef<number[]>([]);
   const wakeWalkRef = useRef<() => void>(() => {});
+  const resetWalkKnobRef = useRef<() => void>(() => {});
   const [walking, setWalking] = useState(false);
   const walkWorld = useMemo(() => {
     const placed = new Map(
@@ -14129,6 +14133,7 @@ export default function NovaIsland3DScene({
     });
     const obstacles = obstaclesForLandmarks(landmarks);
     const extras = [
+      DAILY_QUEST_STATION_BLOCKER,
       ...decorationPlacements.map((decor) => ({
         id: decor.placementId,
         x: decor.transform.x,
@@ -14209,9 +14214,31 @@ export default function NovaIsland3DScene({
       control.ownsCamera = false;
       control.activity = "ambient";
       clearWalkStick(control);
+      resetWalkKnobRef.current();
     },
     []
   );
+
+  useEffect(() => {
+    const control = walkRef.current;
+    if (sceneActive) {
+      if (control.mode === "enter" || control.mode === "exit") {
+        control.moving = true;
+        noteWalkActivity(control);
+        wakeWalkRef.current();
+      } else if (control.mode === "off" && control.activity === "idle") {
+        control.activity = "ambient";
+        wakeWalkRef.current();
+      }
+      return;
+    }
+    // A lost touch while the tab blurs or the app backgrounds must not
+    // keep the stick deflected. Idle also parks the frame driver.
+    clearWalkStick(control);
+    control.moving = false;
+    resetWalkKnobRef.current();
+    control.activity = control.mode === "off" ? "ambient" : "idle";
+  }, [sceneActive]);
 
   const [shoreClear,setShoreClear]=useState(false);
   const wasAtShore=useRef(false);
@@ -15234,7 +15261,11 @@ const selectLegendary =
 
         {walking ? (
           <View style={styles.joystickDock}>
-            <WalkJoystick controlRef={walkRef} wake={wakeWalk} />
+            <WalkJoystick
+              controlRef={walkRef}
+              wake={wakeWalk}
+              resetRef={resetWalkKnobRef}
+            />
           </View>
         ) : null}
 

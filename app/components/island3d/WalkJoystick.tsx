@@ -1,14 +1,14 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
 import { PanResponder, StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import {
+  STICK_DEADZONE,
   clearWalkStick,
   noteWalkActivity,
   type IslandWalkControl,
 } from "../../_lib/islandWalk";
 
 const PAD = 118;
-const CENTER = PAD / 2;
 const REACH = 44;
 
 /**
@@ -18,9 +18,11 @@ const REACH = 44;
 export default function WalkJoystick({
   controlRef,
   wake,
+  resetRef,
 }: {
   controlRef: React.MutableRefObject<IslandWalkControl>;
   wake: () => void;
+  resetRef: React.MutableRefObject<() => void>;
 }) {
   const knobX = useSharedValue(0);
   const knobY = useSharedValue(0);
@@ -30,6 +32,16 @@ export default function WalkJoystick({
       { translateY: knobY.value },
     ] as [{ translateX: number }, { translateY: number }],
   }));
+
+  useEffect(() => {
+    resetRef.current = () => {
+      knobX.value = 0;
+      knobY.value = 0;
+    };
+    return () => {
+      resetRef.current = () => {};
+    };
+  }, [knobX, knobY, resetRef]);
 
   const pan = useMemo(
     () =>
@@ -43,15 +55,15 @@ export default function WalkJoystick({
           return true;
         },
         onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: (event) => {
+        onPanResponderGrant: () => {
           controlRef.current.claimed = true;
-          const placed = place(controlRef.current, event.nativeEvent.locationX, event.nativeEvent.locationY);
+          const placed = place(controlRef.current, 0, 0);
           knobX.value = placed.dx;
           knobY.value = placed.dy;
           wake();
         },
-        onPanResponderMove: (event) => {
-          const placed = place(controlRef.current, event.nativeEvent.locationX, event.nativeEvent.locationY);
+        onPanResponderMove: (_event, gesture) => {
+          const placed = place(controlRef.current, gesture.dx, gesture.dy);
           knobX.value = placed.dx;
           knobY.value = placed.dy;
           wake();
@@ -77,13 +89,9 @@ export default function WalkJoystick({
   );
 }
 
-function place(control: IslandWalkControl, locationX: number, locationY: number) {
-  let dx = locationX - CENTER;
-  let dy = locationY - CENTER;
-  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
-    dx = 0;
-    dy = 0;
-  }
+function place(control: IslandWalkControl, gestureX: number, gestureY: number) {
+  let dx = Number.isFinite(gestureX) ? gestureX : 0;
+  let dy = Number.isFinite(gestureY) ? gestureY : 0;
   const length = Math.hypot(dx, dy);
   if (length > REACH && length > 0) {
     dx = (dx / length) * REACH;
@@ -92,7 +100,7 @@ function place(control: IslandWalkControl, locationX: number, locationY: number)
   control.claimed = true;
   control.stickX = dx / REACH;
   control.stickY = -dy / REACH;
-  control.moving = true;
+  control.moving = Math.hypot(control.stickX, control.stickY) >= STICK_DEADZONE;
   noteWalkActivity(control);
   return { dx, dy };
 }
