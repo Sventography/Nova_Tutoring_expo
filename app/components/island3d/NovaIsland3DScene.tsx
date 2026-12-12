@@ -186,8 +186,9 @@ const DEFAULT_TARGET: Vec3 = [
  * Expo GL on phones can become GPU-bound long before the React side looks
  * busy. The overview stays animated, capped at 30 FPS on native and at the
  * display rate on web. Walking paints only while the player or the camera is
- * moving. Android walk frames are capped near 45 FPS because the island is
- * GPU-bound above that. An idle stroll parks the loop.
+ * moving. Android walk frames are capped near 45 FPS and iOS near 30 FPS,
+ * because the island is GPU-bound above that. An idle stroll parks the loop.
+ * Waking that loop drops the clock gap so the next step is not the whole pause.
  */
 function IslandFrameDriver({
   controlRef,
@@ -235,6 +236,7 @@ function IslandFrameDriver({
 
     const wake = () => {
       if (stopped || frame !== 0) return;
+      controlRef.current.dropDelta = true;
       lastPaint = 0;
       frame = requestAnimationFrame(tick);
     };
@@ -14222,6 +14224,7 @@ export default function NovaIsland3DScene({
   useEffect(() => {
     const control = walkRef.current;
     if (sceneActive) {
+      control.inputEnabled = true;
       if (control.mode === "enter" || control.mode === "exit") {
         control.moving = true;
         noteWalkActivity(control);
@@ -14234,6 +14237,7 @@ export default function NovaIsland3DScene({
     }
     // A lost touch while the tab blurs or the app backgrounds must not
     // keep the stick deflected. Idle also parks the frame driver.
+    control.inputEnabled = false;
     clearWalkStick(control);
     control.moving = false;
     resetWalkKnobRef.current();

@@ -68,6 +68,10 @@ export type IslandWalkControl = {
   stickX: number;
   stickY: number;
   claimed: boolean;
+  /** False while the tab is blurred or the app is in the background. */
+  inputEnabled: boolean;
+  /** The next frame should ignore the clock gap left by an idle park. */
+  dropDelta: boolean;
   ownsCamera: boolean;
   snap: number;
   activity: FrameActivity;
@@ -90,8 +94,15 @@ export const MAX_SUBSTEP = 0.09;
  * so a frame slower than 20 FPS does not shorten the step.
  */
 export const MAX_FRAME_SECONDS = 0.05;
-/** Android walk paints stay under the GPU limit. iOS and web follow the display. */
+/**
+ * Longest step the rig will walk in one frame. A parked idle loop reports the
+ * whole pause as the next clock delta; this stops that gap from becoming a jump.
+ * Ordinary slow frames (down to about 4 FPS) still use their real duration.
+ */
+export const MAX_WALK_DELTA = 0.25;
+/** Android walk paints stay under the GPU limit. iOS stays in the same band so a warm phone does not run uncapped. */
 export const ANDROID_WALK_FPS = 45;
+export const IOS_WALK_FPS = 30;
 export const ENTER_BLEND_SECONDS = 0.7;
 export const EXIT_BLEND_SECONDS = 0.85;
 
@@ -102,16 +113,26 @@ export const WALK_START: WalkPoint = { x: 2.35, z: 5.55 };
  * Daily quest pavilion. Matches the DailyQuestStation group at local
  * (4.15, 0.55) on the island. Radius is the solid footprint before the walker.
  */
+export const DAILY_QUEST_STATION_SCALE = 1.42;
 export const DAILY_QUEST_STATION_BLOCKER: WalkBlocker = {
   id: "daily_quest_station",
   x: 4.15,
   z: 0.55,
-  radius: 1,
+  radius: 1 * DAILY_QUEST_STATION_SCALE,
 };
 
 export function walkPaintIntervalMs(platform: string): number {
   if (platform === "android") return 1000 / ANDROID_WALK_FPS;
+  if (platform === "ios") return 1000 / IOS_WALK_FPS;
   return 0;
+}
+
+/** Cap one frame, and drop the idle gap down to a single slice when the loop just woke. */
+export function walkFrameDelta(clockDelta: number, resumeFromIdle = false): number {
+  const elapsed = Number.isFinite(clockDelta) ? Math.max(0, clockDelta) : 0;
+  const capped = Math.min(MAX_WALK_DELTA, elapsed);
+  if (!resumeFromIdle) return capped;
+  return Math.min(capped, MAX_FRAME_SECONDS);
 }
 
 export const HOME_PAD: WalkPad = {
@@ -189,6 +210,8 @@ export function createIslandWalkControl(): IslandWalkControl {
     stickX: 0,
     stickY: 0,
     claimed: false,
+    inputEnabled: true,
+    dropDelta: false,
     ownsCamera: false,
     snap: 0,
     activity: "ambient",
@@ -426,6 +449,28 @@ export function nearestWalkable(
   return null;
 }
 
+/** A walkable cell on a pad. Does not return the start spot when that spot is blocked. */
+export function freeWalkSpot(world: WalkWorld): WalkPoint | null {
+  const nearStart = nearestWalkable(WALK_START, world);
+  if (nearStart) return nearStart;
+  for (const pad of world.pads) {
+    if (!Number.isFinite(pad.radius) || pad.radius <= PLAYER_RADIUS) continue;
+    const limit = pad.radius - PLAYER_RADIUS;
+    for (let radius = 0; radius <= limit + 1e-6; radius += 0.5) {
+      const samples = radius < 1e-6 ? 1 : Math.max(12, Math.ceil((2 * Math.PI * radius) / 0.5));
+      for (let index = 0; index < samples; index += 1) {
+        const angle = (index / samples) * Math.PI * 2;
+        const candidate = {
+          x: pad.x + Math.cos(angle) * radius,
+          z: pad.z + Math.sin(angle) * radius,
+        };
+        if (isWalkable(candidate, world)) return candidate;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Right on the stick turns. Up walks forward along the current facing.
  * Turning in place counts as motion so the camera keeps rendering.
@@ -471,8 +516,8 @@ export function applyStick(
     z: Number.isFinite(pose.z) ? pose.z : WALK_START.z,
   };
   if (!isWalkable(point, world)) {
-    const rescued = nearestWalkable(point, world);
-    if (!rescued) return { pose: { ...WALK_START, yaw }, moving: false };
+    const rescued = nearestWalkable(point, world) ?? freeWalkSpot(world);
+    if (!rescued) return { pose: { x: point.x, z: point.z, yaw }, moving: false };
     point = rescued;
   }
 

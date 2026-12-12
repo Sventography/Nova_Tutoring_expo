@@ -13,6 +13,7 @@ import {
   noteWalkActivity,
   orbitCameraPosition,
   smoothstep,
+  walkFrameDelta,
   type IslandWalkControl,
   type WalkWorld,
 } from "../../_lib/islandWalk";
@@ -59,7 +60,9 @@ export default function IslandWalkRig({
 
   useFrame(({ camera }, delta) => {
     const control = controlRef.current;
-    const dt = Number.isFinite(delta) ? Math.max(0, delta) : 0;
+    const resumeFromIdle = control.dropDelta;
+    control.dropDelta = false;
+    const dt = walkFrameDelta(delta, resumeFromIdle);
 
     if (control.mode === "off") {
       blendMode.current = "";

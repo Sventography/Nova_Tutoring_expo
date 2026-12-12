@@ -47,15 +47,18 @@ export default function WalkJoystick({
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => {
+          if (!controlRef.current.inputEnabled) return false;
           controlRef.current.claimed = true;
           return true;
         },
         onMoveShouldSetPanResponder: () => {
+          if (!controlRef.current.inputEnabled) return false;
           controlRef.current.claimed = true;
           return true;
         },
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
+          if (!controlRef.current.inputEnabled) return;
           controlRef.current.claimed = true;
           const placed = place(controlRef.current, 0, 0);
           knobX.value = placed.dx;
@@ -63,6 +66,10 @@ export default function WalkJoystick({
           wake();
         },
         onPanResponderMove: (_event, gesture) => {
+          if (!controlRef.current.inputEnabled) {
+            release(controlRef.current, knobX, knobY);
+            return;
+          }
           const placed = place(controlRef.current, gesture.dx, gesture.dy);
           knobX.value = placed.dx;
           knobY.value = placed.dy;
@@ -90,6 +97,11 @@ export default function WalkJoystick({
 }
 
 function place(control: IslandWalkControl, gestureX: number, gestureY: number) {
+  if (!control.inputEnabled) {
+    clearWalkStick(control);
+    control.moving = false;
+    return { dx: 0, dy: 0 };
+  }
   let dx = Number.isFinite(gestureX) ? gestureX : 0;
   let dy = Number.isFinite(gestureY) ? gestureY : 0;
   const length = Math.hypot(dx, dy);

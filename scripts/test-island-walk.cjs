@@ -162,7 +162,8 @@ for (let step = 0; step < 30; step += 1) {
 assert.ok(Math.hypot(edged.x, edged.z) <= bounds.NOVA_MAIN_BUILD_RADIUS - walk.PLAYER_RADIUS + 1e-6);
 
 const station = walk.DAILY_QUEST_STATION_BLOCKER;
-assert.equal(station.radius, 1);
+assert.equal(station.radius, 1 * walk.DAILY_QUEST_STATION_SCALE);
+assert.ok(Math.abs(station.radius - 1.42) < 1e-9);
 assert.equal(station.x, 4.15);
 assert.equal(station.z, 0.55);
 const questWorld = walk.makeWalkWorld([station]);
@@ -205,8 +206,40 @@ const turnedSlow = walk.applyStick({ x: 0, z: 8, yaw: 1 }, { x: 1, y: 0 }, 0.2, 
 assert.ok(Math.abs(turnedSlow.pose.yaw - (1 - walk.TURN_SPEED * 0.2)) < 1e-6);
 
 assert.equal(walk.walkPaintIntervalMs("android"), 1000 / 45);
-assert.equal(walk.walkPaintIntervalMs("ios"), 0);
+assert.equal(walk.walkPaintIntervalMs("ios"), 1000 / 30);
+assert.ok(walk.walkPaintIntervalMs("ios") >= 1000 / 45);
+assert.ok(walk.walkPaintIntervalMs("ios") <= 1000 / 30);
 assert.equal(walk.walkPaintIntervalMs("web"), 0);
+
+const idleGap = 3;
+const openStart = { x: 0, z: 8, yaw: 0 };
+const rawGap = walk.applyStick(openStart, { x: 0, y: 1 }, idleGap, home);
+const rawGapDistance = Math.abs(rawGap.pose.z - openStart.z);
+assert.ok(rawGapDistance > walk.WALK_SPEED * 2.5);
+const afterIdle = walk.walkFrameDelta(idleGap, true);
+assert.ok(afterIdle <= walk.MAX_FRAME_SECONDS);
+const idleStep = walk.applyStick(openStart, { x: 0, y: 1 }, afterIdle, home);
+const idleDistance = Math.abs(idleStep.pose.z - openStart.z);
+assert.ok(idleDistance < walk.WALK_SPEED * 0.06);
+assert.ok(idleDistance < rawGapDistance / 10);
+assert.equal(walk.walkFrameDelta(0.1, false), 0.1);
+assert.equal(walk.walkFrameDelta(idleGap, false), 0.25);
+assert.equal(walk.walkFrameDelta(Number.NaN, true), 0);
+
+const coveredStart = walk.makeWalkWorld([
+  { id: "cover-start", x: walk.WALK_START.x, z: walk.WALK_START.z, radius: 12 },
+]);
+assert.equal(walk.isWalkable(walk.WALK_START, coveredStart), false);
+const relocated = walk.applyStick(
+  { x: walk.WALK_START.x, z: walk.WALK_START.z, yaw: 0 },
+  { x: 0, y: 0 },
+  0.05,
+  coveredStart
+);
+assert.ok(walk.isWalkable(relocated.pose, coveredStart));
+assert.ok(
+  Math.hypot(relocated.pose.x - walk.WALK_START.x, relocated.pose.z - walk.WALK_START.z) > 1
+);
 
 const eye = walk.eyePose({ x: 1, z: 2, yaw: 0 });
 assert.ok(Math.abs(eye.y - (walk.WALK_GROUND_Y + walk.EYE_HEIGHT)) < 1e-9);
