@@ -1,5 +1,6 @@
 {
-  "instructions": "Template only. Do not load this file as-is. After you build each product in Printful, replace printful_variant_id with the catalog variant id and printful_files with the public HTTPS design file (or a Printful file id). Set active to true only for rows you have checked. option must be the exact clothing size or phone model the app stores on the order size field; matching is case-insensitive. Apply supabase/migrations/20261209220000_merch_printful_fulfillment.sql before inserting rows. Leave plushies and keychains out of this table.",
+  "instructions": "Template only. Do not load this file as-is, and do not set active to true from it. PRINTFUL_FULFILLMENT_ENABLED and PRINTFUL_AUTO_CONFIRM stay off. Catalog variant ids were copied from the public Printful catalog API (https://api.printful.com/products and /products/{id}) on 2026-12-12. printful_variant_status verified means that id was returned by the API for the named size or phone. unverified means the id is null on purpose: do not invent one. option is the exact clothing size or phone model the app stores on the order size field; matching is case-insensitive. An empty option means the SKU has no size or phone picker. Design file URLs are still placeholders. Replace them before activating a row. Apparel blanks are Black. Phone cases are the Matte finish of Tough Case for iPhone (product 601) and Tough Case for Samsung (product 686). The hat is the Black Classic Dad Hat (product 206), which is one size. The beanie is the Black Cuffed Beanie (product 266), which is one size. Pillows are Custom Shaped Pillow (product 743) medium 16×16 inches (variant 19123); 10×10 and 22×22 exist and are not offered, because Nova versus Lunis is the only pillow choice. Apply supabase/migrations/20261209220000_merch_printful_fulfillment.sql before inserting rows. Leave plushies and keychains out of this table.",
+  "catalog_checked": "2026-12-12",
   "do_not_map": [
     "plushie_nova_pajamas",
     "plushie_bunny_classic",
@@ -12,273 +13,1155 @@
     "keychain_nova",
     "lantern_keychain"
   ],
-  "phone_model_note": "The phone-case options below are placeholders. Replace them with the exact model labels the app picker sends on the order size/variant option before activating those rows.",
   "variants": [
     {
       "sku": "tee_nova_glow",
       "option": "XS",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "printful_catalog_product_id": 71,
+      "printful_variant_id": 9527,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "tee_nova_glow",
       "option": "S",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "printful_catalog_product_id": 71,
+      "printful_variant_id": 4016,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "tee_nova_glow",
       "option": "M",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "printful_catalog_product_id": 71,
+      "printful_variant_id": 4017,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "tee_nova_glow",
       "option": "L",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "printful_catalog_product_id": 71,
+      "printful_variant_id": 4018,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "tee_nova_glow",
       "option": "XL",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "printful_catalog_product_id": 71,
+      "printful_variant_id": 4019,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "tee_nova_glow",
-      "option": "XXL",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"}],
+      "option": "2XL",
+      "printful_catalog_product_id": 71,
+      "printful_variant_id": 4020,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "tee_nova_glow",
+      "option": "3XL",
+      "printful_catalog_product_id": 71,
+      "printful_variant_id": 5295,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "tee_nova_glow",
+      "option": "4XL",
+      "printful_catalog_product_id": 71,
+      "printful_variant_id": 5310,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "tee_nova_glow",
+      "option": "5XL",
+      "printful_catalog_product_id": 71,
+      "printful_variant_id": 12871,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "hoodie_nova",
       "option": "S",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "printful_catalog_product_id": 146,
+      "printful_variant_id": 5530,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "hoodie_nova",
       "option": "M",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "printful_catalog_product_id": 146,
+      "printful_variant_id": 5531,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "hoodie_nova",
       "option": "L",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "printful_catalog_product_id": 146,
+      "printful_variant_id": 5532,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "hoodie_nova",
       "option": "XL",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "printful_catalog_product_id": 146,
+      "printful_variant_id": 5533,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "hoodie_nova",
-      "option": "XXL",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"}],
+      "option": "2XL",
+      "printful_catalog_product_id": 146,
+      "printful_variant_id": 5534,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "hoodie_nova",
+      "option": "3XL",
+      "printful_catalog_product_id": 146,
+      "printful_variant_id": 5535,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "hoodie_nova",
+      "option": "4XL",
+      "printful_catalog_product_id": 146,
+      "printful_variant_id": 5536,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "hoodie_nova",
+      "option": "5XL",
+      "printful_catalog_product_id": 146,
+      "printful_variant_id": 5537,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "beanie_nova",
-      "option": "S",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/beanie_nova.png"}],
-      "active": false
-    },
-    {
-      "sku": "beanie_nova",
-      "option": "M",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/beanie_nova.png"}],
-      "active": false
-    },
-    {
-      "sku": "beanie_nova",
-      "option": "L",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/beanie_nova.png"}],
-      "active": false
-    },
-    {
-      "sku": "beanie_nova",
-      "option": "XL",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/beanie_nova.png"}],
+      "option": "One size",
+      "printful_catalog_product_id": 266,
+      "printful_variant_id": 8936,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/beanie_nova.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "pajamas",
       "option": "XS",
+      "printful_catalog_product_id": null,
       "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
-      "active": false
+      "printful_variant_status": "unverified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"
+        }
+      ],
+      "active": false,
+      "unverified_reason": "UNVERIFIED: Printful has no single two-piece pajama set. The closest pieces are All-Over Print Women's Long Sleeve Pajama Top (product 827) and All-Over Print Women's Pajama Pants (product 829). Both offer XS–2XL and are produced in China only. A set would be two catalog variants, so this row has no variant id."
     },
     {
       "sku": "pajamas",
       "option": "S",
+      "printful_catalog_product_id": null,
       "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
-      "active": false
+      "printful_variant_status": "unverified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"
+        }
+      ],
+      "active": false,
+      "unverified_reason": "UNVERIFIED: Printful has no single two-piece pajama set. The closest pieces are All-Over Print Women's Long Sleeve Pajama Top (product 827) and All-Over Print Women's Pajama Pants (product 829). Both offer XS–2XL and are produced in China only. A set would be two catalog variants, so this row has no variant id."
     },
     {
       "sku": "pajamas",
       "option": "M",
+      "printful_catalog_product_id": null,
       "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
-      "active": false
+      "printful_variant_status": "unverified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"
+        }
+      ],
+      "active": false,
+      "unverified_reason": "UNVERIFIED: Printful has no single two-piece pajama set. The closest pieces are All-Over Print Women's Long Sleeve Pajama Top (product 827) and All-Over Print Women's Pajama Pants (product 829). Both offer XS–2XL and are produced in China only. A set would be two catalog variants, so this row has no variant id."
     },
     {
       "sku": "pajamas",
       "option": "L",
+      "printful_catalog_product_id": null,
       "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
-      "active": false
+      "printful_variant_status": "unverified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"
+        }
+      ],
+      "active": false,
+      "unverified_reason": "UNVERIFIED: Printful has no single two-piece pajama set. The closest pieces are All-Over Print Women's Long Sleeve Pajama Top (product 827) and All-Over Print Women's Pajama Pants (product 829). Both offer XS–2XL and are produced in China only. A set would be two catalog variants, so this row has no variant id."
     },
     {
       "sku": "pajamas",
       "option": "XL",
+      "printful_catalog_product_id": null,
       "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"}],
-      "active": false
+      "printful_variant_status": "unverified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"
+        }
+      ],
+      "active": false,
+      "unverified_reason": "UNVERIFIED: Printful has no single two-piece pajama set. The closest pieces are All-Over Print Women's Long Sleeve Pajama Top (product 827) and All-Over Print Women's Pajama Pants (product 829). Both offer XS–2XL and are produced in China only. A set would be two catalog variants, so this row has no variant id."
+    },
+    {
+      "sku": "pajamas",
+      "option": "2XL",
+      "printful_catalog_product_id": null,
+      "printful_variant_id": null,
+      "printful_variant_status": "unverified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajamas.png"
+        }
+      ],
+      "active": false,
+      "unverified_reason": "UNVERIFIED: Printful has no single two-piece pajama set. The closest pieces are All-Over Print Women's Long Sleeve Pajama Top (product 827) and All-Over Print Women's Pajama Pants (product 829). Both offer XS–2XL and are produced in China only. A set would be two catalog variants, so this row has no variant id."
+    },
+    {
+      "sku": "pajama_bottoms",
+      "option": "XS",
+      "printful_catalog_product_id": 829,
+      "printful_variant_id": 20976,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"
+        }
+      ],
+      "active": false,
+      "catalog_note": "Verified catalog variant. All-Over Print Women's Pajama Pants (product 829), Black. Printful lists this product as in stock in China only, not in a US facility."
     },
     {
       "sku": "pajama_bottoms",
       "option": "S",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"}],
-      "active": false
+      "printful_catalog_product_id": 829,
+      "printful_variant_id": 20978,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"
+        }
+      ],
+      "active": false,
+      "catalog_note": "Verified catalog variant. All-Over Print Women's Pajama Pants (product 829), Black. Printful lists this product as in stock in China only, not in a US facility."
     },
     {
       "sku": "pajama_bottoms",
       "option": "M",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"}],
-      "active": false
+      "printful_catalog_product_id": 829,
+      "printful_variant_id": 20980,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"
+        }
+      ],
+      "active": false,
+      "catalog_note": "Verified catalog variant. All-Over Print Women's Pajama Pants (product 829), Black. Printful lists this product as in stock in China only, not in a US facility."
     },
     {
       "sku": "pajama_bottoms",
       "option": "L",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"}],
-      "active": false
+      "printful_catalog_product_id": 829,
+      "printful_variant_id": 20982,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"
+        }
+      ],
+      "active": false,
+      "catalog_note": "Verified catalog variant. All-Over Print Women's Pajama Pants (product 829), Black. Printful lists this product as in stock in China only, not in a US facility."
     },
     {
       "sku": "pajama_bottoms",
       "option": "XL",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"}],
-      "active": false
+      "printful_catalog_product_id": 829,
+      "printful_variant_id": 20984,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"
+        }
+      ],
+      "active": false,
+      "catalog_note": "Verified catalog variant. All-Over Print Women's Pajama Pants (product 829), Black. Printful lists this product as in stock in China only, not in a US facility."
+    },
+    {
+      "sku": "pajama_bottoms",
+      "option": "2XL",
+      "printful_catalog_product_id": 829,
+      "printful_variant_id": 20986,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pajama_bottoms.png"
+        }
+      ],
+      "active": false,
+      "catalog_note": "Verified catalog variant. All-Over Print Women's Pajama Pants (product 829), Black. Printful lists this product as in stock in China only, not in a US facility."
     },
     {
       "sku": "sweat_bottoms",
       "option": "S",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"}],
+      "printful_catalog_product_id": 1398,
+      "printful_variant_id": 25725,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "sweat_bottoms",
       "option": "M",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"}],
+      "printful_catalog_product_id": 1398,
+      "printful_variant_id": 25726,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "sweat_bottoms",
       "option": "L",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"}],
+      "printful_catalog_product_id": 1398,
+      "printful_variant_id": 25727,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "sweat_bottoms",
       "option": "XL",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"}],
+      "printful_catalog_product_id": 1398,
+      "printful_variant_id": 25728,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "sweat_bottoms",
+      "option": "2XL",
+      "printful_catalog_product_id": 1398,
+      "printful_variant_id": 25729,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "sweat_bottoms",
+      "option": "3XL",
+      "printful_catalog_product_id": 1398,
+      "printful_variant_id": 25730,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/sweat_bottoms.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "hat",
-      "option": "S",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hat.png"}],
+      "option": "One size",
+      "printful_catalog_product_id": 206,
+      "printful_variant_id": 7854,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hat.png"
+        }
+      ],
       "active": false
     },
     {
-      "sku": "hat",
-      "option": "M",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hat.png"}],
+      "sku": "phone_case",
+      "option": "iPhone 12",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 15395,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
       "active": false
     },
     {
-      "sku": "hat",
-      "option": "L",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hat.png"}],
+      "sku": "phone_case",
+      "option": "iPhone 12 mini",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 15396,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
       "active": false
     },
     {
-      "sku": "hat",
-      "option": "XL",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hat.png"}],
+      "sku": "phone_case",
+      "option": "iPhone 12 Pro",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 15397,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 12 Pro Max",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 15398,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 13",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 15399,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 13 mini",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 15400,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 13 Pro",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 15401,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 13 Pro Max",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 15402,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 14",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 16125,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 14 Plus",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 16129,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 14 Pro",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 16127,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 14 Pro Max",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 16131,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "phone_case",
       "option": "iPhone 15",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 17715,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 15 Plus",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 17717,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "phone_case",
       "option": "iPhone 15 Pro",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 17719,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 15 Pro Max",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 17721,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "phone_case",
       "option": "iPhone 16",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 20306,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 16 Plus",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 20307,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "phone_case",
       "option": "iPhone 16 Pro",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 20308,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "phone_case",
       "option": "iPhone 16 Pro Max",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 20309,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 17",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 33989,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 17 Air",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 33990,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 17 Pro",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 33991,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 17 Pro Max",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 33992,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 18 Pro",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 52385,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "iPhone 18 Pro Max",
+      "printful_catalog_product_id": 601,
+      "printful_variant_id": 52387,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S22",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 16996,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S22 Plus",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 16992,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S22 Ultra",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 16994,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S23",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 17002,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S23 Plus",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 16998,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S23 Ultra",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 17000,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
       "active": false
     },
     {
       "sku": "phone_case",
       "option": "Samsung Galaxy S24",
-      "printful_variant_id": null,
-      "printful_files": [{"type": "default", "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"}],
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 18746,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
       "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S24 Plus",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 18747,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S24 Ultra",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 18748,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S25",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 21470,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S25 Plus",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 21472,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S25 Ultra",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 21474,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S26",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 49332,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S26 Plus",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 49330,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "phone_case",
+      "option": "Samsung Galaxy S26 Ultra",
+      "printful_catalog_product_id": 686,
+      "printful_variant_id": 49331,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/phone_case.png"
+        }
+      ],
+      "active": false
+    },
+    {
+      "sku": "stationery_set",
+      "option": "",
+      "printful_catalog_product_id": null,
+      "printful_variant_id": null,
+      "printful_variant_status": "unverified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/stationery_set.png"
+        }
+      ],
+      "active": false,
+      "unverified_reason": "UNVERIFIED: Printful has no stationery set. Stickers, greeting cards, and notebooks are separate products (for example Kiss-Cut Sticker Sheet 505 and Greeting Card 568). None of those is this SKU."
+    },
+    {
+      "sku": "pillow_nova",
+      "option": "",
+      "printful_catalog_product_id": 743,
+      "printful_variant_id": 19123,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pillow_nova.png"
+        }
+      ],
+      "active": false,
+      "catalog_note": "Verified catalog variant 19123, Custom Shaped Pillow medium 16×16 inches. 10×10 (19122) and 22×22 (19124) are not offered. Retail price stays $59."
+    },
+    {
+      "sku": "pillow_lunis",
+      "option": "",
+      "printful_catalog_product_id": 743,
+      "printful_variant_id": 19123,
+      "printful_variant_status": "verified",
+      "printful_files": [
+        {
+          "type": "default",
+          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/pillow_lunis.png"
+        }
+      ],
+      "active": false,
+      "catalog_note": "Verified catalog variant 19123, Custom Shaped Pillow medium 16×16 inches. 10×10 (19122) and 22×22 (19124) are not offered. Retail price stays $59."
     }
   ]
 }

@@ -157,7 +157,7 @@ export const catalog: CatalogItem[] = [
     priceUSD: 45,
     priceCoins: dollarsToCoins(45),
     image: "beanie",
-    desc: "Cozy cuffed beanie with the Nova mark.",
+    desc: "Cozy one-size cuffed beanie with the Nova mark.",
   },
   {
     id: "pajamas",
@@ -193,7 +193,7 @@ export const catalog: CatalogItem[] = [
     priceUSD: 60,
     priceCoins: dollarsToCoins(60),
     image: "hat",
-    desc: "Adjustable cap with the Nova emblem.",
+    desc: "Adjustable one-size cap with the Nova emblem.",
   },
 
   // Tangibles
@@ -244,7 +244,7 @@ export const catalog: CatalogItem[] = [
     category: "tangibles",
     priceUSD: PILLOW_PRICE_USD,
     image: "pillow_nova",
-    desc: "A custom-shaped throw pillow, printed to order. Choose Nova or Lunis.",
+    desc: "A custom-shaped throw pillow, printed to order. Medium, 16×16 inches. Choose Nova or Lunis.",
     meta: {
       characterSkus: { Nova: "pillow_nova", Lunis: "pillow_lunis" },
       characterImages: { Nova: "pillow_nova", Lunis: "pillow_lunis" },

@@ -13,20 +13,26 @@ const js = ts.transpileModule(source, {
 const models = {};
 vm.runInNewContext(js, { exports: models });
 const names = models.PHONE_MODELS.flatMap((group) => group.models);
-assert.equal(models.PHONE_MODELS.map((group) => group.brand).join(","), "iPhone,Samsung,Google");
+assert.equal(models.PHONE_MODELS.map((group) => group.brand).join(","), "iPhone,Samsung");
 assert.equal(new Set(names).size, names.length);
 for (const name of [
   "iPhone 12", "iPhone 12 mini", "iPhone 12 Pro", "iPhone 12 Pro Max",
-  "iPhone 14 Plus", "iPhone 16 Pro Max", "iPhone 18 Pro", "iPhone 18 Pro Max",
-  "Samsung Galaxy S22", "Samsung Galaxy S22+", "Samsung Galaxy S22 Ultra",
-  "Samsung Galaxy S26", "Samsung Galaxy S26+", "Samsung Galaxy S26 Ultra",
-  "Google Pixel 7", "Google Pixel 7 Pro", "Google Pixel 11", "Google Pixel 11 Pro XL",
+  "iPhone 14 Plus", "iPhone 16 Pro Max", "iPhone 17 Air", "iPhone 18 Pro", "iPhone 18 Pro Max",
+  "Samsung Galaxy S22", "Samsung Galaxy S22 Plus", "Samsung Galaxy S22 Ultra",
+  "Samsung Galaxy S26", "Samsung Galaxy S26 Plus", "Samsung Galaxy S26 Ultra",
 ]) {
   assert.ok(models.isPhoneModel(name), name);
 }
 assert.equal(models.isPhoneModel("iPhone 11"), false);
+assert.equal(models.isPhoneModel("iPhone 16e"), false);
+assert.equal(models.isPhoneModel("iPhone 17e"), false);
+assert.equal(models.isPhoneModel("iPhone Air"), false);
+assert.equal(models.isPhoneModel("iPhone Duo"), false);
 assert.equal(models.isPhoneModel("Samsung Galaxy S21 Ultra"), false);
+assert.equal(models.isPhoneModel("Samsung Galaxy S22+"), false);
 assert.equal(models.isPhoneModel("Google Pixel 6"), false);
+assert.equal(models.isPhoneModel("Google Pixel 7"), false);
+assert.equal(models.isPhoneModel("Google Pixel 11 Pro XL"), false);
 
 const shop = fs.readFileSync(path.join(root, "app/(tabs)/shop.tsx"), "utf8");
 assert.match(shop, /it\?\.id === "phone_case"/);
