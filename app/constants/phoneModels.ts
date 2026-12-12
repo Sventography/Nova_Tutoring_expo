@@ -1,10 +1,13 @@
 /**
- * Phone models offered for the Phone Case. Trim this list to the
- * print-on-demand vendor's supported models. The server reads these
- * names from this file before checkout.
+ * Phone models offered for the Phone Case. This list is the models
+ * Printful's Tough Case (matte) actually sells: iPhone product 601 and
+ * Samsung product 686. The server reads these names from this file
+ * before checkout. Labels match Printful's catalog size strings.
  *
- * Current as of December 2026: iPhone 12 through iPhone 18 Pro,
- * Galaxy S22 through S26, and Pixel 7 through Pixel 11.
+ * Checked against the public catalog on 2026-12-12. Printful has no
+ * Google Pixel case, and no iPhone 16e, iPhone 17e, or iPhone Duo.
+ * "iPhone Air" is catalogued as "iPhone 17 Air". Samsung "Plus" models
+ * use the word Plus, not a plus sign.
  */
 export const PHONE_MODELS: { brand: string; models: string[] }[] = [
   {
@@ -30,57 +33,32 @@ export const PHONE_MODELS: { brand: string; models: string[] }[] = [
       "iPhone 16 Plus",
       "iPhone 16 Pro",
       "iPhone 16 Pro Max",
-      "iPhone 16e",
       "iPhone 17",
-      "iPhone 17e",
-      "iPhone Air",
+      "iPhone 17 Air",
       "iPhone 17 Pro",
       "iPhone 17 Pro Max",
       "iPhone 18 Pro",
       "iPhone 18 Pro Max",
-      "iPhone Duo",
     ],
   },
   {
     brand: "Samsung",
     models: [
       "Samsung Galaxy S22",
-      "Samsung Galaxy S22+",
+      "Samsung Galaxy S22 Plus",
       "Samsung Galaxy S22 Ultra",
       "Samsung Galaxy S23",
-      "Samsung Galaxy S23+",
+      "Samsung Galaxy S23 Plus",
       "Samsung Galaxy S23 Ultra",
       "Samsung Galaxy S24",
-      "Samsung Galaxy S24+",
+      "Samsung Galaxy S24 Plus",
       "Samsung Galaxy S24 Ultra",
       "Samsung Galaxy S25",
-      "Samsung Galaxy S25+",
+      "Samsung Galaxy S25 Plus",
       "Samsung Galaxy S25 Ultra",
       "Samsung Galaxy S26",
-      "Samsung Galaxy S26+",
+      "Samsung Galaxy S26 Plus",
       "Samsung Galaxy S26 Ultra",
-    ],
-  },
-  {
-    brand: "Google",
-    models: [
-      "Google Pixel 7",
-      "Google Pixel 7 Pro",
-      "Google Pixel 7a",
-      "Google Pixel 8",
-      "Google Pixel 8 Pro",
-      "Google Pixel 8a",
-      "Google Pixel 9",
-      "Google Pixel 9 Pro",
-      "Google Pixel 9 Pro XL",
-      "Google Pixel 9a",
-      "Google Pixel 10",
-      "Google Pixel 10 Pro",
-      "Google Pixel 10 Pro XL",
-      "Google Pixel 10a",
-      "Google Pixel 11",
-      "Google Pixel 11 Pro",
-      "Google Pixel 11 Pro XL",
     ],
   },
 ];

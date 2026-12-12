@@ -158,7 +158,13 @@ class MerchCheckoutFlowTests(unittest.TestCase):
     def test_phone_model_uses_the_size_option_on_stripe_and_in_email_copy(self):
         self.assertIn("iPhone 16 Pro", phone_models())
         self.assertTrue(is_phone_model("Samsung Galaxy S26 Ultra"))
+        self.assertTrue(is_phone_model("Samsung Galaxy S22 Plus"))
+        self.assertTrue(is_phone_model("iPhone 17 Air"))
         self.assertFalse(is_phone_model("iPhone 11"))
+        self.assertFalse(is_phone_model("iPhone 16e"))
+        self.assertFalse(is_phone_model("iPhone Duo"))
+        self.assertFalse(is_phone_model("Samsung Galaxy S22+"))
+        self.assertFalse(is_phone_model("Google Pixel 9"))
         shipping = {
             "name": "Fixture", "address1": "1 Example St", "city": "Example", "state": "SC",
             "postalCode": "29405", "country": "US",

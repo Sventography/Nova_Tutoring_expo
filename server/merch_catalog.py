@@ -1,12 +1,13 @@
 """Physical merchandise SKUs the Shop can send to checkout.
 
 Printful fulfillment maps each purchasable SKU here onto
-merch_printful_variants. Pillow variant ids are filled in after the
-custom-shaped pillow product exists in Printful. Plushies are listed so
-the catalog matches the Shop, and they are not purchasable.
+merch_printful_variants. The inactive template points both pillows at
+Printful Custom Shaped Pillow (product 743), medium 16×16, variant
+19123. Plushies are listed so the catalog matches the Shop, and they
+are not purchasable.
 
-PILLOW_PRICE_CENTS is a placeholder. Printful's shaped-pillow base is
-about $15–19, so 5900 cents leaves roughly $40 before payment fees.
+PILLOW_PRICE_CENTS stays 5900. Printful's medium shaped pillow is
+$16.60, so that retail price still leaves margin before payment fees.
 """
 
 from __future__ import annotations

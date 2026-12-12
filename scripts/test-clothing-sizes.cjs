@@ -14,13 +14,13 @@ const compile = (source) => ts.transpileModule(source, {
 const sizes = {};
 vm.runInNewContext(compile(text("app/constants/sizes.ts")), { exports: sizes });
 const clothing = [
-  ["tee_nova_glow", ["XS", "S", "M", "L", "XL", "XXL"]],
-  ["hoodie_nova", ["S", "M", "L", "XL", "XXL"]],
-  ["beanie_nova", ["S", "M", "L", "XL"]],
-  ["pajamas", ["XS", "S", "M", "L", "XL"]],
-  ["pajama_bottoms", ["S", "M", "L", "XL"]],
-  ["sweat_bottoms", ["S", "M", "L", "XL"]],
-  ["hat", ["S", "M", "L", "XL"]],
+  ["tee_nova_glow", ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"]],
+  ["hoodie_nova", ["S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"]],
+  ["beanie_nova", ["One size"]],
+  ["pajamas", ["XS", "S", "M", "L", "XL", "2XL"]],
+  ["pajama_bottoms", ["XS", "S", "M", "L", "XL", "2XL"]],
+  ["sweat_bottoms", ["S", "M", "L", "XL", "2XL", "3XL"]],
+  ["hat", ["One size"]],
 ];
 const list = (values) => [...values].join(",");
 assert.equal(list(sizes.CLOTHING_SKUS), clothing.map(([sku]) => sku).join(","));
@@ -29,7 +29,7 @@ for (const [sku, expected] of clothing) {
 }
 assert.equal(list(sizes.getSizesFor("prod_TEIbGbdViXLjnW")), list(sizes.getSizesFor("hoodie_nova")));
 assert.equal(list(sizes.getSizesFor("prod_TFcJPHAdrXTh0g")), list(sizes.getSizesFor("tee_nova_glow")));
-assert.equal(list(sizes.getSizesFor("prod_TEIgC6JmU2ALTh")), "XS,S,M,L,XL");
+assert.equal(list(sizes.getSizesFor("prod_TEIgC6JmU2ALTh")), list(sizes.getSizesFor("pajamas")));
 assert.equal(list(sizes.getSizesFor("pillow_nova")), "");
 
 const shop = text("app/(tabs)/shop.tsx");

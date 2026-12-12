@@ -1,18 +1,31 @@
-export type Size = "XS" | "S" | "M" | "L" | "XL" | "XXL";
+export type Size =
+  | "XS"
+  | "S"
+  | "M"
+  | "L"
+  | "XL"
+  | "2XL"
+  | "3XL"
+  | "4XL"
+  | "5XL"
+  | "One size";
 
 /**
- * Clothing sizes keyed by Shop SKU. nova_create_merch_checkout_order
- * requires one of these for the seven clothing SKUs. Stripe prod_* ids
- * stay as a fallback for older callers that still pass a product id.
+ * Clothing sizes keyed by Shop SKU. Labels match the Printful catalog
+ * size for the product chosen in
+ * supabase/seeds/merch_printful_variants.template.json.
+ * nova_create_merch_checkout_order stores the picked label on the order.
+ * Stripe prod_* ids stay as a fallback for older callers that still pass
+ * a product id.
  */
 const SIZES_BY_SKU: Record<string, Size[]> = {
-  tee_nova_glow: ["XS", "S", "M", "L", "XL", "XXL"],
-  hoodie_nova: ["S", "M", "L", "XL", "XXL"],
-  beanie_nova: ["S", "M", "L", "XL"],
-  pajamas: ["XS", "S", "M", "L", "XL"],
-  pajama_bottoms: ["S", "M", "L", "XL"],
-  sweat_bottoms: ["S", "M", "L", "XL"],
-  hat: ["S", "M", "L", "XL"],
+  tee_nova_glow: ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"],
+  hoodie_nova: ["S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"],
+  beanie_nova: ["One size"],
+  pajamas: ["XS", "S", "M", "L", "XL", "2XL"],
+  pajama_bottoms: ["XS", "S", "M", "L", "XL", "2XL"],
+  sweat_bottoms: ["S", "M", "L", "XL", "2XL", "3XL"],
+  hat: ["One size"],
 };
 
 const SIZES_BY_STRIPE_PRODUCT: Record<string, Size[]> = {
@@ -20,7 +33,7 @@ const SIZES_BY_STRIPE_PRODUCT: Record<string, Size[]> = {
   prod_TEIbGbdViXLjnW: SIZES_BY_SKU.hoodie_nova,
   prod_TFcQwzMyW4yv64: SIZES_BY_SKU.pajamas,
   prod_TEIeuYnCTjKtqU: SIZES_BY_SKU.sweat_bottoms,
-  prod_TEIgC6JmU2ALTh: ["XS", "S", "M", "L", "XL"],
+  prod_TEIgC6JmU2ALTh: SIZES_BY_SKU.pajamas,
   prod_TEIZRXrtjvfBo9: SIZES_BY_SKU.beanie_nova,
   prod_TEIl17OQhITvGP: SIZES_BY_SKU.hat,
 };

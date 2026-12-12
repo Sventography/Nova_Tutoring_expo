@@ -32,7 +32,7 @@ Apply `supabase/migrations/20261209220000_merch_printful_fulfillment.sql` in the
 
 The migration adds `merch_printful_variants` (service-role only, RLS on, no client policies) and fulfillment columns on `merch_orders`: `printful_order_id`, `fulfillment_status`, `tracking_number`, `tracking_url`, `carrier`, `fulfillment_error`.
 
-`supabase/seeds/merch_printful_variants.template.json` is a placeholder list. Variant ids are null and every row is inactive. Do not insert it unchanged. Edit a copy, then insert only the rows you built. `option` is the clothing size or phone model stored on the order's `size` field. The server matches it case-insensitively. Phone-model labels in the template are placeholders until they match the app picker exactly.
+`supabase/seeds/merch_printful_variants.template.json` lists every size and phone model the app can store. Catalog variant ids that were confirmed against Printful's public catalog are filled in. Rows Printful does not sell as one product (the pajama set and the stationery set) keep a null id and say `unverified`. Every row is inactive, and the design file URLs are still placeholders. Do not insert it unchanged. Edit a copy, replace the design URLs, then insert only the rows you built. `option` is the clothing size or phone model stored on the order's `size` field, and it matches the app picker. The server matches it case-insensitively. An empty option is the stationery set and each pillow.
 
 ```sql
 insert into public.merch_printful_variants
