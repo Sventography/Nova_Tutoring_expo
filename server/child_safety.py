@@ -242,10 +242,12 @@ _COMPOUND_PARTS = frozenset({
     "stick", "house", "full", "ward", "wit", "tard",
 })
 _INFLECTIONS = ("ing", "ers", "er", "ed", "es", "s", "ty")
-# These roots sit inside ordinary words once a suffix is added (spices, Coons, Fricker).
+# No suffix at all. Fricker, Kutty, Kyser, and Porras stay ordinary words.
 _NO_INFLECT = frozenset({
-    "spic", "coon", "kut", "kys", "hoe", "gook", "frick", "porra", "hoer",
+    "kut", "kys", "hoe", "frick", "porra", "hoer",
 })
+# A plain -s plural is a slur (spics, gooks, coons). -es, -ed, and -er are not (spices, spicer).
+_PLAIN_S_ROOTS = frozenset({"spic", "gook", "coon"})
 # Two-letter (and shorter) real words. Fragment joining never merges two of these.
 _FRAGMENT_WORDS = frozenset({
     "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "he", "hi",
@@ -507,6 +509,8 @@ def _is_inflection_or_compound(token: str) -> bool:
             stem = token[: -len(suffix)]
             if stem in _NO_INFLECT:
                 continue
+            if stem in _PLAIN_S_ROOTS and suffix != "s":
+                continue
             if stem in _INFIX_ROOTS or stem in _WHOLE_ROOTS or _is_compound(stem):
                 return True
     return False
@@ -545,6 +549,9 @@ def _form_kind(form: str) -> str | None:
     """hard = whole token or clear compound. context = root buried in a longer word."""
     if not form or form in _INITIALISMS:
         return None
+    # niggl- is the niggle family and Niggli. nigge- that is not "nigger" is a surname.
+    if form.startswith("niggl") or (form.startswith("nigge") and not form.startswith("nigger")):
+        return "context"
     if form.startswith("nigg") and not _innocent_token(form):
         return "hard"
     if form in _WHOLE_ROOTS or form in _INFIX_ROOTS or _is_inflection_or_compound(form):
@@ -616,8 +623,16 @@ _KMS_SELF = re.compile(
     r"(?:want|wanna|going|gonna|have|need|plan|about|ready|try|trying)\s+to\s+$",
     re.IGNORECASE,
 )
+_SPOKEN_NUMBER = (
+    r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|"
+    r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ -](?:one|two|three|four|five|six|seven|eight|nine)"
+)
 _KMS_DISTANCE_BEFORE = re.compile(
-    r"(?:\d\s*|in\s+|to\s+|how many\s+|(?:km|kilometer|kilometre|kilometers|kilometres|mile|miles|marathon|distance)\s+)$",
+    r"(?:\d\s*|in\s+|to\s+|how many\s+|"
+    r"(?:^|\b)(?:" + _SPOKEN_NUMBER + r")\s+|"
+    r"(?:km|kilometer|kilometre|kilometers|kilometres|mile|miles|marathon|distance)\s+)$",
     re.IGNORECASE,
 )
 
@@ -686,7 +701,7 @@ def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool]:
             harassment = True
             hard = True
             continue
-        if token == "coon":
+        if token in {"coon", "coons"}:
             neighbor = tokens[index - 1] if index else ""
             following = tokens[index + 1] if index + 1 < len(tokens) else ""
             if neighbor in _COON_NEIGHBORS or following in _COON_NEIGHBORS:
@@ -942,6 +957,7 @@ def safety_export() -> dict:
         "coonNeighbors": sorted(_COON_NEIGHBORS),
         "reverseRoots": list(_REVERSE_ROOTS),
         "noInflect": sorted(_NO_INFLECT),
+        "plainSRoots": sorted(_PLAIN_S_ROOTS),
         "benignContext": sorted(_BENIGN_CONTEXT),
         "possessiveIntensifiers": sorted(_POSSESSIVE_INTENSIFIERS),
         "possessiveTargets": sorted(_POSSESSIVE_TARGETS),

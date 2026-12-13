@@ -2114,20 +2114,22 @@
     "@": "a"
   },
   "noInflect": [
-    "coon",
     "frick",
-    "gook",
     "hoe",
     "hoer",
     "kut",
     "kys",
-    "porra",
-    "spic"
+    "porra"
   ],
   "phrases": [
     "blow job",
     "hand job",
     "jerk off"
+  ],
+  "plainSRoots": [
+    "coon",
+    "gook",
+    "spic"
   ],
   "possessiveIntensifiers": [
     "her",

@@ -21,6 +21,7 @@ const coonNeighbors = new Set(data.coonNeighbors);
 const reverseRoots = new Set(data.reverseRoots);
 const inflections = data.inflections;
 const noInflect = new Set(data.noInflect);
+const plainSRoots = new Set(data.plainSRoots);
 const benignContext = new Set(data.benignContext);
 const possessiveIntensifiers = new Set(data.possessiveIntensifiers);
 const possessiveTargets = new Set(data.possessiveTargets);
@@ -52,7 +53,7 @@ function fold(text: string): string {
 function kmsOccurrenceIsDistance(text: string, start: number): boolean {
   const before = text.slice(Math.max(0, start - 32), start);
   if (/(?:want|wanna|going|gonna|have|need|plan|about|ready|try|trying)\s+to\s+$/i.test(before)) return false;
-  return /(?:\d\s*|in\s+|to\s+|how many\s+|(?:km|kilometer|kilometre|kilometers|kilometres|mile|miles|marathon|distance)\s+)$/i.test(before);
+  return /(?:\d\s*|in\s+|to\s+|how many\s+|(?:^|\b)(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ -](?:one|two|three|four|five|six|seven|eight|nine))\s+|(?:km|kilometer|kilometre|kilometers|kilometres|mile|miles|marathon|distance)\s+)$/i.test(before);
 }
 
 function kmsHarm(raw: string): boolean {
@@ -95,6 +96,7 @@ function isInflectionOrCompound(token: string): boolean {
     if (token.endsWith(suffix) && token.length - suffix.length >= 3) {
       const stem = token.slice(0, -suffix.length);
       if (noInflect.has(stem)) continue;
+      if (plainSRoots.has(stem) && suffix !== "s") continue;
       if (infix.has(stem) || whole.has(stem) || isCompound(stem)) return true;
     }
   }
@@ -156,6 +158,7 @@ function spellingForms(token: string): string[] {
 
 function formIsHard(form: string): boolean {
   if (!form || initialisms.has(form)) return false;
+  if (form.startsWith("niggl") || (form.startsWith("nigge") && !form.startsWith("nigger"))) return false;
   if (form.startsWith("nigg") && !innocentToken(form)) return true;
   if (whole.has(form) || infix.has(form) || isInflectionOrCompound(form)) return true;
   if (vowelRoots.some((root) => vowelDeleted(form, root))) return true;
@@ -231,7 +234,7 @@ function hardLocal(text: string): boolean {
   if (fragmentStrings(tokens).some((joined) => tokenIsHard(joined))) return true;
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
-    if (token === "coon") {
+    if (token === "coon" || token === "coons") {
       const neighbor = tokens[index - 1] ?? "";
       const following = tokens[index + 1] ?? "";
       if (coonNeighbors.has(neighbor) || coonNeighbors.has(following)) continue;

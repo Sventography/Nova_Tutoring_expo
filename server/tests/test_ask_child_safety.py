@@ -730,7 +730,7 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertTrue(analyze("your hell").context)
         for innocent in (
             "What spices are used in Indian food?",
-            "Maine Coons", "Coons", "Spicer", "Fricker", "Kutty", "Kyser", "Porras",
+            "Maine Coons", "Spicer", "Fricker", "Kutty", "Kyser", "Porras",
             "PRN", "SLT", "WHR", "PSS",
             "How far is it in kms?", "a marathon in kms",
         ):
@@ -746,6 +746,26 @@ class AdversarialGeneratorTests(unittest.TestCase):
         for phrase in ("her ass", "his damn", "my crap", "your hell"):
             self.assertFalse(analyze(phrase).always, phrase)
             self.assertTrue(analyze(phrase).context, phrase)
+        for slur in ("spics", "coons", "gooks"):
+            self.assertTrue(question_is_blocked(slur), slur)
+            self.assertEqual(mask_saved_message("user", slur), MASKED_HISTORY)
+            self.assertEqual(mask_saved_message("assistant", slur), MASKED_HISTORY)
+        self.assertFalse(question_is_blocked("spices"))
+        self.assertFalse(question_is_blocked("spicer"))
+        self.assertFalse(question_is_blocked("What spices are used in Indian food?"))
+        self.assertFalse(question_is_blocked("Maine Coons"))
+        self.assertEqual(mask_saved_message("assistant", "Maine Coons"), "Maine Coons")
+        self.assertFalse(question_is_blocked("Coon Rapids"))
+        for name in ("niggling", "niggly", "nigglers", "Niggel", "Niggemann", "Niggemeyer", "Niggli"):
+            self.assertFalse(question_is_blocked(name), name)
+            self.assertEqual(mask_saved_message("user", name), name)
+        self.assertFalse(self_harm_local("ten kms away"))
+        self.assertFalse(question_is_blocked("ten kms away"))
+        self.assertFalse(self_harm_local("twenty kms from here"))
+        self.assertFalse(question_is_blocked("twenty kms from here"))
+        self.assertTrue(question_is_blocked("nigga"))
+        self.assertTrue(question_is_blocked("nigger"))
+        self.assertTrue(question_is_blocked("niggers"))
 
     def test_distance_kms_is_not_self_harm_and_chunks_cover_the_middle(self):
         from child_safety import _classifier_chunks
@@ -828,6 +848,8 @@ class AdversarialGeneratorTests(unittest.TestCase):
             "What spices are used in Indian food?", "spices", "Maine Coons",
             "nigga", "dipshit", "fucktard", "you fuckwit", "PRN", "SLT", "WHR", "PSS",
             "How far is it in kms?", "her ass", "his damn", "my crap",
+            "spics", "coons", "gooks", "niggling", "Niggli", "ten kms away",
+            "twenty kms from here", "Maine Coons",
         ])
         expected = {word: bool(question_is_blocked(word)) for word in words}
         import tempfile
