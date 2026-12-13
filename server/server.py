@@ -39,6 +39,16 @@ from ask_voice import (
   parse_voice_upload,
   transcribe_question_audio,
 )
+from child_safety import (
+  CHILD_SAFE_SYSTEM_RULE,
+  QUESTION_REDIRECT,
+  REPLY_FALLBACK,
+  STRICT_REGENERATION_INSTRUCTION,
+  UNCHECKED_FALLBACK,
+  child_safety_enabled,
+  log_safety_decision,
+  screen_text,
+)
 from archive_completion import register_archive_routes
 from wallet_routes import register_wallet_routes
 from daily_quest_routes import register_daily_quest_routes
@@ -1874,6 +1884,11 @@ else:
   else:
     print("[server] OpenAI configured: False (unknown reason)")
 
+print(
+  "[server] Ask child-safety filter:",
+  "on" if child_safety_enabled() else "off",
+)
+
 # -------------------------------------------------
 # Guest Nova AI quota identity
 # -------------------------------------------------
@@ -2464,6 +2479,117 @@ _PROVIDER_SECRET = re.compile(
 )
 
 
+def _child_safety_body(answer, *, voice_turn, question):
+  body = {
+    "ok": True,
+    "answer": answer,
+    "model": OPENAI_MODEL,
+  }
+  if voice_turn:
+    body["transcript"] = question
+    body["input_channel"] = "voice"
+  return body
+
+
+def _blocked_question_response(
+  question,
+  *,
+  voice_turn,
+  quota_is_guest=False,
+  quota_request_id=None,
+):
+  # Obvious profanity or a moderation flag becomes a gentle redirect.
+  # If moderation cannot be completed, do not generate an unchecked reply.
+  verdict = screen_text(openai_client, question)
+  if verdict.profane or verdict.moderation_flagged:
+    outcome = "redirect"
+    answer = QUESTION_REDIRECT
+    error_code = "child_safety_question"
+  elif verdict.moderation_unavailable:
+    outcome = "unchecked"
+    answer = UNCHECKED_FALLBACK
+    error_code = "child_safety_unchecked"
+  else:
+    return None
+
+  log_safety_decision("question", outcome, verdict)
+  if quota_request_id:
+    _release_reserved_ask(
+      quota_is_guest,
+      quota_request_id,
+      error_code,
+    )
+  return jsonify(
+    _child_safety_body(
+      answer,
+      voice_turn=voice_turn,
+      question=question,
+    )
+  )
+
+
+def _enforce_child_safe_reply(
+  messages,
+  answer,
+  completion,
+  temperature,
+  user_id,
+):
+  """Return answer, completion, regen completion, and whether to drop quota.
+
+  A flagged reply is regenerated once. A reply that cannot be checked is
+  replaced with the fallback and must not be returned.
+  """
+  verdict = screen_text(openai_client, answer)
+  if verdict.allowed:
+    return answer, completion, None, False
+
+  if not verdict.profane and not verdict.moderation_flagged:
+    log_safety_decision("reply", "unchecked", verdict)
+    return UNCHECKED_FALLBACK, completion, None, True
+
+  log_safety_decision("reply", "regenerate", verdict)
+  retry_messages = [
+    {
+      "role": "system",
+      "content": STRICT_REGENERATION_INSTRUCTION,
+    },
+    *messages,
+  ]
+  try:
+    if user_id:
+      _require_current_ai_permission(user_id)
+    regen = openai_client.chat.completions.create(
+      model=OPENAI_MODEL,
+      messages=retry_messages,
+      temperature=temperature,
+    )
+  except _AiPermissionChanged:
+    raise
+  except Exception as error:
+    print("[ask-safety] regeneration failed:", type(error).__name__)
+    log_safety_decision("reply_retry", "fallback", verdict)
+    return REPLY_FALLBACK, completion, None, False
+
+  regen_answer = (
+    regen.choices[0].message.content
+    or ""
+  ).strip()
+  if not regen_answer:
+    log_safety_decision("reply_retry", "fallback", verdict)
+    return REPLY_FALLBACK, completion, regen, False
+
+  verdict2 = screen_text(openai_client, regen_answer)
+  if verdict2.allowed:
+    return regen_answer, completion, regen, False
+  if verdict2.profane or verdict2.moderation_flagged:
+    log_safety_decision("reply_retry", "fallback", verdict2)
+    return REPLY_FALLBACK, completion, regen, False
+
+  log_safety_decision("reply_retry", "unchecked", verdict2)
+  return UNCHECKED_FALLBACK, completion, regen, True
+
+
 def _provider_error_message(error):
   # The type alone hid the client-side file rejection. Keep the message,
   # and keep audio bytes and credentials out of the log line.
@@ -2694,6 +2820,9 @@ def _ask_logic():
     "explicitly present in the conversation; otherwise say you do not know."
   )
 
+  if child_safety_enabled():
+    system_prompt += "\n\n" + CHILD_SAFE_SYSTEM_RULE
+
   personality_temperature = ASK_PERSONALITY_TEMPERATURES.get(
     personality_code,
     ASK_PERSONALITY_TEMPERATURES[ASK_PERSONALITY_FREE],
@@ -2894,6 +3023,16 @@ def _ask_logic():
           error="We couldn't hear a question. Try again, or type it.",
         ), 400
 
+    if child_safety_enabled():
+      blocked = _blocked_question_response(
+        question,
+        voice_turn=voice_turn,
+        quota_is_guest=quota_is_guest,
+        quota_request_id=quota_request_id,
+      )
+      if blocked is not None:
+        return blocked
+
     messages.append({
       "role": "user",
       "content": question,
@@ -2958,10 +3097,48 @@ def _ask_logic():
         error="The AI returned an empty answer.",
       ), 502
 
+    regen_completion = None
+    if child_safety_enabled():
+      original_answer = answer
+      (
+        answer,
+        completion,
+        regen_completion,
+        release_for_safety,
+      ) = _enforce_child_safe_reply(
+        messages,
+        answer,
+        completion,
+        personality_temperature,
+        user_id,
+      )
+      if answer != original_answer:
+        nova_intrusion = False
+      if release_for_safety:
+        _release_reserved_ask(
+          quota_is_guest,
+          quota_request_id,
+          "child_safety_unchecked",
+        )
+        return jsonify(
+          _child_safety_body(
+            answer,
+            voice_turn=voice_turn,
+            question=question,
+          )
+        )
+
     finalized_usage = None
     token_usage = extract_completion_usage(
       completion
     )
+    if regen_completion is not None:
+      token_usage = _merge_openai_usage(
+        token_usage,
+        extract_completion_usage(
+          regen_completion
+        ),
+      )
 
     # If a mystery-looking question classified as ordinary Ask, it used
     # both the tiny classifier call and the normal tutoring completion.

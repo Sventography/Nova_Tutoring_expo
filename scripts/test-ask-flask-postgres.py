@@ -126,6 +126,10 @@ def exercise(params):
         provider.chat.completions.create.side_effect = lambda **kw: SimpleNamespace(usage=None, choices=[
             SimpleNamespace(message=SimpleNamespace(content="Answer to " + kw["messages"][-1]["content"]))
         ])
+        provider.moderations.create.return_value = SimpleNamespace(
+            results=[SimpleNamespace(flagged=False, categories={})]
+        )
+        ctx.enter_context(patch.dict(os.environ, {"ASK_CHILD_SAFETY_ENABLED": "1"}))
         ctx.enter_context(patch.object(api, "resolve_ai_entitlement", return_value={"plan_id":"free", "memory_message_limit": memory_limit}))
         ctx.enter_context(patch.object(api, "fetch_profile_ask_settings", return_value=(memory_limit,"free",api.ASK_PERSONALITY_FREE)))
         reserve = ctx.enter_context(patch.object(api, "reserve_ai_question", side_effect=lambda **kw: {"allowed":True, "request_id":str(uuid4())}))

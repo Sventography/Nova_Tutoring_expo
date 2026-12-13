@@ -59,6 +59,10 @@ class VoiceQuotaTests(unittest.TestCase):
             usage=None,
         )
         self.provider.chat.completions.create.return_value = completion
+        self.provider.moderations.create.return_value = SimpleNamespace(
+            results=[SimpleNamespace(flagged=False, categories={})]
+        )
+        stack.enter_context(patch.dict(os.environ, {"ASK_CHILD_SAFETY_ENABLED": "1"}))
         self.provider.audio.transcriptions.create.return_value = SimpleNamespace(
             text="What is photosynthesis?",
             usage=SimpleNamespace(input_tokens=80, output_tokens=20),

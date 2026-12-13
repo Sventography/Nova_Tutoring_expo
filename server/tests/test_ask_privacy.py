@@ -42,6 +42,10 @@ class AskPrivacyTests(unittest.TestCase):
         self.provider = stack.enter_context(patch.object(api, "openai_client"))
         completion = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Fixture answer."))], usage=None)
         self.provider.chat.completions.create.return_value = completion
+        self.provider.moderations.create.return_value = SimpleNamespace(
+            results=[SimpleNamespace(flagged=False, categories={})]
+        )
+        stack.enter_context(patch.dict(os.environ, {"ASK_CHILD_SAFETY_ENABLED": "1"}))
         self.plan = stack.enter_context(patch.object(api, "resolve_ai_entitlement", return_value={"plan_id": "free", "question_limit": 5}))
         stack.enter_context(patch.multiple(api, SUPABASE_URL="https://fixture.invalid", SUPABASE_SERVICE_ROLE_KEY="fixture"))
         stack.enter_context(patch.object(api.requests, "get", return_value=Mock(status_code=200, **{"json.return_value": []})))
