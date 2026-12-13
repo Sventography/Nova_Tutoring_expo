@@ -1,10 +1,22 @@
 export const COINS_PER_DOLLAR = 1000;
 export const dollarsToCoins = (usd: number) => Math.round(usd * COINS_PER_DOLLAR);
 
-// Placeholder retail price for the shaped pillow. Printful's base cost is
-// about $15–19, so $59 leaves roughly $40 before payment fees. Change this
-// one number when the real price is set.
+// Default pillow price is the 16 inch size. Checkout never reads these
+// numbers from the client; server/merch_catalog.py is the price source.
 export const PILLOW_PRICE_USD = 59;
+
+export const PILLOW_SIZE_CHOICES = [
+  { label: "10 inch", inches: 10, priceUSD: 55 },
+  { label: "16 inch", inches: 16, priceUSD: 59 },
+  { label: "22 inch", inches: 22, priceUSD: 69 },
+] as const;
+
+export const PILLOW_DEFAULT_SIZE_LABEL = "16 inch";
+
+export const PILLOW_SKU_ALIASES = {
+  pillow_nova: "pillow_nova_16",
+  pillow_lunis: "pillow_lunis_16",
+} as const;
 
 export type Category =
   | "plushies"
@@ -243,11 +255,21 @@ export const catalog: CatalogItem[] = [
     title: "Nova or Lunis Pillow",
     category: "tangibles",
     priceUSD: PILLOW_PRICE_USD,
-    image: "pillow_nova",
-    desc: "A custom-shaped throw pillow, printed to order. Medium, 16×16 inches. Choose Nova or Lunis.",
+    image: "pillow_nova_product",
+    desc: "A custom-shaped throw pillow, printed to order. Choose Nova or Lunis, then 10 inch ($55), 16 inch ($59), or 22 inch ($69).",
     meta: {
       characterSkus: { Nova: "pillow_nova", Lunis: "pillow_lunis" },
-      characterImages: { Nova: "pillow_nova", Lunis: "pillow_lunis" },
+      characterImages: { Nova: "pillow_nova_product", Lunis: "pillow_lunis_product" },
+      characterGalleries: {
+        Nova: ["pillow_nova_product", "pillow_nova_bedroom"],
+        Lunis: ["pillow_lunis_product", "pillow_lunis_bedroom"],
+      },
+      pillowSizes: PILLOW_SIZE_CHOICES.map((size) => ({
+        label: size.label,
+        inches: size.inches,
+        priceUSD: size.priceUSD,
+      })),
+      defaultPillowSize: PILLOW_DEFAULT_SIZE_LABEL,
     },
   },
 

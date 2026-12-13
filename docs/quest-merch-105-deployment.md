@@ -23,6 +23,19 @@ Before enabling live merchandise: deploy the patch to an isolated backend with t
 
 The isolated test uses the real Stripe SDK signature verifier with synthetic Session/RPC providers: $8.50 item + $6.95 shipping + $0.75 tax = $16.20, pending to paid once, repeated webhook unchanged. This validates the application contract, not an external Stripe order. Bad signatures, mismatched modes and wrong totals are rejected.
 
+## Pillow sandbox
+
+`server/tests/test_merch_pillow_sandbox.py` runs one Nova 16 inch pillow order the same way: catalog price $59.00, flat shipping $6.95, synthetic tax $0.75, a signed Stripe test-mode webhook (`livemode: false`), and a replay that does not pay twice. The session, database, Resend, and Printful calls are synthetic. A client-supplied amount is rejected. If the order quote disagrees with `server/merch_catalog.py`, checkout cancels the order and does not open Stripe. Plushie SKUs stay not purchasable.
+
+The six catalog amounts are the live Stripe amounts: 5500, 5900, and 6900 cents. `pillow_nova` and `pillow_lunis` alias the 16 inch SKUs. Live price ids in `server/prices.json` are not sent to Stripe test mode.
+
+`scripts/merch-pillow-stripe-sandbox.py` can open one Checkout Session with `STRIPE_SECRET_KEY=sk_test_...`. It refuses `sk_live_` and `rk_live_` keys, uses `price_data` from the server catalog, and does not confirm payment, send email, or call Printful. Do not run it against live keys, and do not change `MERCH_CHECKOUT_ENABLED` from it.
+
+```bash
+PYTHONPATH=server python -m pytest server/tests/test_merch_pillow_sandbox.py -q
+node scripts/test-shop-pillow.cjs
+```
+
 ## Reproduction
 
 Use Node 22.23.5 and the locked project dependencies, plus Python `server/requirements.txt`, pytest, psycopg and Playwright for the relevant harnesses.

@@ -36,6 +36,10 @@ const art: Record<string, any> = {
   case: require("../assets/shop/case.png"),
   pillow_nova: require("../assets/shop/pillow_nova.png"),
   pillow_lunis: require("../assets/shop/pillow_lunis.png"),
+  pillow_nova_product: require("../assets/shop/pillow_nova_product.png"),
+  pillow_nova_bedroom: require("../assets/shop/pillow_nova_bedroom.png"),
+  pillow_lunis_product: require("../assets/shop/pillow_lunis_product.png"),
+  pillow_lunis_bedroom: require("../assets/shop/pillow_lunis_bedroom.png"),
 
   glow_cursor: require("../assets/shop/glow_cursor.png"),
   orb_cursor: require("../assets/shop/orb_cursor.png"),
@@ -75,13 +79,27 @@ export function resolveCatalogArt(key: string) {
 export function hydrateShopCatalog<T extends { image?: unknown; meta?: any }>(items: readonly T[]): T[] {
   return items.map((item) => {
     const image = typeof item.image === "string" ? resolveCatalogArt(item.image) : item.image;
-    const images = item.meta?.characterImages;
-    if (!images || typeof images !== "object") return { ...item, image };
-    const characterImages: Record<string, unknown> = {};
-    for (const [name, value] of Object.entries(images)) {
-      characterImages[name] = typeof value === "string" ? resolveCatalogArt(value) : value;
+    const meta = item.meta && typeof item.meta === "object" ? { ...item.meta } : null;
+    if (!meta) return { ...item, image };
+    const images = meta.characterImages;
+    if (images && typeof images === "object") {
+      const characterImages: Record<string, unknown> = {};
+      for (const [name, value] of Object.entries(images)) {
+        characterImages[name] = typeof value === "string" ? resolveCatalogArt(value) : value;
+      }
+      meta.characterImages = characterImages;
     }
-    return { ...item, image, meta: { ...item.meta, characterImages } };
+    const galleries = meta.characterGalleries;
+    if (galleries && typeof galleries === "object") {
+      const characterGalleries: Record<string, unknown> = {};
+      for (const [name, frames] of Object.entries(galleries)) {
+        characterGalleries[name] = Array.isArray(frames)
+          ? frames.map((frame) => (typeof frame === "string" ? resolveCatalogArt(frame) : frame))
+          : frames;
+      }
+      meta.characterGalleries = characterGalleries;
+    }
+    return { ...item, image, meta };
   });
 }
 
