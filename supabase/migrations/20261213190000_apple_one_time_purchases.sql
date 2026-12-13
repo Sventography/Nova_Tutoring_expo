@@ -424,15 +424,14 @@ begin
 
   if not found
      and p_original_transaction_id is not null
-     and p_original_transaction_id ~ '^[0-9]{1,64}$' then
+     and p_original_transaction_id ~ '^[0-9]{1,64}$'
+     and p_product_id is not null
+     and p_product_id ~ '^[a-z0-9_]{1,80}$' then
     select transaction_id, user_id
     into v_ledger_tx, v_user
     from public.apple_one_time_transactions
     where original_transaction_id = p_original_transaction_id
-      and (
-        p_product_id is null
-        or product_id = p_product_id
-      )
+      and product_id = p_product_id
     order by created_at desc, transaction_id desc
     limit 1;
   end if;
@@ -778,9 +777,9 @@ begin
      end if;
      if v_balance+p_amount<0 then return jsonb_build_object('status','insufficient','balance',v_balance,'net_coins',0,'debt_paid',0); end if;
      if v_balance+p_amount>2147483647 then raise exception 'Wallet balance limit'; end if;
-     insert into public.transactions(user_id,event_key,kind,amount,balance_after)
-     values(p_user_id,p_event_key,p_kind,p_amount,v_balance+p_amount) returning id into v_tx;
      update public.profiles set coins=v_balance+p_amount,updated_at=now() where id=p_user_id returning coins into v_after;
+     insert into public.transactions(user_id,event_key,kind,amount,balance_after)
+     values(p_user_id,p_event_key,p_kind,p_amount,v_after) returning id into v_tx;
      v_paid := coalesce(nullif(current_setting('nova.apple_coin_debt_paid', true), '')::bigint, 0);
      v_net := case when p_amount > 0 then greatest(p_amount - v_paid, 0) else p_amount end;
      return jsonb_build_object('status','applied','balance',v_after,'transaction_id',v_tx,'net_coins',v_net,'debt_paid',case when p_amount > 0 then least(v_paid, p_amount) else 0 end);
@@ -953,5 +952,55 @@ begin
   execute 'grant execute on function public.nova_mark_daily_streak(text) to authenticated';
 end
 $streak$;
+
+-- Reports the coins that landed for an archive reward without changing the
+-- existing text-returning completion function. Skipped when that function
+-- is not installed, so an older server can keep calling it.
+do $archive$
+begin
+  if to_regprocedure('public.nova_complete_archive(uuid)') is null
+     or to_regprocedure('public.nova_archive_reward_receipt(uuid)') is not null then
+    return;
+  end if;
+  execute $afn$
+    create function public.nova_archive_reward_receipt(p_user_id uuid)
+    returns jsonb
+    language plpgsql
+    security invoker
+    set search_path = ''
+    as $abody$
+    declare
+      v_before bigint;
+      v_after bigint;
+      v_status text;
+      v_paid bigint := 0;
+      v_net bigint := 0;
+    begin
+      if p_user_id is null then
+        raise exception 'Archive completion requires an account';
+      end if;
+      select coalesce(coins, 0)
+      into v_before
+      from public.profiles
+      where id = p_user_id
+      for update;
+      v_status := public.nova_complete_archive(p_user_id);
+      if v_status is distinct from 'awarded' then
+        return jsonb_build_object('status', v_status, 'coins', 0, 'debt_paid', 0);
+      end if;
+      select coalesce(coins, 0)
+      into v_after
+      from public.profiles
+      where id = p_user_id;
+      v_paid := coalesce(nullif(current_setting('nova.apple_coin_debt_paid', true), ''), '0')::bigint;
+      v_net := greatest(coalesce(v_after, 0) - coalesce(v_before, 0), 0);
+      return jsonb_build_object('status', 'awarded', 'coins', v_net, 'debt_paid', v_paid);
+    end;
+    $abody$;
+  $afn$;
+  execute 'revoke all on function public.nova_archive_reward_receipt(uuid) from public, anon, authenticated';
+  execute 'grant execute on function public.nova_archive_reward_receipt(uuid) to service_role';
+end
+$archive$;
 
 commit;

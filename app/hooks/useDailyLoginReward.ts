@@ -39,8 +39,12 @@ export default function useDailyLoginReward() {
           const debtNote = coinCreditNote(amount, debtPaid);
           if (data?.awarded === true && debtNote) {
             showToast(debtNote);
-          } else if (data?.awarded === true && (amount === 5 || amount === 20)) {
-            showToast(amount === 20 ? "Daily login bonus: +20 coins!" : "Thanks for checking in today: +5 coins!");
+          } else if (data?.awarded === true && Number.isInteger(amount) && amount > 0) {
+            showToast(amount === 20
+              ? "Daily login bonus: +20 coins!"
+              : amount === 5
+                ? "Thanks for checking in today: +5 coins!"
+                : `${amount.toLocaleString()} coins were added.`);
           }
           await walletRef.current.refreshCoins();
           return;

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { supabase } from "../../app/lib/supabase";
+import { coinCreditNote } from "../../app/_lib/coinCreditNote";
 import { useUser } from "../../app/context/UserContext";
 import { useTheme } from "../../app/context/ThemeContext";
 
@@ -36,9 +37,17 @@ function AccountLessonCheck({lesson}:{lesson:string}) {
         : await supabase.rpc("nova_garden_begin",{p_lesson:lesson});
       if(error || !data) throw Error();
       if(data.status==="question"){setQuestion({id:data.attempt,prompt:data.prompt});setNotice("");}
-      else {setQuestion(null);setAnswer("");setNotice(data.status==="credited"?
-        `Earned ${data.xp} Island XP and ${data.coins} Nova Coins. Island level ${data.island_level}. Nova Coins balance: ${data.balance}.`:
-        feedback[data.status]||"This check is unavailable.");}
+      else {
+        setQuestion(null);setAnswer("");
+        const debtNote = data.status==="credited"
+          ? coinCreditNote(Number(data.coins)||0, Number(data.debt_paid)||0)
+          : null;
+        setNotice(data.status==="credited"
+          ? debtNote
+            ? `Earned ${data.xp} Island XP. ${debtNote} Island level ${data.island_level}. Nova Coins balance: ${data.balance}.`
+            : `Earned ${data.xp} Island XP and ${data.coins} Nova Coins. Island level ${data.island_level}. Nova Coins balance: ${data.balance}.`
+          : feedback[data.status]||"This check is unavailable.");
+      }
     } catch {setNotice("Could not confirm the result. Retry this check.");}
     finally{lock.current=false;setBusy(false);}
   }

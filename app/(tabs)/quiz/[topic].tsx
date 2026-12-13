@@ -53,6 +53,23 @@ import {
   useServerQuizAchievementAttempt,
 } from "../../hooks/useServerQuizAchievementAttempt";
 
+function verifiedPerfectAward(
+  receipt: { perfect_bonus?: number; perfect_debt_paid?: number },
+  topicId: string
+): QuizPerfectBonusAwardResult | null {
+  const net = receipt.perfect_bonus || 0;
+  const debtPaid = receipt.perfect_debt_paid || 0;
+  if (net <= 0 && debtPaid <= 0) return null;
+  return {
+    awarded: true,
+    alreadyClaimed: false,
+    baseCoins: net + debtPaid,
+    coinsAwarded: net,
+    debtPaid,
+    topicId,
+  };
+}
+
 type QItem = {
   question: string;
   choices: string[];
@@ -378,8 +395,8 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
       } else if (owner) {
         void deleteContent(contentCacheKey(owner, "quiz-question", String(id))).catch(() => undefined);
       }
-      if (receipt?.perfect_bonus) setPerfectBonusAward({ awarded: true, alreadyClaimed: false,
-        baseCoins: receipt.perfect_bonus, coinsAwarded: receipt.perfect_bonus, topicId: String(id) });
+      const resumedPerfect = receipt ? verifiedPerfectAward(receipt, String(id)) : null;
+      if (resumedPerfect) setPerfectBonusAward(resumedPerfect);
       setLastXp(state.island_quiz_xp ?? 0);
       await Promise.all([refreshCoins(), refreshIsland()]);
     } catch (error) {
@@ -537,12 +554,18 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
           const nextQuestion = receipt.next;
           setItems(prior => prior.map((item, n) => n === nextQuestion.step - 1 ? serverQuestion(nextQuestion) : item));
         }
-        if (receipt.perfect_bonus) setPerfectBonusAward({ awarded: true, alreadyClaimed: false,
-          baseCoins: receipt.perfect_bonus, coinsAwarded: receipt.perfect_bonus, topicId: String(id) });
+        const perfectAward = verifiedPerfectAward(receipt, String(id));
+        if (perfectAward) setPerfectBonusAward(perfectAward);
         setLastXp(receipt.next.island_quiz_xp ?? 0);
         await Promise.all([refreshCoins(), refreshIsland()]);
-        showToast(receipt.coins_awarded > 0 ? `+${receipt.coins_awarded} Nova Coins • Correct answer!` :
-          receipt.correct ? "Correct! Your answer is saved." : "Your answer is saved.");
+        const debtNote = coinCreditNote(receipt.coins_awarded, receipt.debt_paid || 0);
+        showToast(debtNote
+          ? `Correct answer! ${debtNote}`
+          : receipt.coins_awarded > 0
+            ? `+${receipt.coins_awarded} Nova Coins • Correct answer!`
+            : receipt.correct
+              ? "Correct! Your answer is saved."
+              : "Your answer is saved.");
       } catch (error) {
         if (active.current) setVerifiedError(error instanceof Error ? error.message : "Answer could not save. Retry the saved quiz.");
         return;

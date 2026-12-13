@@ -7,6 +7,17 @@ function storageKey(userId: string) {
   return `${KEY}:${userId}`;
 }
 
+export function mergeRevokedPurchaseAlerts(
+  current: Set<string>,
+  loaded: Iterable<string>
+): Set<string> {
+  const merged = new Set(current);
+  for (const id of loaded) {
+    if (typeof id === "string" && id.trim()) merged.add(id.trim());
+  }
+  return new Set(Array.from(merged).slice(-MAX_IDS));
+}
+
 export async function loadRevokedPurchaseAlerts(userId: string): Promise<Set<string>> {
   try {
     const raw = await AsyncStorage.getItem(storageKey(userId));

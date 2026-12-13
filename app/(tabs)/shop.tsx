@@ -103,6 +103,7 @@ import {
 import { coinCreditNote } from "../_lib/coinCreditNote";
 import {
   loadRevokedPurchaseAlerts,
+  mergeRevokedPurchaseAlerts,
   rememberRevokedPurchaseAlert,
 } from "../_lib/revokedPurchaseAlerts";
 
@@ -2417,12 +2418,18 @@ function ShopCatalog() {
       oneTimeIapEnabledRef.current = enabled;
       setOneTimeIapEnabled(enabled);
     });
+    oneTimeRevokedAlertIdsRef.current = new Set();
     if (supabaseUserId) {
-      void loadRevokedPurchaseAlerts(String(supabaseUserId)).then((ids) => {
-        if (!cancelled) oneTimeRevokedAlertIdsRef.current = ids;
+      const userId = String(supabaseUserId);
+      void loadRevokedPurchaseAlerts(userId).then((ids) => {
+        if (cancelled) return;
+        oneTimeRevokedAlertIdsRef.current = mergeRevokedPurchaseAlerts(
+          oneTimeRevokedAlertIdsRef.current,
+          ids
+        );
+      }).catch((error) => {
+        console.warn("[IAP] refunded purchase alerts could not load", error);
       });
-    } else {
-      oneTimeRevokedAlertIdsRef.current = new Set();
     }
     return () => {
       cancelled = true;
@@ -2867,7 +2874,9 @@ function ShopCatalog() {
             String(supabaseUserId),
             transactionId,
             oneTimeRevokedAlertIdsRef.current
-          );
+          ).catch((error) => {
+            console.warn("[IAP] refunded purchase alert could not be saved", error);
+          });
         }
         if (!restored && !seen) {
           Alert.alert(

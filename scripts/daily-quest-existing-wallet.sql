@@ -79,9 +79,9 @@ begin
  end if;
  if v_balance+p_amount<0 then return jsonb_build_object('status','insufficient','balance',v_balance); end if;
  if v_balance+p_amount>2147483647 then raise exception 'Wallet balance limit'; end if;
- insert into public.transactions(user_id,event_key,kind,amount,balance_after)
- values(p_user_id,p_event_key,p_kind,p_amount,v_balance+p_amount) returning id into v_tx;
  update public.profiles set coins=v_balance+p_amount,updated_at=now() where id=p_user_id returning coins into v_after;
+ insert into public.transactions(user_id,event_key,kind,amount,balance_after)
+ values(p_user_id,p_event_key,p_kind,p_amount,v_after) returning id into v_tx;
  v_paid := coalesce(nullif(current_setting('nova.apple_coin_debt_paid', true), '')::bigint, 0);
  v_net := case when p_amount > 0 then greatest(p_amount - v_paid, 0) else p_amount end;
  return jsonb_build_object('status','applied','balance',v_after,'transaction_id',v_tx,'net_coins',v_net,'debt_paid',case when p_amount > 0 then least(v_paid, p_amount) else 0 end);

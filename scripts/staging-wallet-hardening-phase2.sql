@@ -48,9 +48,9 @@ begin
   return jsonb_build_object('status','duplicate','balance',v_balance,'transaction_id',v_old.id);
  end if;
  if v_balance+p_amount<0 then return jsonb_build_object('status','insufficient','balance',v_balance); end if;
- insert into public.transactions(user_id,event_key,kind,amount,balance_after)
- values(p_user_id,p_event_key,p_kind,p_amount,v_balance+p_amount) returning id into v_tx;
  update public.profiles set coins=v_balance+p_amount,updated_at=now() where id=p_user_id returning coins into v_after;
+ insert into public.transactions(user_id,event_key,kind,amount,balance_after)
+ values(p_user_id,p_event_key,p_kind,p_amount,v_after) returning id into v_tx;
  v_paid := coalesce(nullif(current_setting('nova.apple_coin_debt_paid', true), '')::bigint, 0);
  v_net := case when p_amount > 0 then greatest(p_amount - v_paid, 0) else p_amount end;
  return jsonb_build_object('status','applied','balance',v_after,'transaction_id',v_tx,'net_coins',v_net,'debt_paid',case when p_amount > 0 then least(v_paid, p_amount) else 0 end);
@@ -96,7 +96,7 @@ begin
  v_receipt:=public.nova_wallet_record(v_uid,'daily_login:'||v_uid::text||':'||v_day::text,'daily_login',v_amount);
  if v_receipt->>'status'<>'applied' then raise exception 'Daily ledger inconsistency'; end if;
  insert into public.nova_daily_login_claims(user_id,day_key,coins_awarded) values(v_uid,v_day,v_amount);
- return jsonb_build_object('awarded',true,'coins_awarded',v_amount,'balance',v_receipt->'balance');
+ return jsonb_build_object('awarded',true,'coins_awarded',coalesce((v_receipt->>'net_coins')::integer,v_amount),'debt_paid',coalesce((v_receipt->>'debt_paid')::integer,0),'balance',v_receipt->'balance');
 end; $$;
 revoke all on function public.nova_claim_daily_login() from public,anon,authenticated;
 grant execute on function public.nova_claim_daily_login() to authenticated;

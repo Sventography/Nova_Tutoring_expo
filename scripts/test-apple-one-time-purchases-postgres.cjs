@@ -290,6 +290,18 @@ async function check() {
     `select revoked_at from public.apple_one_time_transactions where transaction_id = '8001'`
   );
   assert.equal(stillRestored.rows[0].revoked_at, null);
+  const missingProduct = await call(
+    db,
+    `select public.nova_apply_apple_one_time_revocation(
+      '8002', true, '2026-07-01T00:00:00Z', false, '8001', null
+    ) as result`,
+    []
+  );
+  assert.equal(missingProduct.status, "missing");
+  const untouchedOriginal = await db.query(
+    `select revoked_at from public.apple_one_time_transactions where transaction_id = '8001'`
+  );
+  assert.equal(untouchedOriginal.rows[0].revoked_at, null);
   const refundNewId = await call(
     db,
     `select public.nova_apply_apple_one_time_revocation(
@@ -363,6 +375,25 @@ async function checkQuizRewardReporting() {
     end;
     $streak$;
   `);
+  await db.exec(`
+    create table public.transactions (
+      id uuid primary key default gen_random_uuid(),
+      user_id uuid,
+      event_key text,
+      kind text,
+      amount bigint,
+      balance_after bigint
+    );
+    create function public.nova_wallet_record(uuid, text, text, bigint)
+    returns jsonb language sql as $$ select '{}'::jsonb $$;
+    create function public.nova_complete_archive(p_user_id uuid)
+    returns text language plpgsql security invoker set search_path = '' as $$
+    begin
+      update public.profiles set coins = coalesce(coins, 0) + 10 where id = p_user_id;
+      return 'awarded';
+    end;
+    $$;
+  `);
   await db.exec(fs.readFileSync(path.join(migrations, "20261213190000_apple_one_time_purchases.sql"), "utf8"));
   await db.query(`insert into auth.users (id) values ($1)`, [owner]);
   await db.query(`insert into public.profiles (id, coins) values ($1, 10)`, [owner]);
@@ -412,6 +443,36 @@ async function checkQuizRewardReporting() {
   await db.exec(`reset role`);
   const afterStreak = await db.query(`select coins from public.profiles where id = $1`, [owner]);
   assert.equal(Number(afterStreak.rows[0].coins), 17);
+
+  await db.query(
+    `update public.apple_one_time_transactions set coin_debt = 4 where transaction_id = '9001'`
+  );
+  const recorded = await call(
+    db,
+    `select public.nova_wallet_record($1, 'earn:test', 'verified_reward', 10) as result`,
+    [owner]
+  );
+  assert.equal(Number(recorded.debt_paid), 4);
+  assert.equal(Number(recorded.net_coins), 6);
+  assert.equal(Number(recorded.balance), 23);
+  const ledger = await db.query(
+    `select balance_after from public.transactions where event_key = 'earn:test'`
+  );
+  assert.equal(Number(ledger.rows[0].balance_after), 23);
+
+  await db.query(
+    `update public.apple_one_time_transactions set coin_debt = 6 where transaction_id = '9001'`
+  );
+  const archive = await call(
+    db,
+    `select public.nova_archive_reward_receipt($1) as result`,
+    [owner]
+  );
+  assert.equal(archive.status, "awarded");
+  assert.equal(Number(archive.coins), 4);
+  assert.equal(Number(archive.debt_paid), 6);
+  const afterArchive = await db.query(`select coins from public.profiles where id = $1`, [owner]);
+  assert.equal(Number(afterArchive.rows[0].coins), 27);
   await db.close();
 }
 
