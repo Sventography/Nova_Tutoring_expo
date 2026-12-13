@@ -85,26 +85,17 @@ MERCH_CATALOG = {
 }
 
 
+def normalize_sku(sku: str) -> str:
+    """Lowercase and drop surrounding or internal whitespace."""
+    return "".join(str(sku or "").split()).lower()
+
+
 def canonical_sku(sku: str) -> str:
-    text = str(sku or "").strip()
+    text = normalize_sku(sku)
     return PILLOW_SKU_ALIASES.get(text, text)
 
 
-def catalog_quote(sku: str) -> dict | None:
-    """Return the purchasable catalog row, resolving 16 inch aliases.
-
-    None means this module does not price the SKU, so checkout keeps the
-    existing server quote for clothing and the other physical items.
-    """
-    requested = str(sku or "").strip()
-    if not requested:
-        return None
-    key = canonical_sku(requested)
-    row = MERCH_CATALOG.get(key)
-    if row is None:
-        return None
-    if not row.get("purchasable"):
-        raise MerchNotPurchasable(key)
+def _quote(requested: str, key: str, row: dict) -> dict:
     return {
         "sku": key,
         "requested_sku": requested,
@@ -112,6 +103,34 @@ def catalog_quote(sku: str) -> dict | None:
         "title": str(row.get("title") or key),
         "printful_variant_id": row.get("printful_variant_id"),
     }
+
+
+def catalog_quote(sku: str) -> dict | None:
+    """Return the purchasable catalog row, resolving 16 inch aliases.
+
+    None means this module does not price the SKU, so checkout keeps the
+    existing server quote for clothing and the other physical items.
+    Every plushie_* SKU is rejected, including ones that are not listed.
+    Every pillow_* SKU that is not one of the six sized SKUs, or a 16 inch
+    alias, is rejected.
+    """
+    requested = normalize_sku(sku)
+    if not requested:
+        return None
+    if requested.startswith("plushie_"):
+        raise MerchNotPurchasable(requested)
+    key = PILLOW_SKU_ALIASES.get(requested, requested)
+    if requested.startswith("pillow_") or key.startswith("pillow_"):
+        row = MERCH_CATALOG.get(key)
+        if row is None or not row.get("purchasable"):
+            raise MerchNotPurchasable(requested)
+        return _quote(requested, key, row)
+    row = MERCH_CATALOG.get(key)
+    if row is None:
+        return None
+    if not row.get("purchasable"):
+        raise MerchNotPurchasable(key)
+    return _quote(requested, key, row)
 
 
 def purchasable_skus() -> tuple[str, ...]:

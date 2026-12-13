@@ -41,6 +41,13 @@ assert.match(plushieHelper, /Coming Soon!!/);
 assert.match(shop, /COMING_SOON_PLUSHIE_LABEL/);
 assert.match(shop, /isComingLaterPlushie/);
 assert.match(shop, /pagingEnabled/);
+assert.match(shop, /merchCheckoutEnabled !== true/);
+assert.match(shop, /Illustration, final product may vary/);
+assert.match(shop, /galleryRef\.current\?\.scrollTo/);
+assert.match(text("app/components/SizeSelector.tsx"), /accessibilityRole="button"/);
+assert.match(text("app/components/SizeSelector.tsx"), /accessibilityState=\{\{ selected, disabled: false \}\}/);
+assert.equal(catalogArt.includes("pillow_nova.png"), false);
+assert.equal(catalogArt.includes("pillow_lunis.png"), false);
 assert.match(shop, /:pillowSize/);
 assert.match(shop, /characterGalleries/);
 

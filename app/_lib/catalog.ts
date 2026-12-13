@@ -256,7 +256,7 @@ export const catalog: CatalogItem[] = [
     category: "tangibles",
     priceUSD: PILLOW_PRICE_USD,
     image: "pillow_nova_product",
-    desc: "A custom-shaped throw pillow, printed to order. Choose Nova or Lunis, then 10 inch ($55), 16 inch ($59), or 22 inch ($69).",
+    desc: "Illustration, final product may vary. Choose Nova or Lunis, then 10 inch ($55), 16 inch ($59), or 22 inch ($69).",
     meta: {
       characterSkus: { Nova: "pillow_nova", Lunis: "pillow_lunis" },
       characterImages: { Nova: "pillow_nova_product", Lunis: "pillow_lunis_product" },

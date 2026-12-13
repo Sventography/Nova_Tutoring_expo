@@ -34,8 +34,6 @@ const art: Record<string, any> = {
   lantern_keychain: require("../assets/shop/lantern_keychain.png"),
   stationery: require("../assets/shop/stationery.png"),
   case: require("../assets/shop/case.png"),
-  pillow_nova: require("../assets/shop/pillow_nova.png"),
-  pillow_lunis: require("../assets/shop/pillow_lunis.png"),
   pillow_nova_product: require("../assets/shop/pillow_nova_product.png"),
   pillow_nova_bedroom: require("../assets/shop/pillow_nova_bedroom.png"),
   pillow_lunis_product: require("../assets/shop/pillow_lunis_product.png"),

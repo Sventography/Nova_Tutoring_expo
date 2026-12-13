@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Build die-cut pillow mockups from the shipped Nova and Lunis art.
 
+The shop gallery does not use pillow_nova.png or pillow_lunis.png.
+Those files are optional print-file drafts, not the product photos.
+
 Nova uses the transparent island mascot. Lunis is the black bunny with the
 blue nose, taken from the intro illustration and separated from Nova, the
 speech bubble, and the coins. Each result is a stuffed silhouette with a

@@ -1069,6 +1069,7 @@ function ItemDetailModal({
   onCharacterChoice,
   pillowSize,
   onPillowSize,
+  checkoutReady = false,
 }: {
   owner: string | null;
   visible: boolean;
@@ -1082,11 +1083,15 @@ function ItemDetailModal({
   onCharacterChoice?: (label: string) => void;
   pillowSize?: string | null;
   onPillowSize?: (label: string) => void;
+  checkoutReady?: boolean;
 }) {
   const { tokens } = useTheme();
   const [showAlt, setShowAlt] = useState(false);
   const [galleryFrame, setGalleryFrame] = useState(0);
   const [galleryWidth, setGalleryWidth] = useState(0);
+  const galleryRef = useRef<ScrollView | null>(null);
+  const galleryFrameRef = useRef(0);
+  galleryFrameRef.current = galleryFrame;
   const [showWhiteRabbitTrace, setShowWhiteRabbitTrace] = useState(false);
   const [cursorTrace, setCursorTrace] = useState<string | null>(null);
   const revealCursorTrace = (id: string) => {
@@ -1116,6 +1121,14 @@ function ItemDetailModal({
     return () => { alive = false; };
   }, [visible, item?.id, owner, characterChoice]);
 
+  useEffect(() => {
+    if (galleryWidth <= 0) return;
+    galleryRef.current?.scrollTo({
+      x: galleryFrameRef.current * galleryWidth,
+      animated: false,
+    });
+  }, [galleryWidth]);
+
   if (!item) return null;
 
   const isLegendaryDetail = isLegendaryCompanion(item);
@@ -1141,8 +1154,10 @@ function ItemDetailModal({
     ? null
     : item.priceCoins ?? item.coinPrice ?? null;
   const pillowPrice = pillowSizes.find((row) => row.label === activePillowSize)?.priceUSD;
-  const priceUSD =
-    item.category === "companions"
+  const physicalCashHidden = isPhysicalMerchItem(item) && !checkoutReady;
+  const priceUSD = physicalCashHidden
+    ? null
+    : item.category === "companions"
       ? getCompanionUsdPrice(item)
       : pillowPrice ?? item.priceUSD ?? null;
 
@@ -1269,6 +1284,7 @@ function ItemDetailModal({
                 >
                   {frames.length > 1 && galleryWidth > 0 ? (
                     <ScrollView
+                      ref={galleryRef}
                       key={`${item.id}-${activeCharacter}`}
                       horizontal
                       pagingEnabled
@@ -1345,8 +1361,22 @@ function ItemDetailModal({
                   }}
                 >
                   {frames.map((_, index) => (
-                    <View
+                    <Pressable
                       key={`${activeCharacter}-dot-${index}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: index === galleryFrame, disabled: false }}
+                      accessibilityLabel={
+                        index === 0
+                          ? `${activeCharacter} pillow product photo`
+                          : `${activeCharacter} pillow on a bed`
+                      }
+                      onPress={() => {
+                        setGalleryFrame(index);
+                        if (galleryWidth > 0) {
+                          galleryRef.current?.scrollTo({ x: index * galleryWidth, animated: true });
+                        }
+                      }}
+                      hitSlop={8}
                       style={{
                         width: 7,
                         height: 7,
@@ -1356,6 +1386,20 @@ function ItemDetailModal({
                     />
                   ))}
                 </View>
+              ) : null}
+
+              {frames.length > 1 ? (
+                <Text
+                  style={{
+                    color: tokens.text as any,
+                    fontSize: 11,
+                    textAlign: "center",
+                    marginBottom: 12,
+                    opacity: 0.75,
+                  }}
+                >
+                  Illustration, final product may vary
+                </Text>
               ) : null}
 
               {choices.length > 0 ? (
@@ -1804,6 +1848,21 @@ function ItemDetailModal({
                     </View>
                   ) : null}
                 </View>
+              ) : null}
+
+              {physicalCashHidden && !comingLater ? (
+                <Text
+                  accessibilityRole="text"
+                  style={{
+                    color: tokens.text as any,
+                    fontSize: 13,
+                    fontWeight: "800",
+                    textAlign: "center",
+                    marginBottom: 12,
+                  }}
+                >
+                  Coming soon
+                </Text>
               ) : null}
 
               <View
@@ -3725,7 +3784,7 @@ function ShopCatalog() {
       Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
       return;
     }
-    if (merchCheckoutEnabled === false) return;
+    if (merchCheckoutEnabled !== true) return;
     const pillowSizes = Array.isArray(it?.meta?.pillowSizes) ? it.meta.pillowSizes : [];
     const characterOptions = characterChoices(it);
     if (pillowSizes.length && characterOptions.length) {
@@ -4054,7 +4113,7 @@ function ShopCatalog() {
     const storedSize = sizeCtl.get(sizeKey);
     const selected = sizes.includes(storedSize) ? storedSize : null;
     const checkoutClosed =
-      merchCheckoutEnabled === false &&
+      merchCheckoutEnabled !== true &&
       isPhysicalMerchItem(it) &&
       !comingLater;
 
@@ -4569,6 +4628,9 @@ function ShopCatalog() {
           <View style={{ gap: 8, opacity: locked ? 0.6 : 1 }}>
             <Pressable
               disabled={locked}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!locked, selected: false }}
+              accessibilityLabel={`Buy ${it.title} for $${(pillowPrice ?? it.priceUSD)?.toFixed(0)}`}
               onPress={() => {
                 if (pillowSizes.length && choices.length) {
                   void moneyBuy(it, { character: choice || choices[0], size: pillowSize });
@@ -5850,6 +5912,7 @@ function ShopCatalog() {
         onPillowSize={(label) => {
           if (detailItem) sizeCtl.set(detailItem.id + ":pillowSize", label);
         }}
+        checkoutReady={merchCheckoutEnabled === true}
       />
 
       <InsufficientCoinsModal

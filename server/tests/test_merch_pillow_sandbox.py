@@ -27,7 +27,9 @@ from flask import Flask
 from merch_catalog import (
     MERCH_CATALOG,
     PILLOW_PRINTFUL_VARIANTS,
+    MerchNotPurchasable,
     catalog_quote,
+    normalize_sku,
     purchasable_skus,
 )
 from merch_checkout import _CONFIG, register_merch_checkout_routes
@@ -92,6 +94,12 @@ class PillowCatalogTests(unittest.TestCase):
         self.assertEqual(catalog_quote("pillow_nova")["price_cents"], 5900)
         self.assertEqual(catalog_quote("pillow_lunis")["sku"], "pillow_lunis_16")
         self.assertEqual(catalog_quote("pillow_lunis")["price_cents"], 5900)
+        self.assertEqual(catalog_quote("  Pillow_Nova_16 ")["sku"], "pillow_nova_16")
+        self.assertEqual(catalog_quote("PILLOW_NOVA")["price_cents"], 5900)
+        self.assertEqual(normalize_sku(" Pillow_Lunis_22 "), "pillow_lunis_22")
+        for rejected in ("plushie_star", "plushie_not_real", "pillow_nova_99", "pillow_custom"):
+            with self.assertRaises(MerchNotPurchasable):
+                catalog_quote(rejected)
         self.assertEqual(pillow_sandbox_amount_cents(), 5900)
         for sku in (
             "plushie_nova_pajamas",
@@ -127,6 +135,16 @@ class PillowCatalogTests(unittest.TestCase):
         self.assertEqual(seeded[("pillow_lunis", "")], 19123)
         self.assertIn(f'"pillow_character": "{PRODUCT_ID}"', products)
         self.assertIn("txcd_99999999", products)
+        migration = (
+            ROOT / "supabase" / "migrations" / "20261213203000_merch_pillow_checkout_prices.sql"
+        ).read_text()
+        self.assertIn("UNAPPLIED", migration)
+        self.assertIn("Compare it with the live", migration)
+        self.assertNotIn("MERCH_CHECKOUT_ENABLED=true", migration)
+        for cents in (5500, 5900, 6900):
+            self.assertIn(str(cents), migration)
+        self.assertIn("plushie_%", migration)
+        self.assertIn("pillow_nova_16", migration)
 
     def test_sandbox_refuses_live_keys(self):
         for key in ("sk_live_fixture", "rk_live_fixture", "", "pk_test_fixture", "sk_test_live_nope"):
@@ -317,11 +335,11 @@ class PillowCheckoutSandboxTests(unittest.TestCase):
             self.assertEqual(self.created["p_sku"], sku)
 
     def test_sixteen_inch_aliases_keep_the_catalog_price(self):
-        for alias, canonical in (("pillow_nova", "pillow_nova_16"), ("pillow_lunis", "pillow_lunis_16")):
+        for alias, canonical in (("pillow_nova", "pillow_nova_16"), ("pillow_lunis", "pillow_lunis_16"), ("  Pillow_Nova_16 ", "pillow_nova_16")):
             self.sdk.checkout.Session.create.reset_mock()
             started = self.start(alias)
             self.assertEqual(started.status_code, 200, started.json)
-            self.assertEqual(self.created["p_sku"], alias)
+            self.assertEqual(self.created["p_sku"], canonical)
             unit = self.sdk.checkout.Session.create.call_args.kwargs["line_items"][0]["price_data"]["unit_amount"]
             self.assertEqual(unit, EXPECTED_CENTS[canonical])
 
@@ -333,6 +351,9 @@ class PillowCheckoutSandboxTests(unittest.TestCase):
         plush = self.start("plushie_star")
         self.assertEqual(plush.status_code, 400)
         self.assertEqual(plush.json["code"], "MERCH_NOT_PURCHASABLE")
+        unknown = self.start("pillow_nova_99")
+        self.assertEqual(unknown.status_code, 400)
+        self.assertEqual(unknown.json["code"], "MERCH_NOT_PURCHASABLE")
         self.mismatch = True
         mismatched = self.start("pillow_nova_10")
         self.assertEqual(mismatched.status_code, 400)

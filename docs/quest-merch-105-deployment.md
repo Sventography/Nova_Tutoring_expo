@@ -29,6 +29,8 @@ The isolated test uses the real Stripe SDK signature verifier with synthetic Ses
 
 The six catalog amounts are the live Stripe amounts: 5500, 5900, and 6900 cents. `pillow_nova` and `pillow_lunis` alias the 16 inch SKUs. Live price ids in `server/prices.json` are not sent to Stripe test mode.
 
+`supabase/migrations/20261213203000_merch_pillow_checkout_prices.sql` is unapplied. The only historical definition of `nova_create_merch_checkout_order` is a staging-only script that is not on this branch. Compare that migration with the live function before applying it. Do not run it from a deploy, and do not turn on `MERCH_CHECKOUT_ENABLED` or any Printful flag.
+
 `scripts/merch-pillow-stripe-sandbox.py` can open one Checkout Session with `STRIPE_SECRET_KEY=sk_test_...`. It refuses `sk_live_` and `rk_live_` keys, uses `price_data` from the server catalog, and does not confirm payment, send email, or call Printful. Do not run it against live keys, and do not change `MERCH_CHECKOUT_ENABLED` from it.
 
 ```bash

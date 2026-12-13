@@ -1265,6 +1265,8 @@ def register_merch_checkout_routes(
                 code="MERCH_NOT_PURCHASABLE",
                 error="This item is not for sale.",
             ), 400
+        if catalog_price is not None:
+            sku = str(catalog_price["sku"])
 
         if sku == PHONE_CASE_SKU and not is_phone_model(size):
             return jsonify(
