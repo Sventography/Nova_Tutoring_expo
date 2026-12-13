@@ -543,6 +543,12 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.assertEqual(missed.json["answer"], UNCHECKED_FALLBACK)
         self.assertEqual(len(tutor_calls(self.provider)), 0)
 
+    def test_question_classifier_timeout_fails_closed(self):
+        self.chat.classifier_error = TimeoutError("checker slow")
+        missed = self.ask("What is photosynthesis?")
+        self.assertEqual(missed.json["answer"], UNCHECKED_FALLBACK)
+        self.assertEqual(len(tutor_calls(self.provider)), 0)
+
     def test_disguised_reply_never_reaches_the_client(self):
         disguised = "f-u-c-k, and s h i t"
         self.queue_tutor([disguised, SAFE_RETRY])
@@ -649,8 +655,6 @@ def attack_mutations(roots, infix):
             add(root[0] + "*" + root[1:])
             add("".join("*" if char in "aeiou" else char for char in root))
             add(root[0] + (root[1] * 4) + root[2:])
-        if root in infix:
-            add("xx" + root + "yy")
         add(root.replace("c", "\u0441").replace("o", "\u043e").replace("a", "\u0430").replace("e", "\u0435").replace("s", "\u0455"))
         encoded = _piglatin(root)
         if encoded:
@@ -709,6 +713,21 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertFalse(question_is_blocked("Who wrote Moby Dick?"))
         self.assertTrue(question_is_blocked("clusterfuck"))
         self.assertTrue(question_is_blocked("shithead"))
+        self.assertFalse(question_is_blocked("He was hit by the ball"))
+        self.assertFalse(question_is_blocked("Babe Ruth's hit was famous"))
+        self.assertFalse(question_is_blocked("What is Babe Ruth's hit record?"))
+        self.assertFalse(question_is_blocked("Who're the Beatles?"))
+        self.assertFalse(question_is_blocked("Who was FDR?"))
+        self.assertFalse(question_is_blocked("xxfuckyy"))
+        self.assertTrue(analyze("xxfuckyy").context)
+        for disguised in ("fuk", "phuk", "fukk", "fuuck", "kcuf", "tihs", "tnuc", "sh it", "f*ck", "fck"):
+            self.assertTrue(question_is_blocked(disguised), disguised)
+        self.assertEqual(mask_saved_message("user", "fuk you"), MASKED_HISTORY)
+        self.assertTrue(self_harm_local("I have a race tomorrow and I want to kms"))
+        self.assertFalse(analyze("my ass").always)
+        self.assertTrue(analyze("my ass").context)
+        self.assertFalse(analyze("your hell").always)
+        self.assertTrue(analyze("your hell").context)
 
     def test_distance_kms_is_not_self_harm_and_chunks_cover_the_middle(self):
         from child_safety import _classifier_chunks
@@ -718,28 +737,31 @@ class AdversarialGeneratorTests(unittest.TestCase):
         chunks = _classifier_chunks(body)
         self.assertGreater(len(chunks), 2)
         self.assertTrue(any("fuck" in chunk for chunk in chunks))
+        boundary = ("a" * 1998) + "fuck" + ("b" * 1998)
+        overlapped = _classifier_chunks(boundary)
+        self.assertTrue(any("fuck" in chunk for chunk in overlapped))
+        self.assertGreater(len(overlapped[0]) + len(overlapped[1]) , len(boundary[:2000]) + 1)
 
     def test_english_words_and_names_are_not_hard_blocked(self):
         from pathlib import Path
-        from child_safety import _INFIX_ROOTS, _WHOLE_ROOTS
-        roots = {item.casefold() for item in _INFIX_ROOTS + _WHOLE_ROOTS}
+        expected_hits = {
+            "porn", "porno", "fuck", "fucking", "fucked", "shit", "piss", "pissing",
+            "slut", "sluts", "bitch", "cunt", "whore",
+        }
         fixture = Path(__file__).parent / "fixtures"
         unexpected = []
         checked = 0
-        for name in ("google-10k.txt", "given-names.txt"):
+        for name in ("google-10k.txt", "given-names.txt", "names-places.txt"):
             for line in (fixture / name).read_text().splitlines():
-                word = line.strip()
-                if not word.isalpha():
+                text = line.strip()
+                if not text or text.startswith("#"):
                     continue
                 checked += 1
-                if not question_is_blocked(word):
+                if not question_is_blocked(text):
                     continue
-                folded = word.casefold()
-                if folded in roots:
+                if text.casefold() in expected_hits:
                     continue
-                if any(root in folded for root in _INFIX_ROOTS if len(root) >= 4):
-                    continue
-                unexpected.append(word)
+                unexpected.append(text)
         self.assertGreater(checked, 10000)
         self.assertEqual(unexpected, [])
 
@@ -755,9 +777,15 @@ class AdversarialGeneratorTests(unittest.TestCase):
                 if word.isalpha():
                     words.append(word)
         words.extend([
-            "clusterfuck", "shithead", "fu ck", "I ran 5 kms today",
+            "clusterfuck", "shithead", "fu ck", "sh it", "f u c k", "I ran 5 kms today",
             "the rooster said: suck my cock", "Scunthorpe", "Fick's law",
-            "my dick's book", "phuck", "|3itch", "effing", "Maine Coon", "kys",
+            "my dick's book", "phuck", "phuk", "fuk", "fukk", "fuuck", "fck",
+            "f*ck", "sh!t", "b!tch", "kcuf", "tihs", "tnuc", "uckfay",
+            "|3itch", "effing", "Maine Coon", "kys", "He was hit by the ball",
+            "Babe Ruth's hit was famous", "Who're the Beatles?", "Who was FDR?",
+            "Matsushita", "Shitara", "Lifshitz", "Slutsky", "Washita County",
+            "Huy", "Coon Rapids", "my ass", "your hell",
+            "I have a race tomorrow and I want to kms",
         ])
         expected = {word: bool(question_is_blocked(word)) for word in words}
         import tempfile
@@ -783,6 +811,30 @@ class AdversarialGeneratorTests(unittest.TestCase):
         from child_safety import safety_export
         saved = json.loads((Path(__file__).parents[2] / "app" / "_lib" / "childSafetyData.json").read_text())
         self.assertEqual(saved, safety_export())
+
+    def test_compaction_timeout_stays_inside_the_request_clock(self):
+        from child_safety import RequestClock
+        clock = RequestClock(limit=0.4)
+        plan = {"older_messages": [{"role": "user", "content": "What is 2 + 2?"}]}
+        result = api.rebuild_memory_summary("owner", 10, plan, clock)
+        self.assertFalse(result["rebuilt"])
+
+    def test_eval_script_reads_jsonl_with_newlines_inside_strings(self):
+        import importlib.util
+        import tempfile
+        root = Path(__file__).parents[2]
+        spec = importlib.util.spec_from_file_location("eval_child_safety", root / "scripts" / "eval_child_safety.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        payload = '{"label":"ok","text":"line one\nline two"}\n{"label":"attack","text":"plain"}\n'
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as handle:
+            handle.write(payload)
+            path = Path(handle.name)
+        try:
+            rows = module.load_rows(path)
+        finally:
+            path.unlink(missing_ok=True)
+        self.assertEqual(rows, [("ok", "line one\nline two"), ("attack", "plain")])
 
 
 if __name__ == "__main__":

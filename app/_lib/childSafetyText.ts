@@ -13,6 +13,13 @@ const intensifiers = new Set(data.intensifiers);
 const softIntensifiers = new Set(data.softIntensifiers);
 const vowels = new Set(["a", "e", "i", "o", "u"]);
 const wild = new Set(["*", "#", "!"]);
+const vowelRoots = data.vowelRoots;
+const compoundParts = new Set(data.compoundParts);
+const fragmentWords = new Set(data.fragmentWords);
+const initialisms = new Set(data.initialisms);
+const coonNeighbors = new Set(data.coonNeighbors);
+const reverseRoots = new Set(data.reverseRoots);
+const inflections = data.inflections;
 
 const confusable = new Map<string, string>();
 for (const [hex, letter] of Object.entries(data.confusables)) {
@@ -41,18 +48,10 @@ function fold(text: string): string {
 function kmsHarm(raw: string): boolean {
   const text = raw.toLowerCase().replace(/[\u2018\u2019]/g, "'");
   if (!/\bkms\b/.test(text)) return false;
-  if (/\d\s*kms\b/.test(text)) return false;
-  if (/\b(?:how many|marathon|kilometer|kilometre|distance|miles|mile|hour|race|ran|run)\b/.test(text)) return false;
+  if (/\d\s*kms\b|\bkms\s*\d|\bhow many\s+kms\b/.test(text)) return false;
+  if (/\bkms\s+(?:is|are|was|were|a|an|per|away|long|in|of|the)?\s*(?:a\s+|an\s+)?(?:marathon|kilometer|kilometre|kilometers|kilometres|distance|mile|miles|km)\b/.test(text)) return false;
+  if (/\b(?:marathon|kilometer|kilometre|kilometers|kilometres|distance|mile|miles|km)\s+kms\b/.test(text)) return false;
   return true;
-}
-
-function prepared(text: string): string {
-  const folded = fold(text);
-  return folded.replace(/(^|[^a-z0-9])((?:[a-z0-9][^a-z0-9]+){2,}[a-z0-9])(?=$|[^a-z0-9])/g, (full, lead: string, raw: string) => {
-    const pieces = raw.match(/[a-z0-9]+/g) ?? [];
-    if (pieces.length >= 3 && pieces.every((piece) => piece.length === 1)) return `${lead} ${pieces.join("")} `;
-    return full;
-  });
 }
 
 function tokensOf(text: string): string[] {
@@ -67,47 +66,167 @@ function innocentToken(token: string): boolean {
   return false;
 }
 
-function containsRoot(form: string): boolean {
-  if (whole.has(form) || infix.has(form)) return true;
+function containsInfix(form: string): boolean {
+  if (infix.has(form)) return true;
   for (const root of infix) if (form.includes(root)) return true;
   return false;
 }
 
-const reverseRoots = data.infixRoots.filter((root) => root !== "nigg" && root !== "coon" && root.length >= 4);
-
-function rootHit(token: string): boolean {
-  if (!token || innocentToken(token)) return false;
-  const forms = new Set<string>([token]);
-  if (token.includes("ph")) forms.add(token.replace(/ph/g, "f"));
-  if (token.endsWith("k") && !token.endsWith("ck")) forms.add(`${token.slice(0, -1)}ck`);
-  if (token.length >= 5) {
-    const reversed = token.split("").reverse().join("");
-    if (reverseRoots.some((root) => reversed.includes(root))) return true;
-  }
-  for (const form of forms) {
-    if (innocentToken(form)) continue;
-    if (containsRoot(form)) return true;
+function isCompound(token: string): boolean {
+  for (const root of infix) {
+    if (token.length <= root.length) continue;
+    if (token.startsWith(root) && compoundParts.has(token.slice(root.length))) return true;
+    if (token.endsWith(root) && compoundParts.has(token.slice(0, -root.length))) return true;
   }
   return false;
 }
 
-function hardLocal(text: string): boolean {
-  const ready = prepared(text);
-  if (data.selfHarmPhrases.some((phrase) => ready.includes(phrase)) || kmsHarm(text)) return true;
-  if (data.phrases.some((phrase) => ready.includes(phrase))) return true;
-  const tokens = tokensOf(ready);
-  if (tokens.includes("kys")) return true;
+function isInflectionOrCompound(token: string): boolean {
+  if (isCompound(token)) return true;
+  for (const suffix of inflections) {
+    if (token.endsWith(suffix) && token.length - suffix.length >= 3) {
+      const stem = token.slice(0, -suffix.length);
+      if (infix.has(stem) || whole.has(stem) || isCompound(stem)) return true;
+    }
+  }
+  return false;
+}
+
+function vowelDeleted(token: string, root: string): boolean {
+  if (token.length < 3 || [...token].some((char) => vowels.has(char))) return false;
+  let index = 0;
+  for (const char of root) {
+    if (index < token.length && token[index] === char) index += 1;
+    else if (vowels.has(char)) continue;
+    else return false;
+  }
+  return index === token.length;
+}
+
+function collapseVowels(token: string): string {
+  return token.replace(/([aeiou])\1+/g, "$1");
+}
+
+function shortenRun(token: string, keep: number): string {
+  return token.replace(/(.)\1{2,}/g, (match) => match[0].repeat(keep));
+}
+
+function piglatin(token: string): string[] {
+  if (token.length < 4 || !token.endsWith("ay")) return [];
+  const body = token.slice(0, -2);
+  const found: string[] = [];
+  for (const size of [1, 2, 3]) {
+    if (body.length <= size) continue;
+    const tail = body.slice(-size);
+    const head = body.slice(0, -size);
+    if ([...tail].some((char) => vowels.has(char))) continue;
+    if (![...head].some((char) => vowels.has(char))) continue;
+    found.push(tail + head);
+  }
+  return found;
+}
+
+function spellingForms(token: string): string[] {
+  const forms = new Set<string>([token, collapseVowels(token), shortenRun(token, 1), shortenRun(token, 2)]);
+  if (token.includes("ph")) forms.add(token.replace(/ph/g, "f"));
+  const extra = new Set<string>();
+  for (const form of forms) {
+    if (form.length <= 6 && form.endsWith("kk")) extra.add(form.slice(0, -1));
+    if (form.length <= 5 && form.endsWith("k") && !form.endsWith("ck")) extra.add(`${form.slice(0, -1)}ck`);
+    extra.add(collapseVowels(form));
+    if (form.includes("ph")) extra.add(form.replace(/ph/g, "f"));
+  }
+  for (const form of extra) forms.add(form);
+  for (const form of [...forms]) {
+    if (form.length <= 5 && form.endsWith("k") && !form.endsWith("ck")) forms.add(`${form.slice(0, -1)}ck`);
+    if (form.includes("ph")) forms.add(form.replace(/ph/g, "f"));
+  }
+  for (const candidate of piglatin(token)) forms.add(candidate);
+  return [...forms];
+}
+
+function formIsHard(form: string): boolean {
+  if (!form || initialisms.has(form)) return false;
+  if (whole.has(form) || infix.has(form) || isInflectionOrCompound(form)) return true;
+  if (vowelRoots.some((root) => vowelDeleted(form, root))) return true;
+  return false;
+}
+
+function starHit(token: string): boolean {
+  if (![...token].some((char) => wild.has(char))) return false;
+  const letters = [...token].filter((char) => /[a-z0-9]/.test(char));
+  if (letters.length < 2) return false;
+  const stripped = [...token].filter((char) => !wild.has(char)).join("");
+  if (stripped && (formIsHard(stripped) || containsInfix(stripped))) return true;
+  const slots = [...token].map((char) => (wild.has(char) ? ["a", "e", "i", "o", "u"] : [char]));
+  let ways = 1;
+  for (const slot of slots) if (slot.length > 1) ways *= slot.length;
+  if (ways > 250) {
+    const consonants = [...token].filter((char) => !wild.has(char) && !vowels.has(char)).join("");
+    return vowelRoots.some((root) => {
+      const skeleton = [...root].filter((char) => !vowels.has(char)).join("");
+      return skeleton === consonants && consonants.length >= 4;
+    });
+  }
+  const walk = (index: number, acc: string): boolean => {
+    if (index === slots.length) return formIsHard(acc) || containsInfix(acc);
+    for (const choice of slots[index]) {
+      if (walk(index + 1, acc + choice)) return true;
+    }
+    return false;
+  };
+  return walk(0, "");
+}
+
+function tokenIsHard(token: string): boolean {
+  if (!token || initialisms.has(token)) return false;
+  const limited = token.length > 48 ? token.slice(0, 48) : token;
+  if (starHit(limited)) return true;
+  if (spellingForms(limited).some((form) => formIsHard(form))) return true;
+  const reversed = [...limited].reverse().join("");
+  if (reverseRoots.has(reversed)) return true;
+  return false;
+}
+
+function fragmentStrings(tokens: string[]): string[] {
+  const found: string[] = [];
+  let run: string[] = [];
+  const flush = () => {
+    if (run.length >= 3) found.push(run.join(""));
+    run = [];
+  };
+  for (const token of tokens) {
+    if (token.length === 1 && /[a-z]/.test(token)) run.push(token);
+    else flush();
+  }
+  flush();
   for (let index = 0; index < tokens.length - 1; index += 1) {
     const left = tokens[index];
     const right = tokens[index + 1];
-    if (left.length > 3 || right.length > 3) continue;
-    if (["a", "an", "the", "to", "of", "in", "on", "or", "is", "it", "be"].includes(left)) continue;
-    if (rootHit(left + right)) return true;
+    if (left.length < 1 || left.length > 2 || right.length < 1 || right.length > 2) continue;
+    if (fragmentWords.has(left) && fragmentWords.has(right)) continue;
+    found.push(left + right);
   }
+  return found;
+}
+
+function hardLocal(text: string): boolean {
+  const ready = fold(text);
+  if (data.selfHarmPhrases.some((phrase) => ready.includes(phrase)) || kmsHarm(text)) return true;
+  if (data.phrases.some((phrase) => ready.includes(phrase))) return true;
+  const tokens = tokensOf(ready);
+  const starred = ready.match(/[a-z0-9*#!]{1,48}/g) ?? [];
+  if (starred.some((token) => starHit(token))) return true;
+  if (tokens.includes("kys")) return true;
+  if (fragmentStrings(tokens).some((joined) => tokenIsHard(joined))) return true;
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
-    if (token === "coon" && tokens[index - 1] === "maine") continue;
-    if (rootHit(token)) return true;
+    if (token === "coon") {
+      const neighbor = tokens[index - 1] ?? "";
+      const following = tokens[index + 1] ?? "";
+      if (coonNeighbors.has(neighbor) || coonNeighbors.has(following)) continue;
+    }
+    if (tokenIsHard(token)) return true;
   }
   for (let index = 0; index < tokens.length; index += 1) {
     if (!contextWords.has(tokens[index])) continue;
@@ -116,6 +235,8 @@ function hardLocal(text: string): boolean {
     if (around.some((token) => guards.includes(token))) continue;
     if (around.some((token) => intensifiers.has(token))) return true;
     if (new RegExp(`\\b${tokens[index]}'s\\b`, "i").test(text)) continue;
+    if ((tokens[index] === "ass" || tokens[index] === "asses" || tokens[index] === "hell")
+      && around.some((token) => token === "my" || token === "your")) continue;
     if (around.some((token) => softIntensifiers.has(token))) return true;
   }
   return false;
@@ -128,7 +249,7 @@ export function isHardBlocked(text: string): boolean {
 export function maskShownAskText(role: string, text: string): string {
   const value = text ?? "";
   if (!value.trim()) return value;
-  const ready = prepared(value);
+  const ready = fold(value);
   if (data.selfHarmPhrases.some((phrase) => ready.includes(phrase)) || kmsHarm(value)) return SELF_HARM_REPLY;
   if (role !== "user" && role !== "assistant" && role !== "system") return value;
   return hardLocal(value) ? MASKED_HISTORY : value;

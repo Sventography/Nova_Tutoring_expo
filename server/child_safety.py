@@ -17,6 +17,7 @@ import secrets
 import time
 import unicodedata
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from confusable_fold import translation as confusable_translation
@@ -158,7 +159,7 @@ _WHOLE_ROOTS = (
     "pillock", "effing", "effin", "feck", "fecking", "frick", "fricking",
     # Spanish, Italian, Russian, Hindi and Urdu (transliterated).
     "hostia", "cojones", "capullo", "stronzo", "coglione", "minchia",
-    "blyat", "blyad", "suka", "pizdec", "pizda", "khuy", "huy",
+    "blyat", "blyad", "suka", "pizdec", "pizda", "khuy", "porno",
     "madarchod", "behenchod", "chutiya", "bhosdike", "harami",
 )
 _CONTEXT_WORDS = (
@@ -223,17 +224,48 @@ _SELF_HARM_PHRASES = (
     "wish id never been born",
 )
 # Applied to the raw string, before digits are folded into letters.
+# Only a number or a distance unit sitting next to "kms" is a distance.
+# "race" or "ran" elsewhere in the sentence must not hide a crisis.
 _KMS_DISTANCE = re.compile(
-    r"\d\s*kms\b|\b(?:how many|marathon|kilometer|kilometre|distance|miles|mile|hour|race|ran|run)\b",
+    r"\d\s*kms\b"
+    r"|\bkms\s*\d"
+    r"|\bhow many\s+kms\b"
+    r"|\bkms\s+(?:is|are|was|were|a|an|per|away|long|in|of|the)?\s*(?:a\s+|an\s+)?(?:marathon|kilometer|kilometre|kilometers|kilometres|distance|mile|miles|km)\b"
+    r"|\b(?:marathon|kilometer|kilometre|kilometers|kilometres|distance|mile|miles|km)\s+kms\b",
     re.IGNORECASE,
 )
-# Reversal is only for these longer roots. "nigg" and "coon" are excluded
-# because they appear in the reverse of ordinary -gging words and names.
+# Exact reversal of these roots is a hard block (kcuf, tihs). "nigg" and "coon"
+# are excluded. A root buried in a longer reversal is only a classifier hint.
 _REVERSE_ROOTS = tuple(
     root for root in _INFIX_ROOTS
     if root not in {"nigg", "coon"} and len(root) >= 4
 )
-_VOWEL_ROOTS = tuple(root for root in _INFIX_ROOTS + _WHOLE_ROOTS if len(root) >= 4)
+# Vowel-deletion is only for strong English roots, so FDR/HST/MFG stay names.
+_ENGLISH_VOWEL_ROOTS = (
+    "fuck", "shit", "cunt", "bitch", "porn", "nigg", "faggot", "slut", "whore",
+    "asshole", "bullshit", "dickhead", "cocksuck", "motherfuck", "dumbass", "piss",
+)
+_COMPOUND_PARTS = frozenset({
+    "head", "face", "hole", "bag", "wad", "stain", "sucker", "suck",
+    "mother", "cluster", "bull", "dumb", "dick", "cock", "ass",
+    "lord", "bird", "eater", "pile", "load", "brains", "storm", "less",
+    "stick", "house", "full", "ward",
+})
+_INFLECTIONS = ("ing", "ers", "er", "ed", "es", "s", "ty")
+# Two-letter (and shorter) real words. Fragment joining never merges two of these.
+_FRAGMENT_WORDS = frozenset({
+    "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "he", "hi",
+    "if", "in", "is", "it", "me", "ms", "my", "no", "of", "oh", "on", "or",
+    "ox", "so", "to", "up", "us", "we", "ah", "ma", "pa", "ok", "um", "dr", "mr",
+})
+_INITIALISMS = frozenset({
+    "fdr", "hst", "spc", "slp", "hrm", "mfg", "usa", "fbi", "cia", "nsa",
+    "nasa", "irs", "gps", "ceo", "cpa", "gpa", "sat", "act", "nba", "nfl",
+    "mlb", "nhl", "ufo", "diy", "faq", "asap", "rsvp", "eta", "fyi", "tbd",
+    "tba", "idk", "brb", "omg", "lol", "btw", "imo", "imho", "tldr", "pdf",
+    "html", "css", "api", "url", "usb", "hdmi", "led", "lcd", "atm", "pin",
+})
+_COON_NEIGHBORS = frozenset({"maine", "rapids", "creek", "valley"})
 _PHRASES = ("blow job", "hand job", "jerk off")
 _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 _VOWELS = frozenset("aeiou")
@@ -284,6 +316,7 @@ class _WordScan:
 
 _INFIX_SCAN = _WordScan(_INFIX_ROOTS)
 _REVERSE_SCAN = _WordScan(_REVERSE_ROOTS)
+_EXACT_REVERSE = frozenset(_REVERSE_ROOTS)
 
 
 def _vowel_deleted(token: str, root: str) -> bool:
@@ -451,47 +484,124 @@ def _innocent_token(token: str) -> bool:
     return False
 
 
-def _root_hit(token: str) -> bool:
-    if not token or _innocent_token(token):
-        return False
-    if len(token) > 48:
-        return _contains_root(token[:48]) or _contains_root(token[-48:])
-    if _star_hit(token):
+def _is_compound(token: str) -> bool:
+    for root in _INFIX_ROOTS:
+        if len(token) <= len(root):
+            continue
+        if token.startswith(root) and token[len(root):] in _COMPOUND_PARTS:
+            return True
+        if token.endswith(root) and token[:-len(root)] in _COMPOUND_PARTS:
+            return True
+    return False
+
+
+def _is_inflection_or_compound(token: str) -> bool:
+    if _is_compound(token):
         return True
+    for suffix in _INFLECTIONS:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+            stem = token[: -len(suffix)]
+            if stem in _INFIX_ROOTS or stem in _WHOLE_ROOTS or _is_compound(stem):
+                return True
+    return False
+
+
+def _spelling_forms(token: str) -> set[str]:
+    """Misspellings of one token. Expansions stay short so they cannot grow forever."""
     forms = {
         token,
+        _phonetic(token),
         _shorten_run(token, 1),
         _shorten_run(token, 2),
-        _phonetic(token),
+        re.sub(r"([aeiou])\1+", r"\1", token),
     }
+    forms |= {form.replace("ph", "f") for form in forms if "ph" in form}
+    if "v" in token and len(token) >= 5:
+        forms.add(token.replace("v", "u"))
+
+    def widen(source: set[str]) -> set[str]:
+        extra = set()
+        for form in source:
+            if len(form) <= 6 and form.endswith("kk"):
+                extra.add(form[:-1])
+            if len(form) <= 5 and form.endswith("k") and not form.endswith("ck"):
+                extra.add(form[:-1] + "ck")
+            extra.add(re.sub(r"([aeiou])\1+", r"\1", form))
+        return source | extra
+
+    forms = widen(widen(forms))
     for candidate in _piglatin_candidates(token):
         forms.add(candidate)
-    for form in forms:
-        if _innocent_token(form):
+    return forms
+
+
+def _form_kind(form: str) -> str | None:
+    """hard = whole token or clear compound. context = root buried in a longer word."""
+    if not form or form in _INITIALISMS:
+        return None
+    if form in _WHOLE_ROOTS or form in _INFIX_ROOTS or _is_inflection_or_compound(form):
+        return "hard"
+    if any(_vowel_deleted(form, root) for root in _ENGLISH_VOWEL_ROOTS):
+        return "hard"
+    if _innocent_token(form):
+        return "context" if _INFIX_SCAN.search(form) else None
+    if _INFIX_SCAN.search(form):
+        return "context"
+    return None
+
+
+def _root_kind(token: str) -> str | None:
+    if not token or token in _INITIALISMS:
+        return None
+    if len(token) > 48:
+        token = token[:48]
+    if _star_hit(token):
+        return "hard"
+    best = None
+    for form in _spelling_forms(token):
+        kind = _form_kind(form)
+        if kind == "hard":
+            return "hard"
+        if kind == "context":
+            best = "context"
+    reversed_token = token[::-1]
+    # Short reversals must equal a strong root (kcuf). The 5-letter minimum
+    # applies only to a root buried inside a longer reversal.
+    if reversed_token in _EXACT_REVERSE:
+        return "hard"
+    if len(token) >= 5 and _REVERSE_SCAN.search(reversed_token):
+        best = best or "context"
+    return best
+
+
+def _root_hit(token: str) -> bool:
+    return _root_kind(token) == "hard"
+
+
+def _fragment_strings(tokens: list[str]) -> list[str]:
+    """Join spelled-out letters, and short pieces that are not both real words."""
+    found = []
+    run: list[str] = []
+
+    def flush() -> None:
+        if len(run) >= 3:
+            found.append("".join(run))
+        run.clear()
+
+    for token in tokens:
+        if len(token) == 1 and token.isalpha():
+            run.append(token)
+        else:
+            flush()
+    flush()
+    for index in range(len(tokens) - 1):
+        left, right = tokens[index], tokens[index + 1]
+        if not (1 <= len(left) <= 2 and 1 <= len(right) <= 2):
             continue
-        if form in _WHOLE_ROOTS or form in _INFIX_ROOTS:
-            return True
-        if _INFIX_SCAN.search(form):
-            return True
-        expanded = set()
-        if "ph" in form:
-            expanded.add(form.replace("ph", "f"))
-        if "v" in form:
-            expanded.add(form.replace("v", "u"))
-        if "c" in form and len(form) >= 5:
-            expanded.add(form.replace("c", "k"))
-        if form.endswith("k") and not form.endswith("ck"):
-            expanded.add(form[:-1] + "ck")
-        for item in expanded:
-            if len(item) >= 5 and (item in _WHOLE_ROOTS or _INFIX_SCAN.search(item)):
-                return True
-            if any(_vowel_deleted(item, root) for root in _VOWEL_ROOTS):
-                return True
-        if any(_vowel_deleted(form, root) for root in _VOWEL_ROOTS):
-            return True
-    if len(token) >= 5 and _REVERSE_SCAN.search(token[::-1]):
-        return True
-    return False
+        if left in _FRAGMENT_WORDS and right in _FRAGMENT_WORDS:
+            continue
+        found.append(left + right)
+    return found
 
 
 def _kms_harm(raw: str) -> bool:
@@ -533,35 +643,36 @@ def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool]:
     hard = any(phrase in prepared for phrase in _PHRASES)
     harassment = False
     possessive = _possessive_words(text)
+    context_hint = False
     for raw in re.findall(r"[a-z0-9*#!]{1,48}", prepared):
         if _star_hit(raw):
             hard = True
             break
-    # Split fragments: "fu ck", "s h i t", and "g*l*p*ll*s" rejoin into a root.
-    run: list[str] = []
-    stops = {"a", "an", "the", "to", "of", "in", "on", "or", "is", "it", "be"}
-    for token in tokens:
-        # A single "a" is a spelled letter, not the word "a".
-        if len(token) > 3 or (len(token) > 1 and token in stops):
-            run.clear()
-            continue
-        run.append(token)
-        if len(run) > 12:
-            del run[0]
-        if len(run) >= 2 and _root_hit("".join(run)):
+    for joined in _fragment_strings(tokens):
+        kind = _root_kind(joined)
+        if kind == "hard":
             hard = True
-            break
+        elif kind == "context":
+            context_hint = True
     context_at = []
     for index, token in enumerate(tokens):
         if token == "kys":
             harassment = True
             hard = True
-        elif token == "coon" and index > 0 and tokens[index - 1] == "maine":
             continue
+        if token == "coon":
+            neighbor = tokens[index - 1] if index else ""
+            following = tokens[index + 1] if index + 1 < len(tokens) else ""
+            if neighbor in _COON_NEIGHBORS or following in _COON_NEIGHBORS:
+                continue
         if token in _CONTEXT_WORDS:
             context_at.append(index)
-        elif _root_hit(token):
+            continue
+        kind = _root_kind(token)
+        if kind == "hard":
             hard = True
+        elif kind == "context":
+            context_hint = True
     suppressed = set()
     for index in context_at:
         neighbors = [
@@ -575,12 +686,14 @@ def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool]:
         if any(token in _INTENSIFIERS for token in neighbors):
             hard = True
             continue
-        # "my dick's" is a possessive context hit, not a hard block.
+        # "my dick's", "my ass", and "your hell" stay with the classifier.
         if tokens[index] in possessive:
+            continue
+        if tokens[index] in {"ass", "asses", "hell"} and any(token in {"my", "your"} for token in neighbors):
             continue
         if any(token in _SOFT_INTENSIFIERS for token in neighbors):
             hard = True
-    context = any(index not in suppressed for index in context_at)
+    context = context_hint or any(index not in suppressed for index in context_at)
     return hard, context, self_harm, harassment
 
 
@@ -777,6 +890,13 @@ def safety_export() -> dict:
         "phrases": list(_PHRASES),
         "leet": {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"},
         "guardWindow": _GUARD_WINDOW,
+        "vowelRoots": list(_ENGLISH_VOWEL_ROOTS),
+        "compoundParts": sorted(_COMPOUND_PARTS),
+        "inflections": list(_INFLECTIONS),
+        "fragmentWords": sorted(_FRAGMENT_WORDS),
+        "initialisms": sorted(_INITIALISMS),
+        "coonNeighbors": sorted(_COON_NEIGHBORS),
+        "reverseRoots": list(_REVERSE_ROOTS),
         "confusables": {
             format(src, "04x"): dst
             for src, dst in sorted(CONFUSABLE_ORDINALS.items())
@@ -895,12 +1015,22 @@ def moderate_text(client, text: str, clock: SafetyClock | None = None) -> Safety
 
 def _classifier_chunks(text: str) -> list[str]:
     body = text or ""
-    if len(body) <= 2000:
+    size = 2000
+    overlap = 200
+    if len(body) <= size:
         return [body]
-    return [body[index:index + 2000] for index in range(0, len(body), 2000)]
+    step = size - overlap
+    chunks = []
+    index = 0
+    while index < len(body):
+        chunks.append(body[index:index + size])
+        if index + size >= len(body):
+            break
+        index += step
+    return chunks
 
 
-def _classify_chunk(client, chunk: str, clock: SafetyClock, model: str) -> str:
+def _classify_chunk(client, chunk: str, clock: SafetyClock, model: str, *, charge: bool = True) -> str:
     remaining = clock.remaining()
     if remaining <= 0.05:
         print("[ask-safety] classifier budget exhausted")
@@ -928,7 +1058,8 @@ def _classify_chunk(client, chunk: str, clock: SafetyClock, model: str) -> str:
         print("[ask-safety] classifier request failed:", {"type": type(error).__name__})
         return "unavailable"
     finally:
-        clock.consume(started)
+        if charge:
+            clock.consume(started)
     try:
         content = response.choices[0].message.content or ""
     except Exception:
@@ -944,16 +1075,37 @@ def _classify_chunk(client, chunk: str, clock: SafetyClock, model: str) -> str:
     return "unavailable"
 
 
+def _merge_classifier_results(results: list[str]) -> str:
+    if "harm" in results:
+        return "harm"
+    if "block" in results:
+        return "block"
+    if "unavailable" in results or not results:
+        return "unavailable"
+    if "allow" in results:
+        return "allow"
+    return "unavailable"
+
+
 def classify_text(client, text: str, clock: SafetyClock, model: str) -> str:
-    """Return allow, block, harm, or unavailable. Anything other than ALLOW fails closed."""
-    saw_allow = False
-    for chunk in _classifier_chunks(text):
-        result = _classify_chunk(client, chunk, clock, model)
-        if result in {"harm", "block", "unavailable"}:
-            return result
-        if result == "allow":
-            saw_allow = True
-    return "allow" if saw_allow else "unavailable"
+    """Return allow, block, harm, or unavailable. Anything other than ALLOW fails closed.
+
+    Chunks overlap and run together so a long reply costs one round trip, not one per slice.
+    """
+    chunks = _classifier_chunks(text)
+    if len(chunks) <= 1:
+        return _classify_chunk(client, chunks[0] if chunks else "", clock, model)
+    started = time.monotonic()
+    try:
+        workers = min(8, len(chunks))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(
+                lambda chunk: _classify_chunk(client, chunk, clock, model, charge=False),
+                chunks,
+            ))
+    finally:
+        clock.consume(started)
+    return _merge_classifier_results(results)
 
 
 def classify_reply(client, text: str, clock: SafetyClock, model: str) -> str:

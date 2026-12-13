@@ -1489,6 +1489,7 @@ def rebuild_memory_summary(
   user_id: str,
   memory_limit: int,
   plan: dict,
+  clock=None,
 ):
   """
   Rebuild the summary from the CURRENT older-memory
@@ -1563,6 +1564,20 @@ def rebuild_memory_summary(
     },
   ]
 
+  # Stay inside the Ask request budget. A fixed 8s here can run past
+  # Gunicorn's 30s limit after the tutor and safety checks have used their time.
+  compaction_timeout = 8.0
+  if clock is not None:
+    compaction_timeout = min(8.0, clock.remaining() - 1.0)
+    if compaction_timeout < 1.0:
+      return {
+        "rebuilt": False,
+        "usage": {
+          "prompt_tokens": 0,
+          "cached_input_tokens": 0,
+          "completion_tokens": 0,
+        },
+      }
   _require_current_ai_permission(user_id)
   completion = (
     no_retry(openai_client)
@@ -1570,7 +1585,7 @@ def rebuild_memory_summary(
       model=OPENAI_MODEL,
       messages=summary_messages,
       temperature=0.1,
-      timeout=8,
+      timeout=compaction_timeout,
     )
   )
 
@@ -3245,6 +3260,7 @@ def _ask_logic():
             user_id,
             memory_limit,
             memory_compaction_plan,
+            request_clock,
           )
         )
 
