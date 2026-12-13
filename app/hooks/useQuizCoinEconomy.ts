@@ -54,6 +54,7 @@ export type QuizPerfectBonusAwardResult = {
   alreadyClaimed: boolean;
   baseCoins: number;
   coinsAwarded: number;
+  debtPaid?: number;
   topicId: string;
 };
 
@@ -249,7 +250,9 @@ export function useQuizCoinEconomy(topicIdInput: string) {
           setReady(true);
         }
 
-        if (safeNonNegativeInt(row.coins_awarded) > 0) {
+        const debtPaid = safeNonNegativeInt(row.debt_paid);
+        const coinsAwarded = safeNonNegativeInt(row.coins_awarded);
+        if (coinsAwarded > 0 || debtPaid > 0) {
           await refreshCoins();
         }
 
@@ -262,11 +265,11 @@ export function useQuizCoinEconomy(topicIdInput: string) {
             : "awarded";
 
         return {
-          awarded: reason !== "duplicate" && !!row.awarded && safeNonNegativeInt(row.coins_awarded) > 0,
+          awarded: reason !== "duplicate" && !!row.awarded && (coinsAwarded > 0 || debtPaid > 0),
           reason,
           baseCoins: safeNonNegativeInt(row.base_coins),
-          coinsAwarded: safeNonNegativeInt(row.coins_awarded),
-          debtPaid: safeNonNegativeInt(row.debt_paid),
+          coinsAwarded,
+          debtPaid,
           dailyActualCoinsEarned: next.dailyActualCoinsEarned,
           dailyActualCoinLimit: effectiveDailyRegularLimit,
           topicActualCoinsEarned: safeNonNegativeInt(
@@ -323,17 +326,19 @@ export function useQuizCoinEconomy(topicIdInput: string) {
         }
 
         const coinsAwarded = safeNonNegativeInt(row.coins_awarded);
-        if (coinsAwarded > 0) {
+        const debtPaid = safeNonNegativeInt(row.debt_paid);
+        if (coinsAwarded > 0 || debtPaid > 0) {
           await refreshCoins();
         }
 
         return {
-          awarded: row.reason !== "duplicate" && !!row.awarded && coinsAwarded > 0,
+          awarded: row.reason !== "duplicate" && !!row.awarded && (coinsAwarded > 0 || debtPaid > 0),
           alreadyClaimed:
             row.reason === "duplicate" || row.reason === "perfect_claimed" ||
             (!row.awarded && !!row.perfect_claimed),
           baseCoins: safeNonNegativeInt(row.base_coins),
           coinsAwarded,
+          debtPaid,
           topicId: normalizedTopic,
         };
       }

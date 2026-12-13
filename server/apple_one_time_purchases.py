@@ -393,14 +393,16 @@ def apply_one_time_refund_notification(
         timeout=15,
     )
     # A database that still has only the two-argument function can apply the
-    # refund. The signed date is omitted, and that older function treats a
-    # missing date as stale once one has been stored.
+    # refund. Extra arguments would miss that overload again, so the retry
+    # sends just the transaction id and whether it is revoked.
     if response.status_code == 404:
-        payload_json.pop("p_signed_at", None)
         response = requests.post(
             f"{supabase_url.rstrip('/')}/rest/v1/rpc/nova_apply_apple_one_time_revocation",
             headers=_rpc_headers(service_role_key),
-            json=payload_json,
+            json={
+                "p_transaction_id": payload_json["p_transaction_id"],
+                "p_revoked": payload_json["p_revoked"],
+            },
             timeout=15,
         )
     payload = _read_rpc_object(response, "nova_apply_apple_one_time_revocation")

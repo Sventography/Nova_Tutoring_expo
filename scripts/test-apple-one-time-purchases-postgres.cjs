@@ -302,8 +302,117 @@ async function check() {
     `select revoked_at from public.apple_one_time_transactions where transaction_id = '8001'`
   );
   assert.notEqual(originalRow.rows[0].revoked_at, null);
+  await db.close();
+  await checkQuizRewardReporting();
 
   console.log("PASS: one-time Apple purchases collect debt, keep order, and restore grants.");
+}
+
+async function checkQuizRewardReporting() {
+  const db = new PGlite();
+  const migrations = path.join(__dirname, "../supabase/migrations");
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role bypassrls;
+    create schema auth;
+    create table auth.users (id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$
+      select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+    $$;
+    grant usage on schema auth to anon, authenticated;
+    create table public.profiles (
+      id uuid primary key references auth.users (id),
+      coins bigint not null default 0,
+      purchases jsonb not null default '{}'::jsonb,
+      updated_at timestamptz
+    );
+  `);
+  await db.exec(fs.readFileSync(path.join(migrations, "20260818_server_quiz_economy.sql"), "utf8"));
+  await db.exec(`
+    create function public.nova_mark_daily_streak(p_event_key text)
+    returns table (
+      awarded boolean,
+      reason text,
+      day_key date,
+      streak_days integer,
+      best_streak integer,
+      last_day date,
+      shield_used boolean,
+      base_coins integer,
+      specialist_bonus integer,
+      aetherwyrm_bonus integer,
+      coins_awarded integer,
+      next_base_coins integer,
+      next_coins integer,
+      has_axolotl boolean,
+      has_celestra boolean,
+      has_aetherwyrm boolean
+    )
+    language plpgsql
+    security definer
+    set search_path = ''
+    as $streak$
+    begin
+      update public.profiles
+      set coins = coalesce(coins, 0) + 8
+      where id = auth.uid();
+      return query select
+        true, 'awarded'::text, current_date, 1, 1, current_date, false,
+        5, 0, 0, 8, 5, 5, false, false, false;
+    end;
+    $streak$;
+  `);
+  await db.exec(fs.readFileSync(path.join(migrations, "20261213190000_apple_one_time_purchases.sql"), "utf8"));
+  await db.query(`insert into auth.users (id) values ($1)`, [owner]);
+  await db.query(`insert into public.profiles (id, coins) values ($1, 10)`, [owner]);
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [owner]);
+  await db.exec(`set role authenticated`);
+  const plain = await db.query(
+    `select awarded, coins_awarded, debt_paid
+     from public.nova_claim_quiz_reward('algebra', 'correct', 'quiz-plain')`
+  );
+  assert.equal(plain.rows[0].awarded, true);
+  assert.equal(Number(plain.rows[0].coins_awarded), 5);
+  assert.equal(Number(plain.rows[0].debt_paid), 0);
+  await db.exec(`reset role`);
+  const afterPlain = await db.query(`select coins from public.profiles where id = $1`, [owner]);
+  assert.equal(Number(afterPlain.rows[0].coins), 15);
+
+  await db.query(
+    `insert into public.apple_one_time_transactions (
+      transaction_id, original_transaction_id, user_id, product_id,
+      environment, kind, coins, coin_debt
+    ) values ('9001', '9001', $1, 'coins_1000', 'production', 'consumable', 1000, 3)`,
+    [owner]
+  );
+  await db.exec(`set role authenticated`);
+  const skimmed = await db.query(
+    `select awarded, coins_awarded, debt_paid
+     from public.nova_claim_quiz_reward('algebra', 'correct', 'quiz-debt')`
+  );
+  assert.equal(skimmed.rows[0].awarded, true);
+  assert.equal(Number(skimmed.rows[0].coins_awarded), 2);
+  assert.equal(Number(skimmed.rows[0].debt_paid), 3);
+  await db.exec(`reset role`);
+  const afterDebt = await db.query(`select coins from public.profiles where id = $1`, [owner]);
+  assert.equal(Number(afterDebt.rows[0].coins), 17);
+
+  await db.query(
+    `update public.apple_one_time_transactions set coin_debt = 8 where transaction_id = '9001'`
+  );
+  await db.exec(`set role authenticated`);
+  const streak = await db.query(
+    `select awarded, coins_awarded, debt_paid
+     from public.nova_mark_daily_streak('streak:test')`
+  );
+  assert.equal(streak.rows[0].awarded, true);
+  assert.equal(Number(streak.rows[0].coins_awarded), 0);
+  assert.equal(Number(streak.rows[0].debt_paid), 8);
+  await db.exec(`reset role`);
+  const afterStreak = await db.query(`select coins from public.profiles where id = $1`, [owner]);
+  assert.equal(Number(afterStreak.rows[0].coins), 17);
+  await db.close();
 }
 
 check().catch((error) => {

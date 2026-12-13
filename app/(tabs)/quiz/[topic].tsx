@@ -34,6 +34,7 @@ import { quizFinished } from "../../utils/achievements-bridge"; // ✅ achieveme
 import { useAchievements } from "../../context/AchievementsContext"; // ✅ achievements context
 import { useCoins } from "../../context/CoinsContext";
 import { useToast } from "../../context/ToastContext";
+import { coinCreditNote } from "../../_lib/coinCreditNote";
 import { useUser } from "../../context/UserContext";
 import { createCertificate } from "../../utils/certificates";
 import { useIsland } from "../../context/IslandContext";
@@ -616,15 +617,11 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
         .then((award) => {
           try {
             if (award.awarded) {
-              const debtNote = award.debtPaid
-                ? `${award.debtPaid} coins went toward a refunded purchase.`
-                : "";
+              const debtNote = coinCreditNote(award.coinsAwarded, award.debtPaid || 0);
               showToast(
-                debtNote && award.coinsAwarded <= 0
-                  ? debtNote
-                  : debtNote
-                    ? `+${award.coinsAwarded} coins • Correct answer! ${debtNote}`
-                    : `+${award.coinsAwarded} coins • Correct answer!`
+                debtNote
+                  ? `Correct answer! ${debtNote}`
+                  : `+${award.coinsAwarded} coins • Correct answer!`
               );
             } else if (award.reason === "duplicate") {
               return;
@@ -865,8 +862,11 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
 
           if (award.awarded) {
             try {
+              const debtNote = coinCreditNote(award.coinsAwarded, award.debtPaid || 0);
               showToast(
-                `Perfect score! +${award.coinsAwarded} Daily Perfect Bonus`
+                debtNote
+                  ? `Perfect score! ${debtNote}`
+                  : `Perfect score! +${award.coinsAwarded} Daily Perfect Bonus`
               );
             } catch {}
           }
@@ -1237,7 +1237,8 @@ if (studyXpEligibleRef.current) {
             </Text>
             <Text style={S.perfectResultText}>
               {perfectBonusAward?.awarded
-                ? `+${perfectBonusAward.coinsAwarded} bonus coins for a perfect ${headerTitle} quiz today!`
+                ? coinCreditNote(perfectBonusAward.coinsAwarded, perfectBonusAward.debtPaid || 0)
+                  || `+${perfectBonusAward.coinsAwarded} bonus coins for a perfect ${headerTitle} quiz today!`
                 : perfectBonusAward?.alreadyClaimed
                 ? `Today's Perfect Bonus for ${headerTitle} was already claimed. Your perfect score still counts.`
                 : "Checking today's Perfect Bonus…"}

@@ -508,7 +508,10 @@ class OneTimeRefundTests(unittest.TestCase):
             )
         self.assertEqual(result["status"], "stale")
         self.assertEqual(rpc.call_count, 2)
-        self.assertNotIn("p_signed_at", rpc.call_args_list[1].kwargs["json"])
+        self.assertEqual(
+            rpc.call_args_list[1].kwargs["json"],
+            {"p_transaction_id": "123", "p_revoked": True},
+        )
         handler = (
             Path(__file__).resolve().parents[1] / "apple_subscriptions.py"
         ).read_text()

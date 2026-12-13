@@ -791,4 +791,167 @@ begin
   execute 'grant execute on function public.nova_wallet_record(uuid,text,text,bigint) to service_role';
 end $$;
 
+-- Quiz and streak rewards update profiles.coins directly. Wrap the known
+-- signatures so the response is the coins that landed, plus any debt paid.
+-- The original function stays in place under a new name and is not callable
+-- by clients. Skipped when that signature is not installed.
+do $quiz$
+begin
+  if to_regprocedure('public.nova_claim_quiz_reward(text,text,text)') is null
+     or to_regprocedure('public.nova_claim_quiz_reward_gross(text,text,text)') is not null then
+    return;
+  end if;
+  execute 'alter function public.nova_claim_quiz_reward(text, text, text) rename to nova_claim_quiz_reward_gross';
+  execute $qfn$
+    create function public.nova_claim_quiz_reward(p_topic_id text, p_kind text, p_event_key text)
+    returns table (
+      awarded boolean,
+      reason text,
+      base_coins integer,
+      coins_awarded integer,
+      daily_base_coins_earned integer,
+      daily_actual_coins_earned integer,
+      topic_base_coins_earned integer,
+      topic_actual_coins_earned integer,
+      perfect_claimed boolean,
+      perfect_base_coins_earned integer,
+      perfect_actual_coins_earned integer,
+      has_aetherwyrm boolean,
+      debt_paid integer
+    )
+    language plpgsql
+    security definer
+    set search_path = ''
+    as $qbody$
+    declare
+      v_awarded boolean;
+      v_reason text;
+      v_base integer;
+      v_coins integer;
+      v_daily_base integer;
+      v_daily_actual integer;
+      v_topic_base integer;
+      v_topic_actual integer;
+      v_perfect boolean;
+      v_perfect_base integer;
+      v_perfect_actual integer;
+      v_aether boolean;
+      v_paid integer := 0;
+      v_net integer;
+    begin
+      select
+        g.awarded, g.reason, g.base_coins, g.coins_awarded,
+        g.daily_base_coins_earned, g.daily_actual_coins_earned,
+        g.topic_base_coins_earned, g.topic_actual_coins_earned,
+        g.perfect_claimed, g.perfect_base_coins_earned, g.perfect_actual_coins_earned,
+        g.has_aetherwyrm
+      into
+        v_awarded, v_reason, v_base, v_coins,
+        v_daily_base, v_daily_actual,
+        v_topic_base, v_topic_actual,
+        v_perfect, v_perfect_base, v_perfect_actual,
+        v_aether
+      from public.nova_claim_quiz_reward_gross(p_topic_id, p_kind, p_event_key) as g;
+      if coalesce(v_coins, 0) > 0 then
+        v_paid := least(
+          v_coins,
+          coalesce(nullif(current_setting('nova.apple_coin_debt_paid', true), ''), '0')::integer
+        );
+      end if;
+      v_net := greatest(coalesce(v_coins, 0) - v_paid, 0);
+      return query select
+        v_awarded,
+        v_reason,
+        v_base,
+        v_net,
+        v_daily_base,
+        v_daily_actual,
+        v_topic_base,
+        v_topic_actual,
+        v_perfect,
+        v_perfect_base,
+        v_perfect_actual,
+        v_aether,
+        v_paid;
+    end;
+    $qbody$;
+  $qfn$;
+  execute 'revoke all on function public.nova_claim_quiz_reward_gross(text, text, text) from public, anon, authenticated';
+  execute 'revoke all on function public.nova_claim_quiz_reward(text, text, text) from public, anon, authenticated';
+  execute 'grant execute on function public.nova_claim_quiz_reward(text, text, text) to authenticated';
+end
+$quiz$;
+
+do $streak$
+begin
+  if to_regprocedure('public.nova_mark_daily_streak(text)') is null
+     or to_regprocedure('public.nova_mark_daily_streak_gross(text)') is not null then
+    return;
+  end if;
+  execute 'alter function public.nova_mark_daily_streak(text) rename to nova_mark_daily_streak_gross';
+  execute $sfn$
+    create function public.nova_mark_daily_streak(p_event_key text)
+    returns table (
+      awarded boolean,
+      reason text,
+      day_key date,
+      streak_days integer,
+      best_streak integer,
+      last_day date,
+      shield_used boolean,
+      base_coins integer,
+      specialist_bonus integer,
+      aetherwyrm_bonus integer,
+      coins_awarded integer,
+      next_base_coins integer,
+      next_coins integer,
+      has_axolotl boolean,
+      has_celestra boolean,
+      has_aetherwyrm boolean,
+      debt_paid integer
+    )
+    language plpgsql
+    security definer
+    set search_path = ''
+    as $sbody$
+    declare
+      v_row record;
+      v_paid integer := 0;
+      v_net integer;
+    begin
+      select * into v_row from public.nova_mark_daily_streak_gross(p_event_key);
+      if coalesce(v_row.coins_awarded, 0) > 0 then
+        v_paid := least(
+          v_row.coins_awarded,
+          coalesce(nullif(current_setting('nova.apple_coin_debt_paid', true), ''), '0')::integer
+        );
+      end if;
+      v_net := greatest(coalesce(v_row.coins_awarded, 0) - v_paid, 0);
+      return query select
+        v_row.awarded,
+        v_row.reason,
+        v_row.day_key,
+        v_row.streak_days,
+        v_row.best_streak,
+        v_row.last_day,
+        v_row.shield_used,
+        v_row.base_coins,
+        v_row.specialist_bonus,
+        v_row.aetherwyrm_bonus,
+        v_net,
+        v_row.next_base_coins,
+        v_row.next_coins,
+        v_row.has_axolotl,
+        v_row.has_celestra,
+        v_row.has_aetherwyrm,
+        v_paid;
+    end;
+    $sbody$;
+  $sfn$;
+  execute 'revoke all on function public.nova_mark_daily_streak_gross(text) from public, anon, authenticated';
+  execute 'revoke all on function public.nova_mark_daily_streak(text) from public, anon, authenticated';
+  execute 'grant execute on function public.nova_mark_daily_streak(text) to authenticated';
+end
+$streak$;
+
 commit;
