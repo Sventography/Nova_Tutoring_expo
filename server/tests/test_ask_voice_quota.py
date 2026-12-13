@@ -215,7 +215,8 @@ class VoiceQuotaTests(unittest.TestCase):
         self.assertEqual(response.json["transcript"], "What is photosynthesis?")
         self.assertNotIn("answer", response.json)
         self.provider.audio.transcriptions.create.assert_called_once()
-        self.provider.chat.completions.create.assert_not_called()
+        for call in self.provider.chat.completions.create.call_args_list:
+            self.assertIn("ALLOW or BLOCK", call.kwargs["messages"][0]["content"])
         self.reserve.assert_not_called()
         self.finalize.assert_not_called()
         self.release.assert_not_called()

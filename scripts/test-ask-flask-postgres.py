@@ -131,6 +131,7 @@ def exercise(params):
                 SimpleNamespace(message=SimpleNamespace(content="Answer to " + kw["messages"][-1]["content"]))
             ])
         provider.chat.completions.create.side_effect = create
+        provider.with_options.return_value = provider
         def tutor_calls():
             return [call for call in provider.chat.completions.create.call_args_list
                     if "ALLOW or BLOCK" not in call.kwargs["messages"][0]["content"]]

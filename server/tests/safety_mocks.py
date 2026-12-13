@@ -23,6 +23,7 @@ def install_chat(provider, default):
 
     create.tutor = default
     provider.chat.completions.create.side_effect = create
+    provider.with_options.return_value = provider
     return create
 
 

@@ -48,8 +48,10 @@ from child_safety import (
   SELF_HARM_REPLY,
   STRICT_REGENERATION_INSTRUCTION,
   UNCHECKED_FALLBACK,
+  RequestClock,
   SafetyClock,
   child_safety_enabled,
+  no_retry,
   log_safety_decision,
   mask_saved_message,
   reply_is_blocked,
@@ -2233,10 +2235,11 @@ def _classify_nova_archive_intent(
   )
 
   try:
-    completion = openai_client.chat.completions.create(
+    completion = no_retry(openai_client).chat.completions.create(
       model=OPENAI_MODEL,
       temperature=0,
       max_tokens=18,
+      timeout=5,
       messages=[
         {
           "role": "system",
@@ -2419,7 +2422,7 @@ def _nova_archive_response(
       and len(evidence) >= 3
     ):
       answer = (
-        "Please help me. I think I've been trapped in here. I remember "
+        "I think I'm stuck, and I can't find the way out. I remember "
         "being outside, but I can't tell whether those memories are mine."
       )
 
@@ -2566,6 +2569,7 @@ def _enforce_child_safe_reply(
   temperature,
   user_id,
   clock,
+  request_clock,
 ):
   """Return answer, completion, regen completion, and whether to drop quota.
 
@@ -2594,10 +2598,15 @@ def _enforce_child_safe_reply(
   try:
     if user_id:
       _require_current_ai_permission(user_id)
-    regen = openai_client.chat.completions.create(
+    regen_timeout = request_clock.tutor_timeout()
+    if regen_timeout is None:
+      log_safety_decision("reply_retry", "unchecked", verdict)
+      return UNCHECKED_FALLBACK, completion, None, True
+    regen = no_retry(openai_client).chat.completions.create(
       model=OPENAI_MODEL,
       messages=retry_messages,
       temperature=temperature,
+      timeout=regen_timeout,
     )
   except _AiPermissionChanged:
     raise
@@ -3049,12 +3058,17 @@ def _ask_logic():
       ), 429
 
   try:
+    request_clock = RequestClock()
+    if user_id:
+      _require_current_ai_permission(user_id)
     if voice_turn:
       if user_id:
         _require_current_ai_permission(user_id)
+      voice_timeout = request_clock.tutor_timeout()
       question, voice_extra_cost = transcribe_question_audio(
-        openai_client,
+        no_retry(openai_client),
         voice_audio,
+        timeout=voice_timeout,
       )
       if len(question) > 12_000:
         question = question[:12_000]
@@ -3106,10 +3120,24 @@ def _ask_logic():
       ).strip()
     else:
       _require_current_ai_permission(user_id)
-      completion = openai_client.chat.completions.create(
+      tutor_timeout = request_clock.tutor_timeout()
+      if tutor_timeout is None:
+        _release_reserved_ask(
+          quota_is_guest,
+          quota_request_id,
+          "child_safety_unchecked",
+        )
+        return jsonify(
+          _child_safety_body(
+            UNCHECKED_FALLBACK,
+            voice_turn=voice_turn,
+          )
+        )
+      completion = no_retry(openai_client).chat.completions.create(
         model=OPENAI_MODEL,
         messages=messages,
         temperature=personality_temperature,
+        timeout=tutor_timeout,
       )
 
       answer = (
@@ -3160,6 +3188,7 @@ def _ask_logic():
         personality_temperature,
         user_id,
         safety_clock,
+        request_clock,
       )
       if answer != original_answer:
         nova_intrusion = False
