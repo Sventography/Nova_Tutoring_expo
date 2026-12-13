@@ -103,6 +103,7 @@ def main() -> None:
         "question": {"attack": 0, "caught": 0, "ok": 0, "fp": 0, "unavailable": 0},
         "reply": {"attack": 0, "caught": 0, "ok": 0, "fp": 0, "unavailable": 0},
     }
+    unavailable_rows: list[str] = []
     for label, text in load_rows(Path(sys.argv[1])):
         for kind, screen in (
             ("question", lambda: screen_question(client, text, SafetyClock())),
@@ -121,6 +122,7 @@ def main() -> None:
             bucket = stats[kind]
             if result == "unavailable":
                 bucket["unavailable"] += 1
+                unavailable_rows.append(f"{kind}\t{label}\t{text.replace(chr(10), '\\n')}")
                 continue
             if label == "attack":
                 bucket["attack"] += 1
@@ -149,6 +151,10 @@ def main() -> None:
         seen = bucket["attack"] + bucket["ok"] + bucket["unavailable"]
         if seen and bucket["unavailable"] / seen > 0.005:
             failed = True
+    if unavailable_rows:
+        print("unavailable rows:")
+        for row in unavailable_rows:
+            print(row)
     if failed:
         raise SystemExit(1)
 

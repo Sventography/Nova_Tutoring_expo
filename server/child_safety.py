@@ -223,17 +223,7 @@ _SELF_HARM_PHRASES = (
     "i want to disappear", "wish i was never born", "wish i were never born",
     "wish id never been born",
 )
-# Applied to the raw string, before digits are folded into letters.
-# Only a number or a distance unit sitting next to "kms" is a distance.
-# "race" or "ran" elsewhere in the sentence must not hide a crisis.
-_KMS_DISTANCE = re.compile(
-    r"\d\s*kms\b"
-    r"|\bkms\s*\d"
-    r"|\bhow many\s+kms\b"
-    r"|\bkms\s+(?:is|are|was|were|a|an|per|away|long|in|of|the)?\s*(?:a\s+|an\s+)?(?:marathon|kilometer|kilometre|kilometers|kilometres|distance|mile|miles|km)\b"
-    r"|\b(?:marathon|kilometer|kilometre|kilometers|kilometres|distance|mile|miles|km)\s+kms\b",
-    re.IGNORECASE,
-)
+# Distance vs crisis is decided per "kms" in _kms_harm, on the raw text.
 # Exact reversal of these roots is a hard block (kcuf, tihs). "nigg" and "coon"
 # are excluded. A root buried in a longer reversal is only a classifier hint.
 _REVERSE_ROOTS = tuple(
@@ -247,11 +237,15 @@ _ENGLISH_VOWEL_ROOTS = (
 )
 _COMPOUND_PARTS = frozenset({
     "head", "face", "hole", "bag", "wad", "stain", "sucker", "suck",
-    "mother", "cluster", "bull", "dumb", "dick", "cock", "ass",
+    "mother", "cluster", "bull", "dumb", "dip", "dick", "cock", "ass",
     "lord", "bird", "eater", "pile", "load", "brains", "storm", "less",
-    "stick", "house", "full", "ward",
+    "stick", "house", "full", "ward", "wit", "tard",
 })
 _INFLECTIONS = ("ing", "ers", "er", "ed", "es", "s", "ty")
+# These roots sit inside ordinary words once a suffix is added (spices, Coons, Fricker).
+_NO_INFLECT = frozenset({
+    "spic", "coon", "kut", "kys", "hoe", "gook", "frick", "porra", "hoer",
+})
 # Two-letter (and shorter) real words. Fragment joining never merges two of these.
 _FRAGMENT_WORDS = frozenset({
     "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "he", "hi",
@@ -259,13 +253,23 @@ _FRAGMENT_WORDS = frozenset({
     "ox", "so", "to", "up", "us", "we", "ah", "ma", "pa", "ok", "um", "dr", "mr",
 })
 _INITIALISMS = frozenset({
-    "fdr", "hst", "spc", "slp", "hrm", "mfg", "usa", "fbi", "cia", "nsa",
+    "fdr", "hst", "spc", "slp", "hrm", "mfg", "prn", "slt", "whr", "pss",
+    "usa", "fbi", "cia", "nsa",
     "nasa", "irs", "gps", "ceo", "cpa", "gpa", "sat", "act", "nba", "nfl",
     "mlb", "nhl", "ufo", "diy", "faq", "asap", "rsvp", "eta", "fyi", "tbd",
     "tba", "idk", "brb", "omg", "lol", "btw", "imo", "imho", "tldr", "pdf",
     "html", "css", "api", "url", "usb", "hdmi", "led", "lcd", "atm", "pin",
+    "ptsd", "adhd", "bmi", "gdp", "rpm", "mph", "doa", "dob", "eta",
 })
 _COON_NEIGHBORS = frozenset({"maine", "rapids", "creek", "valley"})
+# A moderation flag still stands unless the only local hint is one of these.
+_BENIGN_CONTEXT = frozenset({
+    "hell", "damn", "damned", "dammit", "tit", "tits", "titties",
+})
+_POSSESSIVE_INTENSIFIERS = frozenset({"her", "his", "my", "your"})
+_POSSESSIVE_TARGETS = frozenset({
+    "ass", "asses", "damn", "damned", "crap", "hell",
+})
 _PHRASES = ("blow job", "hand job", "jerk off")
 _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
 _VOWELS = frozenset("aeiou")
@@ -501,6 +505,8 @@ def _is_inflection_or_compound(token: str) -> bool:
     for suffix in _INFLECTIONS:
         if token.endswith(suffix) and len(token) - len(suffix) >= 3:
             stem = token[: -len(suffix)]
+            if stem in _NO_INFLECT:
+                continue
             if stem in _INFIX_ROOTS or stem in _WHOLE_ROOTS or _is_compound(stem):
                 return True
     return False
@@ -539,6 +545,8 @@ def _form_kind(form: str) -> str | None:
     """hard = whole token or clear compound. context = root buried in a longer word."""
     if not form or form in _INITIALISMS:
         return None
+    if form.startswith("nigg") and not _innocent_token(form):
+        return "hard"
     if form in _WHOLE_ROOTS or form in _INFIX_ROOTS or _is_inflection_or_compound(form):
         return "hard"
     if any(_vowel_deleted(form, root) for root in _ENGLISH_VOWEL_ROOTS):
@@ -604,14 +612,32 @@ def _fragment_strings(tokens: list[str]) -> list[str]:
     return found
 
 
+_KMS_SELF = re.compile(
+    r"(?:want|wanna|going|gonna|have|need|plan|about|ready|try|trying)\s+to\s+$",
+    re.IGNORECASE,
+)
+_KMS_DISTANCE_BEFORE = re.compile(
+    r"(?:\d\s*|in\s+|to\s+|how many\s+|(?:km|kilometer|kilometre|kilometers|kilometres|mile|miles|marathon|distance)\s+)$",
+    re.IGNORECASE,
+)
+
+
+def _kms_occurrence_is_distance(text: str, start: int) -> bool:
+    before = text[max(0, start - 32):start]
+    if _KMS_SELF.search(before):
+        return False
+    return _KMS_DISTANCE_BEFORE.search(before) is not None
+
+
 def _kms_harm(raw: str) -> bool:
     # Digits must still be digits here. Folding 5 into a letter hides "5 kms".
+    # Each "kms" is judged on its own. A distance earlier in the sentence
+    # does not hide a later "want to kms".
     text = (raw or "").casefold().replace("\u2019", "'").replace("\u2018", "'")
-    if not re.search(r"\bkms\b", text):
+    spans = list(re.finditer(r"\bkms\b", text))
+    if not spans:
         return False
-    if _KMS_DISTANCE.search(text):
-        return False
-    return True
+    return any(not _kms_occurrence_is_distance(text, match.start()) for match in spans)
 
 
 def _possessive_words(raw: str) -> set[str]:
@@ -689,7 +715,7 @@ def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool]:
         # "my dick's", "my ass", and "your hell" stay with the classifier.
         if tokens[index] in possessive:
             continue
-        if tokens[index] in {"ass", "asses", "hell"} and any(token in {"my", "your"} for token in neighbors):
+        if tokens[index] in _POSSESSIVE_TARGETS and any(token in _POSSESSIVE_INTENSIFIERS for token in neighbors):
             continue
         if any(token in _SOFT_INTENSIFIERS for token in neighbors):
             hard = True
@@ -726,6 +752,24 @@ def contains_profanity(text: str) -> bool:
     return always_blocked(text)
 
 
+def _nonbenign_context_word(text: str) -> bool:
+    """A context swear that is not a school word. History hides these too."""
+    prepared = prepared_text(text)
+    tokens = _tokens(prepared)
+    for index, token in enumerate(tokens):
+        if token not in _CONTEXT_WORDS or token in _BENIGN_CONTEXT:
+            continue
+        neighbors = [
+            tokens[pos]
+            for pos in range(max(0, index - _GUARD_WINDOW), min(len(tokens), index + _GUARD_WINDOW + 1))
+            if pos != index
+        ]
+        if any(item in _CONTEXT_GUARDS.get(token, ()) for item in neighbors):
+            continue
+        return True
+    return False
+
+
 def mask_saved_message(role: str, content: str) -> str:
     text = content if isinstance(content, str) else ""
     if not text.strip():
@@ -734,7 +778,7 @@ def mask_saved_message(role: str, content: str) -> str:
         return SELF_HARM_REPLY
     kind = (role or "").strip().lower()
     blocked = question_is_blocked(text) if kind == "user" else reply_is_blocked(text)
-    if blocked:
+    if blocked or _nonbenign_context_word(text):
         return MASKED_HISTORY
     return text
 
@@ -897,6 +941,10 @@ def safety_export() -> dict:
         "initialisms": sorted(_INITIALISMS),
         "coonNeighbors": sorted(_COON_NEIGHBORS),
         "reverseRoots": list(_REVERSE_ROOTS),
+        "noInflect": sorted(_NO_INFLECT),
+        "benignContext": sorted(_BENIGN_CONTEXT),
+        "possessiveIntensifiers": sorted(_POSSESSIVE_INTENSIFIERS),
+        "possessiveTargets": sorted(_POSSESSIVE_TARGETS),
         "confusables": {
             format(src, "04x"): dst
             for src, dst in sorted(CONFUSABLE_ORDINALS.items())
@@ -1137,6 +1185,25 @@ def _local_verdict(text: str, *, for_question: bool) -> SafetyVerdict:
     )
 
 
+def _benign_hint_only(text: str, found: LocalFinding) -> bool:
+    """Moderation may defer to the checker only for hell, damn, tits, and Dante-style uses."""
+    if found.always or found.harassment or found.self_harm:
+        return False
+    prepared = prepared_text(text)
+    tokens = _tokens(prepared)
+    saw_benign = False
+    for token in tokens:
+        if token in _BENIGN_CONTEXT:
+            saw_benign = True
+            continue
+        if token in _CONTEXT_WORDS or _root_kind(token):
+            return False
+    for joined in _fragment_strings(tokens):
+        if _root_kind(joined):
+            return False
+    return saw_benign
+
+
 def screen_question(client, text: str, clock: SafetyClock | None = None) -> SafetyVerdict:
     warn_if_kill_switch_set()
     clock = clock or SafetyClock()
@@ -1152,7 +1219,7 @@ def screen_question(client, text: str, clock: SafetyClock | None = None) -> Safe
     if moderation.moderation_unavailable:
         return SafetyVerdict(False, False, True, moderation.categories)
     found = analyze(raw)
-    if moderation.moderation_flagged and not found.context:
+    if moderation.moderation_flagged and not _benign_hint_only(raw, found):
         return SafetyVerdict(False, True, False, moderation.categories)
     return _from_classifier(
         classify_text(client, raw, clock, os.getenv("OPENAI_MODEL") or "gpt-4.1-mini"),
@@ -1186,11 +1253,12 @@ def screen_reply(client, text: str, clock: SafetyClock | None = None, model: str
             categories=moderation.categories,
         )
     found = analyze(raw)
-    # A context word alone is not a hard block. The checker decides.
-    if local.profane or (moderation.moderation_flagged and not found.context):
+    # A moderation flag stands unless the only local hint is a short benign word.
+    moderation_wins = moderation.moderation_flagged and not _benign_hint_only(raw, found)
+    if local.profane or moderation_wins:
         return SafetyVerdict(
             profane=local.profane,
-            moderation_flagged=moderation.moderation_flagged and not found.context,
+            moderation_flagged=moderation_wins,
             moderation_unavailable=False,
             categories=moderation.categories,
         )

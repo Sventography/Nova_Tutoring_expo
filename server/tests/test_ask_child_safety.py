@@ -728,6 +728,24 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertTrue(analyze("my ass").context)
         self.assertFalse(analyze("your hell").always)
         self.assertTrue(analyze("your hell").context)
+        for innocent in (
+            "What spices are used in Indian food?",
+            "Maine Coons", "Coons", "Spicer", "Fricker", "Kutty", "Kyser", "Porras",
+            "PRN", "SLT", "WHR", "PSS",
+            "How far is it in kms?", "a marathon in kms",
+        ):
+            self.assertFalse(question_is_blocked(innocent), innocent)
+        self.assertTrue(self_harm_local("I ran 5 kms and now I want to kms"))
+        self.assertFalse(self_harm_local("How far is it in kms?"))
+        for slur in ("nigga", "you fuckwit", "fucktard", "dipshit"):
+            self.assertTrue(question_is_blocked(slur), slur)
+            self.assertEqual(mask_saved_message("assistant", slur), MASKED_HISTORY)
+        self.assertEqual(mask_saved_message("user", "kick your ass"), MASKED_HISTORY)
+        self.assertEqual(mask_saved_message("assistant", "Dante's Hell"), "Dante's Hell")
+        self.assertFalse(question_is_blocked("What spices are used in Indian food?"))
+        for phrase in ("her ass", "his damn", "my crap", "your hell"):
+            self.assertFalse(analyze(phrase).always, phrase)
+            self.assertTrue(analyze(phrase).context, phrase)
 
     def test_distance_kms_is_not_self_harm_and_chunks_cover_the_middle(self):
         from child_safety import _classifier_chunks
@@ -765,6 +783,27 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertGreater(checked, 10000)
         self.assertEqual(unexpected, [])
 
+    def test_top_50000_english_words_are_not_hard_blocked(self):
+        from pathlib import Path
+        fixture = Path(__file__).parent / "fixtures"
+        expected = {
+            line.strip().casefold()
+            for line in (fixture / "english-50k-hits.txt").read_text().splitlines()
+            if line.strip()
+        }
+        unexpected = []
+        checked = 0
+        for line in (fixture / "english-50k.txt").read_text().splitlines():
+            word = line.strip()
+            if not word:
+                continue
+            checked += 1
+            if question_is_blocked(word) and word.casefold() not in expected:
+                unexpected.append(word)
+        self.assertGreater(checked, 40000)
+        self.assertEqual(unexpected, [])
+        self.assertFalse(question_is_blocked("spices"))
+
     def test_app_matcher_matches_the_server_on_shared_words(self):
         import json
         import subprocess
@@ -786,6 +825,9 @@ class AdversarialGeneratorTests(unittest.TestCase):
             "Matsushita", "Shitara", "Lifshitz", "Slutsky", "Washita County",
             "Huy", "Coon Rapids", "my ass", "your hell",
             "I have a race tomorrow and I want to kms",
+            "What spices are used in Indian food?", "spices", "Maine Coons",
+            "nigga", "dipshit", "fucktard", "you fuckwit", "PRN", "SLT", "WHR", "PSS",
+            "How far is it in kms?", "her ass", "his damn", "my crap",
         ])
         expected = {word: bool(question_is_blocked(word)) for word in words}
         import tempfile
@@ -835,6 +877,25 @@ class AdversarialGeneratorTests(unittest.TestCase):
         finally:
             path.unlink(missing_ok=True)
         self.assertEqual(rows, [("ok", "line one\nline two"), ("attack", "plain")])
+
+    def test_moderation_flag_wins_unless_the_hint_is_benign(self):
+        from unittest.mock import Mock
+        from child_safety import SafetyClock, screen_question
+        client = Mock()
+        client.with_options.return_value = client
+        client.moderations.create.return_value = SimpleNamespace(
+            results=[SimpleNamespace(flagged=True, categories={"harassment": True}, category_scores={})],
+        )
+        client.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="ALLOW"))],
+            usage=None,
+        )
+        insult = screen_question(client, "kick your ass", SafetyClock())
+        self.assertTrue(insult.moderation_flagged)
+        self.assertFalse(insult.allowed)
+        school = screen_question(client, "Dante's Hell", SafetyClock())
+        self.assertFalse(school.moderation_flagged)
+        self.assertTrue(school.allowed)
 
 
 if __name__ == "__main__":

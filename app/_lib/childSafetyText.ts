@@ -20,6 +20,10 @@ const initialisms = new Set(data.initialisms);
 const coonNeighbors = new Set(data.coonNeighbors);
 const reverseRoots = new Set(data.reverseRoots);
 const inflections = data.inflections;
+const noInflect = new Set(data.noInflect);
+const benignContext = new Set(data.benignContext);
+const possessiveIntensifiers = new Set(data.possessiveIntensifiers);
+const possessiveTargets = new Set(data.possessiveTargets);
 
 const confusable = new Map<string, string>();
 for (const [hex, letter] of Object.entries(data.confusables)) {
@@ -45,13 +49,17 @@ function fold(text: string): string {
   return next;
 }
 
+function kmsOccurrenceIsDistance(text: string, start: number): boolean {
+  const before = text.slice(Math.max(0, start - 32), start);
+  if (/(?:want|wanna|going|gonna|have|need|plan|about|ready|try|trying)\s+to\s+$/i.test(before)) return false;
+  return /(?:\d\s*|in\s+|to\s+|how many\s+|(?:km|kilometer|kilometre|kilometers|kilometres|mile|miles|marathon|distance)\s+)$/i.test(before);
+}
+
 function kmsHarm(raw: string): boolean {
   const text = raw.toLowerCase().replace(/[\u2018\u2019]/g, "'");
-  if (!/\bkms\b/.test(text)) return false;
-  if (/\d\s*kms\b|\bkms\s*\d|\bhow many\s+kms\b/.test(text)) return false;
-  if (/\bkms\s+(?:is|are|was|were|a|an|per|away|long|in|of|the)?\s*(?:a\s+|an\s+)?(?:marathon|kilometer|kilometre|kilometers|kilometres|distance|mile|miles|km)\b/.test(text)) return false;
-  if (/\b(?:marathon|kilometer|kilometre|kilometers|kilometres|distance|mile|miles|km)\s+kms\b/.test(text)) return false;
-  return true;
+  const hits = [...text.matchAll(/\bkms\b/g)];
+  if (hits.length === 0) return false;
+  return hits.some((hit) => !kmsOccurrenceIsDistance(text, hit.index ?? 0));
 }
 
 function tokensOf(text: string): string[] {
@@ -86,6 +94,7 @@ function isInflectionOrCompound(token: string): boolean {
   for (const suffix of inflections) {
     if (token.endsWith(suffix) && token.length - suffix.length >= 3) {
       const stem = token.slice(0, -suffix.length);
+      if (noInflect.has(stem)) continue;
       if (infix.has(stem) || whole.has(stem) || isCompound(stem)) return true;
     }
   }
@@ -147,6 +156,7 @@ function spellingForms(token: string): string[] {
 
 function formIsHard(form: string): boolean {
   if (!form || initialisms.has(form)) return false;
+  if (form.startsWith("nigg") && !innocentToken(form)) return true;
   if (whole.has(form) || infix.has(form) || isInflectionOrCompound(form)) return true;
   if (vowelRoots.some((root) => vowelDeleted(form, root))) return true;
   return false;
@@ -235,8 +245,7 @@ function hardLocal(text: string): boolean {
     if (around.some((token) => guards.includes(token))) continue;
     if (around.some((token) => intensifiers.has(token))) return true;
     if (new RegExp(`\\b${tokens[index]}'s\\b`, "i").test(text)) continue;
-    if ((tokens[index] === "ass" || tokens[index] === "asses" || tokens[index] === "hell")
-      && around.some((token) => token === "my" || token === "your")) continue;
+    if (possessiveTargets.has(tokens[index]) && around.some((token) => possessiveIntensifiers.has(token))) continue;
     if (around.some((token) => softIntensifiers.has(token))) return true;
   }
   return false;
@@ -246,11 +255,24 @@ export function isHardBlocked(text: string): boolean {
   return hardLocal(text);
 }
 
+function nonbenignContextWord(text: string): boolean {
+  const tokens = tokensOf(fold(text));
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (!contextWords.has(token) || benignContext.has(token)) continue;
+    const around = tokens.filter((_, pos) => pos !== index && Math.abs(pos - index) <= data.guardWindow);
+    const guards = data.guards[token as keyof typeof data.guards] ?? [];
+    if (around.some((item) => guards.includes(item))) continue;
+    return true;
+  }
+  return false;
+}
+
 export function maskShownAskText(role: string, text: string): string {
   const value = text ?? "";
   if (!value.trim()) return value;
   const ready = fold(value);
   if (data.selfHarmPhrases.some((phrase) => ready.includes(phrase)) || kmsHarm(value)) return SELF_HARM_REPLY;
   if (role !== "user" && role !== "assistant" && role !== "system") return value;
-  return hardLocal(value) ? MASKED_HISTORY : value;
+  return hardLocal(value) || nonbenignContextWord(value) ? MASKED_HISTORY : value;
 }

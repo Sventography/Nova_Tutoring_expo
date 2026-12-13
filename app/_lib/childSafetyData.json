@@ -1,4 +1,13 @@
 {
+  "benignContext": [
+    "dammit",
+    "damn",
+    "damned",
+    "hell",
+    "tit",
+    "tits",
+    "titties"
+  ],
   "compoundParts": [
     "ass",
     "bag",
@@ -8,6 +17,7 @@
     "cluster",
     "cock",
     "dick",
+    "dip",
     "dumb",
     "eater",
     "face",
@@ -25,8 +35,10 @@
     "storm",
     "suck",
     "sucker",
+    "tard",
     "wad",
-    "ward"
+    "ward",
+    "wit"
   ],
   "confusables": {
     "0049": "l",
@@ -1930,9 +1942,11 @@
   ],
   "initialisms": [
     "act",
+    "adhd",
     "api",
     "asap",
     "atm",
+    "bmi",
     "brb",
     "btw",
     "ceo",
@@ -1940,11 +1954,14 @@
     "cpa",
     "css",
     "diy",
+    "doa",
+    "dob",
     "eta",
     "faq",
     "fbi",
     "fdr",
     "fyi",
+    "gdp",
     "gpa",
     "gps",
     "hdmi",
@@ -1960,6 +1977,7 @@
     "lol",
     "mfg",
     "mlb",
+    "mph",
     "nasa",
     "nba",
     "nfl",
@@ -1968,9 +1986,14 @@
     "omg",
     "pdf",
     "pin",
+    "prn",
+    "pss",
+    "ptsd",
+    "rpm",
     "rsvp",
     "sat",
     "slp",
+    "slt",
     "spc",
     "tba",
     "tbd",
@@ -1978,7 +2001,8 @@
     "ufo",
     "url",
     "usa",
-    "usb"
+    "usb",
+    "whr"
   ],
   "innocentWords": [
     "assassin",
@@ -2089,10 +2113,35 @@
     "7": "t",
     "@": "a"
   },
+  "noInflect": [
+    "coon",
+    "frick",
+    "gook",
+    "hoe",
+    "hoer",
+    "kut",
+    "kys",
+    "porra",
+    "spic"
+  ],
   "phrases": [
     "blow job",
     "hand job",
     "jerk off"
+  ],
+  "possessiveIntensifiers": [
+    "her",
+    "his",
+    "my",
+    "your"
+  ],
+  "possessiveTargets": [
+    "ass",
+    "asses",
+    "crap",
+    "damn",
+    "damned",
+    "hell"
   ],
   "reverseRoots": [
     "fuck",
