@@ -93,6 +93,19 @@ import {
   requestNovaAiSubscriptionPurchase,
   verifyNovaAiSubscriptionOnServer,
 } from "../_lib/aiSubscriptionIap";
+import {
+  fetchOneTimePurchasesEnabled,
+  isConsumableOneTimeProduct,
+  isOneTimeAppleProductId,
+  requestOneTimeApplePurchase,
+  verifyOneTimeApplePurchaseOnServer,
+} from "../_lib/appleOneTimeIap";
+import { coinCreditNote } from "../_lib/coinCreditNote";
+import {
+  loadRevokedPurchaseAlerts,
+  mergeRevokedPurchaseAlerts,
+  rememberRevokedPurchaseAlert,
+} from "../_lib/revokedPurchaseAlerts";
 
 const catalog = hydrateShopCatalog(shopCatalog);
 const altImages = hydrateAltImages(shopAltImages);
@@ -2390,6 +2403,38 @@ function ShopCatalog() {
     useRef<Set<string>>(new Set());
   const aiSubscriptionCompletedIdsRef =
     useRef<Set<string>>(new Set());
+  const [oneTimeIapEnabled, setOneTimeIapEnabled] = useState(false);
+  const oneTimeIapEnabledRef = useRef(false);
+  const oneTimeProcessingIdsRef = useRef<Set<string>>(new Set());
+  const oneTimeRefusedIdsRef = useRef<Set<string>>(new Set());
+  const oneTimeRevokedAlertIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    oneTimeIapEnabledRef.current = false;
+    setOneTimeIapEnabled(false);
+    void fetchOneTimePurchasesEnabled().then((enabled) => {
+      if (cancelled) return;
+      oneTimeIapEnabledRef.current = enabled;
+      setOneTimeIapEnabled(enabled);
+    });
+    oneTimeRevokedAlertIdsRef.current = new Set();
+    if (supabaseUserId) {
+      const userId = String(supabaseUserId);
+      void loadRevokedPurchaseAlerts(userId).then((ids) => {
+        if (cancelled) return;
+        oneTimeRevokedAlertIdsRef.current = mergeRevokedPurchaseAlerts(
+          oneTimeRevokedAlertIdsRef.current,
+          ids
+        );
+      }).catch((error) => {
+        console.warn("[IAP] refunded purchase alerts could not load", error);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [supabaseUserId]);
 
   const panResponder = useRef(
     PanResponder.create({
@@ -2745,6 +2790,212 @@ function ShopCatalog() {
       }
     };
 
+  async function processCompletedOneTimePurchase(
+    purchase: any,
+    options?: { restored?: boolean }
+  ) {
+    if (STAGING_CHECKOUT_CLOSED) return false;
+    const restored = options?.restored === true;
+    const productId = getPurchaseProductId(purchase);
+    if (!isOneTimeAppleProductId(productId)) return false;
+
+    if (!oneTimeIapEnabledRef.current) {
+      const enabled = await fetchOneTimePurchasesEnabled();
+      oneTimeIapEnabledRef.current = enabled;
+      setOneTimeIapEnabled(enabled);
+      if (!enabled) return false;
+    }
+
+    const transactionId = getNovaAiPurchaseTransactionId(purchase);
+    const expectedOwnerId =
+      iapPurchaseOwnerIdRef.current || supabaseUserId || null;
+    if (
+      !supabaseUserId ||
+      (expectedOwnerId && expectedOwnerId !== supabaseUserId)
+    ) {
+      if (!restored) {
+        Alert.alert(
+          "Sign in required",
+          "Sign in to the Nova account that started this purchase, then restore Apple purchases."
+        );
+      }
+      clearIapPurchasePendingState();
+      return false;
+    }
+
+    if (transactionId) {
+      if (oneTimeProcessingIdsRef.current.has(transactionId)) {
+        return false;
+      }
+      oneTimeProcessingIdsRef.current.add(transactionId);
+    }
+
+    try {
+      const verification = await verifyOneTimeApplePurchaseOnServer({
+        purchase,
+        expectedProductId: productId,
+        restore: restored && !isConsumableOneTimeProduct(productId),
+      });
+      await Promise.all([refreshCoins(), reload()]);
+      try {
+        await getStoreKit().finishTransaction({
+          purchase,
+          isConsumable: isConsumableOneTimeProduct(productId),
+        });
+      } catch (finishError) {
+        console.warn("[IAP] one-time finishTransaction warning", finishError);
+      }
+      if (!restored) {
+        const coins = Number(verification?.coins || 0);
+        const debtPaid = Number(verification?.debt_paid || 0);
+        const debtNote = coinCreditNote(coins, debtPaid);
+        const message = verification?.already_granted
+          ? "This Apple purchase is already on your Nova account."
+          : debtNote
+            ? debtNote
+            : coins > 0
+              ? `${coins.toLocaleString()} Nova Coins were added to your account.`
+              : "This item is now on your Nova account.";
+        Alert.alert(
+          verification?.already_granted ? "Already purchased" : "Purchase complete",
+          message
+        );
+      }
+      clearIapPurchasePendingState();
+      return true;
+    } catch (error: any) {
+      console.warn("[IAP] one-time verification failed", error);
+      if (error?.revoked) {
+        const seen =
+          !!transactionId &&
+          oneTimeRevokedAlertIdsRef.current.has(transactionId);
+        if (transactionId && supabaseUserId) {
+          void rememberRevokedPurchaseAlert(
+            String(supabaseUserId),
+            transactionId,
+            oneTimeRevokedAlertIdsRef.current
+          ).catch((error) => {
+            console.warn("[IAP] refunded purchase alert could not be saved", error);
+          });
+        }
+        if (!restored && !seen) {
+          Alert.alert(
+            "Purchase refunded",
+            error?.message ||
+              "Apple refunded this purchase, so it is not on your Nova account. If Apple reverses the refund, restore purchases to add it back."
+          );
+        }
+        clearIapPurchasePendingState();
+        return false;
+      }
+      if (error?.permanent) {
+        const seen =
+          !!transactionId &&
+          oneTimeRefusedIdsRef.current.has(transactionId);
+        if (transactionId) oneTimeRefusedIdsRef.current.add(transactionId);
+        if (!restored && !seen) {
+          Alert.alert(
+            "Purchase verification",
+            error?.message ||
+              "Nova cannot grant this Apple purchase."
+          );
+        }
+        try {
+          await getStoreKit().finishTransaction({
+            purchase,
+            isConsumable: isConsumableOneTimeProduct(productId),
+          });
+        } catch (finishError) {
+          console.warn("[IAP] one-time finishTransaction warning", finishError);
+        }
+      } else if (!restored) {
+        Alert.alert(
+          "Purchase verification",
+          error?.message ||
+            "Apple completed the purchase, but Nova could not verify it yet. You do not need to buy it again."
+        );
+      }
+      clearIapPurchasePendingState();
+      return false;
+    } finally {
+      if (transactionId) {
+        oneTimeProcessingIdsRef.current.delete(transactionId);
+      }
+    }
+  }
+
+  async function buyOneTimeDigitalItem(it: any) {
+    if (Platform.OS !== "ios") {
+      Alert.alert(
+        "App Store purchase",
+        "Coin packs, themes, cursors, and other digital items are purchased with Apple In-App Purchase on iOS."
+      );
+      return;
+    }
+    if (!isAuthenticated || !supabaseUserId) {
+      Alert.alert(
+        "Sign in required",
+        "Sign in before buying digital items so the purchase is saved to your Nova account."
+      );
+      return;
+    }
+    const productId = String(it?.meta?.iapProductId || "").trim();
+    if (
+      !productId ||
+      !isOneTimeAppleProductId(productId) ||
+      productId === "bundle_neon"
+    ) {
+      Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+      return;
+    }
+    if (iapPurchaseInFlightRef.current) {
+      const startedAt = iapPurchaseStartedAtRef.current ?? 0;
+      if (startedAt && Date.now() - startedAt <= 45000) {
+        Alert.alert(
+          "Purchase in progress",
+          "Please finish or cancel the current Apple purchase first."
+        );
+        return;
+      }
+      clearIapPurchasePendingState();
+    }
+
+    const session = storeSession.current;
+    const available = await isIapAvailable();
+    if (!available) {
+      showIapUnavailableAlert("module_missing");
+      return;
+    }
+    const connected = await session?.open();
+    if (!connected) {
+      showIapUnavailableAlert("connect_failed");
+      return;
+    }
+
+    try {
+      iapPurchaseOwnerIdRef.current = String(supabaseUserId);
+      iapPurchaseInFlightRef.current = true;
+      iapPurchaseStartedAtRef.current = Date.now();
+      pendingIapProductIdRef.current = productId;
+      await requestOneTimeApplePurchase({
+        productId,
+        appAccountToken: String(supabaseUserId),
+      });
+    } catch (error: any) {
+      const message = String(error?.message || error || "");
+      const code = String(error?.code || "").toLowerCase();
+      const cancelled =
+        code.includes("cancel") || message.toLowerCase().includes("cancel");
+      clearIapPurchasePendingState();
+      if (!cancelled) {
+        Alert.alert(
+          "Purchase error",
+          message || "Could not start the Apple purchase."
+        );
+      }
+    }
+  }
+
   const restoreAvailableIapPurchases = async (silent = true) => {
     if (STAGING_CHECKOUT_CLOSED) { if (!silent) showStagingCheckoutClosed(); return 0; }
     if (!isAuthenticated) {
@@ -2809,12 +3060,29 @@ function ShopCatalog() {
           continue;
         }
 
+        if (
+          oneTimeIapEnabledRef.current &&
+          isOneTimeAppleProductId(productId)
+        ) {
+          const ok = await processCompletedOneTimePurchase(purchase, {
+            restored: true,
+          });
+          if (ok) restoredCount += 1;
+          continue;
+        }
+
         hasUnsupportedItems = true;
       }
 
       if (hasUnsupportedItems) setUnverifiedOwner(supabaseUserId);
       if (!silent) {
-        const summary = restoredCount ? "Your verified subscription was restored." : "No subscription was restored.";
+        const summary = oneTimeIapEnabledRef.current
+          ? restoredCount
+            ? "Your verified Apple purchases were restored."
+            : "No Apple purchases were restored."
+          : restoredCount
+            ? "Your verified subscription was restored."
+            : "No subscription was restored.";
         Alert.alert("Restore Apple purchases", hasUnsupportedItems ? summary + " " + ONE_TIME_PENDING_COPY : summary);
       }
 
@@ -3168,6 +3436,20 @@ function ShopCatalog() {
               }
             );
             return;
+          }
+
+          if (isOneTimeAppleProductId(productId)) {
+            const enabled =
+              oneTimeIapEnabledRef.current ||
+              (await fetchOneTimePurchasesEnabled());
+            oneTimeIapEnabledRef.current = enabled;
+            if (mounted) setOneTimeIapEnabled(enabled);
+            if (enabled) {
+              await processCompletedOneTimePurchase(purchase, {
+                restored: false,
+              });
+              return;
+            }
           }
 
           // Leave unverified one-time transactions pending with Apple.
@@ -3603,7 +3885,11 @@ function ShopCatalog() {
       return;
     }
     if (!isPhysicalMerchItem(it)) {
-      Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+      if (!oneTimeIapEnabled) {
+        Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+        return;
+      }
+      void buyOneTimeDigitalItem(it);
       return;
     }
     if (merchCheckoutEnabled === false) return;
@@ -5542,7 +5828,7 @@ function ShopCatalog() {
         >
           <Section title="Coin Packs">
             <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
-              {NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}
+              {NOVA_COIN_COPY}{oneTimeIapEnabled ? "" : ` ${ONE_TIME_UNAVAILABLE_COPY}`}
             </Text>
             {groups.coin_pack.map((it) =>
               renderItem(

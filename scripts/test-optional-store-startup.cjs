@@ -294,6 +294,7 @@ async function shop() {
     aiSubscriptionCompletedIdsRef:{current:new Set()}, aiSubscriptionProcessingIdsRef:{current:new Set()},
     clearIapPurchasePendingState() {}, setRestoringIapPurchases() {},
     setUnverifiedOwner:id => notices.push(id), refreshAiPlan:async () => {},
+    oneTimeIapEnabledRef:{current:false}, isOneTimeAppleProductId:() => false,
     Alert:{alert: (...args) => notices.push(args)}, ONE_TIME_PENDING_COPY:'Pending one-time verification',
     console:{log() {},warn() {},error() {}},
     verifyNovaAiSubscriptionOnServer:async ({purchase}) => {
@@ -318,11 +319,53 @@ async function shop() {
   const buy = shopHandler('moneyBuy', {
     ...env, isComingSoon: () => false, isComingLaterPlushie: () => false,
     isPhysicalMerchItem: () => false, ONE_TIME_UNAVAILABLE_COPY:'Unavailable',
+    oneTimeIapEnabled:false,
   });
   for (const category of ['coin_pack','theme','cursor','companions','ask_memory','ask_personality','bundle']) {
     await buy({category});
     assert.equal(notices.at(-1)[0], 'One-time purchase unavailable');
   }
+}
+
+async function revokedAlertOnce() {
+  const notices = [], finished = [];
+  const env = {
+    STAGING_CHECKOUT_CLOSED: false,
+    supabaseUserId: 'synthetic',
+    iapPurchaseOwnerIdRef: {current: 'synthetic'},
+    oneTimeIapEnabledRef: {current: true},
+    oneTimeProcessingIdsRef: {current: new Set()},
+    oneTimeRefusedIdsRef: {current: new Set()},
+    oneTimeRevokedAlertIdsRef: {current: new Set()},
+    getPurchaseProductId: (purchase) => purchase.productId,
+    getNovaAiPurchaseTransactionId: (purchase) => purchase.transactionId,
+    isOneTimeAppleProductId: () => true,
+    isConsumableOneTimeProduct: () => false,
+    refreshCoins: async () => {},
+    reload: async () => {},
+    clearIapPurchasePendingState() {},
+    rememberRevokedPurchaseAlert: async (_userId, id, current) => { current.add(id); },
+    getStoreKit: () => ({
+      finishTransaction: async ({purchase}) => finished.push(purchase.productId),
+    }),
+    Alert: {alert: (...args) => notices.push(args)},
+    console: {warn() {}, log() {}},
+    verifyOneTimeApplePurchaseOnServer: async () => {
+      const error = new Error('Apple refunded this purchase, so it is not on your Nova account.');
+      error.revoked = true;
+      error.permanent = false;
+      throw error;
+    },
+  };
+  const handler = shopHandler('processCompletedOneTimePurchase', env);
+  const purchase = {productId: 'theme_neon', transactionId: 'tx-refunded'};
+  assert.equal(await handler(purchase, {restored: false}), false);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][0], 'Purchase refunded');
+  assert.equal(finished.length, 0);
+  assert.equal(await handler(purchase, {restored: false}), false);
+  assert.equal(notices.length, 1);
+  assert.equal(finished.length, 0);
 }
 
 async function lifecycle() {
@@ -353,5 +396,6 @@ async function lifecycle() {
   await island();
   await lifecycle();
   await shop();
+  await revokedAlertOnce();
   console.log('PASS: guest plan boot, stale-account results, event pass closure and owned access, verified-only Shop restore and pending one-time items, store failure/retry and shared connection cleanup (synthetic).');
 })().catch(error => { console.error(error); process.exitCode = 1; });

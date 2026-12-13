@@ -47,6 +47,7 @@ export type StreakMarkResult = {
   streakDays: number;
   baseCoins: number;
   coinsAwarded: number;
+  debtPaid?: number;
   nextBaseCoins: number;
   nextCoins: number;
   shieldUsed: boolean;
@@ -76,6 +77,7 @@ type RemoteStreakAward = RemoteStreakStatus & {
   specialist_bonus?: number;
   aetherwyrm_bonus?: number;
   coins_awarded?: number;
+  debt_paid?: number;
   next_base_coins?: number;
   next_coins?: number;
 };
@@ -548,8 +550,9 @@ export function StreakProvider({ children }: { children: ReactNode }) {
         const coinsAwarded = safeNonNegativeInt(
           row.coins_awarded
         );
+        const debtPaid = safeNonNegativeInt(row.debt_paid);
 
-        if (coinsAwarded > 0) {
+        if (coinsAwarded > 0 || debtPaid > 0) {
           await refreshCoins();
         }
 
@@ -604,10 +607,11 @@ export function StreakProvider({ children }: { children: ReactNode }) {
         });
 
         return {
-          awarded: !!row.awarded && coinsAwarded > 0,
+          awarded: !!row.awarded && (coinsAwarded > 0 || debtPaid > 0),
           streakDays,
           baseCoins: safeNonNegativeInt(row.base_coins),
           coinsAwarded,
+          debtPaid,
           nextBaseCoins: safeNonNegativeInt(
             row.next_base_coins
           ),

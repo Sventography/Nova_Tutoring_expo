@@ -14,10 +14,36 @@ def _normalize(value):
 
 
 def register_archive_routes(app, *, extract_bearer_token, verify_access_token, headers_for_service, rpc_url, verify_completion_evidence=None, verification_rpc_url=None):
-    def result(status, http_status=200):
-        response = jsonify(status=status)
+    def result(status, http_status=200, coins=None, debt_paid=None):
+        payload = {"status": status}
+        if type(coins) is int and coins >= 0:
+            payload["coins"] = coins
+        if type(debt_paid) is int and debt_paid >= 0:
+            payload["debt_paid"] = debt_paid
+        response = jsonify(payload)
         response.headers["Cache-Control"] = "no-store, private"
         return response, http_status
+
+    def claim_reward(headers, user_id):
+        # The receipt function reports the net credit. A database that only
+        # has the older text function still returns its status string.
+        urls = [rpc_url]
+        if rpc_url.endswith("/nova_complete_archive"):
+            urls.insert(0, rpc_url[: -len("nova_complete_archive")] + "nova_archive_reward_receipt")
+        response = None
+        for index, url in enumerate(urls):
+            response = requests.post(url, headers=headers, json={"p_user_id": user_id}, timeout=6)
+            if response.status_code == 404 and index < len(urls) - 1:
+                continue
+            break
+        if response is None or not response.ok:
+            return None
+        body = response.json()
+        if isinstance(body, str) and body in ("awarded", "already_awarded", "completed"):
+            return {"status": body}
+        if isinstance(body, dict) and body.get("status") in ("awarded", "already_awarded", "completed"):
+            return body
+        return None
 
     def account_id():
         token = extract_bearer_token()
@@ -50,14 +76,14 @@ def register_archive_routes(app, *, extract_bearer_token, verify_access_token, h
             headers = headers_for_service({"Content-Type": "application/json"})
             if not headers:
                 return result("unavailable", 503)
-            response = requests.post(
-                rpc_url, headers=headers, json={"p_user_id": user_id}, timeout=6,
-            )
-            if response.ok:
-                status = response.json()
-                if status in ("awarded", "already_awarded", "completed"):
-                    return result(status)
-            app.logger.warning("Archive completion RPC returned HTTP %s", response.status_code)
+            reward = claim_reward(headers, user_id)
+            if reward:
+                return result(
+                    reward["status"],
+                    coins=reward.get("coins"),
+                    debt_paid=reward.get("debt_paid"),
+                )
+            app.logger.warning("Archive completion RPC did not award")
         except (requests.RequestException, ValueError):
             app.logger.warning("Archive completion temporarily unavailable")
         return result("unavailable", 503)
@@ -108,9 +134,13 @@ def register_archive_routes(app, *, extract_bearer_token, verify_access_token, h
             if status != "verified":
                 return result("invalid_evidence", 403)
             # Database allocation independently checks the verified row.
-            receipt = requests.post(rpc_url, headers=headers, json={"p_user_id": user_id}, timeout=6)
-            if receipt.ok and receipt.json() in ("awarded", "already_awarded", "completed"):
-                return result(receipt.json())
+            reward = claim_reward(headers, user_id)
+            if reward:
+                return result(
+                    reward["status"],
+                    coins=reward.get("coins"),
+                    debt_paid=reward.get("debt_paid"),
+                )
         except (requests.RequestException, ValueError):
             app.logger.warning("Archive verification temporarily unavailable")
         return result("unavailable", 503)

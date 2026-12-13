@@ -63,8 +63,8 @@ type DailyQuestsContextValue = {
   bonusRewardCoins: number;
   claimQuest: (
     id: DailyQuestId
-  ) => Promise<number>;
-  claimBonus: () => Promise<number>;
+  ) => Promise<number | { coins: number; debtPaid: number }>;
+  claimBonus: () => Promise<number | { coins: number; debtPaid: number }>;
   questSync: "live" | "cached" | "offline" | "local";
 };
 
@@ -835,7 +835,7 @@ export function DailyQuestsProvider({
     useCallback(
       async (
         id: DailyQuestId
-      ): Promise<number> => {
+      ): Promise<number | { coins: number; debtPaid: number }> => {
         const lockKey =
           `quest:${id}`;
 
@@ -850,15 +850,17 @@ export function DailyQuestsProvider({
         if (supabaseUserId) {
           claimLocks.current.add(lockKey);
           try {
-            const awarded = (await syncServer(id)).coins_awarded;
-            if (awarded > 0) {
+            const result = await syncServer(id);
+            const awarded = result.coins_awarded;
+            const debtPaid = Number(result.debt_paid || 0);
+            if (awarded > 0 || debtPaid > 0) {
               DeviceEventEmitter.emit("companion:activity", {
                 activity: "daily_quest",
                 summary: "Daily Quest claimed.",
                 award: true,
               });
             }
-            return awarded;
+            return { coins: awarded, debtPaid } as { coins: number; debtPaid: number };
           }
           finally { claimLocks.current.delete(lockKey); }
         }
@@ -962,7 +964,7 @@ export function DailyQuestsProvider({
 
   const claimBonus =
     useCallback(
-      async (): Promise<number> => {
+      async (): Promise<number | { coins: number; debtPaid: number }> => {
         const lockKey =
           "bonus";
 
@@ -977,8 +979,10 @@ export function DailyQuestsProvider({
         if (supabaseUserId) {
           claimLocks.current.add(lockKey);
           try {
-            const awarded = (await syncServer('bonus')).coins_awarded;
-            if (awarded > 0) {
+            const bonus = await syncServer('bonus');
+            const awarded = bonus.coins_awarded;
+            const debtPaid = Number(bonus.debt_paid || 0);
+            if (awarded > 0 || debtPaid > 0) {
               DeviceEventEmitter.emit("companion:activity", {
                 activity: "daily_quest",
                 summary: "Daily Quest bonus claimed.",
@@ -986,7 +990,7 @@ export function DailyQuestsProvider({
               });
               DeviceEventEmitter.emit("companion:study-context", { type: "quest-bonus" });
             }
-            return awarded;
+            return { coins: awarded, debtPaid };
           }
           finally { claimLocks.current.delete(lockKey); }
         }

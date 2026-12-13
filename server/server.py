@@ -33,6 +33,10 @@ from apple_subscriptions import (
   apple_subscription_configuration_status,
   register_apple_subscription_routes,
 )
+from apple_one_time_purchases import (
+  apple_one_time_configuration_status,
+  register_apple_one_time_purchase_routes,
+)
 from ask_privacy import AskPrivacy
 from ask_voice import (
   ask_turn_cost_usd,
@@ -499,6 +503,14 @@ register_collector_routes(
 )
 
 register_apple_subscription_routes(
+  app,
+  supabase_url=SUPABASE_URL,
+  service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+  extract_bearer_token=_extract_bearer_token,
+  verify_access_token=_verify_supabase_access_token,
+)
+
+register_apple_one_time_purchase_routes(
   app,
   supabase_url=SUPABASE_URL,
   service_role_key=SUPABASE_SERVICE_ROLE_KEY,
@@ -1630,6 +1642,9 @@ def health():
     email_logo_url=bool(EMAIL_LOGO_URL),
     apple_subscriptions=(
       apple_subscription_configuration_status()
+    ),
+    apple_one_time_purchases=(
+      apple_one_time_configuration_status()
     ),
     merch_checkout=(
       merch_checkout_configuration_status()

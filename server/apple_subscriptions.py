@@ -2172,9 +2172,82 @@ def register_apple_subscription_routes(
         ok=False,
       ), 503
 
-    # Apple also sends notifications for Nova's
-    # normal one-time IAPs. Ignore those here.
+    # One-time refunds update the purchase ledger. Every other
+    # non-subscription notification stays ignored.
     if not plan_id:
+      if notification_type in {
+        "REFUND",
+        "REFUND_REVERSED",
+      }:
+        try:
+          from apple_one_time_purchases import (
+            apply_one_time_refund_notification,
+          )
+
+          outcome = apply_one_time_refund_notification(
+            supabase_url=supabase_url,
+            service_role_key=service_role_key,
+            notification_type=notification_type,
+            product_id=product_id,
+            transaction_id=transaction_id,
+            signed_at=_utc_iso_from_ms(
+              signed_ms
+            ),
+            original_transaction_id=
+              original_transaction_id,
+          )
+        except Exception as error:
+          print(
+            "[apple-notifications] "
+            "one-time refund failed:",
+            repr(error),
+          )
+          return jsonify(
+            ok=False,
+          ), 503
+
+        if outcome is not None:
+          try:
+            _patch_notification(
+              supabase_url,
+              service_role_key,
+              notification_uuid,
+              {
+                "processed_at":
+                  _utc_now_iso(),
+                "ignored":
+                  False,
+                "user_id":
+                  _uuid_text(
+                    outcome.get("user_id")
+                  ),
+                "processing_error":
+                  None,
+              },
+            )
+          except Exception:
+            return jsonify(
+              ok=False,
+            ), 503
+
+          print(
+            "[apple-notifications] "
+            "one-time refund:",
+            {
+              "notification_type":
+                notification_type,
+              "product_id":
+                product_id,
+              "status":
+                outcome.get("status"),
+            },
+          )
+          return jsonify(
+            ok=True,
+            one_time_status=
+              outcome.get("status"),
+          ), 200
+
       try:
         _patch_notification(
           supabase_url,

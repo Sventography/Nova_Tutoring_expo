@@ -5,6 +5,7 @@ import { supabase } from "../lib/supabase";
 import { useCoins } from "../context/CoinsContext";
 import { useUser } from "../context/UserContext";
 import { showToast } from "../utils/toast";
+import { coinCreditNote } from "../_lib/coinCreditNote";
 
 const GUEST_KEY = "@nova/dailyLoginReward.v1:guest";
 type StoredState = { lastAwardDate: string | null; count: number };
@@ -34,8 +35,16 @@ export default function useDailyLoginReward() {
           if (cancelled) return;
           completedRef.current = owner;
           const amount = Number(data?.coins_awarded);
-          if (data?.awarded === true && (amount === 5 || amount === 20)) {
-            showToast(amount === 20 ? "Daily login bonus: +20 coins!" : "Thanks for checking in today: +5 coins!");
+          const debtPaid = Number(data?.debt_paid || 0);
+          const debtNote = coinCreditNote(amount, debtPaid);
+          if (data?.awarded === true && debtNote) {
+            showToast(debtNote);
+          } else if (data?.awarded === true && Number.isInteger(amount) && amount > 0) {
+            showToast(amount === 20
+              ? "Daily login bonus: +20 coins!"
+              : amount === 5
+                ? "Thanks for checking in today: +5 coins!"
+                : `${amount.toLocaleString()} coins were added.`);
           }
           await walletRef.current.refreshCoins();
           return;
