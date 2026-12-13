@@ -12,8 +12,9 @@ def _head(kwargs) -> str:
 def install_chat(provider, default):
     def create(**kwargs):
         if "ALLOW or BLOCK" in _head(kwargs):
+            word = getattr(create, "classifier_word", "ALLOW")
             return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content="ALLOW"))],
+                choices=[SimpleNamespace(message=SimpleNamespace(content=word))],
                 usage=None,
             )
         tutor = create.tutor

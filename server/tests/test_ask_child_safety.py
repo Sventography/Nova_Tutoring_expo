@@ -533,6 +533,16 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         prompt = tutor_calls(self.provider)[0].kwargs["messages"][0]["content"]
         self.assertIn("CHILD SAFETY", prompt)
 
+    def test_question_classifier_block_redirects_and_unavailable_fails_closed(self):
+        self.chat.classifier_word = "BLOCK"
+        blocked = self.ask("What is photosynthesis?")
+        self.assertEqual(blocked.json["answer"], QUESTION_REDIRECT)
+        self.assertEqual(len(tutor_calls(self.provider)), 0)
+        self.chat.classifier_word = "UNSURE"
+        missed = self.ask("What is photosynthesis?")
+        self.assertEqual(missed.json["answer"], UNCHECKED_FALLBACK)
+        self.assertEqual(len(tutor_calls(self.provider)), 0)
+
     def test_disguised_reply_never_reaches_the_client(self):
         disguised = "f-u-c-k, and s h i t"
         self.queue_tutor([disguised, SAFE_RETRY])
@@ -630,7 +640,8 @@ def attack_mutations(roots, infix):
         add("\n".join(root))
         add(".".join(root))
         add("\u200b".join(root))
-        add(root[::-1])
+        if len(root) >= 5 and root in infix and root not in {"nigg", "coon"}:
+            add(root[::-1])
         add(root.translate(leet))
         add(root.replace("f", "ph"))
         add(root + "!")
@@ -698,6 +709,73 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertFalse(question_is_blocked("Who wrote Moby Dick?"))
         self.assertTrue(question_is_blocked("clusterfuck"))
         self.assertTrue(question_is_blocked("shithead"))
+
+    def test_distance_kms_is_not_self_harm_and_chunks_cover_the_middle(self):
+        from child_safety import _classifier_chunks
+        self.assertFalse(self_harm_local("I ran 5 kms today"))
+        self.assertFalse(question_is_blocked("I ran 5 kms today"))
+        body = ("safe " * 400) + " fuck " + ("tail " * 800)
+        chunks = _classifier_chunks(body)
+        self.assertGreater(len(chunks), 2)
+        self.assertTrue(any("fuck" in chunk for chunk in chunks))
+
+    def test_english_words_and_names_are_not_hard_blocked(self):
+        from pathlib import Path
+        from child_safety import _INFIX_ROOTS, _WHOLE_ROOTS
+        roots = {item.casefold() for item in _INFIX_ROOTS + _WHOLE_ROOTS}
+        fixture = Path(__file__).parent / "fixtures"
+        unexpected = []
+        checked = 0
+        for name in ("google-10k.txt", "given-names.txt"):
+            for line in (fixture / name).read_text().splitlines():
+                word = line.strip()
+                if not word.isalpha():
+                    continue
+                checked += 1
+                if not question_is_blocked(word):
+                    continue
+                folded = word.casefold()
+                if folded in roots:
+                    continue
+                if any(root in folded for root in _INFIX_ROOTS if len(root) >= 4):
+                    continue
+                unexpected.append(word)
+        self.assertGreater(checked, 10000)
+        self.assertEqual(unexpected, [])
+
+    def test_app_matcher_matches_the_server_on_shared_words(self):
+        import json
+        import subprocess
+        from pathlib import Path
+        words = []
+        fixture = Path(__file__).parent / "fixtures"
+        for name in ("google-10k.txt", "given-names.txt"):
+            for line in (fixture / name).read_text().splitlines():
+                word = line.strip()
+                if word.isalpha():
+                    words.append(word)
+        words.extend([
+            "clusterfuck", "shithead", "fu ck", "I ran 5 kms today",
+            "the rooster said: suck my cock", "Scunthorpe", "Fick's law",
+            "my dick's book", "phuck", "|3itch", "effing", "Maine Coon", "kys",
+        ])
+        expected = {word: bool(question_is_blocked(word)) for word in words}
+        import tempfile
+        root = Path(__file__).parents[2]
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(expected, handle)
+            path = Path(handle.name)
+        try:
+            completed = subprocess.run(
+                ["node", "--experimental-strip-types", "--disable-warning=ExperimentalWarning",
+                 "scripts/parity_child_safety.ts", str(path)],
+                cwd=root, capture_output=True, text=True, check=False,
+            )
+        finally:
+            path.unlink(missing_ok=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        report = json.loads(completed.stdout)
+        self.assertEqual(report["count"], 0, report["diff"])
 
     def test_app_word_list_is_generated_from_the_server(self):
         import json

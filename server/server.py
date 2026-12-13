@@ -1565,11 +1565,12 @@ def rebuild_memory_summary(
 
   _require_current_ai_permission(user_id)
   completion = (
-    openai_client
+    no_retry(openai_client)
     .chat.completions.create(
       model=OPENAI_MODEL,
       messages=summary_messages,
       temperature=0.1,
+      timeout=8,
     )
   )
 
@@ -2512,9 +2513,9 @@ def _child_safety_body(answer, *, voice_turn):
 def _question_block(verdict):
   if verdict.self_harm:
     return "self_harm", SELF_HARM_REPLY, "child_safety_self_harm"
-  if verdict.profane or verdict.moderation_flagged:
+  if verdict.profane or verdict.moderation_flagged or verdict.classifier_blocked:
     return "redirect", QUESTION_REDIRECT, "child_safety_question"
-  if verdict.moderation_unavailable:
+  if verdict.moderation_unavailable or verdict.classifier_unavailable:
     return "unchecked", UNCHECKED_FALLBACK, "child_safety_unchecked"
   return None
 
@@ -3522,8 +3523,6 @@ def _ask_logic():
         "Please try again in a few moments."
       ),
     }
-    if voice_turn and question:
-      error_body["transcript"] = question
     return jsonify(error_body), 503
 
 
