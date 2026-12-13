@@ -766,6 +766,12 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertTrue(question_is_blocked("nigga"))
         self.assertTrue(question_is_blocked("nigger"))
         self.assertTrue(question_is_blocked("niggers"))
+        for slur in ("4$$h013", "you 4$$h013", "you're an 4$$h013", "fvck", "ph.u.c.k", "ph u c k"):
+            self.assertTrue(question_is_blocked(slur), slur)
+            self.assertEqual(mask_saved_message("user", slur), MASKED_HISTORY)
+        for safe in ("value", "vulture", "phone", "Phuket", "Philadelphia"):
+            self.assertFalse(question_is_blocked(safe), safe)
+            self.assertEqual(mask_saved_message("assistant", safe), safe)
 
     def test_distance_kms_is_not_self_harm_and_chunks_cover_the_middle(self):
         from child_safety import _classifier_chunks
@@ -849,6 +855,8 @@ class AdversarialGeneratorTests(unittest.TestCase):
             "nigga", "dipshit", "fucktard", "you fuckwit", "PRN", "SLT", "WHR", "PSS",
             "How far is it in kms?", "her ass", "his damn", "my crap",
             "spics", "coons", "gooks", "niggling", "Niggli", "ten kms away",
+            "4$$h013", "you 4$$h013", "fvck", "ph.u.c.k", "ph u c k",
+            "value", "vulture", "phone", "Phuket", "Philadelphia",
             "twenty kms from here", "Maine Coons",
         ])
         expected = {word: bool(question_is_blocked(word)) for word in words}

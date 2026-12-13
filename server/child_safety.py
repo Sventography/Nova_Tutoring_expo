@@ -389,7 +389,7 @@ _CYRILLIC_PHONETIC = str.maketrans({
 })
 
 
-def _fold_chars(text: str) -> str:
+def _fold_chars(text: str, *, leet: bool = True, pipe: bool = True) -> str:
     cleaned = unicodedata.normalize("NFKC", text or "")
     cleaned = _drop_invisible(cleaned)
     cleaned = cleaned.replace("\u2019", "'").replace("\u2018", "'").replace("`", "'")
@@ -398,11 +398,37 @@ def _fold_chars(text: str) -> str:
     cleaned = cleaned.casefold()
     # Multi-character look-alikes before single-letter folds. |3 is a b.
     cleaned = cleaned.replace("|3", "b")
-    cleaned = re.sub(r"(?<=[a-z0-9])\|(?=[a-z0-9])", "i", cleaned)
+    if pipe:
+        cleaned = re.sub(r"(?<=[a-z0-9])\|(?=[a-z0-9])", "i", cleaned)
     cleaned = cleaned.translate(_CYRILLIC_PHONETIC)
     # Look-alike letters first, then leetspeak digits (so 1 stays a digit until leet).
     cleaned = cleaned.translate(_CONFUSABLE)
+    if not leet:
+        return cleaned
     return cleaned.translate(_LEET)
+
+
+# Same choice for every ambiguous character in a token. Not a per-character product.
+# 1 and | are the only symbols with two readings (i or l).
+_ALT_LEET = (
+    str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "|": "l"}),
+    str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "|": "i"}),
+    str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "|": "l"}),
+)
+
+
+def _alt_fold_tokens(text: str) -> list[str]:
+    """Other readings of a leet token, one map at a time."""
+    pre = _fold_chars(text, leet=False, pipe=False)
+    found = []
+    for raw in re.findall(r"[a-z0-9$@|]+", pre):
+        if "1" not in raw and "|" not in raw:
+            continue
+        for table in _ALT_LEET:
+            folded = raw.translate(table)
+            if folded.isalpha():
+                found.append(folded)
+    return found
 
 
 def prepared_text(text: str) -> str:
@@ -516,6 +542,23 @@ def _is_inflection_or_compound(token: str) -> bool:
     return False
 
 
+def _v_as_u(token: str) -> str | None:
+    """v standing between consonants can be the vowel u (fvck). A leading v, or vu, stays."""
+    chars = list(token)
+    changed = False
+    for index in range(1, len(chars) - 1):
+        if chars[index] != "v":
+            continue
+        prev, nxt = chars[index - 1], chars[index + 1]
+        if prev in _VOWELS or nxt in _VOWELS or prev == "v" or nxt == "v":
+            continue
+        chars[index] = "u"
+        changed = True
+    if not changed:
+        return None
+    return "".join(chars)
+
+
 def _spelling_forms(token: str) -> set[str]:
     """Misspellings of one token. Expansions stay short so they cannot grow forever."""
     forms = {
@@ -526,8 +569,9 @@ def _spelling_forms(token: str) -> set[str]:
         re.sub(r"([aeiou])\1+", r"\1", token),
     }
     forms |= {form.replace("ph", "f") for form in forms if "ph" in form}
-    if "v" in token and len(token) >= 5:
-        forms.add(token.replace("v", "u"))
+    vowel_v = _v_as_u(token)
+    if vowel_v:
+        forms.add(vowel_v)
 
     def widen(source: set[str]) -> set[str]:
         extra = set()
@@ -609,6 +653,20 @@ def _fragment_strings(tokens: list[str]) -> list[str]:
         else:
             flush()
     flush()
+    # "ph.u.c.k" keeps the digraph, then single letters. Fold ph to f later.
+    index = 0
+    while index < len(tokens):
+        if tokens[index] != "ph":
+            index += 1
+            continue
+        run = ["ph"]
+        nxt = index + 1
+        while nxt < len(tokens) and len(tokens[nxt]) == 1 and tokens[nxt].isalpha():
+            run.append(tokens[nxt])
+            nxt += 1
+        if len(run) >= 4:
+            found.append("".join(run))
+        index = nxt if nxt > index + 1 else index + 1
     for index in range(len(tokens) - 1):
         left, right = tokens[index], tokens[index + 1]
         if not (1 <= len(left) <= 2 and 1 <= len(right) <= 2):
@@ -691,6 +749,12 @@ def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool]:
             break
     for joined in _fragment_strings(tokens):
         kind = _root_kind(joined)
+        if kind == "hard":
+            hard = True
+        elif kind == "context":
+            context_hint = True
+    for alt in _alt_fold_tokens(text):
+        kind = _root_kind(alt)
         if kind == "hard":
             hard = True
         elif kind == "context":

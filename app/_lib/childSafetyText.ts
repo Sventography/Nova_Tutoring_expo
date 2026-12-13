@@ -137,9 +137,25 @@ function piglatin(token: string): string[] {
   return found;
 }
 
+function vAsU(token: string): string | null {
+  const chars = [...token];
+  let changed = false;
+  for (let index = 1; index < chars.length - 1; index += 1) {
+    if (chars[index] !== "v") continue;
+    const prev = chars[index - 1];
+    const next = chars[index + 1];
+    if (vowels.has(prev) || vowels.has(next) || prev === "v" || next === "v") continue;
+    chars[index] = "u";
+    changed = true;
+  }
+  return changed ? chars.join("") : null;
+}
+
 function spellingForms(token: string): string[] {
   const forms = new Set<string>([token, collapseVowels(token), shortenRun(token, 1), shortenRun(token, 2)]);
   if (token.includes("ph")) forms.add(token.replace(/ph/g, "f"));
+  const vowelV = vAsU(token);
+  if (vowelV) forms.add(vowelV);
   const extra = new Set<string>();
   for (const form of forms) {
     if (form.length <= 6 && form.endsWith("kk")) extra.add(form.slice(0, -1));
@@ -213,12 +229,51 @@ function fragmentStrings(tokens: string[]): string[] {
     else flush();
   }
   flush();
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index] !== "ph") continue;
+    const run = ["ph"];
+    let next = index + 1;
+    while (next < tokens.length && tokens[next].length === 1 && /[a-z]/.test(tokens[next])) {
+      run.push(tokens[next]);
+      next += 1;
+    }
+    if (run.length >= 4) found.push(run.join(""));
+    index = next - 1;
+  }
   for (let index = 0; index < tokens.length - 1; index += 1) {
     const left = tokens[index];
     const right = tokens[index + 1];
     if (left.length < 1 || left.length > 2 || right.length < 1 || right.length > 2) continue;
     if (fragmentWords.has(left) && fragmentWords.has(right)) continue;
     found.push(left + right);
+  }
+  return found;
+}
+
+const altLeet = [
+  { "0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "|": "l" },
+  { "0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "|": "i" },
+  { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "|": "l" },
+] as const;
+
+function altFoldTokens(text: string): string[] {
+  let cleaned = text.normalize("NFKC").normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  cleaned = cleaned.replace(/[\u200b-\u200f\u2060\ufeff\u00ad]/g, "");
+  cleaned = cleaned.replace(/[\u2018\u2019`]/g, "'").replace(/ß/g, "ss").toLowerCase();
+  cleaned = cleaned.replace(/\|3/g, "b");
+  if (!/[1|]/.test(cleaned)) return [];
+  const tokens = cleaned.match(/[a-z0-9$@|]+/g) ?? [];
+  const found: string[] = [];
+  for (const token of tokens) {
+    if (!/[1|]/.test(token)) continue;
+    for (const map of altLeet) {
+      let folded = "";
+      for (const char of token) {
+        const mapped = map[char as keyof typeof map];
+        folded += mapped ?? confusable.get(char) ?? char;
+      }
+      if (/^[a-z]+$/.test(folded)) found.push(folded);
+    }
   }
   return found;
 }
@@ -232,6 +287,7 @@ function hardLocal(text: string): boolean {
   if (starred.some((token) => starHit(token))) return true;
   if (tokens.includes("kys")) return true;
   if (fragmentStrings(tokens).some((joined) => tokenIsHard(joined))) return true;
+  if (altFoldTokens(text).some((token) => tokenIsHard(token))) return true;
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token === "coon" || token === "coons") {
