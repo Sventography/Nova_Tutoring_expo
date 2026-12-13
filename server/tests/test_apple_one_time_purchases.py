@@ -493,6 +493,24 @@ class OneTimeRefundTests(unittest.TestCase):
         self.assertEqual(result["status"], "ignored")
         rpc.assert_not_called()
         self.assertNotIn(bad, log.getvalue())
+
+    def test_missing_three_argument_function_uses_the_two_argument_overload(self):
+        from apple_one_time_purchases import apply_one_time_refund_notification
+        missing = Mock(status_code=404, text="not found")
+        accepted = Mock(status_code=200, text='{"status":"stale"}')
+        accepted.json.return_value = {"status": "stale"}
+        with patch("apple_one_time_purchases.requests.post", side_effect=[missing, accepted]) as rpc:
+            result = apply_one_time_refund_notification(
+                supabase_url="https://example.supabase.co",
+                service_role_key="service-role",
+                notification_type="REFUND",
+                product_id="coins_1000",
+                transaction_id="123",
+                signed_at="2026-01-02T00:00:00+00:00",
+            )
+        self.assertEqual(result["status"], "stale")
+        self.assertEqual(rpc.call_count, 2)
+        self.assertNotIn("p_signed_at", rpc.call_args_list[1].kwargs["json"])
         handler = (
             Path(__file__).resolve().parents[1] / "apple_subscriptions.py"
         ).read_text()

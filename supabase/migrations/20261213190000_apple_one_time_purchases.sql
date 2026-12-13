@@ -125,11 +125,11 @@ declare
   v_existing_user uuid;
   v_existing_product text;
   v_existing_kind text;
+  v_existing_tx text;
   v_existing_revoked timestamptz;
   v_credit bigint := 0;
   v_debt_paid bigint := 0;
-  v_slice bigint;
-  v_debt_row record;
+  v_before bigint;
 begin
   if p_user_id is null
      or p_transaction_id is null
@@ -210,14 +210,14 @@ begin
     );
   exception
     when unique_violation then
-      select user_id, product_id, kind, revoked_at
-      into v_existing_user, v_existing_product, v_existing_kind, v_existing_revoked
+      select transaction_id, user_id, product_id, kind, revoked_at
+      into v_existing_tx, v_existing_user, v_existing_product, v_existing_kind, v_existing_revoked
       from public.apple_one_time_transactions
       where transaction_id = p_transaction_id;
 
       if not found then
-        select user_id, product_id, kind, revoked_at
-        into v_existing_user, v_existing_product, v_existing_kind, v_existing_revoked
+        select transaction_id, user_id, product_id, kind, revoked_at
+        into v_existing_tx, v_existing_user, v_existing_product, v_existing_kind, v_existing_revoked
         from public.apple_one_time_transactions
         where kind = 'non_consumable'
           and original_transaction_id = p_original_transaction_id
@@ -228,10 +228,11 @@ begin
          and v_existing_product = p_product_id
          and v_existing_kind = p_kind then
         -- Apple's current transaction has no revocation, or this grant
-        -- would not have been called. Put a refunded row back.
+        -- would not have been called. Put the existing refunded row back,
+        -- even when StoreKit presents a new transaction id.
         if v_existing_revoked is not null then
           return public.nova_apply_apple_one_time_revocation(
-            p_transaction_id, false, null
+            v_existing_tx, false, null, true
           );
         end if;
         return jsonb_build_object(
@@ -254,28 +255,8 @@ begin
   end;
 
   v_credit := coalesce(p_coins, 0);
-  if v_credit > 0 then
-    for v_debt_row in
-      select transaction_id, coin_debt
-      from public.apple_one_time_transactions
-      where user_id = p_user_id
-        and coin_debt > 0
-        and transaction_id <> p_transaction_id
-      order by created_at, transaction_id
-      for update
-    loop
-      exit when v_credit <= 0;
-      v_slice := least(v_debt_row.coin_debt::bigint, v_credit);
-      update public.apple_one_time_transactions
-      set coin_debt = coin_debt - v_slice::integer
-      where transaction_id = v_debt_row.transaction_id;
-      v_credit := v_credit - v_slice;
-      v_debt_paid := v_debt_paid + v_slice;
-    end loop;
-    if v_balance > 9223372036854775807 - v_credit then
-      raise exception 'Coin balance overflow';
-    end if;
-    v_balance := v_balance + v_credit;
+  if v_balance > 9223372036854775807 - v_credit then
+    raise exception 'Coin balance overflow';
   end if;
 
   foreach v_item in array p_item_ids loop
@@ -346,8 +327,9 @@ begin
     v_memory_changed := true;
   end if;
 
+  v_before := v_balance;
   update public.profiles
-  set coins = v_balance,
+  set coins = v_balance + v_credit,
       purchases = v_purchases,
       ask_memory_limit = case
         when v_memory_changed then v_memory_limit
@@ -358,7 +340,10 @@ begin
         else ask_memory_tier
       end,
       updated_at = now()
-  where id = p_user_id;
+  where id = p_user_id
+  returning coins into v_balance;
+  v_debt_paid := (v_before + v_credit) - v_balance;
+  v_credit := v_balance - v_before;
 
   return jsonb_build_object(
     'status', 'granted',
@@ -382,12 +367,14 @@ grant execute on function public.nova_grant_apple_one_time_purchase(
 -- REFUND claws back one ledger row. REFUND_REVERSED grants that same row again.
 -- A second call with the same revoked flag does not move coins or items.
 -- An older signedDate than the last applied state change is ignored.
-drop function if exists public.nova_apply_apple_one_time_revocation(text, boolean);
+drop function if exists public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz);
+drop function if exists public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz, boolean);
 
 create or replace function public.nova_apply_apple_one_time_revocation(
   p_transaction_id text,
   p_revoked boolean,
-  p_signed_at timestamptz
+  p_signed_at timestamptz,
+  p_ignore_order boolean default false
 ) returns jsonb
 language plpgsql
 security definer
@@ -456,9 +443,9 @@ begin
   where transaction_id = p_transaction_id
   for update;
 
-  if p_signed_at is not null
+  if not coalesce(p_ignore_order, false)
      and v_state_signed_at is not null
-     and p_signed_at <= v_state_signed_at then
+     and (p_signed_at is null or p_signed_at <= v_state_signed_at) then
     return jsonb_build_object(
       'status', 'stale',
       'balance', v_balance,
@@ -654,10 +641,79 @@ begin
 end;
 $$;
 
-revoke all on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz)
+revoke all on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz, boolean)
 from public, anon, authenticated;
 
-grant execute on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz)
+grant execute on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz, boolean)
 to service_role;
+
+-- Keeps a server that still calls the two-argument form working if this
+-- migration is applied before that server is restarted.
+create or replace function public.nova_apply_apple_one_time_revocation(
+  p_transaction_id text,
+  p_revoked boolean
+) returns jsonb
+language sql
+security definer
+set search_path = ''
+as $$
+  select public.nova_apply_apple_one_time_revocation(
+    p_transaction_id, p_revoked, null, false
+  );
+$$;
+
+revoke all on function public.nova_apply_apple_one_time_revocation(text, boolean)
+from public, anon, authenticated;
+
+grant execute on function public.nova_apply_apple_one_time_revocation(text, boolean)
+to service_role;
+
+-- Every coin increase, including earned coins, pays the oldest refund debt
+-- before the balance grows. Decreases are spending and are left alone, so a
+-- purchase can only spend the positive balance.
+create or replace function public.nova_collect_apple_coin_debt()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_increase bigint;
+  v_row record;
+  v_slice bigint;
+begin
+  if new.coins is null or new.coins <= coalesce(old.coins, 0) then
+    return new;
+  end if;
+  v_increase := new.coins - coalesce(old.coins, 0);
+  for v_row in
+    select transaction_id, coin_debt
+    from public.apple_one_time_transactions
+    where user_id = new.id
+      and coin_debt > 0
+    order by created_at, transaction_id
+    for update
+  loop
+    exit when v_increase <= 0;
+    v_slice := least(v_row.coin_debt::bigint, v_increase);
+    update public.apple_one_time_transactions
+    set coin_debt = coin_debt - v_slice::integer
+    where transaction_id = v_row.transaction_id;
+    v_increase := v_increase - v_slice;
+  end loop;
+  new.coins := coalesce(old.coins, 0) + v_increase;
+  return new;
+end;
+$$;
+
+drop trigger if exists nova_collect_apple_coin_debt on public.profiles;
+
+create trigger nova_collect_apple_coin_debt
+before update of coins on public.profiles
+for each row
+execute function public.nova_collect_apple_coin_debt();
+
+revoke all on function public.nova_collect_apple_coin_debt()
+from public, anon, authenticated;
 
 commit;

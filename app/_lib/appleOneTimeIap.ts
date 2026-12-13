@@ -259,7 +259,9 @@ export async function verifyOneTimeApplePurchaseOnServer({
       response.status === 429 ||
       response.status >= 500;
     if (!transient) {
-      throw purchaseError(message, payload?.permanent === true);
+      const error = purchaseError(message, payload?.permanent === true);
+      error.revoked = response.status === 409 && payload?.status === "revoked";
+      throw error;
     }
     lastDetail = message;
     if (attempt === RETRY_DELAYS_MS.length - 1) {

@@ -2401,6 +2401,7 @@ function ShopCatalog() {
   const oneTimeIapEnabledRef = useRef(false);
   const oneTimeProcessingIdsRef = useRef<Set<string>>(new Set());
   const oneTimeRefusedIdsRef = useRef<Set<string>>(new Set());
+  const oneTimeRevokedAlertIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -2817,16 +2818,6 @@ function ShopCatalog() {
         restore: restored && !isConsumableOneTimeProduct(productId),
       });
       await Promise.all([refreshCoins(), reload()]);
-      if (verification?.status === "revoked") {
-        if (!restored) {
-          Alert.alert(
-            "Purchase refunded",
-            "Apple refunded this purchase, so it is not on your Nova account. If Apple reverses the refund, restore purchases to add it back."
-          );
-        }
-        clearIapPurchasePendingState();
-        return false;
-      }
       try {
         await getStoreKit().finishTransaction({
           purchase,
@@ -2856,6 +2847,21 @@ function ShopCatalog() {
       return true;
     } catch (error: any) {
       console.warn("[IAP] one-time verification failed", error);
+      if (error?.revoked) {
+        const seen =
+          !!transactionId &&
+          oneTimeRevokedAlertIdsRef.current.has(transactionId);
+        if (transactionId) oneTimeRevokedAlertIdsRef.current.add(transactionId);
+        if (!restored && !seen) {
+          Alert.alert(
+            "Purchase refunded",
+            error?.message ||
+              "Apple refunded this purchase, so it is not on your Nova account. If Apple reverses the refund, restore purchases to add it back."
+          );
+        }
+        clearIapPurchasePendingState();
+        return false;
+      }
       if (error?.permanent) {
         const seen =
           !!transactionId &&

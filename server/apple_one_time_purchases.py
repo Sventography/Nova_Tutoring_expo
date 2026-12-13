@@ -377,16 +377,28 @@ def apply_one_time_refund_notification(
     if not (supabase_url and service_role_key):
         raise RuntimeError("Purchase storage is not configured.")
 
+    payload_json = {
+        "p_transaction_id": _text(transaction_id),
+        "p_revoked": REFUND_REVOKED[notification_type],
+        "p_signed_at": signed_at,
+    }
     response = requests.post(
         f"{supabase_url.rstrip('/')}/rest/v1/rpc/nova_apply_apple_one_time_revocation",
         headers=_rpc_headers(service_role_key),
-        json={
-            "p_transaction_id": _text(transaction_id),
-            "p_revoked": REFUND_REVOKED[notification_type],
-            "p_signed_at": signed_at,
-        },
+        json=payload_json,
         timeout=15,
     )
+    # A database that still has only the two-argument function can apply the
+    # refund. The signed date is omitted, and that older function treats a
+    # missing date as stale once one has been stored.
+    if response.status_code == 404:
+        payload_json.pop("p_signed_at", None)
+        response = requests.post(
+            f"{supabase_url.rstrip('/')}/rest/v1/rpc/nova_apply_apple_one_time_revocation",
+            headers=_rpc_headers(service_role_key),
+            json=payload_json,
+            timeout=15,
+        )
     payload = _read_rpc_object(response, "nova_apply_apple_one_time_revocation")
     status = _text(payload.get("status"))
     if status not in {"revoked", "restored", "replay", "missing", "stale", "ignored"}:

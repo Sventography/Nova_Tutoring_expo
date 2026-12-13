@@ -327,6 +327,46 @@ async function shop() {
   }
 }
 
+async function revokedAlertOnce() {
+  const notices = [], finished = [];
+  const env = {
+    STAGING_CHECKOUT_CLOSED: false,
+    supabaseUserId: 'synthetic',
+    iapPurchaseOwnerIdRef: {current: 'synthetic'},
+    oneTimeIapEnabledRef: {current: true},
+    oneTimeProcessingIdsRef: {current: new Set()},
+    oneTimeRefusedIdsRef: {current: new Set()},
+    oneTimeRevokedAlertIdsRef: {current: new Set()},
+    getPurchaseProductId: (purchase) => purchase.productId,
+    getNovaAiPurchaseTransactionId: (purchase) => purchase.transactionId,
+    isOneTimeAppleProductId: () => true,
+    isConsumableOneTimeProduct: () => false,
+    refreshCoins: async () => {},
+    reload: async () => {},
+    clearIapPurchasePendingState() {},
+    getStoreKit: () => ({
+      finishTransaction: async ({purchase}) => finished.push(purchase.productId),
+    }),
+    Alert: {alert: (...args) => notices.push(args)},
+    console: {warn() {}, log() {}},
+    verifyOneTimeApplePurchaseOnServer: async () => {
+      const error = new Error('Apple refunded this purchase, so it is not on your Nova account.');
+      error.revoked = true;
+      error.permanent = false;
+      throw error;
+    },
+  };
+  const handler = shopHandler('processCompletedOneTimePurchase', env);
+  const purchase = {productId: 'theme_neon', transactionId: 'tx-refunded'};
+  assert.equal(await handler(purchase, {restored: false}), false);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][0], 'Purchase refunded');
+  assert.equal(finished.length, 0);
+  assert.equal(await handler(purchase, {restored: false}), false);
+  assert.equal(notices.length, 1);
+  assert.equal(finished.length, 0);
+}
+
 async function lifecycle() {
   let starts = 0, stops = 0, removes = 0;
   let allowConnection = false;
@@ -355,5 +395,6 @@ async function lifecycle() {
   await island();
   await lifecycle();
   await shop();
+  await revokedAlertOnce();
   console.log('PASS: guest plan boot, stale-account results, event pass closure and owned access, verified-only Shop restore and pending one-time items, store failure/retry and shared connection cleanup (synthetic).');
 })().catch(error => { console.error(error); process.exitCode = 1; });

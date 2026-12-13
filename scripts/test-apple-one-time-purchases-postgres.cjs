@@ -86,6 +86,15 @@ async function check() {
     `select coin_debt from public.apple_one_time_transactions where transaction_id = '1001'`
   );
   assert.equal(Number(debt.rows[0].coin_debt), 2800);
+  const earned = await db.query(
+    `update public.profiles set coins = coins + 800 where id = $1 returning coins`,
+    [owner]
+  );
+  assert.equal(Number(earned.rows[0].coins), 0);
+  const afterEarn = await db.query(
+    `select coin_debt from public.apple_one_time_transactions where transaction_id = '1001'`
+  );
+  assert.equal(Number(afterEarn.rows[0].coin_debt), 2000);
 
   const theme = await call(
     db,
@@ -184,6 +193,96 @@ async function check() {
     `select revoked_at from public.apple_one_time_transactions where transaction_id = '4001'`
   );
   assert.equal(stillActive.rows[0].revoked_at, null);
+
+  await db.query(`update public.apple_one_time_transactions set coin_debt = 0`);
+  await db.query(`update public.profiles set coins = 0 where id = $1`, [owner]);
+  await call(
+    db,
+    `select public.nova_grant_apple_one_time_purchase(
+      $1, '7001', '7001', 'coins_1000', 'production', 'consumable',
+      1000, '{}', null, null
+    ) as result`,
+    [owner]
+  );
+  await call(
+    db,
+    `select public.nova_grant_apple_one_time_purchase(
+      $1, '7002', '7002', 'coins_1000', 'production', 'consumable',
+      1000, '{}', null, null
+    ) as result`,
+    [owner]
+  );
+  await db.query(`update public.profiles set coins = 0 where id = $1`, [owner]);
+  await call(
+    db,
+    `select public.nova_apply_apple_one_time_revocation('7001', true, '2026-05-01T00:00:00Z') as result`,
+    []
+  );
+  await call(
+    db,
+    `select public.nova_apply_apple_one_time_revocation('7002', true, '2026-05-02T00:00:00Z') as result`,
+    []
+  );
+  await db.query(`update public.profiles set coins = coins + 60 where id = $1`, [owner]);
+  const oldest = await db.query(
+    `select transaction_id, coin_debt from public.apple_one_time_transactions
+     where transaction_id in ('7001', '7002') order by transaction_id`
+  );
+  const debtById = Object.fromEntries(oldest.rows.map((row) => [row.transaction_id, Number(row.coin_debt)]));
+  assert.equal(debtById["7001"], 940);
+  assert.equal(debtById["7002"], 1000);
+  await db.query(`update public.apple_one_time_transactions set coin_debt = 0`);
+  await db.query(`update public.profiles set coins = 80 where id = $1`, [owner]);
+  const spent = await db.query(
+    `update public.profiles set coins = coins - 30 where id = $1 returning coins`,
+    [owner]
+  );
+  assert.equal(Number(spent.rows[0].coins), 50);
+
+  await call(
+    db,
+    `select public.nova_grant_apple_one_time_purchase(
+      $1, '8001', '8001', 'theme_starry', 'production', 'non_consumable',
+      0, '{theme_starry}', null, null
+    ) as result`,
+    [owner]
+  );
+  await call(
+    db,
+    `select public.nova_apply_apple_one_time_revocation('8001', true, '2026-06-01T00:00:00Z') as result`,
+    []
+  );
+  const relinked = await call(
+    db,
+    `select public.nova_grant_apple_one_time_purchase(
+      $1, '8002', '8001', 'theme_starry', 'production', 'non_consumable',
+      0, '{theme_starry}', null, null
+    ) as result`,
+    [owner]
+  );
+  assert.equal(relinked.status, "restored");
+  const starry = await db.query(
+    `select item_id from public.purchases where user_id = $1 and item_id = 'theme_starry'`,
+    [owner]
+  );
+  assert.equal(starry.rows.length, 1);
+
+  const unsigned = await call(
+    db,
+    `select public.nova_apply_apple_one_time_revocation('8001', true, null) as result`,
+    []
+  );
+  assert.equal(unsigned.status, "stale");
+  const legacy = await call(
+    db,
+    `select public.nova_apply_apple_one_time_revocation('8001', true) as result`,
+    []
+  );
+  assert.equal(legacy.status, "stale");
+  const stillRestored = await db.query(
+    `select revoked_at from public.apple_one_time_transactions where transaction_id = '8001'`
+  );
+  assert.equal(stillRestored.rows[0].revoked_at, null);
 
   console.log("PASS: one-time Apple purchases collect debt, keep order, and restore grants.");
 }
