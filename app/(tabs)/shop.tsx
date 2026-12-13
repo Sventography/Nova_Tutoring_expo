@@ -2400,6 +2400,7 @@ function ShopCatalog() {
   const [oneTimeIapEnabled, setOneTimeIapEnabled] = useState(false);
   const oneTimeIapEnabledRef = useRef(false);
   const oneTimeProcessingIdsRef = useRef<Set<string>>(new Set());
+  const oneTimeRefusedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -2839,7 +2840,27 @@ function ShopCatalog() {
       return true;
     } catch (error: any) {
       console.warn("[IAP] one-time verification failed", error);
-      if (!restored) {
+      if (error?.permanent) {
+        const seen =
+          !!transactionId &&
+          oneTimeRefusedIdsRef.current.has(transactionId);
+        if (transactionId) oneTimeRefusedIdsRef.current.add(transactionId);
+        if (!restored && !seen) {
+          Alert.alert(
+            "Purchase verification",
+            error?.message ||
+              "Nova cannot grant this Apple purchase."
+          );
+        }
+        try {
+          await getStoreKit().finishTransaction({
+            purchase,
+            isConsumable: isConsumableOneTimeProduct(productId),
+          });
+        } catch (finishError) {
+          console.warn("[IAP] one-time finishTransaction warning", finishError);
+        }
+      } else if (!restored) {
         Alert.alert(
           "Purchase verification",
           error?.message ||

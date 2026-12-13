@@ -40,8 +40,23 @@ create table if not exists public.apple_one_time_transactions (
 
   item_ids text[] not null default '{}',
 
+  -- Null while the grant is active. Set when Apple reports REFUND.
+  revoked_at timestamptz,
+
+  -- Coins Apple refunded that were already spent. Balance never goes below 0.
+  coin_debt integer not null default 0
+    check (coin_debt >= 0),
+
   created_at timestamptz not null default now()
 );
+
+-- Safe if an earlier draft of this file already created the table.
+alter table public.apple_one_time_transactions
+  add column if not exists revoked_at timestamptz;
+
+alter table public.apple_one_time_transactions
+  add column if not exists coin_debt integer not null default 0
+  check (coin_debt >= 0);
 
 -- A non-consumable Apple purchase has one original transaction. A second
 -- transaction id for that same purchase must not grant the item again.
@@ -67,7 +82,7 @@ revoke all
 on public.apple_one_time_transactions
 from public, anon, authenticated;
 
-grant select, insert
+grant select, insert, update
 on public.apple_one_time_transactions
 to service_role;
 
@@ -324,5 +339,244 @@ revoke all on function public.nova_grant_apple_one_time_purchase(
 grant execute on function public.nova_grant_apple_one_time_purchase(
   uuid, text, text, text, text, text, integer, text[], text, integer
 ) to service_role;
+
+-- REFUND claws back one ledger row. REFUND_REVERSED grants that same row again.
+-- A second call with the same revoked flag does not move coins or items.
+create or replace function public.nova_apply_apple_one_time_revocation(
+  p_transaction_id text,
+  p_revoked boolean
+) returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_user uuid;
+  v_product text;
+  v_coins integer;
+  v_items text[];
+  v_debt integer;
+  v_revoked_at timestamptz;
+  v_balance bigint;
+  v_purchases jsonb;
+  v_memory_limit integer;
+  v_memory_tier text;
+  v_memory_changed boolean := false;
+  v_touch_memory boolean := false;
+  v_item text;
+  v_map jsonb;
+  v_owned jsonb;
+  v_taken bigint;
+  v_returned bigint;
+begin
+  if p_transaction_id is null
+     or p_transaction_id !~ '^[0-9]{1,64}$'
+     or p_revoked is null then
+    raise exception 'Invalid Apple revocation';
+  end if;
+
+  select user_id
+  into v_user
+  from public.apple_one_time_transactions
+  where transaction_id = p_transaction_id;
+
+  if not found then
+    return jsonb_build_object(
+      'status', 'missing',
+      'balance', 0,
+      'coins', 0,
+      'coin_debt', 0,
+      'item_ids', '[]'::jsonb
+    );
+  end if;
+
+  -- Lock the profile before the ledger row. Grants take the locks in this order.
+  select
+    coalesce(coins, 0),
+    coalesce(purchases, '{}'::jsonb),
+    coalesce(ask_memory_limit, 0),
+    ask_memory_tier
+  into v_balance, v_purchases, v_memory_limit, v_memory_tier
+  from public.profiles
+  where id = v_user
+  for update;
+
+  if not found then
+    raise exception 'Profile required';
+  end if;
+
+  select product_id, coins, item_ids, coin_debt, revoked_at
+  into v_product, v_coins, v_items, v_debt, v_revoked_at
+  from public.apple_one_time_transactions
+  where transaction_id = p_transaction_id
+  for update;
+
+  if (p_revoked and v_revoked_at is not null)
+     or (not p_revoked and v_revoked_at is null) then
+    return jsonb_build_object(
+      'status', 'replay',
+      'balance', v_balance,
+      'coins', 0,
+      'coin_debt', v_debt,
+      'item_ids', to_jsonb(v_items),
+      'product_id', v_product,
+      'user_id', v_user
+    );
+  end if;
+
+  if p_revoked then
+    v_taken := least(v_balance, coalesce(v_coins, 0));
+    v_debt := (coalesce(v_coins, 0) - v_taken)::integer;
+    v_balance := v_balance - v_taken;
+  else
+    v_returned := greatest(coalesce(v_coins, 0) - coalesce(v_debt, 0), 0);
+    if v_balance > 9223372036854775807 - v_returned then
+      raise exception 'Coin balance overflow';
+    end if;
+    v_balance := v_balance + v_returned;
+    v_taken := v_returned;
+    v_debt := 0;
+  end if;
+
+  foreach v_item in array coalesce(v_items, '{}') loop
+    if v_item like 'ask_memory_tier%' then
+      v_touch_memory := true;
+    end if;
+
+    if p_revoked then
+      if jsonb_typeof(v_purchases -> 'owned') = 'object' then
+        v_owned := (v_purchases -> 'owned') - v_item;
+        v_purchases := jsonb_set(v_purchases, '{owned}', v_owned, true);
+      else
+        v_purchases := v_purchases - v_item;
+      end if;
+      v_purchases := v_purchases - v_item;
+
+      if pg_catalog.to_regclass('public.purchases') is not null then
+        begin
+          execute
+            'delete from public.purchases where user_id = $1 and item_id = $2'
+            using v_user, v_item;
+        exception
+          when undefined_column then
+            execute
+              'delete from public.purchases where user_id = $1 and sku = $2'
+              using v_user, v_item;
+        end;
+      end if;
+    else
+      if jsonb_typeof(v_purchases -> 'owned') = 'object' then
+        v_owned := coalesce(v_purchases -> 'owned', '{}'::jsonb)
+          || jsonb_build_object(v_item, true);
+        v_purchases := jsonb_set(v_purchases, '{owned}', v_owned, true);
+      else
+        v_purchases := v_purchases || jsonb_build_object(v_item, true);
+      end if;
+
+      if pg_catalog.to_regclass('public.purchases') is not null then
+        begin
+          execute $q$
+            insert into public.purchases (user_id, item_id, source)
+            select $1, $2, 'verified_iap'
+            where not exists (
+              select 1 from public.purchases existing
+              where existing.user_id = $1 and existing.item_id = $2
+            )
+          $q$ using v_user, v_item;
+        exception
+          when unique_violation then
+            null;
+          when check_violation then
+            begin
+              execute $q$
+                insert into public.purchases (user_id, item_id, source)
+                select $1, $2, 'coins'
+                where not exists (
+                  select 1 from public.purchases existing
+                  where existing.user_id = $1 and existing.item_id = $2
+                )
+              $q$ using v_user, v_item;
+            exception
+              when unique_violation then
+                null;
+            end;
+          when undefined_column then
+            begin
+              execute $q$
+                insert into public.purchases (user_id, sku)
+                select $1, $2
+                where not exists (
+                  select 1 from public.purchases existing
+                  where existing.user_id = $1 and existing.sku = $2
+                )
+              $q$ using v_user, v_item;
+            exception
+              when unique_violation then
+                null;
+            end;
+        end;
+      end if;
+    end if;
+  end loop;
+
+  if v_touch_memory then
+    v_map := case
+      when jsonb_typeof(v_purchases -> 'owned') = 'object' then v_purchases -> 'owned'
+      else v_purchases
+    end;
+    v_memory_limit := 5;
+    v_memory_tier := 'free';
+    if v_map ? 'ask_memory_tier4' then
+      v_memory_limit := 250;
+      v_memory_tier := 'tier4';
+    elsif v_map ? 'ask_memory_tier3' then
+      v_memory_limit := 100;
+      v_memory_tier := 'tier3';
+    elsif v_map ? 'ask_memory_tier2' then
+      v_memory_limit := 50;
+      v_memory_tier := 'tier2';
+    elsif v_map ? 'ask_memory_tier1' then
+      v_memory_limit := 20;
+      v_memory_tier := 'tier1';
+    end if;
+    v_memory_changed := true;
+  end if;
+
+  update public.apple_one_time_transactions
+  set revoked_at = case when p_revoked then now() else null end,
+      coin_debt = v_debt
+  where transaction_id = p_transaction_id;
+
+  update public.profiles
+  set coins = v_balance,
+      purchases = v_purchases,
+      ask_memory_limit = case
+        when v_memory_changed then v_memory_limit
+        else ask_memory_limit
+      end,
+      ask_memory_tier = case
+        when v_memory_changed then v_memory_tier
+        else ask_memory_tier
+      end,
+      updated_at = now()
+  where id = v_user;
+
+  return jsonb_build_object(
+    'status', case when p_revoked then 'revoked' else 'restored' end,
+    'balance', v_balance,
+    'coins', coalesce(v_taken, 0),
+    'coin_debt', v_debt,
+    'item_ids', to_jsonb(v_items),
+    'product_id', v_product,
+    'user_id', v_user
+  );
+end;
+$$;
+
+revoke all on function public.nova_apply_apple_one_time_revocation(text, boolean)
+from public, anon, authenticated;
+
+grant execute on function public.nova_apply_apple_one_time_revocation(text, boolean)
+to service_role;
 
 commit;

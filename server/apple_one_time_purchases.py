@@ -6,9 +6,10 @@ a signed transaction and SignedDataVerifier checks the JWS certificate chain.
 The same helpers back Nova AI subscriptions. Client-decoded receipts are
 never accepted.
 
-APPLE_ONE_TIME_PURCHASES_ENABLED defaults off. Both the flag and the existing
-Apple subscription key material must be present before /api/apple-purchases/config
-reports enabled. Digital goods are not fulfilled through any card checkout.
+APPLE_ONE_TIME_PURCHASES_ENABLED defaults off. The shop flag stays off until
+that value is true and production Apple verification is configured, including
+APPLE_APP_ID. Digital goods are not fulfilled through any card checkout.
+Apple REFUND notifications claw the grant back, and REFUND_REVERSED restores it.
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ from apple_subscriptions import (
     _apple_configuration,
     _enum_text,
     _lookup_transaction,
-    _supabase_headers,
     _text,
     _uuid_text,
     apple_subscription_configuration_status,
@@ -147,21 +147,26 @@ def one_time_purchase_flag_enabled() -> bool:
 
 
 def one_time_purchases_enabled() -> bool:
+    """True only when the flag is on and production Apple verification can run.
+
+    sandbox_ready is not enough: a missing APPLE_APP_ID makes production
+    lookups fail after StoreKit has already charged the account.
+    """
     if not one_time_purchase_flag_enabled():
         return False
     status = apple_subscription_configuration_status()
-    return bool(status.get("sandbox_ready"))
+    return bool(status.get("production_ready"))
 
 
 def apple_one_time_configuration_status() -> dict[str, Any]:
     flag_enabled = one_time_purchase_flag_enabled()
-    apple_ready = bool(
-        apple_subscription_configuration_status().get("sandbox_ready")
-    )
-    enabled = flag_enabled and apple_ready
+    apple = apple_subscription_configuration_status()
+    production_ready = bool(apple.get("production_ready"))
+    enabled = flag_enabled and production_ready
     return {
         "flag_enabled": flag_enabled,
-        "apple_ready": apple_ready,
+        "apple_ready": production_ready,
+        "production_ready": production_ready,
         "enabled": enabled,
         "products": len(sellable_product_ids()) if enabled else 0,
     }
@@ -278,6 +283,32 @@ def _json(payload: dict[str, Any], status: int):
     return response, status
 
 
+def _rpc_headers(service_role_key: str) -> dict[str, str]:
+    # Same shape as merch checkout RPC calls. Prefer: return=minimal would
+    # hide the JSON status after a successful grant.
+    return {
+        "apikey": service_role_key,
+        "Authorization": f"Bearer {service_role_key}",
+        "Content-Type": "application/json",
+    }
+
+
+def _read_rpc_object(response: requests.Response, name: str) -> dict[str, Any]:
+    if response.status_code >= 400:
+        raise RuntimeError(f"Supabase RPC {name} failed: HTTP {response.status_code}")
+    if not response.text.strip():
+        raise RuntimeError(f"Supabase RPC {name} returned an empty body")
+    try:
+        payload = response.json()
+    except Exception as error:
+        raise RuntimeError(f"Supabase RPC {name} returned invalid JSON") from error
+    if isinstance(payload, list):
+        payload = payload[0] if payload else None
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"Supabase RPC {name} returned an unexpected payload")
+    return payload
+
+
 def _grant_purchase(
     *,
     supabase_url: str,
@@ -286,7 +317,7 @@ def _grant_purchase(
 ) -> dict[str, Any]:
     response = requests.post(
         f"{supabase_url.rstrip('/')}/rest/v1/rpc/nova_grant_apple_one_time_purchase",
-        headers=_supabase_headers(service_role_key),
+        headers=_rpc_headers(service_role_key),
         json={
             "p_user_id": grant.account_id,
             "p_transaction_id": grant.transaction_id,
@@ -301,18 +332,55 @@ def _grant_purchase(
         },
         timeout=15,
     )
-    if response.status_code != 200:
-        raise RuntimeError(
-            f"Apple purchase grant failed: {response.status_code}"
-        )
-    payload = response.json()
-    if isinstance(payload, list):
-        payload = payload[0] if payload else None
-    if not isinstance(payload, dict):
-        raise RuntimeError("Apple purchase grant returned an unexpected payload")
+    payload = _read_rpc_object(response, "nova_grant_apple_one_time_purchase")
     status = _text(payload.get("status"))
     if status not in {"granted", "replay", "conflict"}:
         raise RuntimeError("Apple purchase grant returned an unexpected status")
+    return payload
+
+
+REFUND_REVOKED = {
+    "REFUND": True,
+    "REFUND_REVERSED": False,
+}
+
+
+def apply_one_time_refund_notification(
+    *,
+    supabase_url: str,
+    service_role_key: str,
+    notification_type: str,
+    product_id: str,
+    transaction_id: str,
+) -> dict[str, Any] | None:
+    """Claw back or restore one ledger row from an App Store refund notification.
+
+    Returns None when the notification is not a one-time refund, so subscription
+    handling can keep its existing path. Repeated notifications are idempotent:
+    the database returns status "replay" and does not move coins or items again.
+    """
+    if product_id not in ONE_TIME_PRODUCTS:
+        return None
+    if notification_type not in REFUND_REVOKED:
+        return None
+    if not TRANSACTION_ID.fullmatch(_text(transaction_id)):
+        raise ValueError("Invalid transaction")
+    if not (supabase_url and service_role_key):
+        raise RuntimeError("Purchase storage is not configured.")
+
+    response = requests.post(
+        f"{supabase_url.rstrip('/')}/rest/v1/rpc/nova_apply_apple_one_time_revocation",
+        headers=_rpc_headers(service_role_key),
+        json={
+            "p_transaction_id": _text(transaction_id),
+            "p_revoked": REFUND_REVOKED[notification_type],
+        },
+        timeout=15,
+    )
+    payload = _read_rpc_object(response, "nova_apply_apple_one_time_revocation")
+    status = _text(payload.get("status"))
+    if status not in {"revoked", "restored", "replay", "missing"}:
+        raise RuntimeError("Apple revocation returned an unexpected status")
     return payload
 
 
@@ -475,13 +543,18 @@ def register_apple_one_time_purchase_routes(
                 "Wrong app":
                     "This purchase belongs to a different app.",
             }.get(message, "Nova could not accept this Apple purchase.")
-            return _json({"ok": False, "error": public}, status)
+            permanent = status == 400 or message == "Product mismatch"
+            return _json(
+                {"ok": False, "error": public, "permanent": permanent},
+                status,
+            )
 
         if restore and grant.kind != "non_consumable":
             return _json(
                 {
                     "ok": False,
                     "error": "Only non-consumable Apple purchases can be restored.",
+                    "permanent": False,
                 },
                 400,
             )
@@ -509,6 +582,7 @@ def register_apple_one_time_purchase_routes(
                 {
                     "ok": False,
                     "error": "That Apple purchase is already linked to another Nova account.",
+                    "permanent": True,
                 },
                 409,
             )

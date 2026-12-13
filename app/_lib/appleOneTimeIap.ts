@@ -151,6 +151,12 @@ export async function requestOneTimeApplePurchase({
   });
 }
 
+function purchaseError(message: string, permanent = false) {
+  const error: any = new Error(message);
+  error.permanent = permanent;
+  return error;
+}
+
 function wait(milliseconds: number) {
   if (milliseconds <= 0) return Promise.resolve();
   return new Promise((resolve) => {
@@ -193,11 +199,11 @@ export async function verifyOneTimeApplePurchaseOnServer({
     );
   }
   if (!isOneTimeAppleProductId(productId)) {
-    throw new Error("Apple returned an unrecognized digital item.");
+    throw purchaseError("Apple returned an unrecognized digital item.", true);
   }
   const purchasedProductId = String(purchase?.productId || "").trim();
   if (purchasedProductId && purchasedProductId !== productId) {
-    throw new Error("The Apple purchase did not match the selected item.");
+    throw purchaseError("The Apple purchase did not match the selected item.", true);
   }
 
   const path = restore
@@ -253,7 +259,7 @@ export async function verifyOneTimeApplePurchaseOnServer({
       response.status === 429 ||
       response.status >= 500;
     if (!transient) {
-      throw new Error(message);
+      throw purchaseError(message, payload?.permanent === true);
     }
     lastDetail = message;
     if (attempt === RETRY_DELAYS_MS.length - 1) {

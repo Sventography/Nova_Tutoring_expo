@@ -156,6 +156,7 @@ class OneTimePurchaseRouteTests(unittest.TestCase):
         self.rpc_mock = self.rpc.start()
         self.addCleanup(self.rpc.stop)
         self.rpc_mock.return_value.status_code = 200
+        self.rpc_mock.return_value.text = '{"status":"granted"}'
         self.rpc_mock.return_value.json.return_value = {
             "status": "granted",
             "balance": 1000,
@@ -213,12 +214,12 @@ class OneTimePurchaseRouteTests(unittest.TestCase):
         with patch.dict(os.environ, {"APPLE_ONE_TIME_PURCHASES_ENABLED": "TRUE"}):
             with patch(
                 "apple_one_time_purchases.apple_subscription_configuration_status",
-                return_value={"sandbox_ready": False},
+                return_value={"sandbox_ready": True, "production_ready": False},
             ):
                 self.assertFalse(one_time_purchases_enabled())
             with patch(
                 "apple_one_time_purchases.apple_subscription_configuration_status",
-                return_value={"sandbox_ready": True},
+                return_value={"sandbox_ready": True, "production_ready": True},
             ):
                 self.assertTrue(one_time_purchases_enabled())
         with patch.dict(os.environ, {"APPLE_ONE_TIME_PURCHASES_ENABLED": "1"}):
@@ -255,6 +256,11 @@ class OneTimePurchaseRouteTests(unittest.TestCase):
             self.rpc_mock.call_args.kwargs["json"]["p_user_id"],
             A,
         )
+        self.assertEqual(
+            set(self.rpc_mock.call_args.kwargs["headers"]),
+            {"apikey", "Authorization", "Content-Type"},
+        )
+        self.assertNotIn("Prefer", self.rpc_mock.call_args.kwargs["headers"])
         self.rpc_mock.return_value.json.return_value = {
             "status": "replay",
             "balance": 1000,
@@ -364,3 +370,106 @@ class OneTimePurchaseRouteTests(unittest.TestCase):
             ["theme_neon", "cursor_orb"],
         )
         self.assertEqual(self.rpc_mock.call_args.kwargs["json"]["p_coins"], 0)
+
+    def test_empty_rpc_body_is_not_treated_as_a_grant(self):
+        self.enabled_mock.return_value = True
+        self.rpc_mock.return_value.text = "  "
+        self.rpc_mock.return_value.json.side_effect = AssertionError("empty body was parsed")
+        response = self.client().post(
+            "/api/apple-purchases/verify",
+            json={"transaction_id": "123", "product_id": "coins_1000"},
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.json["ok"])
+        self.assertNotIn("Prefer", self.rpc_mock.call_args.kwargs["headers"])
+
+    def test_permanent_refusal_is_marked_and_account_mismatch_is_not(self):
+        self.enabled_mock.return_value = True
+        client = self.client()
+        self.lookup_mock.return_value = ("production", decoded(bundleId="other.app"))
+        refused = client.post(
+            "/api/apple-purchases/verify",
+            json={"transaction_id": "123", "product_id": "coins_1000"},
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertTrue(refused.json["permanent"])
+        self.lookup_mock.return_value = ("production", decoded(appAccountToken=B))
+        mismatch = client.post(
+            "/api/apple-purchases/verify",
+            json={"transaction_id": "123", "product_id": "coins_1000"},
+        )
+        self.assertEqual(mismatch.status_code, 409)
+        self.assertFalse(mismatch.json["permanent"])
+        self.rpc_mock.assert_not_called()
+
+
+class OneTimeRefundTests(unittest.TestCase):
+    def test_refund_and_reversal_are_idempotent_rpc_calls(self):
+        from apple_one_time_purchases import apply_one_time_refund_notification
+        with patch("apple_one_time_purchases.requests.post") as rpc:
+            rpc.return_value.status_code = 200
+            rpc.return_value.text = '{"status":"revoked","coin_debt":700,"coins":300}'
+            rpc.return_value.json.return_value = {
+                "status": "revoked",
+                "coin_debt": 700,
+                "coins": 300,
+                "user_id": A,
+            }
+            first = apply_one_time_refund_notification(
+                supabase_url="https://example.supabase.co",
+                service_role_key="service-role",
+                notification_type="REFUND",
+                product_id="coins_1000",
+                transaction_id="123",
+            )
+            self.assertEqual(first["status"], "revoked")
+            self.assertEqual(rpc.call_args.kwargs["json"], {
+                "p_transaction_id": "123",
+                "p_revoked": True,
+            })
+            self.assertNotIn("Prefer", rpc.call_args.kwargs["headers"])
+            rpc.return_value.text = '{"status":"replay"}'
+            rpc.return_value.json.return_value = {"status": "replay", "coins": 0, "coin_debt": 700}
+            again = apply_one_time_refund_notification(
+                supabase_url="https://example.supabase.co",
+                service_role_key="service-role",
+                notification_type="REFUND",
+                product_id="coins_1000",
+                transaction_id="123",
+            )
+            self.assertEqual(again["status"], "replay")
+            self.assertEqual(again["coins"], 0)
+            rpc.return_value.text = '{"status":"restored"}'
+            rpc.return_value.json.return_value = {"status": "restored", "coins": 300, "coin_debt": 0}
+            restored = apply_one_time_refund_notification(
+                supabase_url="https://example.supabase.co",
+                service_role_key="service-role",
+                notification_type="REFUND_REVERSED",
+                product_id="theme_neon",
+                transaction_id="123",
+            )
+            self.assertEqual(restored["status"], "restored")
+            self.assertFalse(rpc.call_args.kwargs["json"]["p_revoked"])
+
+    def test_subscription_and_non_refund_notifications_are_left_alone(self):
+        from apple_one_time_purchases import apply_one_time_refund_notification
+        with patch("apple_one_time_purchases.requests.post") as rpc:
+            self.assertIsNone(apply_one_time_refund_notification(
+                supabase_url="https://example.supabase.co",
+                service_role_key="service-role",
+                notification_type="REFUND",
+                product_id="nova_ai_plus_monthly",
+                transaction_id="123",
+            ))
+            self.assertIsNone(apply_one_time_refund_notification(
+                supabase_url="https://example.supabase.co",
+                service_role_key="service-role",
+                notification_type="ONE_TIME_CHARGE",
+                product_id="coins_1000",
+                transaction_id="123",
+            ))
+            rpc.assert_not_called()
+        handler = (
+            Path(__file__).resolve().parents[1] / "apple_subscriptions.py"
+        ).read_text()
+        self.assertIn("apply_one_time_refund_notification", handler)

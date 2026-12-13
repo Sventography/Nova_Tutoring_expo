@@ -294,6 +294,7 @@ async function shop() {
     aiSubscriptionCompletedIdsRef:{current:new Set()}, aiSubscriptionProcessingIdsRef:{current:new Set()},
     clearIapPurchasePendingState() {}, setRestoringIapPurchases() {},
     setUnverifiedOwner:id => notices.push(id), refreshAiPlan:async () => {},
+    oneTimeIapEnabledRef:{current:false}, isOneTimeAppleProductId:() => false,
     Alert:{alert: (...args) => notices.push(args)}, ONE_TIME_PENDING_COPY:'Pending one-time verification',
     console:{log() {},warn() {},error() {}},
     verifyNovaAiSubscriptionOnServer:async ({purchase}) => {
@@ -318,6 +319,7 @@ async function shop() {
   const buy = shopHandler('moneyBuy', {
     ...env, isComingSoon: () => false, isComingLaterPlushie: () => false,
     isPhysicalMerchItem: () => false, ONE_TIME_UNAVAILABLE_COPY:'Unavailable',
+    oneTimeIapEnabled:false,
   });
   for (const category of ['coin_pack','theme','cursor','companions','ask_memory','ask_personality','bundle']) {
     await buy({category});
