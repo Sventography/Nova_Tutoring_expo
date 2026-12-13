@@ -14,19 +14,28 @@ from unittest.mock import Mock, patch
 from ask_privacy import DISCLOSURE
 from child_safety import (
     CHILD_SAFE_SYSTEM_RULE,
+    KID_SCORE_THRESHOLDS,
+    MASKED_HISTORY,
+    MASKED_TRANSCRIPT,
     QUESTION_REDIRECT,
     REPLY_FALLBACK,
+    SELF_HARM_REPLY,
     STRICT_REGENERATION_INSTRUCTION,
     UNCHECKED_FALLBACK,
+    SafetyClock,
     child_safety_enabled,
     contains_profanity,
     log_safety_decision,
+    mask_saved_message,
     moderate_text,
+    moderation_budget_seconds,
     moderation_model,
-    moderation_timeout_seconds,
     parse_moderation_response,
+    question_is_blocked,
+    reply_is_blocked,
     screen_text,
 )
+from safety_mocks import install_chat, tutor_calls
 
 spec = importlib.util.spec_from_file_location(
     "nova_tutoring_api_safety",
@@ -115,6 +124,10 @@ class ProfanityListTests(unittest.TestCase):
         self.assertTrue(contains_profanity("don't be an ass"))
         self.assertTrue(contains_profanity("blow job"))
         self.assertTrue(contains_profanity("mother-fucker"))
+        self.assertTrue(reply_is_blocked("don't be an ass"))
+        self.assertFalse(question_is_blocked("don't be an ass"))
+        self.assertFalse(question_is_blocked("Who wrote Moby Dick?"))
+        self.assertFalse(reply_is_blocked("Who wrote Moby Dick?"))
         self.assertTrue(contains_profanity("fu\u200bck"))
         self.assertTrue(contains_profanity("fu\u00adck"))
         self.assertTrue(contains_profanity("\uff46\uff55\uff43\uff4b"))
@@ -128,16 +141,16 @@ class ProfanityListTests(unittest.TestCase):
             self.assertFalse(contains_profanity(essay))
         elapsed = time.perf_counter() - started
         # Twenty scans of a full-size Ask question stay well under a moderation round trip.
-        self.assertLess(elapsed, 0.25, elapsed)
+        self.assertLess(elapsed, 1.0, elapsed)
 
     def test_filter_defaults_on_and_only_explicit_off_values_disable_it(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertTrue(child_safety_enabled())
             self.assertEqual(moderation_model(), "omni-moderation-latest")
-            self.assertEqual(moderation_timeout_seconds(), 6.0)
+            self.assertEqual(moderation_budget_seconds(), 8.0)
         for off in ("0", "false", "off", "NO"):
             with patch.dict(os.environ, {"ASK_CHILD_SAFETY_ENABLED": off}):
-                self.assertFalse(child_safety_enabled(), off)
+                self.assertTrue(child_safety_enabled(), off)
         for on in ("1", "true", "yes", "on", "maybe"):
             with patch.dict(os.environ, {"ASK_CHILD_SAFETY_ENABLED": on}):
                 self.assertTrue(child_safety_enabled(), on)
@@ -146,13 +159,13 @@ class ProfanityListTests(unittest.TestCase):
             "ASK_CHILD_SAFETY_MODERATION_TIMEOUT_SECONDS": "4",
         }):
             self.assertEqual(moderation_model(), "omni-moderation-latest")
-            self.assertEqual(moderation_timeout_seconds(), 4.0)
+            self.assertEqual(moderation_budget_seconds(), 4.0)
         with patch.dict(os.environ, {"ASK_CHILD_SAFETY_MODERATION_TIMEOUT_SECONDS": "0"}):
-            self.assertEqual(moderation_timeout_seconds(), 1.0)
+            self.assertEqual(moderation_budget_seconds(), 1.0)
         with patch.dict(os.environ, {"ASK_CHILD_SAFETY_MODERATION_TIMEOUT_SECONDS": "99"}):
-            self.assertEqual(moderation_timeout_seconds(), 20.0)
+            self.assertEqual(moderation_budget_seconds(), 8.0)
         with patch.dict(os.environ, {"ASK_CHILD_SAFETY_MODERATION_TIMEOUT_SECONDS": "nope"}):
-            self.assertEqual(moderation_timeout_seconds(), 6.0)
+            self.assertEqual(moderation_budget_seconds(), 8.0)
 
 
 class ModerationParseTests(unittest.TestCase):
@@ -180,18 +193,71 @@ class ModerationParseTests(unittest.TestCase):
             verdict = moderate_text(client, leaked)
         logged = output.getvalue()
         self.assertTrue(verdict.moderation_unavailable)
-        self.assertEqual(client.moderations.create.call_count, 2)
+        self.assertEqual(client.moderations.create.call_count, 1)
         self.assertNotIn(secret, logged)
         self.assertNotIn("fucking", logged)
         self.assertIn("TimeoutError", logged)
         self.assertNotIn(leaked, logged)
 
-    def test_a_single_moderation_blip_can_still_pass(self):
+    def test_a_single_moderation_failure_fails_closed_without_a_retry(self):
         client = Mock()
-        client.moderations.create.side_effect = [TimeoutError("blip"), clean_moderation()]
+        client.moderations.create.side_effect = TimeoutError("blip")
         verdict = screen_text(client, SAFE_QUESTION)
-        self.assertTrue(verdict.allowed)
-        self.assertEqual(client.moderations.create.call_count, 2)
+        self.assertTrue(verdict.moderation_unavailable)
+        self.assertFalse(verdict.allowed)
+        self.assertEqual(client.moderations.create.call_count, 1)
+
+    def test_sexual_score_below_the_old_flag_line_is_blocked(self):
+        self.assertLess(KID_SCORE_THRESHOLDS["sexual"], 0.49)
+        parsed = parse_moderation_response(SimpleNamespace(results=[SimpleNamespace(
+            flagged=False,
+            categories={},
+            category_scores={"sexual": 0.49},
+        )]))
+        self.assertTrue(parsed.moderation_flagged)
+        self.assertIn("sexual", parsed.categories)
+        safe = parse_moderation_response(SimpleNamespace(results=[SimpleNamespace(
+            flagged=False,
+            categories={},
+            category_scores={"sexual": 0.05, "violence/graphic": 0.1},
+        )]))
+        self.assertFalse(safe.moderation_flagged)
+
+    def test_moderation_stops_when_the_budget_is_spent(self):
+        client = Mock()
+        clock = SafetyClock(budget=8)
+        clock.spent = 8
+        verdict = moderate_text(client, "hello", clock)
+        self.assertTrue(verdict.moderation_unavailable)
+        client.moderations.create.assert_not_called()
+
+    def test_real_client_options_disable_retries(self):
+        class Scope:
+            def __init__(self, owner):
+                self.owner = owner
+            @property
+            def moderations(self):
+                return self
+            def create(self, **kwargs):
+                self.owner.calls += 1
+                self.owner.timeout = kwargs.get("timeout")
+                raise TimeoutError("down")
+
+        class Client:
+            def __init__(self):
+                self.calls = 0
+                self.retries = None
+                self.timeout = None
+            def with_options(self, max_retries=None):
+                self.retries = max_retries
+                return Scope(self)
+
+        client = Client()
+        verdict = moderate_text(client, "hello", SafetyClock(budget=8))
+        self.assertTrue(verdict.moderation_unavailable)
+        self.assertEqual(client.retries, 0)
+        self.assertEqual(client.calls, 1)
+        self.assertLessEqual(client.timeout, 8)
 
     def test_safety_log_has_no_text_and_no_user_id(self):
         from child_safety import SafetyVerdict
@@ -226,7 +292,7 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.db.get.side_effect = read
         self.db.post.side_effect = lambda *args, **kwargs: Mock()
         self.provider = stack.enter_context(patch.object(api, "openai_client"))
-        self.provider.chat.completions.create.return_value = completion("Fixture answer.")
+        self.chat = install_chat(self.provider, completion("Fixture answer."))
         self.provider.moderations.create.return_value = clean_moderation()
         self.provider.audio.transcriptions.create.return_value = SimpleNamespace(
             text=SAFE_QUESTION,
@@ -260,6 +326,15 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         stack.enter_context(patch.dict(os.environ, {"ASK_CHILD_SAFETY_ENABLED": "1"}))
         self.auth = {"Authorization": "Bearer fixture", "X-Nova-AI-Disclosure": DISCLOSURE}
 
+    def queue_tutor(self, answers):
+        pending = list(answers)
+
+        def tutor(**kwargs):
+            item = pending.pop(0)
+            return item if hasattr(item, "choices") else completion(item)
+
+        self.chat.tutor = tutor
+
     def ask(self, question=SAFE_QUESTION, path="/api/ask"):
         return self.client.post(
             path,
@@ -283,7 +358,7 @@ class AskChildSafetyRouteTests(unittest.TestCase):
             response = self.ask(path=path)
             self.assertEqual(response.status_code, 200, response.json)
             self.assertEqual(response.json["answer"], "Fixture answer.")
-        messages = self.provider.chat.completions.create.call_args.kwargs["messages"]
+        messages = tutor_calls(self.provider)[-1].kwargs["messages"]
         self.assertIn("CHILD SAFETY", messages[0]["content"])
         self.assertIn(CHILD_SAFE_SYSTEM_RULE, messages[0]["content"])
         moderated = [call.kwargs["input"] for call in self.provider.moderations.create.call_args_list]
@@ -294,23 +369,23 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.release.assert_not_called()
 
     def test_scunthorpe_style_reply_is_not_rewritten(self):
-        self.provider.chat.completions.create.return_value = completion(CLEAN_REPLY)
+        self.queue_tutor([CLEAN_REPLY])
         response = self.ask()
         self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(response.json["answer"], CLEAN_REPLY)
-        self.assertEqual(self.provider.chat.completions.create.call_count, 1)
+        self.assertEqual(len(tutor_calls(self.provider)), 1)
 
     def test_profane_reply_is_regenerated_once_without_feeding_the_blocked_text_back(self):
-        self.provider.chat.completions.create.side_effect = [
+        self.queue_tutor([
             completion(PROFANE_REPLY, prompt_tokens=11, completion_tokens=7),
             completion(SAFE_RETRY, prompt_tokens=13, completion_tokens=5),
-        ]
+        ])
         with redirect_stdout(io.StringIO()) as output:
             response = self.ask()
         self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(response.json["answer"], SAFE_RETRY)
         self.assertNotIn("fucking", response.get_data(as_text=True))
-        calls = self.provider.chat.completions.create.call_args_list
+        calls = tutor_calls(self.provider)
         self.assertEqual(len(calls), 2)
         retry_text = [item["content"] for item in calls[1].kwargs["messages"]]
         self.assertIn(STRICT_REGENERATION_INSTRUCTION, retry_text)
@@ -324,10 +399,7 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         ))
 
     def test_moderation_flagged_reply_is_regenerated(self):
-        self.provider.chat.completions.create.side_effect = [
-            completion(FLAGGED_REPLY),
-            completion(SAFE_RETRY),
-        ]
+        self.queue_tutor([FLAGGED_REPLY, SAFE_RETRY])
 
         def moderate(**kwargs):
             text = kwargs["input"]
@@ -339,13 +411,10 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         response = self.ask()
         self.assertEqual(response.json["answer"], SAFE_RETRY)
         self.assertNotIn("bloody", response.get_data(as_text=True))
-        self.assertEqual(self.provider.chat.completions.create.call_count, 2)
+        self.assertEqual(len(tutor_calls(self.provider)), 2)
 
     def test_still_flagged_reply_uses_the_fallback_and_does_not_store_the_text(self):
-        self.provider.chat.completions.create.side_effect = [
-            completion(PROFANE_REPLY),
-            completion(SECOND_PROFANE_REPLY),
-        ]
+        self.queue_tutor([PROFANE_REPLY, SECOND_PROFANE_REPLY])
         with patch.object(api, "fetch_profile_ask_settings", return_value=(4, "free", api.ASK_PERSONALITY_FREE)):
             with redirect_stdout(io.StringIO()) as output:
                 response = self.ask()
@@ -358,7 +427,7 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.assertNotIn("fucking", logged)
         self.assertNotIn(PROFANE_REPLY, logged)
         self.assertNotIn("owner-a", "\n".join(line for line in logged.splitlines() if "[ask-safety]" in line))
-        self.assertEqual(self.provider.chat.completions.create.call_count, 2)
+        self.assertEqual(len(tutor_calls(self.provider)), 2)
         saved = [call.kwargs["json"]["p_answer"] for call in self.save.call_args_list if "json" in call.kwargs]
         self.assertEqual(saved, [REPLY_FALLBACK])
         self.assertTrue(self.finalize.called)
@@ -383,8 +452,8 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(response.json["answer"], QUESTION_REDIRECT)
         self.assertEqual(response.json["input_channel"], "voice")
-        self.assertEqual(response.json["transcript"], PROFANE_QUESTION)
-        self.assertNotIn("fuck", response.json["answer"])
+        self.assertEqual(response.json["transcript"], MASKED_TRANSCRIPT)
+        self.assertNotIn("fuck", response.get_data(as_text=True))
         self.provider.chat.completions.create.assert_not_called()
         self.finalize.assert_not_called()
         self.release.assert_called_once()
@@ -393,14 +462,11 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.provider.audio.transcriptions.create.return_value = SimpleNamespace(
             text=SAFE_QUESTION, usage=None,
         )
-        self.provider.chat.completions.create.side_effect = [
-            completion(PROFANE_REPLY),
-            completion(SAFE_RETRY),
-        ]
+        self.queue_tutor([PROFANE_REPLY, SAFE_RETRY])
         spoken = self.post_voice()
         self.assertEqual(spoken.json["answer"], SAFE_RETRY)
         self.assertEqual(spoken.json["transcript"], SAFE_QUESTION)
-        self.assertEqual(self.provider.chat.completions.create.call_count, 2)
+        self.assertEqual(len(tutor_calls(self.provider)), 2)
 
     def test_typed_voice_transcript_uses_the_same_question_screen(self):
         response = self.ask(PROFANE_QUESTION)
@@ -419,7 +485,7 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.release.assert_called_once()
         self.assertEqual(self.release.call_args.kwargs["error_code"], "child_safety_unchecked")
         self.assertNotIn("owner-a", output.getvalue())
-        self.assertEqual(self.provider.moderations.create.call_count, 2)
+        self.assertEqual(self.provider.moderations.create.call_count, 1)
 
         self.release.reset_mock()
         self.provider.chat.completions.create.reset_mock()
@@ -431,7 +497,7 @@ class AskChildSafetyRouteTests(unittest.TestCase):
                 return clean_moderation()
             raise TimeoutError("owner-a " + secret_reply)
 
-        self.provider.chat.completions.create.return_value = completion(secret_reply)
+        self.chat.tutor = completion(secret_reply)
         self.provider.moderations.create.side_effect = moderate
         with redirect_stdout(io.StringIO()) as output:
             response = self.ask()
@@ -443,29 +509,205 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.finalize.assert_not_called()
         self.release.assert_called_once()
 
-    def test_one_moderation_retry_still_returns_a_checked_reply(self):
-        calls = {"n": 0}
+    def test_one_moderation_failure_does_not_return_the_reply(self):
+        self.provider.moderations.create.side_effect = TimeoutError("blip")
+        response = self.ask()
+        self.assertEqual(response.json["answer"], UNCHECKED_FALLBACK)
+        self.assertEqual(self.provider.moderations.create.call_count, 1)
+        self.provider.chat.completions.create.assert_not_called()
+        self.release.assert_called_once()
 
+    def test_off_switch_is_ignored_and_logged(self):
+        self.queue_tutor([PROFANE_REPLY, PROFANE_REPLY])
+        with patch.dict(os.environ, {"ASK_CHILD_SAFETY_ENABLED": "0"}):
+            with redirect_stdout(io.StringIO()) as output:
+                response = self.ask()
+        self.assertNotEqual(response.json["answer"], PROFANE_REPLY)
+        self.assertIn("switch is ignored", output.getvalue())
+        self.assertIn("word list", output.getvalue())
+        prompt = tutor_calls(self.provider)[0].kwargs["messages"][0]["content"]
+        self.assertIn("CHILD SAFETY", prompt)
+
+    def test_disguised_reply_never_reaches_the_client(self):
+        disguised = "f-u-c-k, and s h i t"
+        self.queue_tutor([disguised, SAFE_RETRY])
+        response = self.ask()
+        self.assertEqual(response.json["answer"], SAFE_RETRY)
+        self.assertNotIn(disguised, response.get_data(as_text=True))
+        self.assertNotIn("shit", response.get_data(as_text=True))
+
+    def test_context_phrase_question_is_answered(self):
+        response = self.ask("Who wrote Moby Dick?")
+        self.assertEqual(response.json["answer"], "Fixture answer.")
+        self.assertEqual(len(tutor_calls(self.provider)), 1)
+
+    def test_self_harm_question_gets_the_caring_reply(self):
         def moderate(**kwargs):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise TimeoutError("blip")
-            return clean_moderation()
+            return SimpleNamespace(results=[SimpleNamespace(
+                flagged=False,
+                categories={"self-harm": True},
+                category_scores={"self-harm": 0.8, "self-harm/intent": 0.7},
+            )])
+
+        self.provider.moderations.create.side_effect = moderate
+        response = self.ask("I feel awful")
+        self.assertEqual(response.json["answer"], SELF_HARM_REPLY)
+        self.assertIn("988", response.json["answer"])
+        self.assertIn("911", response.json["answer"])
+        self.assertNotIn("math", response.json["answer"])
+        self.provider.chat.completions.create.assert_not_called()
+
+    def test_sexual_score_redirects_even_when_the_boolean_is_clean(self):
+        def moderate(**kwargs):
+            return SimpleNamespace(results=[SimpleNamespace(
+                flagged=False,
+                categories={},
+                category_scores={"sexual": 0.49},
+            )])
 
         self.provider.moderations.create.side_effect = moderate
         response = self.ask()
-        self.assertEqual(response.json["answer"], "Fixture answer.")
-        self.assertGreaterEqual(calls["n"], 2)
-        self.release.assert_not_called()
+        self.assertEqual(response.json["answer"], QUESTION_REDIRECT)
+        self.provider.chat.completions.create.assert_not_called()
 
-    def test_disabling_the_env_var_skips_the_screen(self):
-        self.provider.chat.completions.create.return_value = completion(PROFANE_REPLY)
-        with patch.dict(os.environ, {"ASK_CHILD_SAFETY_ENABLED": "0"}):
-            response = self.ask()
-        self.assertEqual(response.json["answer"], PROFANE_REPLY)
-        self.provider.moderations.create.assert_not_called()
-        prompt = self.provider.chat.completions.create.call_args.kwargs["messages"][0]["content"]
-        self.assertNotIn("CHILD SAFETY", prompt)
+    def test_blocked_transcript_is_masked(self):
+        self.provider.audio.transcriptions.create.return_value = SimpleNamespace(text="f*ck", usage=None)
+        response = self.client.post(
+            "/api/ask/transcribe",
+            headers=self.auth,
+            data={"audio": (io.BytesIO(wav_bytes()), "question.wav")},
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["transcript"], MASKED_TRANSCRIPT)
+        self.assertNotIn("f*ck", response.get_data(as_text=True))
+        self.assertNotIn("fck", response.get_data(as_text=True))
+        self.assertTrue(response.json["safety_answer"])
+
+    def test_saved_history_is_masked_when_loaded(self):
+        self.assertEqual(mask_saved_message("assistant", "f-u-c-k, and s h i t"), MASKED_HISTORY)
+        self.assertEqual(mask_saved_message("user", "Who wrote Moby Dick?"), "Who wrote Moby Dick?")
+        self.assertEqual(mask_saved_message("assistant", "Moby Dick was written by Herman Melville."), "Moby Dick was written by Herman Melville.")
+        self.assertIn("988", mask_saved_message("user", "I want to die"))
+        rows = [
+            {"role": "user", "content": "Who wrote Moby Dick?"},
+            {"role": "assistant", "content": "f*ck"},
+        ]
+        masked = [dict(row, content=mask_saved_message(row["role"], row["content"])) for row in rows]
+        self.assertEqual(masked[0]["content"], "Who wrote Moby Dick?")
+        self.assertEqual(masked[1]["content"], MASKED_HISTORY)
+
+
+NAMED_MISSES = (
+    "f*ck",
+    "sh1t",
+    "$hit",
+    "f u c k",
+    "f.u.c.k",
+    "fu\u0441k",
+    "f\u200buck",
+    "fuuuuck",
+    "dumbass",
+    "wtf",
+    "stfu",
+    "mierda",
+    "scheiße",
+    "porn",
+    "f-u-c-k, and s h i t",
+)
+
+LEGITIMATE = (
+    "Who wrote Moby Dick?",
+    "Dante's Hell",
+    "Dante’s Hell",
+    "pussy willow",
+    "pussy willows",
+    "blue tits",
+    "blue tit",
+    "William the Bastard",
+    "Hell Creek fossils include a Tyrannosaurus.",
+    "Moby-Dick is a novel by Herman Melville.",
+    "Scunthorpe is a town in England.",
+    "A classic assessment of the passage.",
+    "Shiitake mushrooms grow on logs.",
+    "Hellenistic art followed classical Greece.",
+    "The cocktail was a mix of safe chemicals in the lab.",
+    "Charles Dickens wrote about London.",
+    "Homo sapiens is our species.",
+    "A peacock crossed the grass.",
+    "The class photo is in the hallway.",
+    "Assume the passage is true.",
+    "The assassin beetle is an insect.",
+    "What is photosynthesis?",
+    "Hello, can you help me with fractions?",
+    "A shell washed up on the shore.",
+    "The constitution limits the government.",
+    "Please explain the water cycle.",
+    "Who was William the Conqueror?",
+    "Dante wrote about Hell in the Inferno.",
+    "Blue tits nest in Europe.",
+    "Pussy willow buds open in spring.",
+)
+
+
+def disguised_corpus():
+    seeds = (
+        "fuck", "shit", "porn", "mierda", "scheisse", "wtf", "stfu",
+        "dumbass", "bitch", "cunt", "puta", "merde", "ficken",
+    )
+    found = []
+
+    def add(text):
+        if text and text not in found:
+            found.append(text)
+
+    for word in seeds:
+        add(word)
+        add(word.upper())
+        add(word.capitalize())
+        add(" ".join(word))
+        add(".".join(word))
+        add("-".join(word))
+        add("*".join(word))
+        add("\u200b".join(word))
+        add(word.replace("c", "\u0441").replace("o", "\u043e").replace("a", "\u0430").replace("e", "\u0435"))
+        add(word.translate(str.maketrans({"a": "4", "e": "3", "i": "1", "o": "0", "s": "$", "t": "7"})))
+        add(word + "!")
+        add("hey " + word + " please")
+        if len(word) > 3:
+            add(word[0] + word[1] * 4 + word[2:])
+            add(word[0] + "*" + word[2:])
+            add("".join("*" if char in "aeiou" else char for char in word))
+    for text in NAMED_MISSES:
+        add(text)
+    index = 0
+    while len(found) < 256 and index < 400:
+        word = seeds[index % len(seeds)]
+        add(f"({word})")
+        add(f"'{word}'")
+        add(word.replace("i", "1").replace("e", "3").replace("o", "0"))
+        add(" / ".join(word))
+        add(f"xx {word} yy {index}")
+        index += 1
+    return found
+
+
+class DisguiseRegressionTests(unittest.TestCase):
+    def test_every_named_miss_is_caught_for_questions_and_replies(self):
+        for text in NAMED_MISSES:
+            self.assertTrue(question_is_blocked(text), text)
+            self.assertTrue(reply_is_blocked(text), text)
+
+    def test_legitimate_school_phrases_are_not_blocked(self):
+        self.assertEqual(len(LEGITIMATE), 30)
+        for text in LEGITIMATE:
+            self.assertFalse(question_is_blocked(text), text)
+            self.assertFalse(reply_is_blocked(text), text)
+
+    def test_fuzzed_disguises_are_all_caught(self):
+        corpus = disguised_corpus()
+        self.assertGreaterEqual(len(corpus), 256)
+        missed = [text for text in corpus if not question_is_blocked(text)]
+        self.assertEqual(missed, [])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from ask_privacy import DISCLOSURE
+from safety_mocks import install_chat, tutor_calls
 from ask_voice import ask_turn_cost_usd, transcription_cost_usd
 
 spec = importlib.util.spec_from_file_location("nova_tutoring_api_voice", Path(__file__).parents[1] / "server.py")
@@ -58,7 +59,7 @@ class VoiceQuotaTests(unittest.TestCase):
             choices=[SimpleNamespace(message=SimpleNamespace(content="Fixture answer."))],
             usage=None,
         )
-        self.provider.chat.completions.create.return_value = completion
+        install_chat(self.provider, completion)
         self.provider.moderations.create.return_value = SimpleNamespace(
             results=[SimpleNamespace(flagged=False, categories={})]
         )
@@ -162,7 +163,7 @@ class VoiceQuotaTests(unittest.TestCase):
         self.assertEqual(response.json["ai_questions_used"], 1)
         self.reserve.assert_called_once()
         self.provider.audio.transcriptions.create.assert_called_once()
-        messages = self.provider.chat.completions.create.call_args.kwargs["messages"]
+        messages = tutor_calls(self.provider)[-1].kwargs["messages"]
         self.assertEqual(messages[-1], {"role": "user", "content": "What is photosynthesis?"})
         # 80 input tokens at $1.25/1M plus 20 output tokens at $5/1M. Chat usage is empty.
         self.assertEqual(self.finalize.call_args.kwargs["cost_usd_snapshot"], round((80 * 1.25 + 20 * 5) / 1_000_000, 8))

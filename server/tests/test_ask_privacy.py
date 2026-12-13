@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from ask_privacy import DISCLOSURE
+from safety_mocks import install_chat, tutor_calls
 
 spec = importlib.util.spec_from_file_location("nova_tutoring_api", Path(__file__).parents[1] / "server.py")
 api = importlib.util.module_from_spec(spec)
@@ -41,7 +42,7 @@ class AskPrivacyTests(unittest.TestCase):
         self.db.delete.side_effect = remove
         self.provider = stack.enter_context(patch.object(api, "openai_client"))
         completion = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Fixture answer."))], usage=None)
-        self.provider.chat.completions.create.return_value = completion
+        install_chat(self.provider, completion)
         self.provider.moderations.create.return_value = SimpleNamespace(
             results=[SimpleNamespace(flagged=False, categories={})]
         )
@@ -91,7 +92,7 @@ class AskPrivacyTests(unittest.TestCase):
             response = self.client.post(path, headers=self.auth, json=self.body)
             self.assertEqual(response.status_code, 200, response.json)
             self.assertEqual(response.json["answer"], "Fixture answer.")
-        self.assertEqual(self.provider.chat.completions.create.call_count, 2)
+        self.assertEqual(len(tutor_calls(self.provider)), 2)
         self.assertEqual(self.save.call_count, 2)
         self.assertTrue(all(call.kwargs["json"]["p_owner"] == "owner-a" for call in self.save.call_args_list))
         self.account["app_metadata"] = {}
@@ -99,7 +100,7 @@ class AskPrivacyTests(unittest.TestCase):
         self.assertEqual(self.rows, {"other": DISCLOSURE})
         self.account["app_metadata"] = {"nova_ai_eligible": True}
         self.assertEqual(self.client.post("/api/ask", headers=self.auth, json=self.body).status_code, 403)
-        self.assertEqual(self.provider.chat.completions.create.call_count, 2)
+        self.assertEqual(len(tutor_calls(self.provider)), 2)
 
     def test_withdrawal_during_request_releases_quota_and_stops_compaction(self):
         self.rows["owner-a"] = DISCLOSURE

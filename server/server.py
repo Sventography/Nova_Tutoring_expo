@@ -41,13 +41,20 @@ from ask_voice import (
 )
 from child_safety import (
   CHILD_SAFE_SYSTEM_RULE,
+  MASKED_HISTORY,
+  MASKED_TRANSCRIPT,
   QUESTION_REDIRECT,
   REPLY_FALLBACK,
+  SELF_HARM_REPLY,
   STRICT_REGENERATION_INSTRUCTION,
   UNCHECKED_FALLBACK,
+  SafetyClock,
   child_safety_enabled,
   log_safety_decision,
-  screen_text,
+  mask_saved_message,
+  reply_is_blocked,
+  screen_question,
+  screen_reply,
 )
 from archive_completion import register_archive_routes
 from wallet_routes import register_wallet_routes
@@ -1002,6 +1009,13 @@ def fetch_memory_messages(user_id: str, memory_limit: int):
     # The query selects the newest rows. Reverse them so the model receives
     # the conversation in chronological order.
     rows.reverse()
+
+    for row in rows:
+      if isinstance(row, dict) and isinstance(row.get("content"), str):
+        row["content"] = mask_saved_message(
+          str(row.get("role") or ""),
+          row["content"],
+        )
 
     return rows
   except Exception as e:
@@ -2479,39 +2493,46 @@ _PROVIDER_SECRET = re.compile(
 )
 
 
-def _child_safety_body(answer, *, voice_turn, question):
+def _child_safety_body(answer, *, voice_turn):
   body = {
     "ok": True,
     "answer": answer,
     "model": OPENAI_MODEL,
   }
+  # A blocked voice turn must not echo the raw transcript.
   if voice_turn:
-    body["transcript"] = question
+    body["transcript"] = MASKED_TRANSCRIPT
     body["input_channel"] = "voice"
   return body
+
+
+def _question_block(verdict):
+  if verdict.self_harm:
+    return "self_harm", SELF_HARM_REPLY, "child_safety_self_harm"
+  if verdict.profane or verdict.moderation_flagged:
+    return "redirect", QUESTION_REDIRECT, "child_safety_question"
+  if verdict.moderation_unavailable:
+    return "unchecked", UNCHECKED_FALLBACK, "child_safety_unchecked"
+  return None
 
 
 def _blocked_question_response(
   question,
   *,
   voice_turn,
+  clock,
   quota_is_guest=False,
   quota_request_id=None,
 ):
-  # Obvious profanity or a moderation flag becomes a gentle redirect.
+  # Always-block words and kid-level moderation scores redirect.
+  # A context word alone does not. Self-harm gets a fixed caring reply.
   # If moderation cannot be completed, do not generate an unchecked reply.
-  verdict = screen_text(openai_client, question)
-  if verdict.profane or verdict.moderation_flagged:
-    outcome = "redirect"
-    answer = QUESTION_REDIRECT
-    error_code = "child_safety_question"
-  elif verdict.moderation_unavailable:
-    outcome = "unchecked"
-    answer = UNCHECKED_FALLBACK
-    error_code = "child_safety_unchecked"
-  else:
+  verdict = screen_question(openai_client, question, clock)
+  blocked = _question_block(verdict)
+  if blocked is None:
     return None
 
+  outcome, answer, error_code = blocked
   log_safety_decision("question", outcome, verdict)
   if quota_request_id:
     _release_reserved_ask(
@@ -2523,9 +2544,19 @@ def _blocked_question_response(
     _child_safety_body(
       answer,
       voice_turn=voice_turn,
-      question=question,
     )
   )
+
+
+def _reply_replacement(verdict):
+  """Caring reply, safe fallback, or None when the reply can be shown."""
+  if verdict.allowed:
+    return None
+  if verdict.self_harm:
+    return SELF_HARM_REPLY, True
+  if verdict.profane or verdict.moderation_flagged or verdict.classifier_blocked:
+    return REPLY_FALLBACK, False
+  return UNCHECKED_FALLBACK, True
 
 
 def _enforce_child_safe_reply(
@@ -2534,17 +2565,21 @@ def _enforce_child_safe_reply(
   completion,
   temperature,
   user_id,
+  clock,
 ):
   """Return answer, completion, regen completion, and whether to drop quota.
 
   A flagged reply is regenerated once. A reply that cannot be checked is
-  replaced with the fallback and must not be returned.
+  replaced with the fallback and must not be returned. Self-harm uses the
+  fixed caring reply.
   """
-  verdict = screen_text(openai_client, answer)
+  verdict = screen_reply(openai_client, answer, clock, model=OPENAI_MODEL)
   if verdict.allowed:
     return answer, completion, None, False
-
-  if not verdict.profane and not verdict.moderation_flagged:
+  if verdict.self_harm:
+    log_safety_decision("reply", "self_harm", verdict)
+    return SELF_HARM_REPLY, completion, None, True
+  if not (verdict.profane or verdict.moderation_flagged or verdict.classifier_blocked):
     log_safety_decision("reply", "unchecked", verdict)
     return UNCHECKED_FALLBACK, completion, None, True
 
@@ -2579,15 +2614,24 @@ def _enforce_child_safe_reply(
     log_safety_decision("reply_retry", "fallback", verdict)
     return REPLY_FALLBACK, completion, regen, False
 
-  verdict2 = screen_text(openai_client, regen_answer)
+  verdict2 = screen_reply(openai_client, regen_answer, clock, model=OPENAI_MODEL)
   if verdict2.allowed:
     return regen_answer, completion, regen, False
-  if verdict2.profane or verdict2.moderation_flagged:
-    log_safety_decision("reply_retry", "fallback", verdict2)
-    return REPLY_FALLBACK, completion, regen, False
-
-  log_safety_decision("reply_retry", "unchecked", verdict2)
-  return UNCHECKED_FALLBACK, completion, regen, True
+  if verdict2.self_harm:
+    log_safety_decision("reply_retry", "self_harm", verdict2)
+    return SELF_HARM_REPLY, completion, regen, True
+  replacement = _reply_replacement(verdict2)
+  if replacement is None:
+    return regen_answer, completion, regen, False
+  answer_text, release = replacement
+  log_safety_decision(
+    "reply_retry",
+    "unchecked" if release and not verdict2.self_harm and not (
+      verdict2.profane or verdict2.moderation_flagged or verdict2.classifier_blocked
+    ) else "fallback",
+    verdict2,
+  )
+  return answer_text, completion, regen, release
 
 
 def _provider_error_message(error):
@@ -2836,6 +2880,8 @@ def _ask_logic():
   ]
 
   if memory_summary:
+    if reply_is_blocked(memory_summary):
+      memory_summary = MASKED_HISTORY
     messages.append({
       "role": "system",
       "content": (
@@ -3023,10 +3069,12 @@ def _ask_logic():
           error="We couldn't hear a question. Try again, or type it.",
         ), 400
 
+    safety_clock = SafetyClock()
     if child_safety_enabled():
       blocked = _blocked_question_response(
         question,
         voice_turn=voice_turn,
+        clock=safety_clock,
         quota_is_guest=quota_is_guest,
         quota_request_id=quota_request_id,
       )
@@ -3111,6 +3159,7 @@ def _ask_logic():
         completion,
         personality_temperature,
         user_id,
+        safety_clock,
       )
       if answer != original_answer:
         nova_intrusion = False
@@ -3118,13 +3167,12 @@ def _ask_logic():
         _release_reserved_ask(
           quota_is_guest,
           quota_request_id,
-          "child_safety_unchecked",
+          "child_safety_self_harm" if answer == SELF_HARM_REPLY else "child_safety_unchecked",
         )
         return jsonify(
           _child_safety_body(
             answer,
             voice_turn=voice_turn,
-            question=question,
           )
         )
 
@@ -3531,6 +3579,14 @@ def ask_transcribe():
       code="VOICE_TRANSCRIPT_FAILED",
       error="We couldn't hear a question. Try again, or type it.",
     ), 400
+  verdict = screen_question(openai_client, question, SafetyClock())
+  blocked = _question_block(verdict)
+  if blocked is not None:
+    outcome, answer, _error_code = blocked
+    log_safety_decision("transcript", outcome, verdict)
+    # The raw words stay on the server. The app shows the mask, and
+    # safety_answer is the reply so a follow-up ask is unnecessary.
+    return jsonify(ok=True, transcript=MASKED_TRANSCRIPT, safety_answer=answer)
   return jsonify(ok=True, transcript=question)
 
 # -------------------------------------------------

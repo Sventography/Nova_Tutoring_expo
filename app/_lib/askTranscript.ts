@@ -1,3 +1,4 @@
+import { maskShownAskText } from "./childSafetyText";
 import { contentCacheKey, deleteContent, readContent, writeContent } from "./deviceCache";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -23,7 +24,7 @@ function compact(messages: AskTranscriptMessage[]): AskTranscriptMessage[] {
   for (const message of messages.slice(-MAX_MESSAGES)) {
     if (!message || typeof message.id !== "string" || typeof message.text !== "string") continue;
     if (message.role !== "user" && message.role !== "assistant" && message.role !== "system") continue;
-    const text = message.text.slice(0, MAX_TEXT);
+    const text = maskShownAskText(message.role, message.text.slice(0, MAX_TEXT));
     if (!text.trim()) continue;
     kept.push({
       id: message.id.slice(0, 80),
