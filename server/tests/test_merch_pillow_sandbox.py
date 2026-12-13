@@ -135,12 +135,21 @@ class PillowCatalogTests(unittest.TestCase):
         self.assertEqual(seeded[("pillow_lunis", "")], 19123)
         self.assertIn(f'"pillow_character": "{PRODUCT_ID}"', products)
         self.assertIn("txcd_99999999", products)
-        migration = (
-            ROOT / "supabase" / "migrations" / "20261213203000_merch_pillow_checkout_prices.sql"
-        ).read_text()
+        held = ROOT / "supabase" / "pending-review" / "20261213203000_merch_pillow_checkout_prices.sql"
+        self.assertFalse(
+            (ROOT / "supabase" / "migrations" / held.name).exists(),
+            "pending SQL must stay out of supabase/migrations",
+        )
+        migration = held.read_text()
+        readme = (held.parent / "README.md").read_text()
         self.assertIn("UNAPPLIED", migration)
         self.assertIn("Compare it with the live", migration)
         self.assertNotIn("MERCH_CHECKOUT_ENABLED=true", migration)
+        self.assertIn("nova_merch_quote_for_user", readme)
+        self.assertIn("merch_catalog", readme)
+        self.assertIn("lines 72-76", readme)
+        self.assertIn("lines 109 and 144", readme)
+        self.assertIn("75%", readme)
         for cents in (5500, 5900, 6900):
             self.assertIn(str(cents), migration)
         self.assertIn("plushie_%", migration)

@@ -44,6 +44,13 @@ assert.match(shop, /pagingEnabled/);
 assert.match(shop, /merchCheckoutEnabled !== true/);
 assert.match(shop, /Illustration, final product may vary/);
 assert.match(shop, /galleryRef\.current\?\.scrollTo/);
+assert.match(shop, /hitSlop=\{19\}/);
+{
+  const dot = shop.match(/hitSlop=\{(\d+)\}[\s\S]{0,180}width: 7,/);
+  assert.ok(dot, "gallery dot hit slop");
+  const target = 7 + Number(dot[1]) * 2;
+  assert.ok(target >= 44, "gallery dot tap target is " + target + "pt");
+}
 assert.match(text("app/components/SizeSelector.tsx"), /accessibilityRole="button"/);
 assert.match(text("app/components/SizeSelector.tsx"), /accessibilityState=\{\{ selected, disabled: false \}\}/);
 assert.equal(catalogArt.includes("pillow_nova.png"), false);

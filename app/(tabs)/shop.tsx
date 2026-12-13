@@ -1376,7 +1376,7 @@ function ItemDetailModal({
                           galleryRef.current?.scrollTo({ x: index * galleryWidth, animated: true });
                         }
                       }}
-                      hitSlop={8}
+                      hitSlop={19}
                       style={{
                         width: 7,
                         height: 7,
