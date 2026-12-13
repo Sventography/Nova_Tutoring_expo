@@ -44,8 +44,12 @@ create table if not exists public.apple_one_time_transactions (
   revoked_at timestamptz,
 
   -- Coins Apple refunded that were already spent. Balance never goes below 0.
+  -- Later coin grants pay this down before any coins are added.
   coin_debt integer not null default 0
     check (coin_debt >= 0),
+
+  -- Apple signedDate of the last refund state change applied to this row.
+  state_signed_at timestamptz,
 
   created_at timestamptz not null default now()
 );
@@ -57,6 +61,9 @@ alter table public.apple_one_time_transactions
 alter table public.apple_one_time_transactions
   add column if not exists coin_debt integer not null default 0
   check (coin_debt >= 0);
+
+alter table public.apple_one_time_transactions
+  add column if not exists state_signed_at timestamptz;
 
 -- A non-consumable Apple purchase has one original transaction. A second
 -- transaction id for that same purchase must not grant the item again.
@@ -118,6 +125,11 @@ declare
   v_existing_user uuid;
   v_existing_product text;
   v_existing_kind text;
+  v_existing_revoked timestamptz;
+  v_credit bigint := 0;
+  v_debt_paid bigint := 0;
+  v_slice bigint;
+  v_debt_row record;
 begin
   if p_user_id is null
      or p_transaction_id is null
@@ -198,14 +210,14 @@ begin
     );
   exception
     when unique_violation then
-      select user_id, product_id, kind
-      into v_existing_user, v_existing_product, v_existing_kind
+      select user_id, product_id, kind, revoked_at
+      into v_existing_user, v_existing_product, v_existing_kind, v_existing_revoked
       from public.apple_one_time_transactions
       where transaction_id = p_transaction_id;
 
       if not found then
-        select user_id, product_id, kind
-        into v_existing_user, v_existing_product, v_existing_kind
+        select user_id, product_id, kind, revoked_at
+        into v_existing_user, v_existing_product, v_existing_kind, v_existing_revoked
         from public.apple_one_time_transactions
         where kind = 'non_consumable'
           and original_transaction_id = p_original_transaction_id
@@ -215,10 +227,18 @@ begin
       if v_existing_user = p_user_id
          and v_existing_product = p_product_id
          and v_existing_kind = p_kind then
+        -- Apple's current transaction has no revocation, or this grant
+        -- would not have been called. Put a refunded row back.
+        if v_existing_revoked is not null then
+          return public.nova_apply_apple_one_time_revocation(
+            p_transaction_id, false, null
+          );
+        end if;
         return jsonb_build_object(
           'status', 'replay',
           'balance', v_balance,
           'coins', 0,
+          'debt_paid', 0,
           'item_ids', to_jsonb(p_item_ids),
           'product_id', p_product_id
         );
@@ -233,11 +253,29 @@ begin
       );
   end;
 
-  if p_coins > 0 then
-    if v_balance > 9223372036854775807 - p_coins then
+  v_credit := coalesce(p_coins, 0);
+  if v_credit > 0 then
+    for v_debt_row in
+      select transaction_id, coin_debt
+      from public.apple_one_time_transactions
+      where user_id = p_user_id
+        and coin_debt > 0
+        and transaction_id <> p_transaction_id
+      order by created_at, transaction_id
+      for update
+    loop
+      exit when v_credit <= 0;
+      v_slice := least(v_debt_row.coin_debt::bigint, v_credit);
+      update public.apple_one_time_transactions
+      set coin_debt = coin_debt - v_slice::integer
+      where transaction_id = v_debt_row.transaction_id;
+      v_credit := v_credit - v_slice;
+      v_debt_paid := v_debt_paid + v_slice;
+    end loop;
+    if v_balance > 9223372036854775807 - v_credit then
       raise exception 'Coin balance overflow';
     end if;
-    v_balance := v_balance + p_coins;
+    v_balance := v_balance + v_credit;
   end if;
 
   foreach v_item in array p_item_ids loop
@@ -325,7 +363,8 @@ begin
   return jsonb_build_object(
     'status', 'granted',
     'balance', v_balance,
-    'coins', p_coins,
+    'coins', v_credit,
+    'debt_paid', v_debt_paid,
     'item_ids', to_jsonb(p_item_ids),
     'product_id', p_product_id
   );
@@ -342,9 +381,13 @@ grant execute on function public.nova_grant_apple_one_time_purchase(
 
 -- REFUND claws back one ledger row. REFUND_REVERSED grants that same row again.
 -- A second call with the same revoked flag does not move coins or items.
+-- An older signedDate than the last applied state change is ignored.
+drop function if exists public.nova_apply_apple_one_time_revocation(text, boolean);
+
 create or replace function public.nova_apply_apple_one_time_revocation(
   p_transaction_id text,
-  p_revoked boolean
+  p_revoked boolean,
+  p_signed_at timestamptz
 ) returns jsonb
 language plpgsql
 security definer
@@ -357,6 +400,8 @@ declare
   v_items text[];
   v_debt integer;
   v_revoked_at timestamptz;
+  v_state_signed_at timestamptz;
+  v_keep boolean;
   v_balance bigint;
   v_purchases jsonb;
   v_memory_limit integer;
@@ -405,14 +450,34 @@ begin
     raise exception 'Profile required';
   end if;
 
-  select product_id, coins, item_ids, coin_debt, revoked_at
-  into v_product, v_coins, v_items, v_debt, v_revoked_at
+  select product_id, coins, item_ids, coin_debt, revoked_at, state_signed_at
+  into v_product, v_coins, v_items, v_debt, v_revoked_at, v_state_signed_at
   from public.apple_one_time_transactions
   where transaction_id = p_transaction_id
   for update;
 
+  if p_signed_at is not null
+     and v_state_signed_at is not null
+     and p_signed_at <= v_state_signed_at then
+    return jsonb_build_object(
+      'status', 'stale',
+      'balance', v_balance,
+      'coins', 0,
+      'coin_debt', v_debt,
+      'item_ids', to_jsonb(v_items),
+      'product_id', v_product,
+      'user_id', v_user
+    );
+  end if;
+
   if (p_revoked and v_revoked_at is not null)
      or (not p_revoked and v_revoked_at is null) then
+    if p_signed_at is not null
+       and (v_state_signed_at is null or p_signed_at > v_state_signed_at) then
+      update public.apple_one_time_transactions
+      set state_signed_at = p_signed_at
+      where transaction_id = p_transaction_id;
+    end if;
     return jsonb_build_object(
       'status', 'replay',
       'balance', v_balance,
@@ -439,6 +504,21 @@ begin
   end if;
 
   foreach v_item in array coalesce(v_items, '{}') loop
+    if p_revoked then
+      select exists (
+        select 1
+        from public.apple_one_time_transactions other
+        where other.user_id = v_user
+          and other.transaction_id <> p_transaction_id
+          and other.revoked_at is null
+          and v_item = any (other.item_ids)
+      )
+      into v_keep;
+      if v_keep then
+        continue;
+      end if;
+    end if;
+
     if v_item like 'ask_memory_tier%' then
       v_touch_memory := true;
     end if;
@@ -544,7 +624,8 @@ begin
 
   update public.apple_one_time_transactions
   set revoked_at = case when p_revoked then now() else null end,
-      coin_debt = v_debt
+      coin_debt = v_debt,
+      state_signed_at = coalesce(p_signed_at, state_signed_at)
   where transaction_id = p_transaction_id;
 
   update public.profiles
@@ -573,10 +654,10 @@ begin
 end;
 $$;
 
-revoke all on function public.nova_apply_apple_one_time_revocation(text, boolean)
+revoke all on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz)
 from public, anon, authenticated;
 
-grant execute on function public.nova_apply_apple_one_time_revocation(text, boolean)
+grant execute on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz)
 to service_role;
 
 commit;

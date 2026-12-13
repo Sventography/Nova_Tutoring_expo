@@ -2190,6 +2190,9 @@ def register_apple_subscription_routes(
             notification_type=notification_type,
             product_id=product_id,
             transaction_id=transaction_id,
+            signed_at=_utc_iso_from_ms(
+              signed_ms
+            ),
           )
         except Exception as error:
           print(

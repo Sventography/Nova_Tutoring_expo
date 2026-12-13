@@ -334,7 +334,7 @@ def _grant_purchase(
     )
     payload = _read_rpc_object(response, "nova_grant_apple_one_time_purchase")
     status = _text(payload.get("status"))
-    if status not in {"granted", "replay", "conflict"}:
+    if status not in {"granted", "replay", "conflict", "restored", "revoked"}:
         raise RuntimeError("Apple purchase grant returned an unexpected status")
     return payload
 
@@ -352,19 +352,28 @@ def apply_one_time_refund_notification(
     notification_type: str,
     product_id: str,
     transaction_id: str,
+    signed_at: str | None = None,
 ) -> dict[str, Any] | None:
     """Claw back or restore one ledger row from an App Store refund notification.
 
     Returns None when the notification is not a one-time refund, so subscription
-    handling can keep its existing path. Repeated notifications are idempotent:
-    the database returns status "replay" and does not move coins or items again.
+    handling can keep its existing path. A signedDate older than the last
+    applied change is ignored. A malformed transaction id is ignored without
+    asking Apple to retry.
     """
     if product_id not in ONE_TIME_PRODUCTS:
         return None
     if notification_type not in REFUND_REVOKED:
         return None
     if not TRANSACTION_ID.fullmatch(_text(transaction_id)):
-        raise ValueError("Invalid transaction")
+        print(
+            "[apple-purchases] refund notification ignored",
+            {
+                "notification_type": notification_type,
+                "reason": "malformed_transaction_id",
+            },
+        )
+        return {"status": "ignored"}
     if not (supabase_url and service_role_key):
         raise RuntimeError("Purchase storage is not configured.")
 
@@ -374,12 +383,13 @@ def apply_one_time_refund_notification(
         json={
             "p_transaction_id": _text(transaction_id),
             "p_revoked": REFUND_REVOKED[notification_type],
+            "p_signed_at": signed_at,
         },
         timeout=15,
     )
     payload = _read_rpc_object(response, "nova_apply_apple_one_time_revocation")
     status = _text(payload.get("status"))
-    if status not in {"revoked", "restored", "replay", "missing"}:
+    if status not in {"revoked", "restored", "replay", "missing", "stale", "ignored"}:
         raise RuntimeError("Apple revocation returned an unexpected status")
     return payload
 
@@ -519,6 +529,21 @@ def register_apple_one_time_purchase_routes(
                 "Product mismatch",
                 "Unsupported ownership",
             } else 400
+            if message == "Revoked transaction":
+                return _json(
+                    {
+                        "ok": False,
+                        "status": "revoked",
+                        "permanent": False,
+                        "error": (
+                            "Apple refunded this purchase, so it is not on "
+                            "your Nova account. If Apple reverses the refund, "
+                            "restore purchases to add it back. You do not need "
+                            "to buy it again."
+                        ),
+                    },
+                    409,
+                )
             public = {
                 "Account mismatch":
                     "This purchase could not be linked to the signed-in Nova account.",
@@ -587,7 +612,26 @@ def register_apple_one_time_purchase_routes(
                 409,
             )
 
+        if saved.get("status") == "revoked":
+            return _json(
+                {
+                    "ok": False,
+                    "status": "revoked",
+                    "permanent": False,
+                    "error": (
+                        "Apple refunded this purchase, so it is not on "
+                        "your Nova account. If Apple reverses the refund, "
+                        "restore purchases to add it back. You do not need "
+                        "to buy it again."
+                    ),
+                },
+                409,
+            )
+
         already_granted = saved.get("status") == "replay"
+        net_coins = saved.get("coins")
+        if already_granted or net_coins is None:
+            net_coins = 0 if already_granted else grant.coins
         print(
             "[apple-purchases] verified:",
             {
@@ -607,7 +651,9 @@ def register_apple_one_time_purchase_routes(
                 "restored": restore,
                 "product_id": grant.product_id,
                 "kind": grant.kind,
-                "coins": 0 if already_granted else grant.coins,
+                "status": saved.get("status"),
+                "coins": net_coins,
+                "debt_paid": saved.get("debt_paid") or 0,
                 "item_ids": list(grant.item_ids),
                 "balance": saved.get("balance"),
                 "environment": grant.environment,

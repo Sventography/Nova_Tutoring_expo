@@ -2817,6 +2817,16 @@ function ShopCatalog() {
         restore: restored && !isConsumableOneTimeProduct(productId),
       });
       await Promise.all([refreshCoins(), reload()]);
+      if (verification?.status === "revoked") {
+        if (!restored) {
+          Alert.alert(
+            "Purchase refunded",
+            "Apple refunded this purchase, so it is not on your Nova account. If Apple reverses the refund, restore purchases to add it back."
+          );
+        }
+        clearIapPurchasePendingState();
+        return false;
+      }
       try {
         await getStoreKit().finishTransaction({
           purchase,
@@ -2827,13 +2837,19 @@ function ShopCatalog() {
       }
       if (!restored) {
         const coins = Number(verification?.coins || 0);
+        const debtPaid = Number(verification?.debt_paid || 0);
+        const message = verification?.already_granted
+          ? "This Apple purchase is already on your Nova account."
+          : debtPaid > 0 && coins <= 0
+            ? "These coins paid down a refund balance, so your coin total is unchanged."
+            : debtPaid > 0
+              ? `${coins.toLocaleString()} Nova Coins were added. ${debtPaid.toLocaleString()} paid down a refund balance.`
+              : coins > 0
+                ? `${coins.toLocaleString()} Nova Coins were added to your account.`
+                : "This item is now on your Nova account.";
         Alert.alert(
           verification?.already_granted ? "Already purchased" : "Purchase complete",
-          verification?.already_granted
-            ? "This Apple purchase is already on your Nova account."
-            : coins > 0
-              ? `${coins.toLocaleString()} Nova Coins were added to your account.`
-              : "This item is now on your Nova account."
+          message
         );
       }
       clearIapPurchasePendingState();

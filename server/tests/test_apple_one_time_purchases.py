@@ -338,7 +338,10 @@ class OneTimePurchaseRouteTests(unittest.TestCase):
             "/api/apple-purchases/verify",
             json={"transaction_id": "123", "product_id": "coins_1000"},
         )
-        self.assertEqual(revoked.status_code, 400)
+        self.assertEqual(revoked.status_code, 409)
+        self.assertEqual(revoked.json["status"], "revoked")
+        self.assertFalse(revoked.json["permanent"])
+        self.assertIn("refund", revoked.json["error"].lower())
         self.assertEqual(self.client(token=None).post(
             "/api/apple-purchases/verify",
             json={"transaction_id": "123", "product_id": "coins_1000"},
@@ -421,11 +424,13 @@ class OneTimeRefundTests(unittest.TestCase):
                 notification_type="REFUND",
                 product_id="coins_1000",
                 transaction_id="123",
+                signed_at="2026-01-02T00:00:00+00:00",
             )
             self.assertEqual(first["status"], "revoked")
             self.assertEqual(rpc.call_args.kwargs["json"], {
                 "p_transaction_id": "123",
                 "p_revoked": True,
+                "p_signed_at": "2026-01-02T00:00:00+00:00",
             })
             self.assertNotIn("Prefer", rpc.call_args.kwargs["headers"])
             rpc.return_value.text = '{"status":"replay"}'
@@ -469,6 +474,25 @@ class OneTimeRefundTests(unittest.TestCase):
                 transaction_id="123",
             ))
             rpc.assert_not_called()
+
+    def test_malformed_refund_id_is_acknowledged_without_pii(self):
+        import contextlib
+        import io
+        from apple_one_time_purchases import apply_one_time_refund_notification
+        bad = "refund-id-not-numeric"
+        log = io.StringIO()
+        with patch("apple_one_time_purchases.requests.post") as rpc:
+            with contextlib.redirect_stdout(log):
+                result = apply_one_time_refund_notification(
+                    supabase_url="https://example.supabase.co",
+                    service_role_key="service-role",
+                    notification_type="REFUND",
+                    product_id="coins_1000",
+                    transaction_id=bad,
+                )
+        self.assertEqual(result["status"], "ignored")
+        rpc.assert_not_called()
+        self.assertNotIn(bad, log.getvalue())
         handler = (
             Path(__file__).resolve().parents[1] / "apple_subscriptions.py"
         ).read_text()
