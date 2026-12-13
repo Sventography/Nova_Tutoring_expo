@@ -137,7 +137,7 @@ begin
    if found then
     v_receipt:=public.nova_wallet_record(p_user_id,'verified_quiz:'||q.id::text,'verified_quiz',5);
     if v_receipt->>'status'<>'applied' then raise exception 'Quiz ledger inconsistency'; end if;
-    v_coins:=5; v_balance:=(v_receipt->>'balance')::bigint;
+    v_coins:=coalesce((v_receipt->>'net_coins')::integer, 5); v_balance:=(v_receipt->>'balance')::bigint;
    end if;
   end if;
  end if;
@@ -154,7 +154,7 @@ begin
    end if;
   end if;
  end if;
- return jsonb_build_object('status','answered','correct',v_correct,'coins_awarded',v_coins,'perfect_bonus',v_perfect,'balance',v_balance,'next',public.nova_quiz_current(p_user_id,a.id));
+ return jsonb_build_object('status','answered','correct',v_correct,'coins_awarded',v_coins,'debt_paid',coalesce((v_receipt->>'debt_paid')::integer,0),'perfect_bonus',v_perfect,'balance',v_balance,'next',public.nova_quiz_current(p_user_id,a.id));
 end; $$;
 revoke all on function public.nova_claim_quiz_reward(uuid,uuid,uuid,integer) from public,anon,authenticated;
 grant execute on function public.nova_claim_quiz_reward(uuid,uuid,uuid,integer) to service_role;

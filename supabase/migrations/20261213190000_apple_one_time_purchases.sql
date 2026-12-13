@@ -82,6 +82,13 @@ on public.apple_one_time_transactions (
   created_at desc
 );
 
+-- The coin trigger looks here on every balance increase. The partial index
+-- keeps that check cheap, and accounts with no debt do not use it.
+create index if not exists
+  apple_one_time_transactions_open_debt_idx
+on public.apple_one_time_transactions (user_id, created_at, transaction_id)
+where coin_debt > 0;
+
 alter table public.apple_one_time_transactions
   enable row level security;
 
@@ -374,7 +381,9 @@ create or replace function public.nova_apply_apple_one_time_revocation(
   p_transaction_id text,
   p_revoked boolean,
   p_signed_at timestamptz,
-  p_ignore_order boolean default false
+  p_ignore_order boolean default false,
+  p_original_transaction_id text default null,
+  p_product_id text default null
 ) returns jsonb
 language plpgsql
 security definer
@@ -382,6 +391,7 @@ set search_path = ''
 as $$
 declare
   v_user uuid;
+  v_ledger_tx text;
   v_product text;
   v_coins integer;
   v_items text[];
@@ -407,12 +417,27 @@ begin
     raise exception 'Invalid Apple revocation';
   end if;
 
-  select user_id
-  into v_user
+  select transaction_id, user_id
+  into v_ledger_tx, v_user
   from public.apple_one_time_transactions
   where transaction_id = p_transaction_id;
 
-  if not found then
+  if not found
+     and p_original_transaction_id is not null
+     and p_original_transaction_id ~ '^[0-9]{1,64}$' then
+    select transaction_id, user_id
+    into v_ledger_tx, v_user
+    from public.apple_one_time_transactions
+    where original_transaction_id = p_original_transaction_id
+      and (
+        p_product_id is null
+        or product_id = p_product_id
+      )
+    order by created_at desc, transaction_id desc
+    limit 1;
+  end if;
+
+  if v_ledger_tx is null then
     return jsonb_build_object(
       'status', 'missing',
       'balance', 0,
@@ -440,7 +465,7 @@ begin
   select product_id, coins, item_ids, coin_debt, revoked_at, state_signed_at
   into v_product, v_coins, v_items, v_debt, v_revoked_at, v_state_signed_at
   from public.apple_one_time_transactions
-  where transaction_id = p_transaction_id
+  where transaction_id = v_ledger_tx
   for update;
 
   if not coalesce(p_ignore_order, false)
@@ -463,7 +488,7 @@ begin
        and (v_state_signed_at is null or p_signed_at > v_state_signed_at) then
       update public.apple_one_time_transactions
       set state_signed_at = p_signed_at
-      where transaction_id = p_transaction_id;
+      where transaction_id = v_ledger_tx;
     end if;
     return jsonb_build_object(
       'status', 'replay',
@@ -496,7 +521,7 @@ begin
         select 1
         from public.apple_one_time_transactions other
         where other.user_id = v_user
-          and other.transaction_id <> p_transaction_id
+          and other.transaction_id <> v_ledger_tx
           and other.revoked_at is null
           and v_item = any (other.item_ids)
       )
@@ -613,7 +638,7 @@ begin
   set revoked_at = case when p_revoked then now() else null end,
       coin_debt = v_debt,
       state_signed_at = coalesce(p_signed_at, state_signed_at)
-  where transaction_id = p_transaction_id;
+  where transaction_id = v_ledger_tx;
 
   update public.profiles
   set coins = v_balance,
@@ -641,10 +666,10 @@ begin
 end;
 $$;
 
-revoke all on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz, boolean)
+revoke all on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz, boolean, text, text)
 from public, anon, authenticated;
 
-grant execute on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz, boolean)
+grant execute on function public.nova_apply_apple_one_time_revocation(text, boolean, timestamptz, boolean, text, text)
 to service_role;
 
 -- Keeps a server that still calls the two-argument form working if this
@@ -679,10 +704,20 @@ set search_path = ''
 as $$
 declare
   v_increase bigint;
+  v_paid bigint := 0;
   v_row record;
   v_slice bigint;
 begin
+  perform set_config('nova.apple_coin_debt_paid', '0', true);
   if new.coins is null or new.coins <= coalesce(old.coins, 0) then
+    return new;
+  end if;
+  if not exists (
+    select 1
+    from public.apple_one_time_transactions
+    where user_id = new.id
+      and coin_debt > 0
+  ) then
     return new;
   end if;
   v_increase := new.coins - coalesce(old.coins, 0);
@@ -700,7 +735,9 @@ begin
     set coin_debt = coin_debt - v_slice::integer
     where transaction_id = v_row.transaction_id;
     v_increase := v_increase - v_slice;
+    v_paid := v_paid + v_slice;
   end loop;
+  perform set_config('nova.apple_coin_debt_paid', v_paid::text, true);
   new.coins := coalesce(old.coins, 0) + v_increase;
   return new;
 end;
@@ -715,5 +752,43 @@ execute function public.nova_collect_apple_coin_debt();
 
 revoke all on function public.nova_collect_apple_coin_debt()
 from public, anon, authenticated;
+
+-- Earn paths that already go through nova_wallet_record report the coins
+-- that actually landed, plus how many paid refund debt. Skipped when that
+-- recorder is not installed.
+do $$
+begin
+  if to_regprocedure('public.nova_wallet_record(uuid,text,text,bigint)') is null then
+    return;
+  end if;
+  execute $fn$
+    create or replace function public.nova_wallet_record(p_user_id uuid,p_event_key text,p_kind text,p_amount bigint)
+    returns jsonb language plpgsql security invoker set search_path='' as $body$
+    declare v_balance bigint; v_after bigint; v_paid bigint; v_net bigint; v_old public.transactions%rowtype; v_tx uuid;
+    begin
+     if p_user_id is null or p_event_key is null or length(p_event_key) not between 1 and 240 or
+     p_kind is null or p_kind not in ('daily_login','archive_first_twenty','coin_shop','verified_quiz','verified_iap','verified_reward') or
+     p_amount is null or p_amount=0 or p_amount not between -2147483647 and 2147483647 then raise exception 'Invalid wallet event'; end if;
+     select coalesce(coins,0) into v_balance from public.profiles where id=p_user_id for update;
+     if not found then raise exception 'Profile required'; end if;
+     select * into v_old from public.transactions where event_key=p_event_key;
+     if found then
+      if v_old.user_id<>p_user_id or v_old.kind<>p_kind or v_old.amount<>p_amount then raise exception 'Wallet event mismatch'; end if;
+      return jsonb_build_object('status','duplicate','balance',v_balance,'transaction_id',v_old.id,'net_coins',0,'debt_paid',0);
+     end if;
+     if v_balance+p_amount<0 then return jsonb_build_object('status','insufficient','balance',v_balance,'net_coins',0,'debt_paid',0); end if;
+     if v_balance+p_amount>2147483647 then raise exception 'Wallet balance limit'; end if;
+     insert into public.transactions(user_id,event_key,kind,amount,balance_after)
+     values(p_user_id,p_event_key,p_kind,p_amount,v_balance+p_amount) returning id into v_tx;
+     update public.profiles set coins=v_balance+p_amount,updated_at=now() where id=p_user_id returning coins into v_after;
+     v_paid := coalesce(nullif(current_setting('nova.apple_coin_debt_paid', true), '')::bigint, 0);
+     v_net := case when p_amount > 0 then greatest(p_amount - v_paid, 0) else p_amount end;
+     return jsonb_build_object('status','applied','balance',v_after,'transaction_id',v_tx,'net_coins',v_net,'debt_paid',case when p_amount > 0 then least(v_paid, p_amount) else 0 end);
+    end;
+    $body$;
+  $fn$;
+  execute 'revoke all on function public.nova_wallet_record(uuid,text,text,bigint) from public, anon, authenticated';
+  execute 'grant execute on function public.nova_wallet_record(uuid,text,text,bigint) to service_role';
+end $$;
 
 commit;

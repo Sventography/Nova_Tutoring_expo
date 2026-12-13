@@ -2193,6 +2193,8 @@ def register_apple_subscription_routes(
             signed_at=_utc_iso_from_ms(
               signed_ms
             ),
+            original_transaction_id=
+              original_transaction_id,
           )
         except Exception as error:
           print(

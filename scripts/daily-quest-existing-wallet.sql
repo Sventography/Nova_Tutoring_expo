@@ -65,7 +65,7 @@ grant update(coins,updated_at) on public.profiles to service_role;
 
 create or replace function public.nova_wallet_record(p_user_id uuid,p_event_key text,p_kind text,p_amount bigint)
 returns jsonb language plpgsql security invoker set search_path='' as $$
-declare v_balance bigint; v_old public.transactions%rowtype; v_tx uuid;
+declare v_balance bigint; v_after bigint; v_paid bigint; v_net bigint; v_old public.transactions%rowtype; v_tx uuid;
 begin
  if p_user_id is null or p_event_key is null or length(p_event_key) not between 1 and 240 or
  p_kind is null or p_kind not in ('daily_login','archive_first_twenty','coin_shop','verified_quiz','verified_iap','verified_reward') or
@@ -81,8 +81,10 @@ begin
  if v_balance+p_amount>2147483647 then raise exception 'Wallet balance limit'; end if;
  insert into public.transactions(user_id,event_key,kind,amount,balance_after)
  values(p_user_id,p_event_key,p_kind,p_amount,v_balance+p_amount) returning id into v_tx;
- update public.profiles set coins=v_balance+p_amount,updated_at=now() where id=p_user_id;
- return jsonb_build_object('status','applied','balance',v_balance+p_amount,'transaction_id',v_tx);
+ update public.profiles set coins=v_balance+p_amount,updated_at=now() where id=p_user_id returning coins into v_after;
+ v_paid := coalesce(nullif(current_setting('nova.apple_coin_debt_paid', true), '')::bigint, 0);
+ v_net := case when p_amount > 0 then greatest(p_amount - v_paid, 0) else p_amount end;
+ return jsonb_build_object('status','applied','balance',v_after,'transaction_id',v_tx,'net_coins',v_net,'debt_paid',case when p_amount > 0 then least(v_paid, p_amount) else 0 end);
 end; $$;
 revoke all on function public.nova_wallet_record(uuid,text,text,bigint) from public,anon,authenticated;
 grant execute on function public.nova_wallet_record(uuid,text,text,bigint) to service_role;

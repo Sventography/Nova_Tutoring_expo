@@ -344,6 +344,7 @@ async function revokedAlertOnce() {
     refreshCoins: async () => {},
     reload: async () => {},
     clearIapPurchasePendingState() {},
+    rememberRevokedPurchaseAlert: async (_userId, id, current) => { current.add(id); },
     getStoreKit: () => ({
       finishTransaction: async ({purchase}) => finished.push(purchase.productId),
     }),

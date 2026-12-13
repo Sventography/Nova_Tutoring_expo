@@ -34,6 +34,7 @@ type RemoteQuizAward = RemoteQuizStatus & {
   reason?: string;
   base_coins?: number;
   coins_awarded?: number;
+  debt_paid?: number;
 };
 
 export type QuizCoinAwardResult = {
@@ -41,6 +42,7 @@ export type QuizCoinAwardResult = {
   reason: "awarded" | "topic_limit" | "daily_limit" | "duplicate";
   baseCoins: number;
   coinsAwarded: number;
+  debtPaid?: number;
   dailyActualCoinsEarned: number;
   dailyActualCoinLimit: number;
   topicActualCoinsEarned: number;
@@ -264,6 +266,7 @@ export function useQuizCoinEconomy(topicIdInput: string) {
           reason,
           baseCoins: safeNonNegativeInt(row.base_coins),
           coinsAwarded: safeNonNegativeInt(row.coins_awarded),
+          debtPaid: safeNonNegativeInt(row.debt_paid),
           dailyActualCoinsEarned: next.dailyActualCoinsEarned,
           dailyActualCoinLimit: effectiveDailyRegularLimit,
           topicActualCoinsEarned: safeNonNegativeInt(

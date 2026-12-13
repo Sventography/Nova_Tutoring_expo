@@ -93,6 +93,8 @@ def quiz_public(value, nested=False):
         _integer(out["balance"])
         if "perfect_bonus" in out:
             _integer(out["perfect_bonus"])
+        if "debt_paid" in value:
+            out["debt_paid"] = _integer(value["debt_paid"], 0)
         if status == "duplicate" and out["coins_awarded"] != 0:
             raise ValueError("Replay cannot award additional coins")
         if not out["correct"] and (out["coins_awarded"] or out.get("perfect_bonus", 0)):

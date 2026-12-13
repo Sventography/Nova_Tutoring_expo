@@ -41,7 +41,8 @@ const exported={};vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/con
  }});
 function render(){cursor=0;dirty=false;value=exported.DailyQuestsProvider({children:null}).value;while(effects.length)effects.shift()()}
 async function settle(){for(let i=0;i<60;i++){await Promise.resolve();if(dirty)render()}}
-(async()=>{render();await settle();assert.equal(value.quests[0].complete,true);assert.equal(await value.claimQuest('complete_quiz'),20);await settle();assert.equal(local,0);assert.equal(value.quests[0].claimed,true);assert.equal(reply.balance,57);assert.ok(refreshes>=2);
+(async()=>{render();await settle();assert.equal(value.quests[0].complete,true);const claimed = await value.claimQuest('complete_quiz');
+assert.equal(typeof claimed === 'number' ? claimed : claimed.coins, 20);await settle();assert.equal(local,0);assert.equal(value.quests[0].claimed,true);assert.equal(reply.balance,57);assert.ok(refreshes>=2);
 // Local storage never owns account claim state; server rehydrate restores it.
 events.get('progress').forEach(f=>f({type:'quiz_completed'}));await settle();assert.equal(value.quests[0].claimed,true);
 currentOwner='B';render();assert.equal(value.quests[0].claimed,false,'Account switch never displays old server claims before hydration');await settle();assert.equal(calls.at(-1).token,'token-B');

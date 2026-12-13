@@ -100,6 +100,11 @@ import {
   requestOneTimeApplePurchase,
   verifyOneTimeApplePurchaseOnServer,
 } from "../_lib/appleOneTimeIap";
+import { coinCreditNote } from "../_lib/coinCreditNote";
+import {
+  loadRevokedPurchaseAlerts,
+  rememberRevokedPurchaseAlert,
+} from "../_lib/revokedPurchaseAlerts";
 
 const catalog = hydrateShopCatalog(shopCatalog);
 const altImages = hydrateAltImages(shopAltImages);
@@ -2412,6 +2417,13 @@ function ShopCatalog() {
       oneTimeIapEnabledRef.current = enabled;
       setOneTimeIapEnabled(enabled);
     });
+    if (supabaseUserId) {
+      void loadRevokedPurchaseAlerts(String(supabaseUserId)).then((ids) => {
+        if (!cancelled) oneTimeRevokedAlertIdsRef.current = ids;
+      });
+    } else {
+      oneTimeRevokedAlertIdsRef.current = new Set();
+    }
     return () => {
       cancelled = true;
     };
@@ -2829,15 +2841,14 @@ function ShopCatalog() {
       if (!restored) {
         const coins = Number(verification?.coins || 0);
         const debtPaid = Number(verification?.debt_paid || 0);
+        const debtNote = coinCreditNote(coins, debtPaid);
         const message = verification?.already_granted
           ? "This Apple purchase is already on your Nova account."
-          : debtPaid > 0 && coins <= 0
-            ? "These coins paid down a refund balance, so your coin total is unchanged."
-            : debtPaid > 0
-              ? `${coins.toLocaleString()} Nova Coins were added. ${debtPaid.toLocaleString()} paid down a refund balance.`
-              : coins > 0
-                ? `${coins.toLocaleString()} Nova Coins were added to your account.`
-                : "This item is now on your Nova account.";
+          : debtNote
+            ? debtNote
+            : coins > 0
+              ? `${coins.toLocaleString()} Nova Coins were added to your account.`
+              : "This item is now on your Nova account.";
         Alert.alert(
           verification?.already_granted ? "Already purchased" : "Purchase complete",
           message
@@ -2851,7 +2862,13 @@ function ShopCatalog() {
         const seen =
           !!transactionId &&
           oneTimeRevokedAlertIdsRef.current.has(transactionId);
-        if (transactionId) oneTimeRevokedAlertIdsRef.current.add(transactionId);
+        if (transactionId && supabaseUserId) {
+          void rememberRevokedPurchaseAlert(
+            String(supabaseUserId),
+            transactionId,
+            oneTimeRevokedAlertIdsRef.current
+          );
+        }
         if (!restored && !seen) {
           Alert.alert(
             "Purchase refunded",

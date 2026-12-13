@@ -47,6 +47,13 @@ async function check() {
   );
   await db.exec(sql);
 
+  const untouched = await db.query(
+    `update public.profiles set coins = coins + 40 where id = $1 returning coins`,
+    [owner]
+  );
+  assert.equal(Number(untouched.rows[0].coins), 40);
+  await db.query(`update public.profiles set coins = 0 where id = $1`, [owner]);
+
   const pack = await call(
     db,
     `select public.nova_grant_apple_one_time_purchase(
@@ -283,6 +290,18 @@ async function check() {
     `select revoked_at from public.apple_one_time_transactions where transaction_id = '8001'`
   );
   assert.equal(stillRestored.rows[0].revoked_at, null);
+  const refundNewId = await call(
+    db,
+    `select public.nova_apply_apple_one_time_revocation(
+      '8002', true, '2026-07-01T00:00:00Z', false, '8001', 'theme_starry'
+    ) as result`,
+    []
+  );
+  assert.equal(refundNewId.status, "revoked");
+  const originalRow = await db.query(
+    `select revoked_at from public.apple_one_time_transactions where transaction_id = '8001'`
+  );
+  assert.notEqual(originalRow.rows[0].revoked_at, null);
 
   console.log("PASS: one-time Apple purchases collect debt, keep order, and restore grants.");
 }

@@ -353,6 +353,7 @@ def apply_one_time_refund_notification(
     product_id: str,
     transaction_id: str,
     signed_at: str | None = None,
+    original_transaction_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Claw back or restore one ledger row from an App Store refund notification.
 
@@ -377,10 +378,13 @@ def apply_one_time_refund_notification(
     if not (supabase_url and service_role_key):
         raise RuntimeError("Purchase storage is not configured.")
 
+    original = _text(original_transaction_id)
     payload_json = {
         "p_transaction_id": _text(transaction_id),
         "p_revoked": REFUND_REVOKED[notification_type],
         "p_signed_at": signed_at,
+        "p_original_transaction_id": original if TRANSACTION_ID.fullmatch(original) else None,
+        "p_product_id": product_id,
     }
     response = requests.post(
         f"{supabase_url.rstrip('/')}/rest/v1/rpc/nova_apply_apple_one_time_revocation",

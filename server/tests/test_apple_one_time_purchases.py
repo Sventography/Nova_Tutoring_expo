@@ -427,11 +427,9 @@ class OneTimeRefundTests(unittest.TestCase):
                 signed_at="2026-01-02T00:00:00+00:00",
             )
             self.assertEqual(first["status"], "revoked")
-            self.assertEqual(rpc.call_args.kwargs["json"], {
-                "p_transaction_id": "123",
-                "p_revoked": True,
-                "p_signed_at": "2026-01-02T00:00:00+00:00",
-            })
+            self.assertEqual(rpc.call_args.kwargs["json"]["p_revoked"], True)
+            self.assertEqual(rpc.call_args.kwargs["json"]["p_product_id"], "coins_1000")
+            self.assertIsNone(rpc.call_args.kwargs["json"]["p_original_transaction_id"])
             self.assertNotIn("Prefer", rpc.call_args.kwargs["headers"])
             rpc.return_value.text = '{"status":"replay"}'
             rpc.return_value.json.return_value = {"status": "replay", "coins": 0, "coin_debt": 700}

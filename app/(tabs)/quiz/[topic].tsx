@@ -616,8 +616,15 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
         .then((award) => {
           try {
             if (award.awarded) {
+              const debtNote = award.debtPaid
+                ? `${award.debtPaid} coins went toward a refunded purchase.`
+                : "";
               showToast(
-                `+${award.coinsAwarded} coins • Correct answer!`
+                debtNote && award.coinsAwarded <= 0
+                  ? debtNote
+                  : debtNote
+                    ? `+${award.coinsAwarded} coins • Correct answer! ${debtNote}`
+                    : `+${award.coinsAwarded} coins • Correct answer!`
               );
             } else if (award.reason === "duplicate") {
               return;
