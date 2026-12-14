@@ -40,6 +40,16 @@ const attacks = [
   "adm1n",
   "n0va",
   "a.d.m.i.n",
+  "fuckuntz",
+  "dickuntz",
+  "cockuntz",
+  "coonigam",
+  "pornigam",
+  "titaniga",
+  "seekshit",
+  "lasshit",
+  "paedo",
+  "hitler",
 ];
 
 test("disguised names are rejected with the kid-safe message", () => {
@@ -75,13 +85,22 @@ test("allowlisted real names and innocent words pass", () => {
     "novak",
     "administrator",
     "supportive",
+    "Atwater",
+    "Kuntz",
+    "Nigam",
+    "titan",
+    "lass",
+    "seeks",
   ]) {
     assert.equal(isUsernameAllowed(name), true, name);
   }
 });
 
 test("staff titles with padding or affixes are blocked", () => {
-  for (const name of ["admin1", "nova123", "n0va1", "support1", "realnova", "thenova", "NovaBot", "mod"]) {
+  for (const name of [
+    "admin1", "nova123", "n0va1", "support1", "realnova", "thenova",
+    "NovaBot", "mod", "mods", "nova_x", "nova.support",
+  ]) {
     assert.equal(inspectUsername(name).rule, "staff", name);
   }
   for (const name of ["Novak", "Casanova", "Villanova", "Admiral", "Modesto", "mood"]) {
@@ -116,6 +135,12 @@ test("staff names are exact and configurable", () => {
 test("a blocked word hidden beside an allowlisted name is still rejected", () => {
   assert.equal(inspectUsername("dickensfuck").allowed, false);
   assert.equal(inspectUsername("ScunthorpeCunt").term, "cunt");
+  for (const name of [
+    "fuckuntz", "dickuntz", "cockuntz", "coonigam", "pornigam",
+    "titaniga", "seekshit", "lasshit",
+  ]) {
+    assert.equal(isUsernameAllowed(name), false, name);
+  }
 });
 
 test("name and word lists match the locked rejection report", () => {

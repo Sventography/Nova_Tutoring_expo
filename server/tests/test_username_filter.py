@@ -17,6 +17,9 @@ sys.path.insert(0, str(ROOT / "server"))
 from username_filter import (  # noqa: E402
     USERNAME_REJECTED_MESSAGE,
     UsernameRejected,
+    _BLOCKED,
+    _letters_only,
+    candidates,
     ensure_allowed,
     inspect_username,
     is_username_allowed,
@@ -50,6 +53,16 @@ ATTACKS = [
     "adm1n",
     "n0va",
     "a.d.m.i.n",
+    "fuckuntz",
+    "dickuntz",
+    "cockuntz",
+    "coonigam",
+    "pornigam",
+    "titaniga",
+    "seekshit",
+    "lasshit",
+    "paedo",
+    "hitler",
 ]
 ALLOW = [
     "Dickens",
@@ -77,7 +90,21 @@ ALLOW = [
     "supportive",
     "Eric Svenningson",
     "Test Student",
+    "Atwater",
+    "Kuntz",
+    "Nigam",
+    "titan",
+    "lass",
+    "seeks",
 ]
+
+
+def _blocked_without_allowlist(name: str) -> bool:
+    for candidate in candidates(name):
+        for _term, pattern in _BLOCKED:
+            if pattern.search(candidate):
+                return True
+    return False
 
 
 def _lines(name: str) -> list[str]:
@@ -124,7 +151,10 @@ class UsernameFilterTests(unittest.TestCase):
             self.assertTrue(is_username_allowed("admin"))
 
     def test_staff_affixes_and_padding_are_blocked(self):
-        for name in ("admin1", "nova123", "n0va1", "support1", "realnova", "thenova", "NovaBot", "mod", "modd"):
+        for name in (
+            "admin1", "nova123", "n0va1", "support1", "realnova", "thenova",
+            "NovaBot", "mod", "modd", "mods", "nova_x", "nova.support",
+        ):
             self.assertEqual(inspect_username(name)["rule"], "staff", name)
         for name in ("Novak", "Casanova", "Villanova", "Admiral", "Modesto", "mood"):
             self.assertTrue(is_username_allowed(name), name)
@@ -141,6 +171,35 @@ class UsernameFilterTests(unittest.TestCase):
     def test_allowlist_does_not_hide_a_second_blocked_word(self):
         self.assertFalse(inspect_username("dickensfuck")["allowed"])
         self.assertEqual(inspect_username("ScunthorpeCunt")["term"], "cunt")
+        for name in (
+            "fuckuntz", "dickuntz", "cockuntz", "coonigam", "pornigam",
+            "titaniga", "seekshit", "lasshit",
+        ):
+            self.assertFalse(is_username_allowed(name), name)
+
+    def test_allowlist_overlap_has_no_short_bypasses(self):
+        words = json.loads((ROOT / "shared/username_filter_words.json").read_text(encoding="utf-8"))
+        allow_forms = {_letters_only(term) for term in words["allow"]}
+        allow_forms.discard("")
+        blocked_forms = {_letters_only(term) for term in words["blocked"] if len(_letters_only(term)) >= 3}
+        checked = 0
+        bypasses = []
+        for allow in allow_forms:
+            for blocked in blocked_forms:
+                for left, right in ((allow, blocked), (blocked, allow)):
+                    for overlap in range(0, 4):
+                        if overlap > len(left) or overlap > len(right):
+                            continue
+                        if overlap and left[-overlap:] != right[:overlap]:
+                            continue
+                        joined = left + right[overlap:]
+                        if len(joined) > 10 or joined in allow_forms:
+                            continue
+                        checked += 1
+                        if is_username_allowed(joined) and _blocked_without_allowlist(joined):
+                            bypasses.append(joined)
+        print(f"allowlist overlap brute force: {len(bypasses)} bypasses in {checked} joins")
+        self.assertEqual(bypasses, [])
 
     def test_corpus_rejections_match_the_locked_report(self):
         expected = json.loads((FIXTURE / "expected-rejections.json").read_text(encoding="utf-8"))

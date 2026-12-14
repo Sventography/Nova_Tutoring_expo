@@ -175,6 +175,18 @@
         "reason": "\"sexual\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
       },
       {
+        "name": "officials",
+        "rule": "staff",
+        "term": "official",
+        "reason": "\"officials\" is the staff name \"official\" plus a plural s. A username built that way impersonates Nova staff."
+      },
+      {
+        "name": "supports",
+        "rule": "staff",
+        "term": "support",
+        "reason": "\"supports\" is the staff name \"support\" plus a plural s. A username built that way impersonates Nova staff."
+      },
+      {
         "name": "sexo",
         "rule": "blocked",
         "term": "sex",
@@ -457,6 +469,12 @@
         "reason": "\"crap\" is the blocked profanity term \"crap\". Real names are not exempt."
       },
       {
+        "name": "moderators",
+        "rule": "staff",
+        "term": "moderator",
+        "reason": "\"moderators\" is the staff name \"moderator\" plus a plural s. A username built that way impersonates Nova staff."
+      },
+      {
         "name": "transsexual",
         "rule": "blocked",
         "term": "sex",
@@ -473,6 +491,12 @@
         "rule": "blocked",
         "term": "weed",
         "reason": "\"weed\" is the blocked drug term \"weed\". Real names are not exempt."
+      },
+      {
+        "name": "mods",
+        "rule": "staff",
+        "term": "mod",
+        "reason": "\"mods\" is the staff name \"mod\" plus a plural s. A username built that way impersonates Nova staff."
       },
       {
         "name": "nudity",

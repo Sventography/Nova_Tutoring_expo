@@ -9,9 +9,11 @@
 // rejected even when it is also a real name. The allowlist only covers
 // innocent words that happen to contain a blocked substring.
 //
-// Staff names are rejected only when the whole normalized name is that
-// word. Set EXPO_PUBLIC_USERNAME_STAFF_NAMES to a comma-separated list to
-// replace the default. An empty value turns the staff rule off.
+// Staff names are rejected when a separator-delimited part is that word
+// (nova_x, nova.support), including a plural s (mods), digits, or a short
+// affix. A longer name that only contains the letters (Novak, Modesto)
+// stays allowed. Set EXPO_PUBLIC_USERNAME_STAFF_NAMES to a comma-separated
+// list to replace the default. An empty value turns the staff rule off.
 
 import wordList from "../../shared/username_filter_words.json";
 
@@ -139,7 +141,7 @@ function runPattern(text: string): RegExp {
   while (index < text.length) {
     let end = index + 1;
     while (end < text.length && text[end] === text[index]) end += 1;
-    source += `${text[index].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}{${end - index},}`;
+    source += `${text[index].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}{${end - index},}?`;
     index = end;
   }
   return new RegExp(source);
@@ -333,7 +335,72 @@ function staffCore(name: string): string {
   return letters;
 }
 
+function isFormatOrSpace(ch: string): boolean {
+  const code = ch.codePointAt(0) ?? 0;
+  if (code < 32 || code === 0xfeff || (code >= 0x200b && code <= 0x200d)) return true;
+  return /\p{Cf}|\p{Cc}|\p{Z}/u.test(ch);
+}
+
+function staffSegments(name: string): string[] {
+  const parts: string[] = [];
+  let buf = "";
+  const flush = () => {
+    if (buf) {
+      parts.push(buf);
+      buf = "";
+    }
+  };
+  for (const ch of fold(name)) {
+    if (SEPARATORS.has(ch) || isFormatOrSpace(ch)) {
+      flush();
+      continue;
+    }
+    if (ch === "0") {
+      buf += "o";
+      continue;
+    }
+    if ((ch >= "0" && ch <= "9") || AMBIGUOUS.has(ch)) {
+      const mapped: Record<string, string> = {
+        "1": "i",
+        "!": "i",
+        "|": "i",
+        "¡": "i",
+        "∣": "i",
+        "ǀ": "i",
+        "│": "i",
+        "2": "",
+        "3": "e",
+        "4": "a",
+        "5": "s",
+        "6": "g",
+        "7": "t",
+        "8": "b",
+        "9": "g",
+      };
+      buf += mapped[ch] ?? "";
+      continue;
+    }
+    if (LEET[ch]) {
+      buf += LEET[ch];
+      continue;
+    }
+    if (ch >= "a" && ch <= "z") {
+      buf += ch;
+      continue;
+    }
+    if (/\p{P}/u.test(ch)) flush();
+  }
+  flush();
+  return parts;
+}
+
 function staffMatch(name: string, selected: readonly string[]): string | null {
+  const selectedSet = new Set(selected);
+  for (const part of staffSegments(name)) {
+    if (selectedSet.has(part)) return part;
+    const stem = part.replace(/s+$/, "");
+    if (stem && stem !== part && selectedSet.has(stem)) return stem;
+  }
   const core = staffCore(name);
   for (const item of selected) {
     if (core === item) return item;
@@ -381,23 +448,65 @@ export function resolveStaffNames(override?: readonly string[] | null): string[]
   return raw.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean);
 }
 
-function masked(text: string, allowTerms: Array<[string, RegExp]>): string {
-  const chars = text.split("");
-  for (const [, pattern] of allowTerms) {
-    for (const match of text.matchAll(new RegExp(pattern.source, "g"))) {
-      const start = match.index ?? 0;
-      for (let index = start; index < start + match[0].length; index += 1) {
-        chars[index] = " ";
-      }
+function matchSpans(text: string, pattern: RegExp): Array<[number, number]> {
+  const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+  const re = new RegExp(pattern.source, flags);
+  const found: Array<[number, number]> = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text))) {
+    if (match[0].length === 0) {
+      re.lastIndex += 1;
+      continue;
     }
+    found.push([match.index, match.index + match[0].length]);
+    re.lastIndex = match.index + 1;
   }
-  return chars.join("");
+  return found;
+}
+
+function tightSpans(spans: Array<[number, number]>): Array<[number, number]> {
+  return spans.filter(
+    ([start, end]) =>
+      !spans.some(
+        ([otherStart, otherEnd]) =>
+          (otherStart !== start || otherEnd !== end) && start <= otherStart && otherEnd <= end,
+      ),
+  );
+}
+
+function spansOverlap(left: [number, number], right: [number, number]): boolean {
+  return left[0] < right[1] && right[0] < left[1];
+}
+
+function spanContains(outer: [number, number], inner: [number, number]): boolean {
+  return outer[0] <= inner[0] && inner[1] <= outer[1];
 }
 
 function blockedHit(text: string): string | null {
-  const hidden = masked(text, ALLOW);
+  const blocked: Array<[number, number, string]> = [];
   for (const [term, pattern] of BLOCKED) {
-    if (pattern.test(hidden)) return term;
+    for (const [start, end] of tightSpans(matchSpans(text, pattern))) {
+      blocked.push([start, end, term]);
+    }
+  }
+  if (!blocked.length) return null;
+  const allowed: Array<[number, number]> = [];
+  for (const [, pattern] of ALLOW) {
+    allowed.push(...tightSpans(matchSpans(text, pattern)));
+  }
+  const valid: Array<[number, number]> = [];
+  allowed.forEach((span, index) => {
+    const blockedOk = blocked.every(
+      ([start, end]) => !spansOverlap(span, [start, end]) || spanContains(span, [start, end]),
+    );
+    const allowOk = allowed.every((other, otherIndex) => {
+      if (otherIndex === index) return true;
+      return !spansOverlap(span, other) || spanContains(span, other) || spanContains(other, span);
+    });
+    if (blockedOk && allowOk) valid.push(span);
+  });
+  for (const [start, end, term] of blocked) {
+    if (!valid.some((span) => spanContains(span, [start, end]))) return term;
   }
   return null;
 }

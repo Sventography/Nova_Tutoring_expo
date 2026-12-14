@@ -6,10 +6,12 @@ form. There is no proper-name exemption: a public name that *is* a blocked
 word is rejected even when it is also someone's name. A small allowlist
 covers innocent words that merely contain a blocked substring (Scunthorpe).
 
-Staff impersonation ("admin", "nova", "moderator", "official", "support")
-is an exact match of the whole normalized name, not a substring. Set
-``NOVA_USERNAME_STAFF_NAMES`` to a comma-separated list to replace the
-default. An empty value turns the staff rule off.
+Staff impersonation ("admin", "nova", "moderator", "official", "support",
+"mod") matches a separator-delimited part, including a plural s, digits,
+or a short affix. A longer name that only contains those letters (Novak,
+Modesto) stays allowed. Set ``NOVA_USERNAME_STAFF_NAMES`` to a
+comma-separated list to replace the default. An empty value turns the
+staff rule off.
 """
 
 from __future__ import annotations
@@ -132,7 +134,7 @@ def _run_pattern(text: str) -> re.Pattern[str]:
         end = index + 1
         while end < len(text) and text[end] == text[index]:
             end += 1
-        parts.append(f"{re.escape(text[index])}{{{end - index},}}")
+        parts.append(f"{re.escape(text[index])}{{{end - index},}}?")
         index = end
     return re.compile("".join(parts))
 
@@ -347,7 +349,53 @@ def _staff_core(name: str) -> str:
     return letters
 
 
+def _staff_segments(name: str) -> list[str]:
+    """Letters between separators. nova_x and nova.support stay two parts."""
+    folded = _fold(name)
+    parts: list[str] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        if buf:
+            parts.append("".join(buf))
+            buf.clear()
+
+    for ch in folded:
+        if ch in _SEPARATORS:
+            flush()
+            continue
+        category = unicodedata.category(ch)
+        if category in ("Cf", "Cc") or category.startswith("Z"):
+            flush()
+            continue
+        if ch == "0":
+            buf.append("o")
+        elif ch.isdigit() or ch in _AMBIGUOUS:
+            mapped = {
+                "1": "i", "!": "i", "|": "i", "¡": "i", "∣": "i", "ǀ": "i", "│": "i",
+                "2": "", "3": "e", "4": "a", "5": "s", "6": "g", "7": "t", "8": "b", "9": "g",
+            }.get(ch, "")
+            if mapped:
+                buf.append(mapped)
+        elif ch in _LEET:
+            buf.append(_LEET[ch])
+        elif "a" <= ch <= "z":
+            buf.append(ch)
+        elif category.startswith("P"):
+            flush()
+    flush()
+    return parts
+
+
 def _staff_match(name: str, selected: list[str]) -> str | None:
+    selected_set = set(selected)
+    for part in _staff_segments(name):
+        if part in selected_set:
+            return part
+        # mods, admins: a staff title plus a plural s.
+        stem = part.rstrip("s")
+        if stem and stem != part and stem in selected_set:
+            return stem
     core = _staff_core(name)
     for item in selected:
         if core == item:
@@ -372,19 +420,71 @@ _BLOCKED = _compile_terms(_WORDS["blocked"])
 _ALLOW = _compile_terms(_WORDS["allow"])
 
 
-def _masked(text: str, allow_terms: list[tuple[str, re.Pattern[str]]]) -> str:
-    chars = list(text)
-    for _term, pattern in allow_terms:
-        for match in pattern.finditer(text):
-            for index in range(match.start(), match.end()):
-                chars[index] = " "
-    return "".join(chars)
+def _match_spans(text: str, pattern: re.Pattern[str]) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    start = 0
+    while start < len(text):
+        match = pattern.search(text, start)
+        if not match:
+            break
+        if match.end() > match.start():
+            spans.append((match.start(), match.end()))
+            start = match.start() + 1
+        else:
+            start += 1
+    return spans
+
+
+def _tight_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Drop a match that only exists by swallowing a shorter one."""
+    return [
+        (start, end)
+        for start, end in spans
+        if not any(start <= other[0] and other[1] <= end and other != (start, end) for other in spans)
+    ]
+
+
+def _spans_overlap(left: tuple[int, int], right: tuple[int, int]) -> bool:
+    return left[0] < right[1] and right[0] < left[1]
+
+
+def _span_contains(outer: tuple[int, int], inner: tuple[int, int]) -> bool:
+    return outer[0] <= inner[0] and inner[1] <= outer[1]
 
 
 def _blocked_hit(text: str, allow_terms: list[tuple[str, re.Pattern[str]]]) -> str | None:
-    masked = _masked(text, allow_terms)
+    """Ignore a blocked hit only when a single allowlist span contains it.
+
+    The allow span has to be the word itself, not a longer match that ate a
+    neighbour's letters. A span that shares a letter with another allow word,
+    or with a blocked word that sticks out of it, does not excuse anything.
+    """
+    blocked: list[tuple[int, int, str]] = []
     for term, pattern in _BLOCKED:
-        if pattern.search(masked):
+        for start, end in _tight_spans(_match_spans(text, pattern)):
+            blocked.append((start, end, term))
+    if not blocked:
+        return None
+    allowed: list[tuple[int, int]] = []
+    for _term, pattern in allow_terms:
+        allowed.extend(_tight_spans(_match_spans(text, pattern)))
+    valid: list[tuple[int, int]] = []
+    for index, span in enumerate(allowed):
+        blocked_ok = all(
+            not _spans_overlap(span, (start, end)) or _span_contains(span, (start, end))
+            for start, end, _term in blocked
+        )
+        allow_ok = all(
+            not _spans_overlap(span, other)
+            or _span_contains(span, other)
+            or _span_contains(other, span)
+            for other_index, other in enumerate(allowed)
+            if other_index != index
+        )
+        if blocked_ok and allow_ok:
+            valid.append(span)
+    for start, end, term in blocked:
+        if not any(_span_contains(span, (start, end)) for span in valid):
             return term
     return None
 

@@ -860,7 +860,7 @@ begin
     while j < char_length(norm) and substr(norm, j + 1, 1) = substr(norm, i, 1) loop
       j := j + 1;
     end loop;
-    out := out || substr(norm, i, 1) || '{' || (j - i + 1) || ',}';
+    out := out || substr(norm, i, 1) || '{' || (j - i + 1) || ',}?';
     i := j + 1;
   end loop;
   return out;
@@ -892,7 +892,7 @@ begin
     while j < char_length(norm) and substr(norm, j + 1, 1) = substr(norm, i, 1) loop
       j := j + 1;
     end loop;
-    out := out || substr(norm, i, 1) || '{' || (j - i + 1) || ',}';
+    out := out || substr(norm, i, 1) || '{' || (j - i + 1) || ',}?';
     i := j + 1;
   end loop;
   return out;
@@ -982,6 +982,103 @@ begin
     end loop;
   end loop;
   return letters;
+end;
+$fn$;
+
+create or replace function public.username_filter_staff_parts(raw text)
+returns setof text
+language plpgsql
+immutable
+set search_path = public, pg_temp
+as $fn$
+declare
+  folded text := public.username_filter_fold(raw);
+  separators text := ' _-.' || chr(9) || chr(10) || chr(13) || chr(39) || chr(96)
+    || chr(8216) || chr(8217) || chr(183) || chr(8226) || chr(160)
+    || chr(8203) || chr(8204) || chr(8205) || chr(65279) || ',/\';
+  i integer;
+  ch text;
+  mapped text;
+  buf text := '';
+begin
+  for i in 1..char_length(folded) loop
+    ch := substr(folded, i, 1);
+    if position(ch in separators) > 0 or ascii(ch) < 32 then
+      if buf <> '' then
+        return next buf;
+        buf := '';
+      end if;
+      continue;
+    end if;
+    mapped := null;
+    if ch = '0' then
+      mapped := 'o';
+    elsif ch ~ '^[0-9]$' or position(ch in '1!|') > 0
+      or ch = chr(161) or ch = chr(8739) or ch = chr(448) or ch = chr(9474) then
+      mapped := case ch
+        when '1' then 'i' when '!' then 'i' when '|' then 'i'
+        when '3' then 'e' when '4' then 'a' when '5' then 's'
+        when '6' then 'g' when '7' then 't' when '8' then 'b'
+        when '9' then 'g' else 'i' end;
+      if ch = '2' then mapped := ''; end if;
+    elsif ch = '@' or ch = '4' then
+      mapped := 'a';
+    elsif ch = '3' or ch = chr(8364) then
+      mapped := 'e';
+    elsif ch = '5' or ch = '$' then
+      mapped := 's';
+    elsif ch = '7' or ch = '+' then
+      mapped := 't';
+    elsif ch = '8' then
+      mapped := 'b';
+    elsif ch ~ '^[a-z]$' then
+      mapped := ch;
+    elsif ch ~ '^[[:punct:]]$' then
+      if buf <> '' then
+        return next buf;
+        buf := '';
+      end if;
+      continue;
+    else
+      continue;
+    end if;
+    if mapped is not null and mapped <> '' then
+      buf := buf || mapped;
+    end if;
+  end loop;
+  if buf <> '' then
+    return next buf;
+  end if;
+end;
+$fn$;
+
+create or replace function public.username_filter_spans(corpus text, pattern text)
+returns table(start_at integer, end_at integer)
+language plpgsql
+immutable
+set search_path = public, pg_temp
+as $fn$
+declare
+  pos integer := 1;
+  rel integer;
+  abs_pos integer;
+  matched text;
+begin
+  if pattern is null or pattern = '' or corpus is null or corpus = '' then
+    return;
+  end if;
+  loop
+    exit when pos > char_length(corpus);
+    rel := regexp_instr(substr(corpus, pos), pattern);
+    exit when rel = 0;
+    abs_pos := pos + rel - 1;
+    matched := (regexp_match(substr(corpus, abs_pos), pattern))[1];
+    exit when matched is null or matched = '';
+    start_at := abs_pos;
+    end_at := abs_pos + char_length(matched);
+    return next;
+    pos := abs_pos + 1;
+  end loop;
 end;
 $fn$;
 
@@ -1160,7 +1257,9 @@ declare
     'niga',
     'secks',
     'pedo',
+    'paedo',
     'nazi',
+    'hitler',
     'kkk'
   ]::text[];
   allow_list text[] := array[
@@ -1223,6 +1322,7 @@ declare
     'assured',
     'attitude',
     'attitudes',
+    'atwater',
     'babcock',
     'banal',
     'basement',
@@ -1547,11 +1647,29 @@ declare
   staff_name text;
   term text;
   pattern text;
-  masked text;
-  hit text;
+  part text;
+  stem text;
   norm text;
   core text;
   extra text;
+  allow_starts integer[];
+  allow_ends integer[];
+  block_starts integer[];
+  block_ends integer[];
+  tight_allow_starts integer[];
+  tight_allow_ends integer[];
+  tight_block_starts integer[];
+  tight_block_ends integer[];
+  valid_starts integer[];
+  valid_ends integer[];
+  span_start integer;
+  span_end integer;
+  covered boolean;
+  keep_span boolean;
+  blocked_ok boolean;
+  allow_ok boolean;
+  i integer;
+  j integer;
 begin
   if raw_name is null or btrim(raw_name) = '' then
     return true;
@@ -1570,6 +1688,16 @@ begin
       where btrim(part) <> ''
     );
   end if;
+
+  for part in select public.username_filter_staff_parts(raw_name) loop
+    if part = any(staff) then
+      return false;
+    end if;
+    stem := rtrim(part, 's');
+    if stem <> '' and stem <> part and stem = any(staff) then
+      return false;
+    end if;
+  end loop;
 
   core := public.username_filter_staff_core(raw_name);
   foreach staff_name in array staff loop
@@ -1594,33 +1722,142 @@ begin
       end if;
     end loop;
 
-    masked := candidate;
+    allow_starts := array[]::integer[];
+    allow_ends := array[]::integer[];
+    block_starts := array[]::integer[];
+    block_ends := array[]::integer[];
     foreach term in array allow_list loop
       pattern := public.username_filter_pattern(term);
       if pattern <> '' then
+        for span_start, span_end in
+          select start_at, end_at from public.username_filter_spans(candidate, pattern)
         loop
-          hit := (regexp_match(masked, pattern))[1];
-          exit when hit is null or hit = '';
-          masked := replace(masked, hit, repeat(' ', char_length(hit)));
+          allow_starts := array_append(allow_starts, span_start);
+          allow_ends := array_append(allow_ends, span_end);
         end loop;
       end if;
       pattern := public.username_filter_pattern_ck(term);
       if pattern <> '' then
+        for span_start, span_end in
+          select start_at, end_at from public.username_filter_spans(candidate, pattern)
         loop
-          hit := (regexp_match(masked, pattern))[1];
-          exit when hit is null or hit = '';
-          masked := replace(masked, hit, repeat(' ', char_length(hit)));
+          allow_starts := array_append(allow_starts, span_start);
+          allow_ends := array_append(allow_ends, span_end);
         end loop;
       end if;
     end loop;
 
     foreach term in array blocked loop
       pattern := public.username_filter_pattern(term);
-      if pattern <> '' and masked ~ pattern then
-        return false;
+      if pattern <> '' then
+        for span_start, span_end in
+          select start_at, end_at from public.username_filter_spans(candidate, pattern)
+        loop
+          block_starts := array_append(block_starts, span_start);
+          block_ends := array_append(block_ends, span_end);
+        end loop;
       end if;
       pattern := public.username_filter_pattern_ck(term);
-      if pattern <> '' and masked ~ pattern then
+      if pattern <> '' then
+        for span_start, span_end in
+          select start_at, end_at from public.username_filter_spans(candidate, pattern)
+        loop
+          block_starts := array_append(block_starts, span_start);
+          block_ends := array_append(block_ends, span_end);
+        end loop;
+      end if;
+    end loop;
+
+    if coalesce(array_length(block_starts, 1), 0) = 0 then
+      continue;
+    end if;
+
+    tight_allow_starts := array[]::integer[];
+    tight_allow_ends := array[]::integer[];
+    for i in 1..coalesce(array_length(allow_starts, 1), 0) loop
+      keep_span := true;
+      for j in 1..coalesce(array_length(allow_starts, 1), 0) loop
+        if i <> j
+           and allow_starts[i] <= allow_starts[j]
+           and allow_ends[j] <= allow_ends[i]
+           and (allow_starts[i] <> allow_starts[j] or allow_ends[i] <> allow_ends[j]) then
+          keep_span := false;
+          exit;
+        end if;
+      end loop;
+      if keep_span then
+        tight_allow_starts := array_append(tight_allow_starts, allow_starts[i]);
+        tight_allow_ends := array_append(tight_allow_ends, allow_ends[i]);
+      end if;
+    end loop;
+
+    tight_block_starts := array[]::integer[];
+    tight_block_ends := array[]::integer[];
+    for i in 1..coalesce(array_length(block_starts, 1), 0) loop
+      keep_span := true;
+      for j in 1..coalesce(array_length(block_starts, 1), 0) loop
+        if i <> j
+           and block_starts[i] <= block_starts[j]
+           and block_ends[j] <= block_ends[i]
+           and (block_starts[i] <> block_starts[j] or block_ends[i] <> block_ends[j]) then
+          keep_span := false;
+          exit;
+        end if;
+      end loop;
+      if keep_span then
+        tight_block_starts := array_append(tight_block_starts, block_starts[i]);
+        tight_block_ends := array_append(tight_block_ends, block_ends[i]);
+      end if;
+    end loop;
+
+    valid_starts := array[]::integer[];
+    valid_ends := array[]::integer[];
+    for i in 1..coalesce(array_length(tight_allow_starts, 1), 0) loop
+      blocked_ok := true;
+      for j in 1..coalesce(array_length(tight_block_starts, 1), 0) loop
+        if tight_allow_starts[i] < tight_block_ends[j]
+           and tight_block_starts[j] < tight_allow_ends[i]
+           and not (
+             tight_allow_starts[i] <= tight_block_starts[j]
+             and tight_block_ends[j] <= tight_allow_ends[i]
+           ) then
+          blocked_ok := false;
+          exit;
+        end if;
+      end loop;
+      allow_ok := true;
+      for j in 1..coalesce(array_length(tight_allow_starts, 1), 0) loop
+        if i <> j
+           and tight_allow_starts[i] < tight_allow_ends[j]
+           and tight_allow_starts[j] < tight_allow_ends[i]
+           and not (
+             tight_allow_starts[i] <= tight_allow_starts[j]
+             and tight_allow_ends[j] <= tight_allow_ends[i]
+           )
+           and not (
+             tight_allow_starts[j] <= tight_allow_starts[i]
+             and tight_allow_ends[i] <= tight_allow_ends[j]
+           ) then
+          allow_ok := false;
+          exit;
+        end if;
+      end loop;
+      if blocked_ok and allow_ok then
+        valid_starts := array_append(valid_starts, tight_allow_starts[i]);
+        valid_ends := array_append(valid_ends, tight_allow_ends[i]);
+      end if;
+    end loop;
+
+    for j in 1..coalesce(array_length(tight_block_starts, 1), 0) loop
+      covered := false;
+      for i in 1..coalesce(array_length(valid_starts, 1), 0) loop
+        if valid_starts[i] <= tight_block_starts[j]
+           and tight_block_ends[j] <= valid_ends[i] then
+          covered := true;
+          exit;
+        end if;
+      end loop;
+      if not covered then
         return false;
       end if;
     end loop;
