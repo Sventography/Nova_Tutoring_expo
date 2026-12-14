@@ -28,6 +28,7 @@ import { makeJournalNote } from "../_lib/journalModel";
 import { commitJournalNote } from "../_lib/journalStorage";
 import { recordPractice } from "../../features/parentCorner/activityStore";
 import { showToast } from "../utils/toast";
+import { assistantMessageFromAsk } from "../_lib/askSafetyReply";
 
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -884,10 +885,10 @@ export type PersonalityKey =
 async function callTranscribeApi(
   accessToken: string,
   voice: VoiceClip
-): Promise<{ ok: boolean; transcript: string; code: string | null }> {
+): Promise<{ ok: boolean; transcript: string; code: string | null; safetyAnswer: string | null }> {
   try {
     if (typeof accessToken !== "string" || !accessToken) {
-      return { ok: false, transcript: "", code: null };
+      return { ok: false, transcript: "", code: null, safetyAnswer: null };
     }
     const form = new FormData();
     if (voice.blob) {
@@ -895,7 +896,7 @@ async function callTranscribeApi(
     } else if (voice.uri) {
       form.append("audio", { uri: voice.uri, name: voice.name, type: voice.type } as any);
     } else {
-      return { ok: false, transcript: "", code: null };
+      return { ok: false, transcript: "", code: null, safetyAnswer: null };
     }
     const res = await fetch(`${BACKEND_BASE}/api/ask/transcribe`, {
       method: "POST",
@@ -913,13 +914,15 @@ async function callTranscribeApi(
       json = {};
     }
     const transcript = typeof json?.transcript === "string" ? json.transcript.trim() : "";
+    const safetyAnswer = typeof json?.safety_answer === "string" ? json.safety_answer.trim() : "";
     return {
       ok: res.ok && json?.ok !== false && transcript.length > 0,
       transcript,
       code: typeof json?.code === "string" ? json.code : null,
+      safetyAnswer: safetyAnswer || null,
     };
   } catch {
-    return { ok: false, transcript: "", code: null };
+    return { ok: false, transcript: "", code: null, safetyAnswer: null };
   }
 }
 
@@ -1945,7 +1948,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     startedAt = Date.now(),
   ) => {
     if (currentAccount.current !== accountId) return;
-    if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
+    const assistantTurn = assistantMessageFromAsk(apiRes);
+    if (!assistantTurn) {
       setError(apiRes.error || "Something went wrong.");
       setErrorCode(apiRes.data?.code ?? null);
       const heard = apiRes.data?.transcript?.trim();
@@ -1961,8 +1965,9 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       return;
     }
 
+    if (!apiRes.data) return;
     setErrorCode(null);
-    const answer = apiRes.data.answer;
+    const answer = assistantTurn.text;
     if (apiRes.data.memory_saved === false) {
       setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
     }
@@ -2329,6 +2334,20 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       }
       clearHeldVoice();
       const userId = `voice-${askedAt}`;
+      if (transcribed.safetyAnswer) {
+        const safetyAnswer = transcribed.safetyAnswer;
+        setMessages((current) => (
+          current.some((message) => message.id === userId)
+            ? current
+            : [
+                ...current,
+                { id: userId, role: "user" as const, text: plan.transcript },
+                { id: `${userId}-safety`, role: "assistant" as const, text: safetyAnswer },
+              ]
+        ));
+        setTranscribing(false);
+        return;
+      }
       setMessages((current) => (
         current.some((message) => message.id === userId)
           ? current

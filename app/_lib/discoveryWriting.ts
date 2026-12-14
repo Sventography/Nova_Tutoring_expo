@@ -61,7 +61,7 @@ export function writingFeedback(entry: string, lesson: WritingLesson): WritingNo
   const praises: string[] = [];
   if (namedTheme && theme) praises.push(`You named the theme “${theme}.”`);
   if (twoAsked && hasTwo) praises.push("You gave two separate examples, which is what this activity asks for.");
-  else if (!twoAsked && pieces.length >= 1) praises.push(`You put the idea in your own words: “${pieces[0].slice(0, 80)}.”`);
+  else if (!twoAsked && pieces.length >= 1) praises.push("You explained the idea in your own words.");
   if (used.length) praises.push(`You used lesson language (${used.join(", ")}).`);
   if (count >= 25 && praises.length < 2) praises.push("You wrote enough to see how you are thinking.");
   if (!praises.length) praises.push("You wrote something of your own, and that is worth keeping.");

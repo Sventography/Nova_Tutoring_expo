@@ -175,12 +175,15 @@ def transcript_text(result: Any) -> str:
     return str(text or "").strip()
 
 
-def transcribe_question_audio(client: Any, upload: VoiceUpload) -> tuple[str, float]:
+def transcribe_question_audio(client: Any, upload: VoiceUpload, timeout: float | None = None) -> tuple[str, float]:
     # openai 3.x checks `file` before any network call. It accepts bytes, an
     # io.IOBase, a path, or (filename, content, content_type). A custom
     # file-like object raises RuntimeError and the route turns that into 503.
-    result = client.audio.transcriptions.create(
-        model=transcribe_model(),
-        file=(upload.filename, upload.payload, upload.content_type),
-    )
+    kwargs = {
+        "model": transcribe_model(),
+        "file": (upload.filename, upload.payload, upload.content_type),
+    }
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    result = client.audio.transcriptions.create(**kwargs)
     return transcript_text(result), transcription_cost_usd(result, len(upload.payload))

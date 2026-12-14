@@ -123,9 +123,22 @@ def exercise(params):
         ctx.enter_context(patch.object(api.ask_privacy, "verify_user", side_effect=auth))
         ctx.enter_context(patch.object(requests.sessions.Session, "request", transport))
         provider = ctx.enter_context(patch.object(api, "openai_client"))
-        provider.chat.completions.create.side_effect = lambda **kw: SimpleNamespace(usage=None, choices=[
-            SimpleNamespace(message=SimpleNamespace(content="Answer to " + kw["messages"][-1]["content"]))
-        ])
+        def create(**kw):
+            head = kw["messages"][0]["content"]
+            if "ALLOW or BLOCK" in head:
+                return SimpleNamespace(usage=None, choices=[SimpleNamespace(message=SimpleNamespace(content="ALLOW"))])
+            return SimpleNamespace(usage=None, choices=[
+                SimpleNamespace(message=SimpleNamespace(content="Answer to " + kw["messages"][-1]["content"]))
+            ])
+        provider.chat.completions.create.side_effect = create
+        provider.with_options.return_value = provider
+        def tutor_calls():
+            return [call for call in provider.chat.completions.create.call_args_list
+                    if "ALLOW or BLOCK" not in call.kwargs["messages"][0]["content"]]
+        provider.moderations.create.return_value = SimpleNamespace(
+            results=[SimpleNamespace(flagged=False, categories={})]
+        )
+        ctx.enter_context(patch.dict(os.environ, {"ASK_CHILD_SAFETY_ENABLED": "1"}))
         ctx.enter_context(patch.object(api, "resolve_ai_entitlement", return_value={"plan_id":"free", "memory_message_limit": memory_limit}))
         ctx.enter_context(patch.object(api, "fetch_profile_ask_settings", return_value=(memory_limit,"free",api.ASK_PERSONALITY_FREE)))
         reserve = ctx.enter_context(patch.object(api, "reserve_ai_question", side_effect=lambda **kw: {"allowed":True, "request_id":str(uuid4())}))
@@ -141,14 +154,14 @@ def exercise(params):
         flags["lose_nova_save_ask_turn"] = True
         result = ask("a", "first")
         assert result.json["memory_saved"] is True, result.json
-        assert reserve.call_count == provider.chat.completions.create.call_count == 1
+        assert reserve.call_count == len(tutor_calls()) == 1
         assert len(posted) == 2 and posted[0] == posted[1]
         assert history(A) == ["first", "Answer to first"]
         assert ask("b", "private B", "/ask").json["memory_saved"] is True
-        assert "first" not in [r["content"] for r in provider.chat.completions.create.call_args.kwargs["messages"]]
+        assert "first" not in [r["content"] for r in tutor_calls()[-1].kwargs["messages"]]
         client = api.app.test_client()  # Fresh session loads context from the database.
         assert ask("a", "second").json["memory_saved"] is True
-        sent = [r["content"] for r in provider.chat.completions.create.call_args.kwargs["messages"]]
+        sent = [r["content"] for r in tutor_calls()[-1].kwargs["messages"]]
         assert sent[-3:] == ["first", "Answer to first", "second"]
         flags["write_error"] = True
         failed = ask("a", "unsaved").json

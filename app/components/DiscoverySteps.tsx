@@ -4,6 +4,12 @@ import { useTheme, type Tokens } from "../context/ThemeContext";
 import { useUser } from "../context/UserContext";
 import { INTERESTS, type Discovery, type Interest } from "../_lib/discoveryModel";
 import { writingFeedback, type WritingNotes } from "../_lib/discoveryWriting";
+import {
+  applyCareResult,
+  draftSaysOkay,
+  initialCareState,
+  type CareState,
+} from "../_lib/discoveryCareNote";
 import { readAskPreference } from "../_lib/askPrivacy";
 import { BACKEND_URL } from "../utils/ask";
 import DiscoveryPractice from "./DiscoveryPractice";
@@ -62,10 +68,12 @@ export function DiscoverySteps({
   const [step, setStep] = useState(startAt);
   const [draft, setDraft] = useState("");
   const [notes, setNotes] = useState<WritingNotes | null>(null);
+  const [care, setCare] = useState<CareState>(initialCareState);
   useEffect(() => {
     setStep(startAt);
     setDraft("");
     setNotes(null);
+    setCare(initialCareState());
   }, [discovery.id]);
 
   const ink = { color: tokens.text };
@@ -88,6 +96,8 @@ export function DiscoverySteps({
               tokens={tokens}
               draft={draft}
               notes={notes}
+              care={care}
+              onCare={setCare}
               onChange={setDraft}
               onReview={() => setNotes(writingFeedback(draft, discovery))}
             />
@@ -127,12 +137,14 @@ function Progress({ step, accent }: { step: number; accent: string }) {
 }
 
 function WritingStep({
-  discovery, tokens, draft, notes, onChange, onReview,
+  discovery, tokens, draft, notes, care, onCare, onChange, onReview,
 }: {
   discovery: Discovery;
   tokens: Tokens;
   draft: string;
   notes: WritingNotes | null;
+  care: CareState;
+  onCare: (next: CareState) => void;
   onChange: (value: string) => void;
   onReview: () => void;
 }) {
@@ -164,24 +176,41 @@ function WritingStep({
       {notes && (
         <StepButton title={novaBusy ? "Asking Nova…" : "Nova's take"} tokens={tokens} disabled={novaBusy} onPress={() => {
           setNovaBusy(true);
-          void requestNovaTake(draft, discovery, session?.access_token).then((message) => {
-            setNovaNote(message);
-            setNovaBusy(false);
-          });
+          const acknowledged = care.acknowledged || draftSaysOkay(draft);
+          void requestNovaTake(draft, discovery, session?.access_token, {
+            acknowledged,
+            shown: care.shown,
+            signalSeen: care.signal,
+            scoreSeen: care.score,
+          }).then((result) => {
+            setNovaNote(result.message);
+            onCare(applyCareResult(care, result, acknowledged));
+          }).catch(() => {
+            // A failed request leaves the care note that is already on the step.
+          }).finally(() => setNovaBusy(false));
         }} />
       )}
       {!!novaNote && <Text accessibilityLiveRegion="polite" style={[styles.body, muted]}>{novaNote}</Text>}
+      {!!care.note && <Text accessibilityLiveRegion="polite" style={[styles.body, muted]}>{care.note}</Text>}
     </View>
   );
 }
 
-async function requestNovaTake(entry: string, discovery: Discovery, token?: string): Promise<string> {
+type NovaTake = { message: string; careNote: string; signal: string; score: number };
+
+async function requestNovaTake(
+  entry: string,
+  discovery: Discovery,
+  token: string | undefined,
+  care: { acknowledged: boolean; shown: boolean; signalSeen: string; scoreSeen: number },
+): Promise<NovaTake> {
   const fallback = "Nova's take isn't available right now. The note above still stands.";
-  if (!token || process.env.EXPO_PUBLIC_ISOLATED_PREVIEW === "true") return fallback;
+  const empty = { message: fallback, careNote: "", signal: "", score: 0 };
+  if (!token || process.env.EXPO_PUBLIC_ISOLATED_PREVIEW === "true") return empty;
   try {
     const granted = await readAskPreference(token, "GET");
-    if (!granted) return "Nova's take stays off until you allow tutoring in Ask Nova. The note above still stands.";
-    const response = await fetch(`${BACKEND_URL}/api/ask`, {
+    if (!granted) return { ...empty, message: "Nova's take stays off until you allow tutoring in Ask Nova. The note above still stands." };
+    const response = await fetch(`${BACKEND_URL}/api/discovery/feedback`, {
       method: "POST",
       headers: {
         Authorization: "Bearer " + token,
@@ -189,17 +218,29 @@ async function requestNovaTake(entry: string, discovery: Discovery, token?: stri
         "X-Nova-AI-Disclosure": "ask-openai-v1",
       },
       body: JSON.stringify({
-        question: `A learner is working on “${discovery.title}”. The task was: ${discovery.activity} They wrote: ${entry.slice(0, 600)} Give one encouraging note and one suggestion. Do not grade them.`,
-        personality: "encouraging",
-        archive_client_managed: true,
+        lesson_id: discovery.id,
+        activity: discovery.activity,
+        draft: entry.slice(0, 4000),
+        care_note_acknowledged: care.acknowledged,
+        care_note_shown: care.shown,
+        care_signal_seen: care.signalSeen,
+        care_score_seen: care.scoreSeen,
       }),
     });
-    if (!response.ok) return fallback;
+    if (!response.ok) return empty;
     const json = await response.json();
-    const text = json?.answer ?? json?.reply ?? json?.text;
-    return typeof text === "string" && text.trim() ? text.trim() : fallback;
+    const feedback = typeof json?.feedback === "string" ? json.feedback.trim() : "";
+    const combined = typeof json?.answer === "string" ? json.answer.trim() : "";
+    const careNote = typeof json?.care_note === "string" ? json.care_note.trim() : "";
+    const message = feedback || combined;
+    return {
+      message: message || fallback,
+      careNote,
+      signal: typeof json?.care_signal === "string" ? json.care_signal : "",
+      score: Number.isFinite(Number(json?.care_score)) ? Number(json.care_score) : 0,
+    };
   } catch {
-    return fallback;
+    return empty;
   }
 }
 

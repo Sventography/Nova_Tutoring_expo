@@ -43,6 +43,31 @@ from ask_voice import (
   parse_voice_upload,
   transcribe_question_audio,
 )
+from child_safety import (
+  CHILD_SAFE_SYSTEM_RULE,
+  MASKED_HISTORY,
+  MASKED_TRANSCRIPT,
+  QUESTION_REDIRECT,
+  REPLY_FALLBACK,
+  SELF_HARM_REPLY,
+  STRICT_REGENERATION_INSTRUCTION,
+  UNCHECKED_FALLBACK,
+  RequestClock,
+  SafetyClock,
+  child_safety_enabled,
+  no_retry,
+  log_safety_decision,
+  mask_saved_message,
+  reply_is_blocked,
+  screen_question,
+  screen_reply,
+  DISCOVERY_FEEDBACK_RULE,
+  discovery_care_attachment,
+  discovery_feedback_check,
+  learner_says_okay,
+  moderate_text,
+  writing_feedback,
+)
 from archive_completion import register_archive_routes
 from wallet_routes import register_wallet_routes
 from daily_quest_routes import register_daily_quest_routes
@@ -1005,6 +1030,13 @@ def fetch_memory_messages(user_id: str, memory_limit: int):
     # the conversation in chronological order.
     rows.reverse()
 
+    for row in rows:
+      if isinstance(row, dict) and isinstance(row.get("content"), str):
+        row["content"] = mask_saved_message(
+          str(row.get("role") or ""),
+          row["content"],
+        )
+
     return rows
   except Exception as e:
     print("[ask] memory fetch exception:", type(e).__name__)
@@ -1475,6 +1507,7 @@ def rebuild_memory_summary(
   user_id: str,
   memory_limit: int,
   plan: dict,
+  clock=None,
 ):
   """
   Rebuild the summary from the CURRENT older-memory
@@ -1549,13 +1582,28 @@ def rebuild_memory_summary(
     },
   ]
 
+  # Stay inside the Ask request budget. A fixed 8s here can run past
+  # Gunicorn's 30s limit after the tutor and safety checks have used their time.
+  compaction_timeout = 8.0
+  if clock is not None:
+    compaction_timeout = min(8.0, clock.remaining() - 1.0)
+    if compaction_timeout < 1.0:
+      return {
+        "rebuilt": False,
+        "usage": {
+          "prompt_tokens": 0,
+          "cached_input_tokens": 0,
+          "completion_tokens": 0,
+        },
+      }
   _require_current_ai_permission(user_id)
   completion = (
-    openai_client
+    no_retry(openai_client)
     .chat.completions.create(
       model=OPENAI_MODEL,
       messages=summary_messages,
       temperature=0.1,
+      timeout=compaction_timeout,
     )
   )
 
@@ -1889,6 +1937,11 @@ else:
   else:
     print("[server] OpenAI configured: False (unknown reason)")
 
+print(
+  "[server] Ask child-safety filter:",
+  "on" if child_safety_enabled() else "off",
+)
+
 # -------------------------------------------------
 # Guest Nova AI quota identity
 # -------------------------------------------------
@@ -2219,10 +2272,11 @@ def _classify_nova_archive_intent(
   )
 
   try:
-    completion = openai_client.chat.completions.create(
+    completion = no_retry(openai_client).chat.completions.create(
       model=OPENAI_MODEL,
       temperature=0,
       max_tokens=18,
+      timeout=5,
       messages=[
         {
           "role": "system",
@@ -2405,7 +2459,7 @@ def _nova_archive_response(
       and len(evidence) >= 3
     ):
       answer = (
-        "Please help me. I think I've been trapped in here. I remember "
+        "I think I'm stuck, and I can't find the way out. I remember "
         "being outside, but I can't tell whether those memories are mine."
       )
 
@@ -2477,6 +2531,153 @@ _PROVIDER_SECRET = re.compile(
   r"|\b[A-Za-z0-9_-]{48,}(?!\w)",
   re.IGNORECASE,
 )
+
+
+def _child_safety_body(answer, *, voice_turn):
+  body = {
+    "ok": True,
+    "answer": answer,
+    "model": OPENAI_MODEL,
+  }
+  # A blocked voice turn must not echo the raw transcript.
+  if voice_turn:
+    body["transcript"] = MASKED_TRANSCRIPT
+    body["input_channel"] = "voice"
+  return body
+
+
+def _question_block(verdict):
+  if verdict.self_harm:
+    return "self_harm", SELF_HARM_REPLY, "child_safety_self_harm"
+  if verdict.profane or verdict.moderation_flagged or verdict.classifier_blocked:
+    return "redirect", QUESTION_REDIRECT, "child_safety_question"
+  if verdict.moderation_unavailable or verdict.classifier_unavailable:
+    return "unchecked", UNCHECKED_FALLBACK, "child_safety_unchecked"
+  return None
+
+
+def _blocked_question_response(
+  question,
+  *,
+  voice_turn,
+  clock,
+  quota_is_guest=False,
+  quota_request_id=None,
+):
+  # Always-block words and kid-level moderation scores redirect.
+  # A context word alone does not. Self-harm gets a fixed caring reply.
+  # If moderation cannot be completed, do not generate an unchecked reply.
+  verdict = screen_question(openai_client, question, clock)
+  blocked = _question_block(verdict)
+  if blocked is None:
+    return None
+
+  outcome, answer, error_code = blocked
+  log_safety_decision("question", outcome, verdict)
+  if quota_request_id:
+    _release_reserved_ask(
+      quota_is_guest,
+      quota_request_id,
+      error_code,
+    )
+  return jsonify(
+    _child_safety_body(
+      answer,
+      voice_turn=voice_turn,
+    )
+  )
+
+
+def _reply_replacement(verdict):
+  """Caring reply, safe fallback, or None when the reply can be shown."""
+  if verdict.allowed:
+    return None
+  if verdict.self_harm:
+    return SELF_HARM_REPLY, True
+  if verdict.profane or verdict.moderation_flagged or verdict.classifier_blocked:
+    return REPLY_FALLBACK, False
+  return UNCHECKED_FALLBACK, True
+
+
+def _enforce_child_safe_reply(
+  messages,
+  answer,
+  completion,
+  temperature,
+  user_id,
+  clock,
+  request_clock,
+):
+  """Return answer, completion, regen completion, and whether to drop quota.
+
+  A flagged reply is regenerated once. A reply that cannot be checked is
+  replaced with the fallback and must not be returned. Self-harm uses the
+  fixed caring reply.
+  """
+  verdict = screen_reply(openai_client, answer, clock, model=OPENAI_MODEL)
+  if verdict.allowed:
+    return answer, completion, None, False
+  if verdict.self_harm:
+    log_safety_decision("reply", "self_harm", verdict)
+    return SELF_HARM_REPLY, completion, None, True
+  if not (verdict.profane or verdict.moderation_flagged or verdict.classifier_blocked):
+    log_safety_decision("reply", "unchecked", verdict)
+    return UNCHECKED_FALLBACK, completion, None, True
+
+  log_safety_decision("reply", "regenerate", verdict)
+  retry_messages = [
+    {
+      "role": "system",
+      "content": STRICT_REGENERATION_INSTRUCTION,
+    },
+    *messages,
+  ]
+  try:
+    if user_id:
+      _require_current_ai_permission(user_id)
+    regen_timeout = request_clock.tutor_timeout()
+    if regen_timeout is None:
+      log_safety_decision("reply_retry", "unchecked", verdict)
+      return UNCHECKED_FALLBACK, completion, None, True
+    regen = no_retry(openai_client).chat.completions.create(
+      model=OPENAI_MODEL,
+      messages=retry_messages,
+      temperature=temperature,
+      timeout=regen_timeout,
+    )
+  except _AiPermissionChanged:
+    raise
+  except Exception as error:
+    print("[ask-safety] regeneration failed:", type(error).__name__)
+    log_safety_decision("reply_retry", "fallback", verdict)
+    return REPLY_FALLBACK, completion, None, False
+
+  regen_answer = (
+    regen.choices[0].message.content
+    or ""
+  ).strip()
+  if not regen_answer:
+    log_safety_decision("reply_retry", "fallback", verdict)
+    return REPLY_FALLBACK, completion, regen, False
+
+  verdict2 = screen_reply(openai_client, regen_answer, clock, model=OPENAI_MODEL)
+  if verdict2.allowed:
+    return regen_answer, completion, regen, False
+  if verdict2.self_harm:
+    log_safety_decision("reply_retry", "self_harm", verdict2)
+    return SELF_HARM_REPLY, completion, regen, True
+  replacement = _reply_replacement(verdict2)
+  if replacement is None:
+    return regen_answer, completion, regen, False
+  answer_text, release = replacement
+  log_safety_decision(
+    "reply_retry",
+    "unchecked" if release and not verdict2.self_harm and not (
+      verdict2.profane or verdict2.moderation_flagged or verdict2.classifier_blocked
+    ) else "fallback",
+    verdict2,
+  )
+  return answer_text, completion, regen, release
 
 
 def _provider_error_message(error):
@@ -2709,6 +2910,9 @@ def _ask_logic():
     "explicitly present in the conversation; otherwise say you do not know."
   )
 
+  if child_safety_enabled():
+    system_prompt += "\n\n" + CHILD_SAFE_SYSTEM_RULE
+
   personality_temperature = ASK_PERSONALITY_TEMPERATURES.get(
     personality_code,
     ASK_PERSONALITY_TEMPERATURES[ASK_PERSONALITY_FREE],
@@ -2722,6 +2926,8 @@ def _ask_logic():
   ]
 
   if memory_summary:
+    if reply_is_blocked(memory_summary):
+      memory_summary = MASKED_HISTORY
     messages.append({
       "role": "system",
       "content": (
@@ -2889,12 +3095,17 @@ def _ask_logic():
       ), 429
 
   try:
+    request_clock = RequestClock()
+    if user_id:
+      _require_current_ai_permission(user_id)
     if voice_turn:
       if user_id:
         _require_current_ai_permission(user_id)
+      voice_timeout = request_clock.tutor_timeout()
       question, voice_extra_cost = transcribe_question_audio(
-        openai_client,
+        no_retry(openai_client),
         voice_audio,
+        timeout=voice_timeout,
       )
       if len(question) > 12_000:
         question = question[:12_000]
@@ -2908,6 +3119,18 @@ def _ask_logic():
           ok=False,
           error="We couldn't hear a question. Try again, or type it.",
         ), 400
+
+    safety_clock = SafetyClock()
+    if child_safety_enabled():
+      blocked = _blocked_question_response(
+        question,
+        voice_turn=voice_turn,
+        clock=safety_clock,
+        quota_is_guest=quota_is_guest,
+        quota_request_id=quota_request_id,
+      )
+      if blocked is not None:
+        return blocked
 
     messages.append({
       "role": "user",
@@ -2934,10 +3157,24 @@ def _ask_logic():
       ).strip()
     else:
       _require_current_ai_permission(user_id)
-      completion = openai_client.chat.completions.create(
+      tutor_timeout = request_clock.tutor_timeout()
+      if tutor_timeout is None:
+        _release_reserved_ask(
+          quota_is_guest,
+          quota_request_id,
+          "child_safety_unchecked",
+        )
+        return jsonify(
+          _child_safety_body(
+            UNCHECKED_FALLBACK,
+            voice_turn=voice_turn,
+          )
+        )
+      completion = no_retry(openai_client).chat.completions.create(
         model=OPENAI_MODEL,
         messages=messages,
         temperature=personality_temperature,
+        timeout=tutor_timeout,
       )
 
       answer = (
@@ -2973,10 +3210,49 @@ def _ask_logic():
         error="The AI returned an empty answer.",
       ), 502
 
+    regen_completion = None
+    if child_safety_enabled():
+      original_answer = answer
+      (
+        answer,
+        completion,
+        regen_completion,
+        release_for_safety,
+      ) = _enforce_child_safe_reply(
+        messages,
+        answer,
+        completion,
+        personality_temperature,
+        user_id,
+        safety_clock,
+        request_clock,
+      )
+      if answer != original_answer:
+        nova_intrusion = False
+      if release_for_safety:
+        _release_reserved_ask(
+          quota_is_guest,
+          quota_request_id,
+          "child_safety_self_harm" if answer == SELF_HARM_REPLY else "child_safety_unchecked",
+        )
+        return jsonify(
+          _child_safety_body(
+            answer,
+            voice_turn=voice_turn,
+          )
+        )
+
     finalized_usage = None
     token_usage = extract_completion_usage(
       completion
     )
+    if regen_completion is not None:
+      token_usage = _merge_openai_usage(
+        token_usage,
+        extract_completion_usage(
+          regen_completion
+        ),
+      )
 
     # If a mystery-looking question classified as ordinary Ask, it used
     # both the tiny classifier call and the normal tutoring completion.
@@ -3005,6 +3281,7 @@ def _ask_logic():
             user_id,
             memory_limit,
             memory_compaction_plan,
+            request_clock,
           )
         )
 
@@ -3283,8 +3560,6 @@ def _ask_logic():
         "Please try again in a few moments."
       ),
     }
-    if voice_turn and question:
-      error_body["transcript"] = question
     return jsonify(error_body), 503
 
 
@@ -3315,6 +3590,171 @@ def ask():
 @app.post("/api/ask")
 def ask_api():
   return _ask_logic()
+
+
+@app.post("/api/discovery/feedback")
+def discovery_feedback():
+  # The learner's draft is not screened. Only the model's feedback is checked.
+  user_id, failure = ask_privacy.permitted_account()
+  if failure:
+    return failure
+  if not openai_client:
+    return jsonify(ok=False, error="OpenAI not configured on server"), 500
+  if not request.is_json:
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 415
+  body = request.get_json(silent=True)
+  allowed_fields = {
+    "lesson_id", "activity", "draft",
+    "care_note_acknowledged", "care_note_shown",
+    "care_signal_seen", "care_score_seen",
+  }
+  if not isinstance(body, dict) or set(body) - allowed_fields:
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  lesson_id = body.get("lesson_id") or ""
+  activity = body.get("activity") or ""
+  draft = body.get("draft") or ""
+  if not all(isinstance(value, str) for value in (lesson_id, activity, draft)):
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  for flag in ("care_note_acknowledged", "care_note_shown"):
+    if flag in body and not isinstance(body.get(flag), bool):
+      return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  if "care_signal_seen" in body and not isinstance(body.get("care_signal_seen"), str):
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  if "care_score_seen" in body and (
+    isinstance(body.get("care_score_seen"), bool) or not isinstance(body.get("care_score_seen"), (int, float))
+  ):
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  draft = draft[:4000]
+  activity = activity[:2000]
+  lesson_id = lesson_id[:80]
+
+  try:
+    entitlement = resolve_ai_entitlement(
+      supabase_url=SUPABASE_URL,
+      service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+      user_id=user_id,
+    )
+  except Exception as error:
+    print("[discovery] entitlement lookup failed:", type(error).__name__)
+    return jsonify(ok=False, code="AI_USAGE_UNAVAILABLE", error="Nova could not check your AI allowance. Please try again in a moment."), 503
+
+  try:
+    reservation = reserve_ai_question(
+      supabase_url=SUPABASE_URL,
+      service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+      user_id=user_id,
+      entitlement=entitlement,
+      model=OPENAI_MODEL,
+    )
+  except Exception as error:
+    print("[discovery] quota reservation failed:", type(error).__name__)
+    return jsonify(ok=False, code="AI_USAGE_UNAVAILABLE", error="Nova could not check your AI allowance. Please try again in a moment."), 503
+
+  if not bool(reservation.get("allowed")):
+    return jsonify(
+      ok=False,
+      code="AI_MONTHLY_LIMIT_REACHED",
+      error="You've used all of your Nova AI questions for this period.",
+      ai_questions_remaining=0,
+    ), 429
+
+  request_id = reservation.get("request_id")
+  goal = activity.strip() or "the lesson the learner is working on"
+  system = (
+    ASK_PERSONALITY_SYSTEM_PROMPTS["encouraging"]
+    + "\n\n"
+    + DISCOVERY_FEEDBACK_RULE
+    + f"\n\nLesson goal: {goal}"
+  )
+  messages = [
+    {"role": "system", "content": system},
+    {"role": "user", "content": draft},
+  ]
+
+  def complete(prompt):
+    return no_retry(openai_client).chat.completions.create(
+      model=OPENAI_MODEL,
+      messages=prompt,
+      temperature=ASK_PERSONALITY_TEMPERATURES["encouraging"],
+      timeout=12,
+    )
+
+  answer = ""
+  completion = None
+  try:
+    completion = complete(messages)
+    answer = (completion.choices[0].message.content or "").strip()
+    if not discovery_feedback_check(answer, draft):
+      messages.append({"role": "system", "content": "Do not quote the learner."})
+      completion = complete(messages)
+      answer = (completion.choices[0].message.content or "").strip()
+      if not discovery_feedback_check(answer, draft):
+        answer = ""
+  except Exception as error:
+    print("[discovery] feedback failed:", type(error).__name__)
+    answer = ""
+    if request_id:
+      _release_reserved_ask(False, request_id, "discovery_feedback_failed")
+      request_id = None
+
+  notes = None
+  if not answer:
+    notes = writing_feedback(draft, activity)
+    answer = f"{notes['praise']} {notes['suggestion']}"
+  feedback = answer
+
+  if request_id:
+    usage = extract_completion_usage(completion) if completion is not None else {
+      "prompt_tokens": 0, "cached_input_tokens": 0, "completion_tokens": 0,
+    }
+    try:
+      finalize_ai_question(
+        supabase_url=SUPABASE_URL,
+        service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+        request_id=request_id,
+        model=OPENAI_MODEL,
+        prompt_tokens=usage.get("prompt_tokens", 0),
+        cached_input_tokens=usage.get("cached_input_tokens", 0),
+        completion_tokens=usage.get("completion_tokens", 0),
+        cost_usd_snapshot=estimate_openai_cost_usd(usage),
+      )
+    except Exception as error:
+      print("[discovery] quota finalize failed:", type(error).__name__)
+
+  acknowledged = body.get("care_note_acknowledged") is True or learner_says_okay(draft)
+  shown = body.get("care_note_shown") is True
+  seen_kind = body.get("care_signal_seen") if isinstance(body.get("care_signal_seen"), str) else ""
+  seen_score = float(body["care_score_seen"]) if isinstance(body.get("care_score_seen"), (int, float)) and not isinstance(body.get("care_score_seen"), bool) else 0.0
+  care = None
+  if not acknowledged:
+    try:
+      signal = moderate_text(openai_client, draft, SafetyClock())
+    except Exception as error:
+      print("[discovery] care check failed:", type(error).__name__)
+      signal = None
+    if signal is not None:
+      care = discovery_care_attachment(
+        signal,
+        acknowledged=False,
+        shown=shown,
+        seen_kind=seen_kind,
+        seen_score=seen_score,
+      )
+  if care:
+    note, kind, score = care
+    answer = feedback + "\n\n" + note
+  else:
+    note, kind, score = "", "", 0.0
+
+  body_out = {"ok": True, "answer": answer, "feedback": feedback, "lesson_id": lesson_id}
+  if notes:
+    body_out["praise"] = notes["praise"]
+    body_out["suggestion"] = notes["suggestion"]
+  if note:
+    body_out["care_note"] = note
+    body_out["care_signal"] = kind
+    body_out["care_score"] = score
+  return jsonify(body_out)
 
 
 @app.post("/ask/voice")
@@ -3369,6 +3809,14 @@ def ask_transcribe():
       code="VOICE_TRANSCRIPT_FAILED",
       error="We couldn't hear a question. Try again, or type it.",
     ), 400
+  verdict = screen_question(openai_client, question, SafetyClock())
+  blocked = _question_block(verdict)
+  if blocked is not None:
+    outcome, answer, _error_code = blocked
+    log_safety_decision("transcript", outcome, verdict)
+    # The raw words stay on the server. The app shows the mask, and
+    # safety_answer is the reply so a follow-up ask is unnecessary.
+    return jsonify(ok=True, transcript=MASKED_TRANSCRIPT, safety_answer=answer)
   return jsonify(ok=True, transcript=question)
 
 # -------------------------------------------------
