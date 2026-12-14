@@ -879,29 +879,36 @@ function novaShape(T, star) {
     [0, 0, 0],
     [-0.113, -0.056, -0.055],
     [-0.273, -0.024, -0.04],
-    [-0.345, 0.033, -0.011],
-    [-0.364, 0.142, 0.041],
-    [-0.403, 0.244, 0.097],
+    [-0.365, 0.035, -0.011],
+    [-0.402, 0.136, 0.041],
+    [-0.444, 0.230, 0.097],
   ];
-  sweep(tail, path, (t) => 0.021 - 0.009 * t, "#361825", 0, 14, 6);
+  sweep(tail, path, (t) => 0.021 - 0.009 * t, "#361825", 0, 18, 7);
+  // Keep the point just inside the tapered stem. Both faces share the same
+  // gently rounded rim, so the heart also reads from behind the island.
   const tip = g(tail, ...path.at(-1));
-  tip.rotation.z = 0.84;
-  let sp = new T.Shape();
-  sp.moveTo(0, 0.114);
-  sp.bezierCurveTo(-0.025, 0.095, -0.074, 0.043, -0.066, 0.012);
-  sp.bezierCurveTo(-0.062, -0.007, -0.035, -0.018, 0, 0.003);
-  sp.bezierCurveTo(0.035, -0.018, 0.062, -0.007, 0.066, 0.012);
-  sp.bezierCurveTo(0.074, 0.043, 0.025, 0.095, 0, 0.114);
-  const endpiece = new T.ExtrudeGeometry(sp, {
-    depth: 0.018,
-    bevelEnabled: true,
-    bevelSegments: 1,
-    bevelThickness: 0.008,
-    bevelSize: 0.007,
-    curveSegments: 4,
+  tip.rotation.z = 0.24;
+  tip.rotation.x = -0.13;
+  const heart = new T.Shape();
+  heart.moveTo(0, -0.006);
+  heart.bezierCurveTo(-0.023, 0.019, -0.099, 0.068, -0.099, 0.120);
+  heart.bezierCurveTo(-0.099, 0.183, -0.034, 0.195, 0, 0.135);
+  heart.bezierCurveTo(0.034, 0.195, 0.099, 0.183, 0.099, 0.120);
+  heart.bezierCurveTo(0.099, 0.068, 0.023, 0.019, 0, -0.006);
+  const edge = new T.ExtrudeGeometry(heart, {
+    depth: 0.028, bevelEnabled: true, bevelSegments: 3,
+    bevelThickness: 0.010, bevelSize: 0.006, curveSegments: 9,
   });
-  endpiece.translate(0, 0, -0.009);
-  mesh(tip, endpiece, "#381626");
+  edge.translate(0, 0, -0.014);
+  mesh(tip, edge, "#4a152c");
+  // Inlaid red enamel picks up the bow and lets the rim keep its dark outline.
+  const inset = new T.ExtrudeGeometry(heart, {
+    depth: 0.044, bevelEnabled: true, bevelSegments: 3,
+    bevelThickness: 0.009, bevelSize: 0.005, curveSegments: 9,
+  });
+  inset.scale(0.825, 0.805, 1);
+  inset.translate(0, 0.021, -0.022);
+  mesh(tip, inset, "#ee2346");
   // Pair of independent chains. Palms and all five digits follow the wrist.
   for (let s of sides) {
     let upper = g(torso, s * 0.179, 0.383, 0.003),
