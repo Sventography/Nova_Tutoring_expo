@@ -48,7 +48,7 @@ import {
   type Category,
   type CatalogItem,
 } from "../_lib/catalog";
-import { hydrateAltImages, hydrateShopCatalog } from "../_lib/catalogArt";
+import { hydrateAltImages, hydrateShopCatalog, resolveCatalogArt } from "../_lib/catalogArt";
 
 import { getSizesFor } from "../constants/sizes";
 import { isPhoneModel } from "../constants/phoneModels";
@@ -244,6 +244,29 @@ function characterArt(it: any, label: string | null | undefined) {
   if (images && label && images[label]) return images[label];
   const first = characterChoices(it)[0];
   return images && first ? images[first] : it?.image;
+}
+
+function pillowSizeRows(it: any): { label: string; inches?: number; priceUSD?: number }[] {
+  const sizes = it?.meta?.pillowSizes;
+  return Array.isArray(sizes) ? sizes : [];
+}
+
+function selectedPillowLabel(it: any, stored: string | null | undefined): string {
+  const sizes = pillowSizeRows(it);
+  if (stored && sizes.some((row) => row.label === stored)) return String(stored);
+  const fallback = it?.meta?.defaultPillowSize;
+  if (fallback && sizes.some((row) => row.label === fallback)) return String(fallback);
+  return sizes[0]?.label || "";
+}
+
+function galleryFrames(it: any, label: string | null | undefined): any[] {
+  const galleries = it?.meta?.characterGalleries;
+  const frames = galleries && label ? galleries[label] : null;
+  const source = (frame: any) => (typeof frame === "string" ? resolveCatalogArt(frame) : frame);
+  if (Array.isArray(frames) && frames.length) return frames.map(source).filter(Boolean);
+  const single = characterArt(it, label);
+  const resolved = typeof single === "string" ? resolveCatalogArt(single) : single;
+  return resolved ? [resolved] : [];
 }
 
 function sizesForShopItem(it: any): string[] {
@@ -1057,6 +1080,9 @@ function ItemDetailModal({
   primaryLabel,
   characterChoice,
   onCharacterChoice,
+  pillowSize,
+  onPillowSize,
+  checkoutReady = false,
 }: {
   owner: string | null;
   visible: boolean;
@@ -1068,9 +1094,17 @@ function ItemDetailModal({
   primaryLabel?: string;
   characterChoice?: string | null;
   onCharacterChoice?: (label: string) => void;
+  pillowSize?: string | null;
+  onPillowSize?: (label: string) => void;
+  checkoutReady?: boolean;
 }) {
   const { tokens } = useTheme();
   const [showAlt, setShowAlt] = useState(false);
+  const [galleryFrame, setGalleryFrame] = useState(0);
+  const [galleryWidth, setGalleryWidth] = useState(0);
+  const galleryRef = useRef<ScrollView | null>(null);
+  const galleryFrameRef = useRef(0);
+  galleryFrameRef.current = galleryFrame;
   const [showWhiteRabbitTrace, setShowWhiteRabbitTrace] = useState(false);
   const [cursorTrace, setCursorTrace] = useState<string | null>(null);
   const revealCursorTrace = (id: string) => {
@@ -1085,6 +1119,7 @@ function ItemDetailModal({
 
   useEffect(() => {
     setShowAlt(false);
+    setGalleryFrame(0);
     setShowWhiteRabbitTrace(false);
     setCursorTrace(null);
     setRabbitHintReady(false);
@@ -1097,7 +1132,15 @@ function ItemDetailModal({
       if (alive) setRabbitHintReady(state.whiteRabbitClueUnlocked);
     }).catch(() => {});
     return () => { alive = false; };
-  }, [visible, item?.id, owner]);
+  }, [visible, item?.id, owner, characterChoice]);
+
+  useEffect(() => {
+    if (galleryWidth <= 0) return;
+    galleryRef.current?.scrollTo({
+      x: galleryFrameRef.current * galleryWidth,
+      animated: false,
+    });
+  }, [galleryWidth]);
 
   if (!item) return null;
 
@@ -1107,9 +1150,15 @@ function ItemDetailModal({
 
   const comingLater = isComingLaterPlushie(item);
   const choices = characterChoices(item);
+  const activeCharacter = characterChoice || choices[0] || null;
+  const frames = galleryFrames(item, activeCharacter);
+  const pillowSizes = pillowSizeRows(item);
+  const activePillowSize = pillowSizes.length
+    ? selectedPillowLabel(item, pillowSize)
+    : "";
   const hasAlt = !choices.length && !!(item.altImageKey && altImages[item.altImageKey]);
-  const imgSrc = choices.length
-    ? characterArt(item, characterChoice || choices[0])
+  const imgSrc = frames.length
+    ? frames[Math.min(galleryFrame, frames.length - 1)]
     : showAlt && hasAlt
       ? altImages[item.altImageKey]
       : item.image || (hasAlt ? altImages[item.altImageKey] : null);
@@ -1117,10 +1166,13 @@ function ItemDetailModal({
   const priceCoins = isPhysicalMerchItem(item)
     ? null
     : item.priceCoins ?? item.coinPrice ?? null;
-  const priceUSD =
-    item.category === "companions"
+  const pillowPrice = pillowSizes.find((row) => row.label === activePillowSize)?.priceUSD;
+  const physicalCashHidden = isPhysicalMerchItem(item) && !checkoutReady;
+  const priceUSD = physicalCashHidden
+    ? null
+    : item.category === "companions"
       ? getCompanionUsdPrice(item)
-      : item.priceUSD ?? null;
+      : pillowPrice ?? item.priceUSD ?? null;
 
   const abilityShort = getCompanionAbilityShort(item.id);
   const abilityNote = item.ability?.note ?? abilityShort ?? null;
@@ -1220,16 +1272,20 @@ function ItemDetailModal({
 
               {imgSrc ? (
                 <View
+                  onLayout={(event) => {
+                    const next = Math.round(event.nativeEvent.layout.width);
+                    if (next > 0 && next !== galleryWidth) setGalleryWidth(next);
+                  }}
                   style={{
                     width: "100%",
-                    height: 240,
+                    height: frames.length > 1 ? 228 : 240,
                     borderRadius: 14,
                     overflow: "hidden",
                     borderWidth: isLegendaryDetail ? 2 : 1,
                     borderColor: isLegendaryDetail
                       ? legendaryPalette.primary
                       : (tokens.border as any),
-                    marginBottom: 12,
+                    marginBottom: frames.length > 1 ? 8 : 12,
                     backgroundColor: isLegendaryDetail
                       ? legendaryPalette.dark
                       : isWhiteLegendDetail
@@ -1239,23 +1295,58 @@ function ItemDetailModal({
                       : "rgba(255,255,255,0.98)",
                   }}
                 >
-                  <Image
-                    key={
-                      choices.length
-                        ? `${item.id}-${characterChoice || choices[0]}`
-                        : item.id
-                    }
-                    source={imgSrc}
-                    style={{
-                      width: "100%",
-                      height: "100%",
-                      opacity: comingLater ? 0.38 : locked && !isLegendaryDetail ? 0.72 : 1,
-                      transform: [
-                        { scale: isLegendaryDetail ? 1.06 : 1 },
-                      ],
-                    }}
-                    resizeMode="contain"
-                  />
+                  {frames.length > 1 && galleryWidth > 0 ? (
+                    <ScrollView
+                      ref={galleryRef}
+                      key={`${item.id}-${activeCharacter}`}
+                      horizontal
+                      pagingEnabled
+                      nestedScrollEnabled
+                      showsHorizontalScrollIndicator={false}
+                      onMomentumScrollEnd={(event) => {
+                        const width = event.nativeEvent.layoutMeasurement.width;
+                        if (width > 0) {
+                          setGalleryFrame(Math.round(event.nativeEvent.contentOffset.x / width));
+                        }
+                      }}
+                    >
+                      {frames.map((frame, index) => (
+                        <Image
+                          key={`${item.id}-${activeCharacter}-${index}`}
+                          source={frame}
+                          accessibilityLabel={
+                            index === 0
+                              ? `${activeCharacter} pillow product photo`
+                              : `${activeCharacter} pillow on a bed`
+                          }
+                          style={{
+                            width: galleryWidth,
+                            height: 228,
+                            opacity: comingLater ? 0.38 : 1,
+                          }}
+                          resizeMode="contain"
+                        />
+                      ))}
+                    </ScrollView>
+                  ) : (
+                    <Image
+                      key={
+                        choices.length
+                          ? `${item.id}-${activeCharacter}`
+                          : item.id
+                      }
+                      source={imgSrc}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        opacity: comingLater ? 0.38 : locked && !isLegendaryDetail ? 0.72 : 1,
+                        transform: [
+                          { scale: isLegendaryDetail ? 1.06 : 1 },
+                        ],
+                      }}
+                      resizeMode="contain"
+                    />
+                  )}
                   {comingLater ? (
                     <View
                       pointerEvents="none"
@@ -1271,6 +1362,57 @@ function ItemDetailModal({
                   ) : null}
                   {comingLater ? <ComingLaterBadge /> : null}
                 </View>
+              ) : null}
+
+              {frames.length > 1 ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "center",
+                    marginBottom: 12,
+                    gap: 6,
+                  }}
+                >
+                  {frames.map((_, index) => (
+                    <Pressable
+                      key={`${activeCharacter}-dot-${index}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: index === galleryFrame, disabled: false }}
+                      accessibilityLabel={
+                        index === 0
+                          ? `${activeCharacter} pillow product photo`
+                          : `${activeCharacter} pillow on a bed`
+                      }
+                      onPress={() => {
+                        setGalleryFrame(index);
+                        if (galleryWidth > 0) {
+                          galleryRef.current?.scrollTo({ x: index * galleryWidth, animated: true });
+                        }
+                      }}
+                      hitSlop={19}
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: 4,
+                        backgroundColor: index === galleryFrame ? "#14b8a6" : "rgba(148,163,184,0.7)",
+                      }}
+                    />
+                  ))}
+                </View>
+              ) : null}
+
+              {frames.length > 1 ? (
+                <Text
+                  style={{
+                    color: tokens.text as any,
+                    fontSize: 11,
+                    textAlign: "center",
+                    marginBottom: 12,
+                    opacity: 0.75,
+                  }}
+                >
+                  Illustration, final product may vary
+                </Text>
               ) : null}
 
               {choices.length > 0 ? (
@@ -1290,6 +1432,27 @@ function ItemDetailModal({
                     sizes={choices}
                     value={characterChoice || choices[0]}
                     onChange={(next: string) => onCharacterChoice?.(next)}
+                  />
+                </View>
+              ) : null}
+
+              {pillowSizes.length > 0 ? (
+                <View style={{ marginBottom: 12 }}>
+                  <Text
+                    style={{
+                      color: tokens.text as any,
+                      fontSize: 12,
+                      fontWeight: "800",
+                      marginBottom: 6,
+                      textAlign: "center",
+                    }}
+                  >
+                    Size
+                  </Text>
+                  <SizeSelector
+                    sizes={pillowSizes.map((row) => row.label)}
+                    value={activePillowSize}
+                    onChange={(next: string) => onPillowSize?.(next)}
                   />
                 </View>
               ) : null}
@@ -1698,6 +1861,21 @@ function ItemDetailModal({
                     </View>
                   ) : null}
                 </View>
+              ) : null}
+
+              {physicalCashHidden && !comingLater ? (
+                <Text
+                  accessibilityRole="text"
+                  style={{
+                    color: tokens.text as any,
+                    fontSize: 13,
+                    fontWeight: "800",
+                    textAlign: "center",
+                    marginBottom: 12,
+                  }}
+                >
+                  Coming soon
+                </Text>
               ) : null}
 
               <View
@@ -3871,7 +4049,7 @@ function ShopCatalog() {
     }
   }
 
-  async function moneyBuy(it: any, meta?: { size?: string }) {
+  async function moneyBuy(it: any, meta?: { size?: string; character?: string }) {
     if (STAGING_CHECKOUT_CLOSED) {
       alertMerch("Purchases unavailable in this preview", "This test build does not process payments.");
       return;
@@ -3892,7 +4070,47 @@ function ShopCatalog() {
       void buyOneTimeDigitalItem(it);
       return;
     }
-    if (merchCheckoutEnabled === false) return;
+    if (merchCheckoutEnabled !== true) return;
+    const pillowSizes = Array.isArray(it?.meta?.pillowSizes) ? it.meta.pillowSizes : [];
+    const characterOptions = characterChoices(it);
+    if (pillowSizes.length && characterOptions.length) {
+      const choice = meta?.character || sizeCtl.get(it.id) || characterOptions[0];
+      if (!characterOptions.includes(choice)) {
+        alertMerch("Choose a character", "Pick Nova or Lunis before checkout.");
+        return;
+      }
+      const requestedSize = meta?.size && pillowSizes.some((row: any) => row.label === meta.size)
+        ? meta.size
+        : sizeCtl.get(it.id + ":pillowSize");
+      const sizeLabel = pillowSizes.some((row: any) => row.label === requestedSize)
+        ? requestedSize
+        : (it.meta?.defaultPillowSize || pillowSizes[0]?.label);
+      if (!sizeLabel || !pillowSizes.some((row: any) => row.label === sizeLabel)) {
+        alertMerch("Choose a size", "Pick a size before checkout.");
+        return;
+      }
+      if (requestingMerch.current || pendingMerch) return;
+      requestingMerch.current = true;
+      try {
+        await checkMerchAvailability(merchOwner);
+        if (merchOwner !== merchOwnerRef.current) return;
+        const base = characterSku(it, choice);
+        const row = pillowSizes.find((size: any) => size.label === sizeLabel);
+        const sku = row?.inches ? `${base}_${row.inches}` : base;
+        setPendingMerch({ sku, owner: merchOwner });
+      } catch (error) {
+        if (merchOwner !== merchOwnerRef.current) return;
+        const message = error instanceof Error ? error.message : "";
+        if (message === MERCH_CHECKOUT_UNAVAILABLE) {
+          setMerchCheckoutEnabled(false);
+          return;
+        }
+        alertMerch("Physical merchandise", message || "Checkout is unavailable.");
+      } finally {
+        requestingMerch.current = false;
+      }
+      return;
+    }
     let pickedSize = meta?.size || sizeCtl.get(it.id) || null;
     if (it?.id === "phone_case") {
       if (!isPhoneModel(pickedSize)) {
@@ -4167,6 +4385,11 @@ function ShopCatalog() {
     const comingLater = isComingLaterPlushie(it);
     const choices = characterChoices(it);
     const choice = choices.length ? sizeCtl.get(it.id) || choices[0] : null;
+    const pillowSizes = pillowSizeRows(it);
+    const pillowSize = pillowSizes.length
+      ? selectedPillowLabel(it, sizeCtl.get(it.id + ":pillowSize"))
+      : "";
+    const pillowPrice = pillowSizes.find((row) => row.label === pillowSize)?.priceUSD;
     const src = choice
       ? characterArt(it, choice)
       : it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
@@ -4176,7 +4399,7 @@ function ShopCatalog() {
     const storedSize = sizeCtl.get(sizeKey);
     const selected = sizes.includes(storedSize) ? storedSize : null;
     const checkoutClosed =
-      merchCheckoutEnabled === false &&
+      merchCheckoutEnabled !== true &&
       isPhysicalMerchItem(it) &&
       !comingLater;
 
@@ -4359,6 +4582,30 @@ function ShopCatalog() {
               value={choice}
               onChange={async (next: string) => {
                 sizeCtl.set(it.id, next);
+                try {
+                  await Haptics.selectionAsync();
+                } catch {}
+              }}
+            />
+          </View>
+        ) : null}
+
+        {pillowSizes.length > 0 ? (
+          <View style={{ marginTop: 10 }}>
+            <Text
+              style={{
+                color: tokensLocal.text as any,
+                fontSize: 12,
+                marginBottom: 6,
+              }}
+            >
+              Size
+            </Text>
+            <SizeSelector
+              sizes={pillowSizes.map((row) => row.label)}
+              value={pillowSize}
+              onChange={async (next: string) => {
+                sizeCtl.set(it.id + ":pillowSize", next);
                 try {
                   await Haptics.selectionAsync();
                 } catch {}
@@ -4667,7 +4914,14 @@ function ShopCatalog() {
           <View style={{ gap: 8, opacity: locked ? 0.6 : 1 }}>
             <Pressable
               disabled={locked}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!locked, selected: false }}
+              accessibilityLabel={`Buy ${it.title} for $${(pillowPrice ?? it.priceUSD)?.toFixed(0)}`}
               onPress={() => {
+                if (pillowSizes.length && choices.length) {
+                  void moneyBuy(it, { character: choice || choices[0], size: pillowSize });
+                  return;
+                }
                 const chosen = choices.length ? choice : selected;
                 void moneyBuy(it, { size: chosen as any });
               }}
@@ -4682,7 +4936,7 @@ function ShopCatalog() {
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                ${(pillowPrice ?? it.priceUSD)?.toFixed(0)}
               </Text>
             </Pressable>
           </View>
@@ -5938,6 +6192,13 @@ function ShopCatalog() {
         onCharacterChoice={(label) => {
           if (detailItem) sizeCtl.set(detailItem.id, label);
         }}
+        pillowSize={
+          detailItem ? selectedPillowLabel(detailItem, sizeCtl.get(detailItem.id + ":pillowSize")) : null
+        }
+        onPillowSize={(label) => {
+          if (detailItem) sizeCtl.set(detailItem.id + ":pillowSize", label);
+        }}
+        checkoutReady={merchCheckoutEnabled === true}
       />
 
       <InsufficientCoinsModal

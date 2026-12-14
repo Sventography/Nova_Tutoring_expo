@@ -13,6 +13,7 @@ from uuid import UUID
 import requests
 from flask import Response, jsonify, request
 
+import merch_catalog
 import printful_fulfillment
 from phone_models import is_phone_model
 
@@ -1254,6 +1255,19 @@ def register_merch_checkout_routes(
         if not sku:
             return jsonify(ok=False, error="Missing merchandise SKU."), 400
 
+        # Pillow list prices live in merch_catalog. The client cannot
+        # name an amount; forbidden price fields were already rejected.
+        try:
+            catalog_price = merch_catalog.catalog_quote(sku)
+        except merch_catalog.MerchNotPurchasable:
+            return jsonify(
+                ok=False,
+                code="MERCH_NOT_PURCHASABLE",
+                error="This item is not for sale.",
+            ), 400
+        if catalog_price is not None:
+            sku = str(catalog_price["sku"])
+
         if sku == PHONE_CASE_SKU and not is_phone_model(size):
             return jsonify(
                 ok=False,
@@ -1325,6 +1339,22 @@ def register_merch_checkout_routes(
         reward_points = int(order_row.get("reward_points_reserved") or 0)
         discount_cents = int(order_row.get("reward_discount_cents") or 0)
         title = str(order_row.get("title") or sku)
+
+        if catalog_price is not None:
+            list_price = int(catalog_price["price_cents"])
+            if cash_due + discount_cents != list_price:
+                if order_id:
+                    try:
+                        _cancel_order(order_id, "catalog_price_mismatch")
+                    except Exception:
+                        pass
+                return jsonify(
+                    ok=False,
+                    code="CATALOG_PRICE_MISMATCH",
+                    error=(
+                        "Nova could not price this item from its catalog."
+                    ),
+                ), 400
 
         order_snapshot = (
             _get_order(order_id)

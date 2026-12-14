@@ -85,7 +85,7 @@ const before = notices.length;
 await buy({ id: "hoodie_nova", category: "clothing" }, { size: "M" });
 assert.equal(sheet.length, 2);
 assert.equal(notices.length, before);
-assert.match(shop, /merchCheckoutEnabled === false/);
+assert.match(shop, /merchCheckoutEnabled !== true/);
 assert.match(shop, /Coming soon/);
 assert.equal(enabled, true);
 
