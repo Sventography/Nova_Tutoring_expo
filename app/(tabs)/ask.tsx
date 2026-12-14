@@ -24,10 +24,8 @@ import { useCoins } from "../context/CoinsContext";
 import { isLegacyArchiveQuestion, openLanternFieldNotes, resolveArchiveReply, type ArchiveReply } from "../_lib/archiveConversation";
 import { completeArchive, archiveReceiptText } from "../_lib/archiveReward";
 import { CHAPTER_PROMPT } from "../_lib/archiveArtifacts";
-import { makeJournalNote } from "../_lib/journalModel";
-import { commitJournalNote } from "../_lib/journalStorage";
+import { useAskJournal } from "../../components/ask/AskJournalAction";
 import { recordPractice } from "../../features/parentCorner/activityStore";
-import { showToast } from "../utils/toast";
 import { assistantMessageFromAsk } from "../_lib/askSafetyReply";
 
 import { LinearGradient } from "expo-linear-gradient";
@@ -1805,7 +1803,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const activeExperience = getPersonalityOption(activePersonality);
 
   const [messages, setMessages] = useState<Msg[]>([]);
-  const [transcriptLoaded, setTranscriptLoaded] = useState(false);
+  const [loadedTranscriptOwner, setLoadedTranscriptOwner] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1867,15 +1865,24 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   }, []);
 
   const transcriptOwner = accountId ?? "guest";
+  const transcriptLoaded = loadedTranscriptOwner === transcriptOwner;
+  const renderJournalAction = useAskJournal(
+    archiveOwner,
+    transcriptLoaded && accountId === archiveOwner
+  );
   useEffect(() => {
     let live = true;
-    setTranscriptLoaded(false);
+    setLoadedTranscriptOwner(null);
     appliedPersonalityRef.current = null;
     void loadAskTranscript(transcriptOwner).then(saved => {
       if (!live) return;
       setMessages(saved?.length ? saved as Msg[] : []);
-      setTranscriptLoaded(true);
-    }).catch(() => { if (live) setTranscriptLoaded(true); });
+      setLoadedTranscriptOwner(transcriptOwner);
+    }).catch(() => {
+      if (!live) return;
+      setMessages([]);
+      setLoadedTranscriptOwner(transcriptOwner);
+    });
     return () => { live = false; };
   }, [transcriptOwner]);
 
@@ -2563,20 +2570,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           >
             {item.text}
           </Text>
-          {!isUser && !item.novaIntrusion && item.text.trim() ? (
-            <Pressable accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}
-              onPress={() => {
-                const noteOwner = session?.user?.id ?? archiveOwner;
-                const note = makeJournalNote("Ask Nova response", item.text.slice(0, 60000), "Ask Nova");
-                void commitJournalNote(noteOwner, note).then(saved => {
-                  showToast(saved.reviews.some(r => r.id === note.id) ? "Open Journal to review your local copy." : saved.syncFailed
-                    ? "Saved on this device. Journal sync will retry."
-                    : "Saved to Journal");
-                }).catch(() => showToast("Could not save to Journal"));
-              }}>
-              <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Save to Journal</Text>
-            </Pressable>
-          ) : null}
+          {renderJournalAction(item, tokens.isDark)}
           {item.archiveArtifact ? (
             <Pressable
               accessibilityRole="button"
