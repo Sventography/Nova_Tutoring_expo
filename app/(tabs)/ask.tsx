@@ -28,6 +28,7 @@ import { makeJournalNote } from "../_lib/journalModel";
 import { commitJournalNote } from "../_lib/journalStorage";
 import { recordPractice } from "../../features/parentCorner/activityStore";
 import { showToast } from "../utils/toast";
+import { assistantMessageFromAsk } from "../_lib/askSafetyReply";
 
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -1947,7 +1948,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     startedAt = Date.now(),
   ) => {
     if (currentAccount.current !== accountId) return;
-    if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
+    const assistantTurn = assistantMessageFromAsk(apiRes);
+    if (!assistantTurn) {
       setError(apiRes.error || "Something went wrong.");
       setErrorCode(apiRes.data?.code ?? null);
       const heard = apiRes.data?.transcript?.trim();
@@ -1963,8 +1965,9 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       return;
     }
 
+    if (!apiRes.data) return;
     setErrorCode(null);
-    const answer = apiRes.data.answer;
+    const answer = assistantTurn.text;
     if (apiRes.data.memory_saved === false) {
       setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
     }

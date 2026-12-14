@@ -181,7 +181,7 @@ async function requestNovaTake(entry: string, discovery: Discovery, token?: stri
   try {
     const granted = await readAskPreference(token, "GET");
     if (!granted) return "Nova's take stays off until you allow tutoring in Ask Nova. The note above still stands.";
-    const response = await fetch(`${BACKEND_URL}/api/ask`, {
+    const response = await fetch(`${BACKEND_URL}/api/discovery/feedback`, {
       method: "POST",
       headers: {
         Authorization: "Bearer " + token,
@@ -189,9 +189,9 @@ async function requestNovaTake(entry: string, discovery: Discovery, token?: stri
         "X-Nova-AI-Disclosure": "ask-openai-v1",
       },
       body: JSON.stringify({
-        question: `A learner is working on “${discovery.title}”. The task was: ${discovery.activity} They wrote: ${entry.slice(0, 600)} Give one encouraging note and one suggestion. Do not grade them.`,
-        personality: "encouraging",
-        archive_client_managed: true,
+        lesson_id: discovery.id,
+        activity: discovery.activity,
+        draft: entry.slice(0, 4000),
       }),
     });
     if (!response.ok) return fallback;

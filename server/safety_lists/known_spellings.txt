@@ -1,0 +1,44 @@
+# Hand-curated phonetic and community spellings. Never dropped by the dictionary filter.
+# Multi-word lines are phrases.
+phuck
+fuk
+fuq
+fukkin
+shyt
+sheeit
+biatch
+beyotch
+azz
+azzhole
+a$$
+a$$hole
+wh0re
+sh!t
+b!tch
+fck
+sht
+btch
+stfu
+fvck
+phuk
+fukk
+fuuck
+4$$h013
+nigga
+niggah
+niggas
+nigger
+niggers
+spics
+gooks
+coons
+f*ck
+kikes
+putas
+putos
+shags
+shagged
+shagging
+shagger
+hoers
+mutha fucka

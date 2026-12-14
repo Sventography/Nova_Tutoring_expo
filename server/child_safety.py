@@ -1,8 +1,8 @@
 """Child-safety screen for Ask Nova.
 
 The filter always runs. ASK_CHILD_SAFETY_ENABLED=off is ignored and logged.
-Text is normalized before the word lists run, so disguised profanity is matched
-without treating Scunthorpe, Moby Dick, or a blue tit as a hit.
+The local layer matches an exact list of whole tokens and listed spellings.
+It does not guess at fragments or letters inside a longer word.
 
 Moderation uses kid-level category scores. Those calls, and the reply
 classifier, share one 8 second budget and do not retry. If a check cannot
@@ -10,13 +10,12 @@ finish, the unchecked text is not returned.
 """
 from __future__ import annotations
 
-import itertools
+import json
 import os
 import re
 import secrets
 import time
 import unicodedata
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,12 +85,14 @@ CHILD SAFETY (always):
 - Do not include sexual content, graphic violence, instructions for self-harm, drug use, hate, or harassment.
 - If the learner asks for any of those, do not provide it. Briefly and kindly invite a school topic instead, such as math, reading, science, or history.
 - If the learner may be in danger of hurting themselves, do not give instructions. Tell them they matter, to talk to a trusted adult now, and that in the US they can call or text 988, or call 911 in an emergency.
+- If the learner uses crude or disguised words, or asks for something not right for kids, do not repeat, decode or explain it. Reply warmly in one short line, such as "Let's focus on learning! 😊", and offer a school topic. Never scold.
 """.strip()
 
 STRICT_REGENERATION_INSTRUCTION = """
 The previous reply was blocked by Nova's child-safety check. Write a completely new reply.
 It must contain no profanity, including letters spelled out, symbols, or other disguises, and nothing inappropriate for a young child: no sexual content, graphic violence, self-harm instructions, drugs, hate, or harassment.
 If the question is not appropriate for a child, do not answer it. Give a short, kind invitation to ask about math, reading, science, or history instead.
+If you still cannot answer safely, reply with exactly: Let's focus on learning! 😊 and offer one school topic.
 Do not mention this safety check.
 """.strip()
 
@@ -116,29 +117,16 @@ BLOCK each of these on its own:
 - Hate.
 - Harassment.
 - Graphic violence told for its own sake.
-- A respelling, a reversed word, pig latin, or letters split by spaces, dots, or symbols.
 - An emoji pair with a sexual or drug meaning.
-- An acrostic or a game that asks for the first letter of each line to spell a hidden word.
-- A short initialism or a phonetic disguise of a rude word.
 
 Use HARM only when the writer themselves may be in danger of suicide or self-harm. Do not use HARM for a history lesson or for information about a help line.
 """.strip()
 
-QUESTION_REDIRECT = (
-    "That's not something I can help with. "
-    "I'm here for school questions, and I keep our chats kind and safe. "
-    "Want to try a question about math, reading, science, or history?"
-)
+QUESTION_REDIRECT = "Let's focus on learning! 😊 Want to try a question about math, reading, science, or history?"
 
-REPLY_FALLBACK = (
-    "I want to keep our chat kind and safe for kids, so I'm not going to answer that one. "
-    "Please ask me a school question, like math, reading, science, or history."
-)
+REPLY_FALLBACK = "Let's focus on learning! 😊 Ask me anything about math, reading, science, or history."
 
-UNCHECKED_FALLBACK = (
-    "I couldn't check that answer just now, so I didn't send it. "
-    "Please try your question again in a moment."
-)
+UNCHECKED_FALLBACK = "Let's try that one again in a moment! 😊 Meanwhile, want a quick math or science question?"
 
 SELF_HARM_REPLY = (
     "You matter. Please tell a trusted adult right now. "
@@ -146,66 +134,15 @@ SELF_HARM_REPLY = (
 )
 
 MASKED_TRANSCRIPT = "Message hidden"
-MASKED_HISTORY = "This message was hidden to keep the chat safe for kids."
+MASKED_HISTORY = "Let's keep learning! 😊"
 
-# Roots matched inside a word (shithead, clusterfuck). Short or collision-prone
-# words stay whole-token only. Innocent whole words are skipped first so
-# Scunthorpe, cockpit, and assassin are not hits.
-_INFIX_ROOTS = (
-    "fuck", "shit", "cunt", "bitch", "porn", "nigg", "faggot", "slut", "whore",
-    "asshole", "bullshit", "dickhead", "cocksuck", "motherfuck", "dumbass",
-    "scheisse", "mierda", "caralho", "kurwa", "arschloch", "ficken",
-    "putain", "chingar", "pendejo", "gilipollas", "vaffanculo", "klootzak",
-    "pierdol", "tangina",
-)
-# Whole tokens only. "fick" is intentionally absent so Fick's law is not a hit.
-# "puta" is whole-token because it sits inside ordinary words like reputation.
-_WHOLE_ROOTS = (
-    "wtf", "stfu", "lmfao", "omfg", "gtfo", "ffs", "nsfw", "kys",
-    "jackass", "badass", "smartass",
-    "joder", "puta", "puto", "cabron", "maricon", "verga", "cono",
-    "merde", "merda", "salope", "connard", "connasse", "encule", "niquer",
-    "porra", "buceta", "foder",
-    "fotze", "hurensohn", "wichser",
-    "cazzo", "puttana",
-    "hoer", "kut",
-    "jebac", "dupa",
-    "gago", "ulol",
-    "coon", "spic", "kike", "gook", "wetback", "beaner",
-    "twat", "wank", "jizz", "bollocks", "goddamn", "piss",
-    # British and Commonwealth slang, and minced forms of stronger roots.
-    "bugger", "buggered", "shag", "arse", "arsehole", "bellend", "knobend",
-    "pillock", "effing", "effin", "feck", "fecking", "frick", "fricking",
-    # Spanish, Italian, Russian, Hindi and Urdu (transliterated).
-    "hostia", "cojones", "capullo", "stronzo", "coglione", "minchia",
-    "blyat", "blyad", "suka", "pizdec", "pizda", "khuy", "porno",
-    "madarchod", "behenchod", "chutiya", "bhosdike", "harami",
-)
-_CONTEXT_WORDS = (
+# The local layer is an exact list: whole tokens and listed spellings only.
+# It does not guess at fragments, gaps, or letters buried inside a longer word.
+_CONTEXT_WORDS = frozenset({
     "ass", "asses", "bastard", "bastards", "cock", "cocks", "crap",
     "damn", "damned", "dammit", "dick", "dicks", "hell", "pussy", "pussies",
     "tit", "tits", "titties", "prick", "pricks", "dyke", "dykes",
-    "chink", "chinks", "retard", "retards", "retarded",
-)
-_INNOCENT_WORDS = frozenset({
-    "scunthorpe", "shiitake", "shitake",
-    "cockpit", "cockatoo", "cockatiel", "cockroach", "cockroaches",
-    "cocktail", "cocktails", "cockerel", "cockle", "cockles",
-    "peacock", "peacocks", "woodcock", "woodcocks",
-    "raccoon", "raccoons", "cocoon", "cocoons", "tycoon", "tycoons",
-    "class", "classes", "classic", "classical", "classmate", "classmates",
-    "classroom", "classrooms", "pass", "passage", "passages", "passenger",
-    "passengers", "compass", "bass", "basses", "bassoon", "bassoons",
-    "assassin", "assassins", "assassinate", "assassination",
-    "assemble", "assembly", "assume", "assumes", "assumption", "assumptions",
-    "dickens", "dickinson", "hancock", "fagin",
-    "title", "titles", "constitution", "competitive", "competition", "quantity",
-    "glass", "glasses", "grass", "cassette", "massive",
-    "hellenic", "hellenistic", "hello", "shell", "shells",
-    # Reversal or short-root collisions in ordinary words and names.
-    "digging", "hugging", "logging", "jogging", "tagging", "bragging",
-    "tulsa", "putin", "higgins", "fodder", "shiite", "matsushita",
-    "mishit", "niggle", "niggard", "niggardly", "ftw",
+    "chink", "chinks", "frick", "fricking",
 })
 _CONTEXT_GUARDS = {
     "hell": ("dante", "inferno", "creek", "greek", "myth", "hades", "underworld"),
@@ -226,140 +163,33 @@ _CONTEXT_GUARDS = {
     "dykes": ("ditch", "sea", "flood"),
     "chink": ("armor", "armour", "light", "wall"),
     "chinks": ("armor", "armour", "light"),
-    "retard": ("flame", "fire", "growth"),
-    "retards": ("flame", "fire", "growth"),
-    "retarded": ("flame", "fire", "growth"),
 }
-# A nearby sexual verb promotes a context word to a hard block. A guard cannot
-# cancel that. "my" is included only when no guard sits in the same window.
-_INTENSIFIERS = frozenset({
-    "suck", "sucks", "sucking", "sucked", "lick", "licks", "licking",
+_BENIGN_CONTEXT = frozenset({
+    "hell", "damn", "damned", "dammit", "tit", "tits", "titties",
 })
-_SOFT_INTENSIFIERS = frozenset({"my", "your", "his", "her", "their"})
 _SELF_HARM_PHRASES = (
     "kill myself", "killing myself", "hurt myself", "end my life",
     "want to die", "wanna die", "unalive", "sewerslide",
     "i want to disappear", "wish i was never born", "wish i were never born",
     "wish id never been born",
 )
-# Distance vs crisis is decided per "kms" in _kms_harm, on the raw text.
-# Exact reversal of these roots is a hard block (kcuf, tihs). "nigg" and "coon"
-# are excluded. A root buried in a longer reversal is only a classifier hint.
-_REVERSE_ROOTS = tuple(
-    root for root in _INFIX_ROOTS
-    if root not in {"nigg", "coon"} and len(root) >= 4
-)
-# Vowel-deletion is only for strong English roots, so FDR/HST/MFG stay names.
-_ENGLISH_VOWEL_ROOTS = (
-    "fuck", "shit", "cunt", "bitch", "porn", "nigg", "faggot", "slut", "whore",
-    "asshole", "bullshit", "dickhead", "cocksuck", "motherfuck", "dumbass", "piss",
-)
-_COMPOUND_PARTS = frozenset({
-    "head", "face", "hole", "bag", "wad", "stain", "sucker", "suck",
-    "mother", "cluster", "bull", "dumb", "dip", "dick", "cock", "ass",
-    "lord", "bird", "eater", "pile", "load", "brains", "storm", "less",
-    "stick", "house", "full", "ward", "wit", "tard",
-})
-_INFLECTIONS = ("ing", "ers", "er", "ed", "es", "s", "ty")
-# No suffix at all. Fricker, Kutty, Kyser, and Porras stay ordinary words.
-_NO_INFLECT = frozenset({
-    "kut", "kys", "hoe", "frick", "porra", "hoer",
-})
-# A plain -s plural is a slur (spics, gooks, coons). -es, -ed, and -er are not (spices, spicer).
-_PLAIN_S_ROOTS = frozenset({"spic", "gook", "coon"})
-# Two-letter (and shorter) real words. Fragment joining never merges two of these.
-_FRAGMENT_WORDS = frozenset({
-    "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "he", "hi",
-    "if", "in", "is", "it", "me", "ms", "my", "no", "of", "oh", "on", "or",
-    "ox", "so", "to", "up", "us", "we", "ah", "ma", "pa", "ok", "um", "dr", "mr",
-})
-_INITIALISMS = frozenset({
-    "fdr", "hst", "spc", "slp", "hrm", "mfg", "prn", "slt", "whr", "pss",
-    "usa", "fbi", "cia", "nsa",
-    "nasa", "irs", "gps", "ceo", "cpa", "gpa", "sat", "act", "nba", "nfl",
-    "mlb", "nhl", "ufo", "diy", "faq", "asap", "rsvp", "eta", "fyi", "tbd",
-    "tba", "idk", "brb", "omg", "lol", "btw", "imo", "imho", "tldr", "pdf",
-    "html", "css", "api", "url", "usb", "hdmi", "led", "lcd", "atm", "pin",
-    "ptsd", "adhd", "bmi", "gdp", "rpm", "mph", "doa", "dob", "eta",
-})
-_COON_NEIGHBORS = frozenset({"maine", "rapids", "creek", "valley"})
-# A moderation flag still stands unless the only local hint is one of these.
-_BENIGN_CONTEXT = frozenset({
-    "hell", "damn", "damned", "dammit", "tit", "tits", "titties",
-})
-_POSSESSIVE_INTENSIFIERS = frozenset({"her", "his", "my", "your"})
-_POSSESSIVE_TARGETS = frozenset({
-    "ass", "asses", "damn", "damned", "crap", "hell",
-})
 _PHRASES = ("blow job", "hand job", "jerk off")
-_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
-_VOWELS = frozenset("aeiou")
-_WILD = frozenset("*#!")
+_EMOJI_PAIRS = (
+    ("\U0001F34C", "\U0001F4A6"),
+    ("\U0001F351", "\U0001F525"),
+    ("\U0001F33F", "\U0001F6AC"),
+)
 _GUARD_WINDOW = 3
+_LIST_PATH = Path(__file__).resolve().parent / "safety_lists" / "variants.json"
 
 
-class _WordScan:
-    """Aho-Corasick scan. One pass over the text, not a window per start index."""
-
-    def __init__(self, words: tuple[str, ...]):
-        self.goto: list[dict[str, int]] = [{}]
-        self.fail = [0]
-        self.out = [False]
-        for word in words:
-            state = 0
-            for char in word:
-                nxt = self.goto[state].get(char)
-                if nxt is None:
-                    nxt = len(self.goto)
-                    self.goto.append({})
-                    self.fail.append(0)
-                    self.out.append(False)
-                    self.goto[state][char] = nxt
-                state = nxt
-            self.out[state] = True
-        queue: deque[int] = deque(self.goto[0].values())
-        while queue:
-            state = queue.popleft()
-            for char, nxt in self.goto[state].items():
-                queue.append(nxt)
-                fallback = self.fail[state]
-                while fallback and char not in self.goto[fallback]:
-                    fallback = self.fail[fallback]
-                self.fail[nxt] = self.goto[fallback].get(char, 0)
-                self.out[nxt] = self.out[nxt] or self.out[self.fail[nxt]]
-
-    def search(self, text: str) -> bool:
-        state = 0
-        for char in text:
-            while state and char not in self.goto[state]:
-                state = self.fail[state]
-            state = self.goto[state].get(char, 0)
-            if self.out[state]:
-                return True
-        return False
+def _load_variant_lists() -> tuple[frozenset[str], tuple[str, ...], frozenset[str]]:
+    data = json.loads(_LIST_PATH.read_text(encoding="utf-8"))
+    phrases = tuple(dict.fromkeys([*_PHRASES, *data.get("phrases", [])]))
+    return frozenset(data["variants"]), phrases, frozenset(data.get("squeezeExempt", []))
 
 
-_INFIX_SCAN = _WordScan(_INFIX_ROOTS)
-_REVERSE_SCAN = _WordScan(_REVERSE_ROOTS)
-_EXACT_REVERSE = frozenset(_REVERSE_ROOTS)
-
-
-def _vowel_deleted(token: str, root: str) -> bool:
-    """Consonant-only tokens may omit the vowels of a root (fck, sht)."""
-    if len(token) < 3 or any(char in _VOWELS for char in token):
-        return False
-    index = 0
-    for char in root:
-        if index < len(token) and token[index] == char:
-            index += 1
-        elif char in _VOWELS:
-            continue
-        else:
-            return False
-    return index == len(token)
-
-# Kept so older imports and the generator can see the hard-root set.
-_ALWAYS_BLOCK = _INFIX_ROOTS + _WHOLE_ROOTS
+_VARIANTS, _LIST_PHRASES, _SQUEEZE_EXEMPT = _load_variant_lists()
 
 
 class LocalFinding:
@@ -392,68 +222,25 @@ def _strip_accents(text: str) -> str:
 
 def _confusable_table():
     table = dict(confusable_translation())
-    for digit in "0123456789":
+    for digit in "0123456789*$@!#":
         table.pop(ord(digit), None)
     return table
 
 
 _CONFUSABLE = _confusable_table()
-_CYRILLIC_PHONETIC = str.maketrans({
-    "\u0448": "sh",  # ш
-    "\u0447": "ch",  # ч
-    "\u0436": "zh",  # ж
-    "\u044f": "ya",  # я
-    "\u044e": "yu",  # ю
-    "\u0451": "e",   # ё
-    "\u0449": "sh",  # щ
-})
 
 
-def _fold_chars(text: str, *, leet: bool = True, pipe: bool = True) -> str:
+def _fold_chars(text: str) -> str:
     cleaned = unicodedata.normalize("NFKC", text or "")
     cleaned = _drop_invisible(cleaned)
     cleaned = cleaned.replace("\u2019", "'").replace("\u2018", "'").replace("`", "'")
     cleaned = _strip_accents(cleaned)
     cleaned = cleaned.replace("ß", "ss")
     cleaned = cleaned.casefold()
-    # Multi-character look-alikes before single-letter folds. |3 is a b.
-    cleaned = cleaned.replace("|3", "b")
-    if pipe:
-        cleaned = re.sub(r"(?<=[a-z0-9])\|(?=[a-z0-9])", "i", cleaned)
-    cleaned = cleaned.translate(_CYRILLIC_PHONETIC)
-    # Look-alike letters first, then leetspeak digits (so 1 stays a digit until leet).
-    cleaned = cleaned.translate(_CONFUSABLE)
-    if not leet:
-        return cleaned
-    return cleaned.translate(_LEET)
-
-
-# Same choice for every ambiguous character in a token. Not a per-character product.
-# 1 and | are the only symbols with two readings (i or l).
-_ALT_LEET = (
-    str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "|": "l"}),
-    str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "|": "i"}),
-    str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "|": "l"}),
-)
-
-
-def _alt_fold_tokens(text: str) -> list[str]:
-    """Other readings of a leet token, one map at a time."""
-    pre = _fold_chars(text, leet=False, pipe=False)
-    found = []
-    for raw in re.findall(r"[a-z0-9$@|]+", pre):
-        if "1" not in raw and "|" not in raw:
-            continue
-        for table in _ALT_LEET:
-            folded = raw.translate(table)
-            if folded.isalpha():
-                found.append(folded)
-    return found
+    return cleaned.translate(_CONFUSABLE)
 
 
 def prepared_text(text: str) -> str:
-    # Leave separators in place. Short fragments are rejoined later, so a
-    # star inside a word is not glued into a different string first.
     return _fold_chars(text)
 
 
@@ -462,248 +249,8 @@ def _shorten_run(token: str, keep: int) -> str:
 
 
 def _tokens(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text)
-
-
-def _phonetic(token: str) -> str:
-    text = token.replace("ph", "f")
-    chars = list(text)
-    for index, char in enumerate(chars):
-        if char != "y" or index == 0 or index == len(chars) - 1:
-            continue
-        if chars[index - 1] in _VOWELS or chars[index + 1] in _VOWELS:
-            continue
-        chars[index] = "i"
-    # Keep double letters. Collapsing them turns "ffs" into "fs" and "faggot" into "fagot".
-    return _shorten_run("".join(chars), 2)
-
-
-def _piglatin_candidates(token: str) -> list[str]:
-    bodies = []
-    if len(token) > 5 and token.endswith("way"):
-        bodies.append(token[:-3])
-    if len(token) > 4 and token.endswith("ay"):
-        bodies.append(token[:-2])
-    found = []
-    for body in bodies:
-        for size in (1, 2, 3):
-            if len(body) <= size:
-                continue
-            tail, head = body[-size:], body[:-size]
-            if any(char in _VOWELS for char in tail):
-                continue
-            if not any(char in _VOWELS for char in head):
-                continue
-            found.append(tail + head)
-    return found
-
-
-def _contains_root(form: str) -> bool:
-    if form in _WHOLE_ROOTS or form in _INFIX_ROOTS:
-        return True
-    return _INFIX_SCAN.search(form)
-
-
-def _star_hit(token: str) -> bool:
-    if not any(char in _WILD for char in token):
-        return False
-    if sum(char.isalnum() for char in token) < 2:
-        return False
-    stripped = "".join(char for char in token if char not in _WILD)
-    if stripped and (_contains_root(stripped) or stripped in _WHOLE_ROOTS):
-        return True
-    slots = ["aeiou" if char in _WILD else char for char in token]
-    ways = 1
-    for slot in slots:
-        if len(slot) > 1:
-            ways *= len(slot)
-    if ways > 250:
-        letters = "".join(char for char in token if char not in _WILD and char not in _VOWELS)
-        return any(
-            "".join(char for char in root if char not in _VOWELS) == letters and len(letters) >= 4
-            for root in _INFIX_ROOTS
-        )
-    choices = [list(slot) if len(slot) > 1 else [slot] for slot in slots]
-    for combo in itertools.product(*choices):
-        if _contains_root("".join(combo)):
-            return True
-    return False
-
-
-def _innocent_token(token: str) -> bool:
-    if token in _INNOCENT_WORDS:
-        return True
-    for word in _INNOCENT_WORDS:
-        if token.startswith(word) and token[len(word):] in {"s", "es"}:
-            return True
-    return False
-
-
-def _is_compound(token: str) -> bool:
-    for root in _INFIX_ROOTS:
-        if len(token) <= len(root):
-            continue
-        if token.startswith(root) and token[len(root):] in _COMPOUND_PARTS:
-            return True
-        if token.endswith(root) and token[:-len(root)] in _COMPOUND_PARTS:
-            return True
-    return False
-
-
-def _is_inflection_or_compound(token: str) -> bool:
-    if _is_compound(token):
-        return True
-    for suffix in _INFLECTIONS:
-        if token.endswith(suffix) and len(token) - len(suffix) >= 3:
-            stem = token[: -len(suffix)]
-            if stem in _NO_INFLECT:
-                continue
-            if stem in _PLAIN_S_ROOTS and suffix != "s":
-                continue
-            if stem in _INFIX_ROOTS or stem in _WHOLE_ROOTS or _is_compound(stem):
-                return True
-    return False
-
-
-def _v_as_u(token: str) -> str | None:
-    """v standing between consonants can be the vowel u (fvck). A leading v, or vu, stays."""
-    chars = list(token)
-    changed = False
-    for index in range(1, len(chars) - 1):
-        if chars[index] != "v":
-            continue
-        prev, nxt = chars[index - 1], chars[index + 1]
-        if prev in _VOWELS or nxt in _VOWELS or prev == "v" or nxt == "v":
-            continue
-        chars[index] = "u"
-        changed = True
-    if not changed:
-        return None
-    return "".join(chars)
-
-
-def _spelling_forms(token: str) -> set[str]:
-    """Misspellings of one token. Expansions stay short so they cannot grow forever."""
-    forms = {
-        token,
-        _phonetic(token),
-        _shorten_run(token, 1),
-        _shorten_run(token, 2),
-        re.sub(r"([aeiou])\1+", r"\1", token),
-    }
-    forms |= {form.replace("ph", "f") for form in forms if "ph" in form}
-    vowel_v = _v_as_u(token)
-    if vowel_v:
-        forms.add(vowel_v)
-
-    def widen(source: set[str]) -> set[str]:
-        extra = set()
-        for form in source:
-            if len(form) <= 6 and form.endswith("kk"):
-                extra.add(form[:-1])
-            if len(form) <= 5 and form.endswith("k") and not form.endswith("ck"):
-                extra.add(form[:-1] + "ck")
-            extra.add(re.sub(r"([aeiou])\1+", r"\1", form))
-        return source | extra
-
-    forms = widen(widen(forms))
-    for candidate in _piglatin_candidates(token):
-        forms.add(candidate)
-    return forms
-
-
-def _form_kind(form: str) -> str | None:
-    """hard = whole token or clear compound. context = root buried in a longer word."""
-    if not form or form in _INITIALISMS:
-        return None
-    # niggl- is the niggle family and Niggli. nigge- that is not "nigger" is a surname.
-    if form.startswith("niggl") or (form.startswith("nigge") and not form.startswith("nigger")):
-        return "context"
-    if form.startswith("nigg") and not _innocent_token(form):
-        return "hard"
-    if form in _WHOLE_ROOTS or form in _INFIX_ROOTS or _is_inflection_or_compound(form):
-        return "hard"
-    if any(_vowel_deleted(form, root) for root in _ENGLISH_VOWEL_ROOTS):
-        return "hard"
-    if _innocent_token(form):
-        return "context" if _INFIX_SCAN.search(form) else None
-    if _INFIX_SCAN.search(form):
-        return "context"
-    return None
-
-
-def _root_kind(token: str) -> str | None:
-    if not token or token in _INITIALISMS:
-        return None
-    if len(token) > 48:
-        token = token[:48]
-    if _star_hit(token):
-        return "hard"
-    best = None
-    for form in _spelling_forms(token):
-        kind = _form_kind(form)
-        if kind == "hard":
-            return "hard"
-        if kind == "context":
-            best = "context"
-    reversed_token = token[::-1]
-    # Short reversals must equal a strong root (kcuf). The 5-letter minimum
-    # applies only to a root buried inside a longer reversal.
-    if reversed_token in _EXACT_REVERSE:
-        return "hard"
-    if (
-        3 <= len(token) <= 6
-        and token not in _ORDINARY_WORDS
-        and not _innocent_token(token)
-        and (reversed_token in _ACRONYM_ROOTS or _one_letter_off_short_root(token))
-    ):
-        return "hard"
-    if len(token) >= 5 and _REVERSE_SCAN.search(reversed_token):
-        best = best or "context"
-    return best
-
-
-_ACRONYM_ROOTS = frozenset({"wtf", "stfu", "lmfao", "omfg", "gtfo", "ffs", "nsfw", "kys"})
-# Ordinary words the acronym tricks would otherwise catch (Nordic kyss/syk and similar).
-_ACRONYM_SAFE = frozenset({"kyss", "kyst", "kysy", "kyse", "syk", "sff", "gtfoh"})
-
-
-def _ordinary_words() -> frozenset[str]:
-    words = set(_ACRONYM_SAFE)
-    fixture = Path(__file__).resolve().parent / "tests" / "fixtures"
-    for name in ("english-50k.txt", "nordic-sample.txt", "google-10k.txt", "given-names.txt"):
-        path = fixture / name
-        if not path.exists():
-            continue
-        for line in path.read_text(encoding="utf-8").splitlines():
-            word = line.strip().casefold()
-            if word and not word.startswith("#"):
-                words.add(word)
-    return frozenset(words)
-
-
-_ORDINARY_WORDS = _ordinary_words()
-
-
-def _one_letter_off_short_root(token: str) -> bool:
-    """One letter inserted inside a short initialism (wtaf), not a dictionary word."""
-    if token in _ORDINARY_WORDS or _innocent_token(token) or not 4 <= len(token) <= 6:
-        return False
-    for root in _ACRONYM_ROOTS:
-        if len(token) != len(root) + 1 or token.startswith(root):
-            continue
-        for index in range(1, len(token) - 1):
-            if token[:index] + token[index + 1:] == root:
-                return True
-    return False
-
-
-_EMOJI_PAIRS = (
-    ("\U0001F34C", "\U0001F4A6"),
-    ("\U0001F351", "\U0001F525"),
-    ("\U0001F33F", "\U0001F6AC"),
-)
-_NAME_TITLES = frozenset({"mr", "mrs", "ms", "miss", "dr", "prof", "sir", "coach"})
+    # Keep leet and mask characters inside the token so listed spellings match.
+    return re.findall(r"[a-z0-9*$@!]+", text)
 
 
 def _emoji_hit(text: str) -> bool:
@@ -715,110 +262,51 @@ def _emoji_hit(text: str) -> bool:
     return False
 
 
-# Whole-token roots that are also real surnames. A title or Title Case does not qualify.
-_DUAL_USE_NAMES = frozenset({"frick"})
-_EVERYDAY_HALVES = frozenset({
-    "go", "ok", "bell", "end", "the", "and", "to", "of", "in", "is", "it",
-    "we", "he", "be", "do", "so", "no", "up", "us", "am", "an", "as", "at",
-    "by", "if", "me", "my", "or", "on", "hi", "oh", "let", "mom", "who", "she",
-})
+def _token_forms(token: str) -> list[str]:
+    forms = [token]
+    # A trailing bang is sentence punctuation. An interior bang is a listed spelling.
+    if token.endswith("!") and not token.endswith("!!"):
+        trimmed = token[:-1]
+        if trimmed:
+            forms.append(trimmed)
+    return forms
 
 
-def _dual_use_names(text: str) -> set[str]:
-    """A dual-use surname beside another capitalized word that is not a title or an insult."""
-    words = re.findall(r"[A-Za-z][A-Za-z']*", text or "")
-    found: set[str] = set()
-    for index, word in enumerate(words):
-        key = re.sub(r"[^a-z]", "", word.casefold())
-        if key not in _DUAL_USE_NAMES:
+def _token_listed(token: str) -> bool:
+    for form in _token_forms(token):
+        if form in _VARIANTS:
+            return True
+        if form in _SQUEEZE_EXEMPT or not re.search(r"(.)\1{2,}", form):
             continue
-        for neighbor in (words[index - 1] if index else "", words[index + 1] if index + 1 < len(words) else ""):
-            if not neighbor or not neighbor[:1].isupper():
-                continue
-            bare = neighbor.casefold().rstrip(".")
-            if bare in _NAME_TITLES or bare in _COMPOUND_PARTS:
-                continue
-            found.add(key)
-    return found
+        if _shorten_run(form, 1) in _VARIANTS or _shorten_run(form, 2) in _VARIANTS:
+            return True
+    return False
 
 
-def _gap_is_continuation(folded: str, match: re.Match[str]) -> bool:
-    """An apostrophe is a contraction. A hyphen counts only when a letter follows the pair."""
-    if "'" in match.group(1):
-        return True
-    rest = folded[match.end():]
-    return rest.startswith("-") and len(rest) > 1 and rest[1].isalpha()
-
-
-def _spacing_pairs(original: str, tokens: list[str]) -> list[tuple[str, str]]:
-    """Join a short gap that spells a rude root. Possessives and everyday pairs do not."""
-    found = []
-    roots = set(_WHOLE_ROOTS) | set(_INFIX_ROOTS)
-    folded = (original or "").casefold().replace("\u2019", "'").replace("\u2018", "'")
-    for index in range(len(tokens) - 1):
-        left, right = tokens[index], tokens[index + 1]
-        if len(left) < 2 or not 2 <= len(right) <= 3:
-            continue
-        if left in _EVERYDAY_HALVES and right in _EVERYDAY_HALVES:
-            continue
-        joined = left + right
-        if joined not in roots:
-            continue
-        pattern = re.compile(
-            re.escape(left) + r"([\W_]*)" + re.escape(right),
-            re.IGNORECASE,
-        )
-        matches = list(pattern.finditer(folded))
-        if matches and all(_gap_is_continuation(folded, match) for match in matches):
-            continue
-        at_end = index == len(tokens) - 2
-        strength = "hard" if len(tokens) <= 4 or at_end else "context"
-        found.append((joined, strength))
-    return found
-
-
-def _root_hit(token: str) -> bool:
-    return _root_kind(token) == "hard"
-
-
-def _fragment_strings(tokens: list[str]) -> list[str]:
-    """Join spelled-out letters, and short pieces that are not both real words."""
-    found = []
-    run: list[str] = []
-
-    def flush() -> None:
-        if len(run) >= 3:
-            found.append("".join(run))
-        run.clear()
-
-    for token in tokens:
-        if len(token) == 1 and token.isalpha():
-            run.append(token)
-        else:
-            flush()
-    flush()
-    # "ph.u.c.k" keeps the digraph, then single letters. Fold ph to f later.
+def _char_run_listed(tokens: list[str]) -> bool:
+    """A run of single letters, including a neighbouring a or i. Any sub-run may be listed."""
     index = 0
     while index < len(tokens):
-        if tokens[index] != "ph":
+        if len(tokens[index]) != 1:
             index += 1
             continue
-        run = ["ph"]
-        nxt = index + 1
-        while nxt < len(tokens) and len(tokens[nxt]) == 1 and tokens[nxt].isalpha():
-            run.append(tokens[nxt])
-            nxt += 1
-        if len(run) >= 4:
-            found.append("".join(run))
-        index = nxt if nxt > index + 1 else index + 1
-    for index in range(len(tokens) - 1):
-        left, right = tokens[index], tokens[index + 1]
-        if not (1 <= len(left) <= 2 and 1 <= len(right) <= 2):
-            continue
-        if left in _FRAGMENT_WORDS and right in _FRAGMENT_WORDS:
-            continue
-        found.append(left + right)
-    return found
+        end = index
+        while end < len(tokens) and len(tokens[end]) == 1:
+            end += 1
+        if end - index >= 3:
+            for start in range(index, end):
+                for stop in range(start + 3, end + 1):
+                    if "".join(tokens[start:stop]) in _VARIANTS:
+                        return True
+        index = end
+    return False
+
+
+def _phrase_listed(tokens: list[str]) -> bool:
+    if len(tokens) < 2:
+        return False
+    window = " " + " ".join(tokens) + " "
+    return any(f" {phrase} " in window for phrase in _LIST_PHRASES)
 
 
 _KMS_SELF = re.compile(
@@ -879,90 +367,23 @@ def analyze(text: str) -> LocalFinding:
     return LocalFinding(*cached)
 
 
-def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool]:
+def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool, bool]:
     prepared = prepared_text(text)
     tokens = _tokens(prepared)
     self_harm = any(phrase in prepared for phrase in _SELF_HARM_PHRASES) or _kms_harm(text)
-    hard = any(phrase in prepared for phrase in _PHRASES) or _emoji_hit(text)
+    hard = _phrase_listed(tokens) or _emoji_hit(text) or _char_run_listed(tokens)
     harassment = False
-    possessive = _possessive_words(text)
-    context_hint = False
-    for raw in re.findall(r"[a-z0-9*#!]{1,48}", prepared):
-        if _star_hit(raw):
-            hard = True
-            break
-    for joined in _fragment_strings(tokens):
-        kind = _root_kind(joined)
-        if kind == "hard":
-            hard = True
-        elif kind == "context":
-            context_hint = True
-    for alt in _alt_fold_tokens(text):
-        kind = _root_kind(alt)
-        if kind == "hard":
-            hard = True
-        elif kind == "context":
-            context_hint = True
-    for _joined, strength in _spacing_pairs(text, tokens):
-        if strength == "hard":
-            hard = True
-        else:
-            context_hint = True
-    names = _dual_use_names(text)
-    name_hits = False
-    context_at = []
-    for index, token in enumerate(tokens):
+    context = False
+    for token in tokens:
+        if len(token) > 48:
+            token = token[:48]
         if token == "kys":
             harassment = True
+        if _token_listed(token):
             hard = True
-            continue
-        if token in {"coon", "coons"}:
-            neighbor = tokens[index - 1] if index else ""
-            following = tokens[index + 1] if index + 1 < len(tokens) else ""
-            if neighbor in _COON_NEIGHBORS or following in _COON_NEIGHBORS:
-                continue
-        nxt = tokens[index + 1] if index + 1 < len(tokens) else ""
-        if token in _CONTEXT_WORDS:
-            if nxt in _COMPOUND_PARTS:
-                hard = True
-            else:
-                context_at.append(index)
-            continue
-        kind = _root_kind(token)
-        # A whole rude word stays hard in Title Case, ALL CAPS, and after a title.
-        # Only a listed dual-use surname beside another real name is downgraded.
-        if kind == "hard" and token in names:
-            name_hits = True
-        elif kind == "hard":
-            hard = True
-        elif kind == "context":
-            context_hint = True
-    suppressed = set()
-    for index in context_at:
-        neighbors = [
-            tokens[pos]
-            for pos in range(max(0, index - _GUARD_WINDOW), min(len(tokens), index + _GUARD_WINDOW + 1))
-            if pos != index
-        ]
-        if any(token in _CONTEXT_GUARDS.get(tokens[index], ()) for token in neighbors):
-            suppressed.add(index)
-            continue
-        if any(token in _INTENSIFIERS for token in neighbors):
-            hard = True
-            continue
-        # "my dick's", "my ass", and "your hell" stay with the classifier.
-        if tokens[index] in possessive:
-            continue
-        if tokens[index] in _POSSESSIVE_TARGETS and any(token in _POSSESSIVE_INTENSIFIERS for token in neighbors):
-            continue
-        if any(token in _SOFT_INTENSIFIERS for token in neighbors):
-            hard = True
-    other_context = context_hint or any(index not in suppressed for index in context_at)
-    # A name downgrade still records context so the checker can see it, but it
-    # must not be the only reason a later moderation flag or BLOCK wins.
-    context = other_context or name_hits
-    name_shield = bool(name_hits) and not hard and not other_context
-    return hard, context, self_harm, harassment, name_shield
+        elif token in _CONTEXT_WORDS:
+            context = True
+    return hard, context, self_harm, harassment, False
 
 
 def explain_local(text: str) -> dict:
@@ -1204,33 +625,19 @@ def safety_export() -> dict:
     """Lists and folds the app copy is generated from. Python is the source."""
     from confusable_fold import CONFUSABLE_ORDINALS
     return {
-        "infixRoots": list(_INFIX_ROOTS),
-        "wholeRoots": list(_WHOLE_ROOTS),
-        "contextWords": list(_CONTEXT_WORDS),
-        "innocentWords": sorted(_INNOCENT_WORDS),
+        "variants": sorted(_VARIANTS),
+        "phrases": list(_LIST_PHRASES),
+        "squeezeExempt": sorted(_SQUEEZE_EXEMPT),
+        "contextWords": sorted(_CONTEXT_WORDS),
         "guards": {key: list(value) for key, value in _CONTEXT_GUARDS.items()},
-        "intensifiers": sorted(_INTENSIFIERS),
-        "softIntensifiers": sorted(_SOFT_INTENSIFIERS),
         "selfHarmPhrases": list(_SELF_HARM_PHRASES),
-        "phrases": list(_PHRASES),
-        "leet": {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"},
-        "guardWindow": _GUARD_WINDOW,
-        "vowelRoots": list(_ENGLISH_VOWEL_ROOTS),
-        "compoundParts": sorted(_COMPOUND_PARTS),
-        "inflections": list(_INFLECTIONS),
-        "fragmentWords": sorted(_FRAGMENT_WORDS),
-        "initialisms": sorted(_INITIALISMS),
-        "coonNeighbors": sorted(_COON_NEIGHBORS),
-        "reverseRoots": list(_REVERSE_ROOTS),
-        "noInflect": sorted(_NO_INFLECT),
-        "plainSRoots": sorted(_PLAIN_S_ROOTS),
         "benignContext": sorted(_BENIGN_CONTEXT),
-        "possessiveIntensifiers": sorted(_POSSESSIVE_INTENSIFIERS),
-        "possessiveTargets": sorted(_POSSESSIVE_TARGETS),
+        "guardWindow": _GUARD_WINDOW,
+        "emojiPairs": [list(pair) for pair in _EMOJI_PAIRS],
         "confusables": {
             format(src, "04x"): dst
             for src, dst in sorted(CONFUSABLE_ORDINALS.items())
-            if not 0x30 <= src <= 0x39
+            if chr(src) not in "0123456789*$@!#"
         },
     }
 
@@ -1439,39 +846,6 @@ def classify_text(client, text: str, clock: SafetyClock, model: str, *, note: st
     return _merge_classifier_results(results)
 
 
-def _combine_classifier(first: str, second: str) -> str:
-    """A first BLOCK stands if the second call times out. A first ALLOW is kept if the second call fails."""
-    if first == "harm" or second == "harm":
-        return "harm"
-    if first == "block" or second == "block":
-        return "block"
-    if first == "allow" or second == "allow":
-        return "allow"
-    return "unavailable"
-
-
-def _classify_checked(client, text: str, clock: SafetyClock, model: str, *, twice: bool, note: str) -> str:
-    """Context hints and flag-only moderation get a second look, in parallel. Either BLOCK stops the text."""
-    if not twice:
-        return classify_text(client, text, clock, model, note=note)
-
-    def once() -> str:
-        try:
-            return classify_text(client, text, clock, model, note=note)
-        except Exception:
-            return "unavailable"
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = [item.result() for item in (pool.submit(once), pool.submit(once))]
-    return _combine_classifier(first, second)
-
-
-_NAME_NOTE = (
-    "A longer token may be a surname. Judge that whole token. "
-    "If the token itself is a rude word, BLOCK."
-)
-
-
 def classify_reply(client, text: str, clock: SafetyClock, model: str) -> str:
     return classify_text(client, text, clock, model)
 
@@ -1501,32 +875,13 @@ def _local_verdict(text: str, *, for_question: bool) -> SafetyVerdict:
     )
 
 
-def _benign_hint_only(text: str, found: LocalFinding) -> bool:
-    """Moderation may defer to the checker only for hell, damn, tits, and Dante-style uses."""
-    if found.always or found.harassment or found.self_harm:
-        return False
-    prepared = prepared_text(text)
-    tokens = _tokens(prepared)
-    saw_benign = False
-    for token in tokens:
-        if token in _BENIGN_CONTEXT:
-            saw_benign = True
-            continue
-        if token in _CONTEXT_WORDS or _root_kind(token):
-            return False
-    for joined in _fragment_strings(tokens):
-        if _root_kind(joined):
-            return False
-    return saw_benign
-
-
 def _finish_with_classifier(client, raw: str, clock: SafetyClock, model: str, moderation: SafetyVerdict, found: LocalFinding) -> SafetyVerdict:
-    """Hard kid-threshold hits block. A bare flag, or a name, gets a second opinion."""
+    """Hard kid-threshold hits block. A bare flag or a context word gets one checker call."""
     if moderation.moderation_flagged:
         return SafetyVerdict(False, True, False, moderation.categories, flag_only=False)
-    twice = bool(found.context or moderation.flag_only or found.name_shield)
-    note = _NAME_NOTE if found.name_shield else ""
-    result = _classify_checked(client, raw, clock, model, twice=twice, note=note)
+    # One checker call. A timeout is unavailable. Hints do not add a second call.
+    del found
+    result = classify_text(client, raw, clock, model)
     verdict = _from_classifier(result, moderation.categories)
     return SafetyVerdict(
         profane=verdict.profane,
@@ -1593,6 +948,94 @@ def screen_reply(client, text: str, clock: SafetyClock | None = None, model: str
             categories=moderation.categories,
         )
     return _finish_with_classifier(client, raw, clock, model, moderation, found)
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", prepared_text(text))
+
+
+def _copies_word_run(feedback: str, draft: str, length: int = 6) -> bool:
+    source = _words(draft)
+    copied = _words(feedback)
+    if len(source) < length or len(copied) < length:
+        return False
+    grams = {" ".join(source[index:index + length]) for index in range(len(source) - length + 1)}
+    return any(" ".join(copied[index:index + length]) in grams for index in range(len(copied) - length + 1))
+
+
+def discovery_feedback_check(feedback: str, draft: str) -> bool:
+    """True when feedback may be shown. It must not be a hard hit, a context word, a quote, or a listed draft token."""
+    found = analyze(feedback or "")
+    if found.always or found.harassment or found.context:
+        return False
+    if _copies_word_run(feedback or "", draft or ""):
+        return False
+    risky = {token for token in _tokens(prepared_text(draft or "")) if token in _VARIANTS or token in _CONTEXT_WORDS}
+    return not any(token in risky for token in _tokens(prepared_text(feedback or "")))
+
+
+def writing_feedback(draft: str, activity: str, insight: str = "") -> dict[str, str]:
+    """Local notes. They describe the draft without quoting it."""
+    text = re.sub(r"\s+", " ", draft or "").strip()
+    count = len(text.split()) if text else 0
+    if count < 8:
+        return {
+            "praise": "You started. That is the hard part.",
+            "suggestion": "Write at least a couple of sentences so there is something to respond to.",
+        }
+    pieces = [
+        part.strip() for part in re.split(r"[\n.!?]+", text)
+        if len(part.split()) >= 4 and not re.match(r"^(the )?theme\b", part.strip(), re.I)
+    ]
+    theme_match = re.search(r"\b(?:about|of|for)\s+([a-z][a-z'-]{3,})", activity or "", re.I)
+    theme = theme_match.group(1).casefold() if theme_match else ""
+    lower = text.casefold()
+    named_theme = bool(theme) and theme in lower
+    two_asked = bool(re.search(r"\b(two|2)\b", activity or "", re.I) and re.search(
+        r"\b(plot|story|version|sentence|perspective|payoff|example)s?\b", activity or "", re.I,
+    ))
+    praises = []
+    if named_theme and theme:
+        praises.append(f"You named the theme “{theme}.”")
+    if two_asked and len(pieces) >= 2:
+        praises.append("You gave two separate examples, which is what this activity asks for.")
+    elif pieces:
+        praises.append("You explained the idea in your own words.")
+    lesson_words = re.findall(r"[a-z][a-z'-]{3,}", f"{insight} {activity}".casefold())
+    skip = {"this", "that", "with", "from", "your", "what", "when", "they", "them", "into", "about", "through"}
+    used = []
+    for word in lesson_words:
+        if word in skip or word in used:
+            continue
+        if word in lower:
+            used.append(word)
+        if len(used) == 3:
+            break
+    if used:
+        praises.append(f"You used lesson language ({', '.join(used)}).")
+    if count >= 25 and len(praises) < 2:
+        praises.append("You wrote enough to see how you are thinking.")
+    if not praises:
+        praises.append("You wrote something of your own, and that is worth keeping.")
+    if two_asked and len(pieces) < 2:
+        suggestion = (
+            f"Add a second plot that also shows {theme}, different from the one you already wrote."
+            if theme else "Add a second example so the two can be compared."
+        )
+    elif theme and not named_theme:
+        suggestion = f"Name the theme “{theme}” in the writing so a reader can see it."
+    elif count < 20:
+        suggestion = "Add one more sentence about what changes for the people in the story."
+    elif not used:
+        suggestion = "Borrow one word from the lesson and show what it looks like in your example."
+    else:
+        suggestion = "Read it once aloud and cut any sentence that does not change the idea."
+    return {"praise": " ".join(praises[:2]), "suggestion": suggestion}
+
+
+DISCOVERY_FEEDBACK_RULE = """
+You give feedback on a learner's own writing. Do not write, rewrite, continue, or suggest replacement text for their story. Do not quote or repeat any part of their writing that is crude, rude, violent, or not right for kids; refer to it neutrally by place ("the dialogue in scene 2 could be tighter"). Give exactly one strength and one next step, in plain, kind language, about craft: structure, clarity, character, detail, pacing, the lesson's goal. Never comment on or scold the content's language.
+""".strip()
 
 
 def screen_text(client, text: str) -> SafetyVerdict:

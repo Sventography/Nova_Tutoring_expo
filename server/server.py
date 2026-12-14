@@ -57,6 +57,9 @@ from child_safety import (
   reply_is_blocked,
   screen_question,
   screen_reply,
+  DISCOVERY_FEEDBACK_RULE,
+  discovery_feedback_check,
+  writing_feedback,
 )
 from archive_completion import register_archive_routes
 from wallet_routes import register_wallet_routes
@@ -3569,6 +3572,128 @@ def ask():
 @app.post("/api/ask")
 def ask_api():
   return _ask_logic()
+
+
+@app.post("/api/discovery/feedback")
+def discovery_feedback():
+  # The learner's draft is not screened. Only the model's feedback is checked.
+  user_id, failure = ask_privacy.permitted_account()
+  if failure:
+    return failure
+  if not openai_client:
+    return jsonify(ok=False, error="OpenAI not configured on server"), 500
+  if not request.is_json:
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 415
+  body = request.get_json(silent=True)
+  allowed_fields = {"lesson_id", "activity", "draft"}
+  if not isinstance(body, dict) or set(body) - allowed_fields:
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  lesson_id = body.get("lesson_id") or ""
+  activity = body.get("activity") or ""
+  draft = body.get("draft") or ""
+  if not all(isinstance(value, str) for value in (lesson_id, activity, draft)):
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  draft = draft[:4000]
+  activity = activity[:2000]
+  lesson_id = lesson_id[:80]
+
+  try:
+    entitlement = resolve_ai_entitlement(
+      supabase_url=SUPABASE_URL,
+      service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+      user_id=user_id,
+    )
+  except Exception as error:
+    print("[discovery] entitlement lookup failed:", type(error).__name__)
+    return jsonify(ok=False, code="AI_USAGE_UNAVAILABLE", error="Nova could not check your AI allowance. Please try again in a moment."), 503
+
+  try:
+    reservation = reserve_ai_question(
+      supabase_url=SUPABASE_URL,
+      service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+      user_id=user_id,
+      entitlement=entitlement,
+      model=OPENAI_MODEL,
+    )
+  except Exception as error:
+    print("[discovery] quota reservation failed:", type(error).__name__)
+    return jsonify(ok=False, code="AI_USAGE_UNAVAILABLE", error="Nova could not check your AI allowance. Please try again in a moment."), 503
+
+  if not bool(reservation.get("allowed")):
+    return jsonify(
+      ok=False,
+      code="AI_MONTHLY_LIMIT_REACHED",
+      error="You've used all of your Nova AI questions for this period.",
+      ai_questions_remaining=0,
+    ), 429
+
+  request_id = reservation.get("request_id")
+  goal = activity.strip() or "the lesson the learner is working on"
+  system = (
+    ASK_PERSONALITY_SYSTEM_PROMPTS["encouraging"]
+    + "\n\n"
+    + DISCOVERY_FEEDBACK_RULE
+    + f"\n\nLesson goal: {goal}"
+  )
+  messages = [
+    {"role": "system", "content": system},
+    {"role": "user", "content": draft},
+  ]
+
+  def complete(prompt):
+    return no_retry(openai_client).chat.completions.create(
+      model=OPENAI_MODEL,
+      messages=prompt,
+      temperature=ASK_PERSONALITY_TEMPERATURES["encouraging"],
+      timeout=12,
+    )
+
+  answer = ""
+  completion = None
+  try:
+    completion = complete(messages)
+    answer = (completion.choices[0].message.content or "").strip()
+    if not discovery_feedback_check(answer, draft):
+      messages.append({"role": "system", "content": "Do not quote the learner."})
+      completion = complete(messages)
+      answer = (completion.choices[0].message.content or "").strip()
+      if not discovery_feedback_check(answer, draft):
+        answer = ""
+  except Exception as error:
+    print("[discovery] feedback failed:", type(error).__name__)
+    answer = ""
+    if request_id:
+      _release_reserved_ask(False, request_id, "discovery_feedback_failed")
+      request_id = None
+
+  notes = None
+  if not answer:
+    notes = writing_feedback(draft, activity)
+    answer = f"{notes['praise']} {notes['suggestion']}"
+
+  if request_id:
+    usage = extract_completion_usage(completion) if completion is not None else {
+      "prompt_tokens": 0, "cached_input_tokens": 0, "completion_tokens": 0,
+    }
+    try:
+      finalize_ai_question(
+        supabase_url=SUPABASE_URL,
+        service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+        request_id=request_id,
+        model=OPENAI_MODEL,
+        prompt_tokens=usage.get("prompt_tokens", 0),
+        cached_input_tokens=usage.get("cached_input_tokens", 0),
+        completion_tokens=usage.get("completion_tokens", 0),
+        cost_usd_snapshot=estimate_openai_cost_usd(usage),
+      )
+    except Exception as error:
+      print("[discovery] quota finalize failed:", type(error).__name__)
+
+  body_out = {"ok": True, "answer": answer, "lesson_id": lesson_id}
+  if notes:
+    body_out["praise"] = notes["praise"]
+    body_out["suggestion"] = notes["suggestion"]
+  return jsonify(body_out)
 
 
 @app.post("/ask/voice")
