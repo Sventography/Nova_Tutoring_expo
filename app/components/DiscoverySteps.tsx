@@ -4,6 +4,12 @@ import { useTheme, type Tokens } from "../context/ThemeContext";
 import { useUser } from "../context/UserContext";
 import { INTERESTS, type Discovery, type Interest } from "../_lib/discoveryModel";
 import { writingFeedback, type WritingNotes } from "../_lib/discoveryWriting";
+import {
+  applyCareResult,
+  draftSaysOkay,
+  initialCareState,
+  type CareState,
+} from "../_lib/discoveryCareNote";
 import { readAskPreference } from "../_lib/askPrivacy";
 import { BACKEND_URL } from "../utils/ask";
 import DiscoveryPractice from "./DiscoveryPractice";
@@ -62,10 +68,12 @@ export function DiscoverySteps({
   const [step, setStep] = useState(startAt);
   const [draft, setDraft] = useState("");
   const [notes, setNotes] = useState<WritingNotes | null>(null);
+  const [care, setCare] = useState<CareState>(initialCareState);
   useEffect(() => {
     setStep(startAt);
     setDraft("");
     setNotes(null);
+    setCare(initialCareState());
   }, [discovery.id]);
 
   const ink = { color: tokens.text };
@@ -88,6 +96,8 @@ export function DiscoverySteps({
               tokens={tokens}
               draft={draft}
               notes={notes}
+              care={care}
+              onCare={setCare}
               onChange={setDraft}
               onReview={() => setNotes(writingFeedback(draft, discovery))}
             />
@@ -127,22 +137,19 @@ function Progress({ step, accent }: { step: number; accent: string }) {
 }
 
 function WritingStep({
-  discovery, tokens, draft, notes, onChange, onReview,
+  discovery, tokens, draft, notes, care, onCare, onChange, onReview,
 }: {
   discovery: Discovery;
   tokens: Tokens;
   draft: string;
   notes: WritingNotes | null;
+  care: CareState;
+  onCare: (next: CareState) => void;
   onChange: (value: string) => void;
   onReview: () => void;
 }) {
   const { session } = useUser();
   const [novaNote, setNovaNote] = useState("");
-  const [careNote, setCareNote] = useState("");
-  const [careAck, setCareAck] = useState(false);
-  const [careShown, setCareShown] = useState(false);
-  const [careSignal, setCareSignal] = useState("");
-  const [careScore, setCareScore] = useState(0);
   const [novaBusy, setNovaBusy] = useState(false);
   const ink = { color: tokens.text };
   const muted = { color: tokens.cardText };
@@ -169,36 +176,27 @@ function WritingStep({
       {notes && (
         <StepButton title={novaBusy ? "Asking Nova…" : "Nova's take"} tokens={tokens} disabled={novaBusy} onPress={() => {
           setNovaBusy(true);
-          const acknowledged = careAck || draftSaysOkay(draft);
+          const acknowledged = care.acknowledged || draftSaysOkay(draft);
           void requestNovaTake(draft, discovery, session?.access_token, {
             acknowledged,
-            shown: careShown,
-            signalSeen: careSignal,
-            scoreSeen: careScore,
+            shown: care.shown,
+            signalSeen: care.signal,
+            scoreSeen: care.score,
           }).then((result) => {
             setNovaNote(result.message);
-            setCareNote(result.careNote);
-            if (acknowledged) setCareAck(true);
-            if (result.careNote) {
-              setCareShown(true);
-              setCareSignal(result.signal);
-              setCareScore(result.score);
-            }
-            setNovaBusy(false);
-          });
+            onCare(applyCareResult(care, result, acknowledged));
+          }).catch(() => {
+            // A failed request leaves the care note that is already on the step.
+          }).finally(() => setNovaBusy(false));
         }} />
       )}
       {!!novaNote && <Text accessibilityLiveRegion="polite" style={[styles.body, muted]}>{novaNote}</Text>}
-      {!!careNote && <Text accessibilityLiveRegion="polite" style={[styles.body, muted]}>{careNote}</Text>}
+      {!!care.note && <Text accessibilityLiveRegion="polite" style={[styles.body, muted]}>{care.note}</Text>}
     </View>
   );
 }
 
 type NovaTake = { message: string; careNote: string; signal: string; score: number };
-
-function draftSaysOkay(entry: string): boolean {
-  return /^\s*(?:no[,!\s]+)?i(?:\s*am|'m|m)\s+(?:okay|ok|fine|good|alright)\s*[.!?]*\s*$/i.test(entry);
-}
 
 async function requestNovaTake(
   entry: string,
