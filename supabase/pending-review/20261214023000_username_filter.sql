@@ -1,4 +1,6 @@
 -- Pending review only. Do not apply this file from the app or a deploy.
+-- Apply it with or after the app release that enforces the same filter,
+-- never before, and only with Eric's approval.
 -- It rejects a new or changed public username or leaderboard display name
 -- that fails the shared username filter. Rows already stored are not
 -- rewritten: an update that leaves the name unchanged is allowed.
@@ -664,6 +666,8 @@ begin
     elsif ch = '5' or ch = '$' then out := out || 's';
     elsif ch = '7' or ch = '+' then out := out || 't';
     elsif ch = '8' then out := out || 'b';
+    elsif ch = '6' then out := out || '^';
+    elsif ch = '9' then out := out || 'g';
     elsif ch ~ '^[a-z]$' then
       out := out || ch;
     elsif position(ch in separators) > 0 or ch ~ '^[0-9]$' then
@@ -687,6 +691,7 @@ as $fn$
 declare
   capped text := '';
   kept integer := 0;
+  kept_six integer := 0;
   i integer;
   ch text;
   queue text[];
@@ -700,6 +705,9 @@ begin
     if ch = '~' then
       kept := kept + 1;
       capped := capped || case when kept <= 8 then '~' else 'i' end;
+    elsif ch = '^' then
+      kept_six := kept_six + 1;
+      capped := capped || case when kept_six <= 8 then '^' else 'g' end;
     else
       capped := capped || ch;
     end if;
@@ -717,17 +725,20 @@ begin
     marker := null;
     for i in 1..char_length(item) loop
       ch := substr(item, i, 1);
-      if ch = '~' or ch = '*' then
+      if ch = '~' or ch = '*' or ch = '^' then
         pos := i;
         marker := ch;
         exit;
       end if;
     end loop;
     if pos = 0 then
-      return next public.username_filter_digraphs(item);
+      return next item;
     elsif marker = '~' then
       queue := queue || (substr(item, 1, pos - 1) || 'i' || substr(item, pos + 1));
       queue := queue || (substr(item, 1, pos - 1) || 'l' || substr(item, pos + 1));
+    elsif marker = '^' then
+      queue := queue || (substr(item, 1, pos - 1) || 'g' || substr(item, pos + 1));
+      queue := queue || (substr(item, 1, pos - 1) || 'b' || substr(item, pos + 1));
     elsif fill_wild then
       for letter in 97..122 loop
         queue := queue || (substr(item, 1, pos - 1) || chr(letter) || substr(item, pos + 1));
@@ -736,6 +747,42 @@ begin
       queue := queue || (substr(item, 1, pos - 1) || substr(item, pos + 1));
     end if;
   end loop;
+end;
+$fn$;
+
+create or replace function public.username_filter_ph(raw text)
+returns text
+language plpgsql
+immutable
+set search_path = public, pg_temp
+as $fn$
+declare
+  previous text := null;
+  current text := coalesce(raw, '');
+begin
+  while previous is distinct from current loop
+    previous := current;
+    current := replace(current, 'ph', 'f');
+  end loop;
+  return current;
+end;
+$fn$;
+
+create or replace function public.username_filter_ck(raw text)
+returns text
+language plpgsql
+immutable
+set search_path = public, pg_temp
+as $fn$
+declare
+  previous text := null;
+  current text := coalesce(raw, '');
+begin
+  while previous is distinct from current loop
+    previous := current;
+    current := replace(current, 'ck', 'k');
+  end loop;
+  return current;
 end;
 $fn$;
 
@@ -751,16 +798,43 @@ declare
 begin
   if wilds between 1 and 2 then
     return query
-      select distinct candidate
+      select distinct form
       from (
-        select public.username_filter_expand(replace(tokens, '*', ''), false) as candidate
+        select public.username_filter_ph(item) as form
+        from (
+          select public.username_filter_expand(replace(tokens, '*', ''), false) as item
+          union all
+          select public.username_filter_expand(tokens, true) as item
+        ) expanded
         union all
-        select public.username_filter_expand(tokens, true) as candidate
-      ) expanded;
+        select public.username_filter_ck(public.username_filter_ph(item))
+        from (
+          select public.username_filter_expand(replace(tokens, '*', ''), false) as item
+          union all
+          select public.username_filter_expand(tokens, true) as item
+        ) expanded
+      ) forms;
   else
-    return query select distinct public.username_filter_expand(replace(tokens, '*', ''), false);
+    return query
+      select distinct form
+      from (
+        select public.username_filter_ph(item) as form
+        from (select public.username_filter_expand(replace(tokens, '*', ''), false) as item) expanded
+        union all
+        select public.username_filter_ck(public.username_filter_ph(item))
+        from (select public.username_filter_expand(replace(tokens, '*', ''), false) as item) expanded
+      ) forms;
   end if;
 end;
+$fn$;
+
+create or replace function public.username_filter_letters(raw text)
+returns text
+language sql
+immutable
+set search_path = public, pg_temp
+as $fn$
+  select replace(replace(replace(public.username_filter_tokens(coalesce(raw, '')), '~', ''), '^', ''), '*', '');
 $fn$;
 
 create or replace function public.username_filter_pattern(term text)
@@ -770,13 +844,17 @@ immutable
 set search_path = public, pg_temp
 as $fn$
 declare
-  letters text := regexp_replace(public.username_filter_fold(coalesce(term, '')), '[^a-z]', '', 'g');
+  letters text := public.username_filter_letters(term);
   norm text;
   i integer := 1;
   j integer;
   out text := '';
 begin
-  norm := public.username_filter_digraphs(letters);
+  -- Length is fixed before ck→k so "fck" is kept instead of shrinking to "fk".
+  if char_length(letters) < 3 then
+    return '';
+  end if;
+  norm := public.username_filter_ph(letters);
   while i <= char_length(norm) loop
     j := i;
     while j < char_length(norm) and substr(norm, j + 1, 1) = substr(norm, i, 1) loop
@@ -786,6 +864,124 @@ begin
     i := j + 1;
   end loop;
   return out;
+end;
+$fn$;
+
+create or replace function public.username_filter_pattern_ck(term text)
+returns text
+language plpgsql
+immutable
+set search_path = public, pg_temp
+as $fn$
+declare
+  letters text := public.username_filter_ph(public.username_filter_letters(term));
+  norm text;
+  i integer := 1;
+  j integer;
+  out text := '';
+begin
+  if char_length(public.username_filter_letters(term)) < 3 then
+    return '';
+  end if;
+  norm := public.username_filter_ck(letters);
+  if char_length(norm) < 3 or norm = letters then
+    return '';
+  end if;
+  while i <= char_length(norm) loop
+    j := i;
+    while j < char_length(norm) and substr(norm, j + 1, 1) = substr(norm, i, 1) loop
+      j := j + 1;
+    end loop;
+    out := out || substr(norm, i, 1) || '{' || (j - i + 1) || ',}';
+    i := j + 1;
+  end loop;
+  return out;
+end;
+$fn$;
+
+create or replace function public.username_filter_staff_core(raw text)
+returns text
+language plpgsql
+immutable
+set search_path = public, pg_temp
+as $fn$
+declare
+  folded text := public.username_filter_fold(raw);
+  separators text := ' _-.' || chr(9) || chr(10) || chr(13) || chr(39) || chr(96)
+    || chr(8216) || chr(8217) || chr(183) || chr(8226) || chr(160)
+    || chr(8203) || chr(8204) || chr(8205) || chr(65279) || ',/\';
+  i integer;
+  ch text;
+  kind text;
+  val text;
+  kinds text[] := array[]::text[];
+  vals text[] := array[]::text[];
+  n integer;
+  letters text := '';
+  affixes text[] := array['official', 'staff', 'team', 'real', 'bot', 'the', 'hq'];
+  affix text;
+  changed boolean := true;
+begin
+  for i in 1..char_length(folded) loop
+    ch := substr(folded, i, 1);
+    if position(ch in separators) > 0 or (ascii(ch) < 32) then
+      continue;
+    end if;
+    if ch = '0' then
+      kinds := array_append(kinds, 'D');
+      vals := array_append(vals, 'o');
+    elsif ch ~ '^[0-9]$' or position(ch in '1!|') > 0
+      or ch = chr(161) or ch = chr(8739) or ch = chr(448) or ch = chr(9474) then
+      val := case ch
+        when '1' then 'i' when '!' then 'i' when '|' then 'i'
+        when '3' then 'e' when '4' then 'a' when '5' then 's'
+        when '6' then 'g' when '7' then 't' when '8' then 'b'
+        when '9' then 'g' else 'i' end;
+      if ch = '2' then val := ''; end if;
+      kinds := array_append(kinds, 'D');
+      vals := array_append(vals, val);
+    elsif ch = '@' or ch = '4' then
+      kinds := array_append(kinds, 'L'); vals := array_append(vals, 'a');
+    elsif ch = '3' or ch = chr(8364) then
+      kinds := array_append(kinds, 'L'); vals := array_append(vals, 'e');
+    elsif ch = '5' or ch = '$' then
+      kinds := array_append(kinds, 'L'); vals := array_append(vals, 's');
+    elsif ch = '7' or ch = '+' then
+      kinds := array_append(kinds, 'L'); vals := array_append(vals, 't');
+    elsif ch = '8' then
+      kinds := array_append(kinds, 'L'); vals := array_append(vals, 'b');
+    elsif ch ~ '^[a-z]$' then
+      kinds := array_append(kinds, 'L'); vals := array_append(vals, ch);
+    end if;
+  end loop;
+  while coalesce(array_length(kinds, 1), 0) > 0 and kinds[1] = 'D' loop
+    kinds := kinds[2:array_length(kinds, 1)];
+    vals := vals[2:array_length(vals, 1)];
+  end loop;
+  while coalesce(array_length(kinds, 1), 0) > 0 and kinds[array_length(kinds, 1)] = 'D' loop
+    n := array_length(kinds, 1);
+    kinds := kinds[1:n - 1];
+    vals := vals[1:n - 1];
+  end loop;
+  for i in 1..coalesce(array_length(vals, 1), 0) loop
+    letters := letters || vals[i];
+  end loop;
+  while changed and letters <> '' loop
+    changed := false;
+    foreach affix in array affixes loop
+      if left(letters, char_length(affix)) = affix and char_length(letters) > char_length(affix) then
+        letters := substr(letters, char_length(affix) + 1);
+        changed := true;
+        exit;
+      end if;
+      if right(letters, char_length(affix)) = affix and char_length(letters) > char_length(affix) then
+        letters := left(letters, char_length(letters) - char_length(affix));
+        changed := true;
+        exit;
+      end if;
+    end loop;
+  end loop;
+  return letters;
 end;
 $fn$;
 
@@ -950,7 +1146,22 @@ declare
     'killmyself',
     'cutmyself',
     'overdose',
-    'unalive'
+    'unalive',
+    'fvck',
+    'fuq',
+    'phuq',
+    'fucc',
+    'azz',
+    'kunt',
+    'c_nt',
+    'shyt',
+    'pusy',
+    'pr0n',
+    'niga',
+    'secks',
+    'pedo',
+    'nazi',
+    'kkk'
   ]::text[];
   allow_list text[] := array[
     'accumulate',
@@ -1270,14 +1481,35 @@ declare
     'woodcock',
     'wrapped',
     'wrapping',
-    'yocum'
+    'yocum',
+    'assassin',
+    'titan',
+    'titanic',
+    'altitude',
+    'harass',
+    'lass',
+    'lassie',
+    'lasso',
+    'sassy',
+    'molasses',
+    'cumin',
+    'echoes',
+    'trapeze',
+    'cockatoo',
+    'cockney',
+    'bongo',
+    'prickly',
+    'shitake',
+    'circumstance',
+    'embarrass'
   ]::text[];
   staff text[] := array[
     'admin',
     'nova',
     'moderator',
     'official',
-    'support'
+    'support',
+    'mod'
   ]::text[];
   configured text := null;
   candidate text;
@@ -1288,6 +1520,8 @@ declare
   masked text;
   hit text;
   norm text;
+  core text;
+  extra text;
 begin
   if raw_name is null or btrim(raw_name) = '' then
     return true;
@@ -1307,13 +1541,24 @@ begin
     );
   end if;
 
+  core := public.username_filter_staff_core(raw_name);
+  foreach staff_name in array staff loop
+    if core = staff_name then
+      return false;
+    end if;
+    extra := substr(core, char_length(staff_name) + 1);
+    if left(core, char_length(staff_name)) = staff_name
+       and extra <> ''
+       and translate(extra, right(staff_name, 1), '') = '' then
+      return false;
+    end if;
+  end loop;
+
   for candidate in select public.username_filter_candidates(raw_name) loop
     collapsed := public.username_filter_collapse(candidate);
     foreach staff_name in array staff loop
-      if collapsed = public.username_filter_collapse(
-        public.username_filter_digraphs(
-          regexp_replace(public.username_filter_fold(staff_name), '[^a-z]', '', 'g')
-        )
+      if char_length(staff_name) >= 4 and collapsed = public.username_filter_collapse(
+        public.username_filter_ck(public.username_filter_ph(public.username_filter_letters(staff_name)))
       ) then
         return false;
       end if;
@@ -1321,29 +1566,31 @@ begin
 
     masked := candidate;
     foreach term in array allow_list loop
-      norm := public.username_filter_digraphs(
-        regexp_replace(public.username_filter_fold(term), '[^a-z]', '', 'g')
-      );
-      if char_length(norm) < 3 then
-        continue;
-      end if;
       pattern := public.username_filter_pattern(term);
-      loop
-        hit := (regexp_match(masked, pattern))[1];
-        exit when hit is null or hit = '';
-        masked := replace(masked, hit, repeat(' ', char_length(hit)));
-      end loop;
+      if pattern <> '' then
+        loop
+          hit := (regexp_match(masked, pattern))[1];
+          exit when hit is null or hit = '';
+          masked := replace(masked, hit, repeat(' ', char_length(hit)));
+        end loop;
+      end if;
+      pattern := public.username_filter_pattern_ck(term);
+      if pattern <> '' then
+        loop
+          hit := (regexp_match(masked, pattern))[1];
+          exit when hit is null or hit = '';
+          masked := replace(masked, hit, repeat(' ', char_length(hit)));
+        end loop;
+      end if;
     end loop;
 
     foreach term in array blocked loop
-      norm := public.username_filter_digraphs(
-        regexp_replace(public.username_filter_fold(term), '[^a-z]', '', 'g')
-      );
-      if char_length(norm) < 3 then
-        continue;
-      end if;
       pattern := public.username_filter_pattern(term);
-      if masked ~ pattern then
+      if pattern <> '' and masked ~ pattern then
+        return false;
+      end if;
+      pattern := public.username_filter_pattern_ck(term);
+      if pattern <> '' and masked ~ pattern then
         return false;
       end if;
     end loop;

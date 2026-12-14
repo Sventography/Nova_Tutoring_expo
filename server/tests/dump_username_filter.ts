@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { inspectUsername } from "../../app/_lib/usernameFilter.ts";
+import { inspectUsername } from "../../app/_lib/usernameFilter";
 
 const names = JSON.parse(readFileSync(0, "utf8")) as string[];
 for (const name of names) {

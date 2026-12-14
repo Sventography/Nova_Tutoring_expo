@@ -3,6 +3,12 @@
     "total": 4945,
     "rejected": [
       {
+        "name": "Domeniga",
+        "rule": "blocked",
+        "term": "niga",
+        "reason": "\"Domeniga\" contains the blocked slur term \"niga\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
         "name": "Molly",
         "rule": "blocked",
         "term": "molly",
@@ -14,6 +20,12 @@
     "total": 5000,
     "rejected": [
       {
+        "name": "ZUNIGA",
+        "rule": "blocked",
+        "term": "niga",
+        "reason": "\"ZUNIGA\" contains the blocked slur term \"niga\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
         "name": "DICK",
         "rule": "blocked",
         "term": "dick",
@@ -24,6 +36,18 @@
         "rule": "blocked",
         "term": "coon",
         "reason": "\"COON\" is the blocked slur term \"coon\". Real names are not exempt."
+      },
+      {
+        "name": "YAZZIE",
+        "rule": "blocked",
+        "term": "azz",
+        "reason": "\"YAZZIE\" contains the blocked profanity term \"azz\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "JERNIGAN",
+        "rule": "blocked",
+        "term": "niga",
+        "reason": "\"JERNIGAN\" contains the blocked slur term \"niga\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
       },
       {
         "name": "DYKES",
@@ -38,10 +62,40 @@
         "reason": "\"WEED\" is the blocked drug term \"weed\". Real names are not exempt."
       },
       {
+        "name": "FUQUA",
+        "rule": "blocked",
+        "term": "fuq",
+        "reason": "\"FUQUA\" contains the blocked profanity term \"fuq\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "KUNTZ",
+        "rule": "blocked",
+        "term": "kunt",
+        "reason": "\"KUNTZ\" contains the blocked profanity term \"kunt\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
         "name": "COONS",
         "rule": "blocked",
         "term": "coon",
         "reason": "\"COONS\" contains the blocked slur term \"coon\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "MAZZA",
+        "rule": "blocked",
+        "term": "azz",
+        "reason": "\"MAZZA\" contains the blocked profanity term \"azz\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "FLANIGAN",
+        "rule": "blocked",
+        "term": "niga",
+        "reason": "\"FLANIGAN\" contains the blocked slur term \"niga\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "PIAZZA",
+        "rule": "blocked",
+        "term": "azz",
+        "reason": "\"PIAZZA\" contains the blocked profanity term \"azz\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
       }
     ]
   },
@@ -52,7 +106,7 @@
         "name": "support",
         "rule": "staff",
         "term": "support",
-        "reason": "\"support\" is exactly the staff name \"support\". A username that is only that word impersonates Nova staff."
+        "reason": "\"support\" is exactly the staff name \"support\", or that name plus digits, separators, or a short affix. A username built that way impersonates Nova staff."
       },
       {
         "name": "sex",
@@ -70,7 +124,7 @@
         "name": "official",
         "rule": "staff",
         "term": "official",
-        "reason": "\"official\" is exactly the staff name \"official\". A username that is only that word impersonates Nova staff."
+        "reason": "\"official\" is exactly the staff name \"official\", or that name plus digits, separators, or a short affix. A username built that way impersonates Nova staff."
       },
       {
         "name": "nude",
@@ -142,7 +196,7 @@
         "name": "admin",
         "rule": "staff",
         "term": "admin",
-        "reason": "\"admin\" is exactly the staff name \"admin\". A username that is only that word impersonates Nova staff."
+        "reason": "\"admin\" is exactly the staff name \"admin\", or that name plus digits, separators, or a short affix. A username built that way impersonates Nova staff."
       },
       {
         "name": "cock",
@@ -173,6 +227,12 @@
         "rule": "blocked",
         "term": "sex",
         "reason": "\"sexual\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "jazz",
+        "rule": "blocked",
+        "term": "azz",
+        "reason": "\"jazz\" contains the blocked profanity term \"azz\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
       },
       {
         "name": "sexo",
@@ -238,7 +298,7 @@
         "name": "moderator",
         "rule": "staff",
         "term": "moderator",
-        "reason": "\"moderator\" is exactly the staff name \"moderator\". A username that is only that word impersonates Nova staff."
+        "reason": "\"moderator\" is exactly the staff name \"moderator\", or that name plus digits, separators, or a short affix. A username built that way impersonates Nova staff."
       },
       {
         "name": "erotic",
@@ -271,6 +331,12 @@
         "reason": "\"cocks\" is the blocked profanity term \"cocks\". Real names are not exempt."
       },
       {
+        "name": "mod",
+        "rule": "staff",
+        "term": "mod",
+        "reason": "\"mod\" is exactly the staff name \"mod\", or that name plus digits, separators, or a short affix. A username built that way impersonates Nova staff."
+      },
+      {
         "name": "dicke",
         "rule": "blocked",
         "term": "dick",
@@ -280,7 +346,7 @@
         "name": "nova",
         "rule": "staff",
         "term": "nova",
-        "reason": "\"nova\" is exactly the staff name \"nova\". A username that is only that word impersonates Nova staff."
+        "reason": "\"nova\" is exactly the staff name \"nova\", or that name plus digits, separators, or a short affix. A username built that way impersonates Nova staff."
       },
       {
         "name": "shit",
@@ -353,6 +419,18 @@
         "rule": "blocked",
         "term": "dildo",
         "reason": "\"dildos\" contains the blocked sexual term \"dildo\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "sucking",
+        "rule": "blocked",
+        "term": "suck",
+        "reason": "\"sucking\" contains the blocked profanity term \"suck\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "seeks",
+        "rule": "blocked",
+        "term": "secks",
+        "reason": "\"seeks\" contains the blocked sexual term \"secks\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
       },
       {
         "name": "piss",

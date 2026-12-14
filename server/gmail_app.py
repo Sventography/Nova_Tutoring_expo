@@ -11,9 +11,9 @@ app = Flask(__name__)
 app.register_blueprint(verify_bp)
 
 try:
-    from username_filter import UsernameRejected, ensure_allowed
+    from username_filter import public_display_name
 except ImportError:
-    from server.username_filter import UsernameRejected, ensure_allowed
+    from server.username_filter import public_display_name
 
 @app.route("/")
 def home():
@@ -35,10 +35,7 @@ def send_cert():
         if not to:
             return jsonify({"status": "error", "error": "Missing 'to' email"}), 400
 
-        try:
-            ensure_allowed(str(username or ""))
-        except UsernameRejected as exc:
-            return jsonify({"status": "error", "error": str(exc)}), 400
+        username = public_display_name(username)
 
         # Import inside the function to avoid circular import on startup
         try:
@@ -59,11 +56,7 @@ def test_send():
     If 'to' is omitted, falls back to NOVA_TEST_TO or contact.novatutoring@gmail.com
     """
     to = request.args.get("to") or os.getenv("NOVA_TEST_TO", "contact.novatutoring@gmail.com")
-    username = request.args.get("username", "Test Student")
-    try:
-        ensure_allowed(username)
-    except UsernameRejected as exc:
-        return jsonify({"status": "error", "error": str(exc)}), 400
+    username = public_display_name(request.args.get("username", "Test Student"))
     topic = request.args.get("topic", "Algebra")
     score = request.args.get("score", "100")
 

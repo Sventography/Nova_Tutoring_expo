@@ -100,12 +100,24 @@ def _load_words() -> dict:
 _WORDS = _load_words()
 
 
-def _digraphs(text: str) -> str:
+def _ph(text: str) -> str:
     previous = None
     while previous != text:
         previous = text
-        text = text.replace("ph", "f").replace("ck", "k")
+        text = text.replace("ph", "f")
     return text
+
+
+def _ck(text: str) -> str:
+    previous = None
+    while previous != text:
+        previous = text
+        text = text.replace("ck", "k")
+    return text
+
+
+def _digraphs(text: str) -> str:
+    return _ck(_ph(text))
 
 
 def _collapse(text: str) -> str:
@@ -129,11 +141,20 @@ def _compile_terms(terms: list[str]) -> list[tuple[str, re.Pattern[str]]]:
     compiled: list[tuple[str, re.Pattern[str]]] = []
     seen: set[str] = set()
     for term in terms:
-        normalized = _digraphs(_letters_only(term))
-        if len(normalized) < 3 or normalized in seen:
+        # Length is judged before ck→k. "fck" is three letters and must stay
+        # a blocked term; folding ck first would shrink it to "fk" and drop it.
+        letters = _letters_only(term)
+        if len(letters) < 3:
             continue
-        seen.add(normalized)
-        compiled.append((term, _run_pattern(normalized)))
+        forms = [_ph(letters)]
+        folded = _ck(forms[0])
+        if len(folded) >= 3 and folded != forms[0]:
+            forms.append(folded)
+        for normalized in forms:
+            if len(normalized) < 3 or normalized in seen:
+                continue
+            seen.add(normalized)
+            compiled.append((term, _run_pattern(normalized)))
     compiled.sort(key=lambda item: (-len(item[0]), item[0]))
     return compiled
 
@@ -143,7 +164,7 @@ def _letters_only(text: str) -> str:
     folded = _fold(text)
     letters = []
     for token in _tokenize(folded):
-        if token in ("~", "*"):
+        if token in ("~", "^", "*"):
             continue
         letters.append(token)
     return "".join(letters)
@@ -165,6 +186,13 @@ def _tokenize(folded: str) -> list[str]:
         if ch in _AMBIGUOUS:
             tokens.append("~")
             continue
+        if ch == "6":
+            # 6 is a g/b look-alike, not a separator. Both readings are tried.
+            tokens.append("^")
+            continue
+        if ch == "9":
+            tokens.append("g")
+            continue
         if ch in _LEET:
             tokens.append(_LEET[ch])
             continue
@@ -182,13 +210,24 @@ def _tokenize(folded: str) -> list[str]:
     return tokens
 
 
+def _cap_marker(tokens: list[str], marker: str, limit: int, fallback: str) -> list[str]:
+    kept = 0
+    capped: list[str] = []
+    for token in tokens:
+        if token == marker:
+            kept += 1
+            capped.append(marker if kept <= limit else fallback)
+        else:
+            capped.append(token)
+    return capped
+
+
 def _expand(tokens: list[str], *, fill_wildcards: bool) -> list[str]:
-    ambiguous = sum(token == "~" for token in tokens)
     wildcards = sum(token == "*" for token in tokens)
-    if ambiguous > _MAX_AMBIGUOUS:
-        # Keep both full substitutions, then treat the overflow as "i".
-        tokens = _cap_ambiguous(tokens)
-        ambiguous = sum(token == "~" for token in tokens)
+    if sum(token == "~" for token in tokens) > _MAX_AMBIGUOUS:
+        tokens = _cap_marker(tokens, "~", _MAX_AMBIGUOUS, "i")
+    if sum(token == "^" for token in tokens) > _MAX_AMBIGUOUS:
+        tokens = _cap_marker(tokens, "^", _MAX_AMBIGUOUS, "g")
     expand_wild = fill_wildcards and 0 < wildcards <= _MAX_WILDCARDS
 
     def walk(index: int, current: list[str]) -> list[str]:
@@ -198,6 +237,13 @@ def _expand(tokens: list[str], *, fill_wildcards: bool) -> list[str]:
         if token == "~":
             found: list[str] = []
             for choice in ("i", "l"):
+                current.append(choice)
+                found.extend(walk(index + 1, current))
+                current.pop()
+            return found
+        if token == "^":
+            found = []
+            for choice in ("g", "b"):
                 current.append(choice)
                 found.extend(walk(index + 1, current))
                 current.pop()
@@ -228,21 +274,88 @@ def _expand(tokens: list[str], *, fill_wildcards: bool) -> list[str]:
     return list(dict.fromkeys(stripped))
 
 
-def _cap_ambiguous(tokens: list[str]) -> list[str]:
-    kept = 0
-    capped: list[str] = []
-    for token in tokens:
-        if token == "~":
-            kept += 1
-            capped.append("~" if kept <= _MAX_AMBIGUOUS else "i")
-        else:
-            capped.append(token)
-    return capped
-
-
 def candidates(name: str) -> list[str]:
-    tokens = _tokenize(_fold(name))
-    return [_digraphs(item) for item in _expand(tokens, fill_wildcards=True)]
+    found: list[str] = []
+    for item in _expand(_tokenize(_fold(name)), fill_wildcards=True):
+        pre_ck = _ph(item)
+        found.append(pre_ck)
+        post_ck = _ck(pre_ck)
+        if post_ck != pre_ck:
+            found.append(post_ck)
+    return list(dict.fromkeys(found))
+
+
+# A staff title still counts when the rest of the name is only padding:
+# digits, separators, or one of these affixes. Real names that merely
+# contain the same letters (Novak, Modesto) are not reduced to the title.
+_STAFF_AFFIXES = ("official", "staff", "team", "real", "bot", "the", "hq")
+
+
+def _staff_core(name: str) -> str:
+    folded = _fold(name)
+    pieces: list[tuple[str, str]] = []
+    for ch in folded:
+        if ch in _SEPARATORS:
+            continue
+        category = unicodedata.category(ch)
+        if category in ("Cf", "Cc") or category.startswith("Z"):
+            continue
+        if ch == "0":
+            pieces.append(("D", "o"))
+        elif ch.isdigit() or ch in _AMBIGUOUS:
+            mapped = {
+                "1": "i",
+                "!": "i",
+                "|": "i",
+                "¡": "i",
+                "∣": "i",
+                "ǀ": "i",
+                "│": "i",
+                "2": "",
+                "3": "e",
+                "4": "a",
+                "5": "s",
+                "6": "g",
+                "7": "t",
+                "8": "b",
+                "9": "g",
+            }.get(ch, "")
+            pieces.append(("D", mapped))
+        elif ch in _LEET:
+            pieces.append(("L", _LEET[ch]))
+        elif "a" <= ch <= "z":
+            pieces.append(("L", ch))
+        elif category.startswith("P") and ch not in _WILDCARDS:
+            continue
+    while pieces and pieces[0][0] == "D":
+        pieces.pop(0)
+    while pieces and pieces[-1][0] == "D":
+        pieces.pop()
+    letters = "".join(value for _kind, value in pieces if value)
+    changed = True
+    while changed and letters:
+        changed = False
+        for affix in _STAFF_AFFIXES:
+            if letters.startswith(affix) and len(letters) > len(affix):
+                letters = letters[len(affix):]
+                changed = True
+                break
+            if letters.endswith(affix) and len(letters) > len(affix):
+                letters = letters[: -len(affix)]
+                changed = True
+                break
+    return letters
+
+
+def _staff_match(name: str, selected: list[str]) -> str | None:
+    core = _staff_core(name)
+    for item in selected:
+        if core == item:
+            return item
+        # adminn / modd: only extra copies of the title's last letter.
+        if core.startswith(item) and core[len(item):] and set(core[len(item):]) == {item[-1]}:
+            return item
+    return None
 
 
 def staff_names(override: list[str] | None = None) -> list[str]:
@@ -257,9 +370,6 @@ def staff_names(override: list[str] | None = None) -> list[str]:
 
 _BLOCKED = _compile_terms(_WORDS["blocked"])
 _ALLOW = _compile_terms(_WORDS["allow"])
-_STAFF_NORMAL = {
-    _collapse(_digraphs(_letters_only(name))): name for name in _WORDS["staff"]
-}
 
 
 def _masked(text: str, allow_terms: list[tuple[str, re.Pattern[str]]]) -> str:
@@ -284,14 +394,25 @@ def inspect_username(name: str, staff_names_override: list[str] | None = None) -
 
     ``term`` is for tests and the read-only audit. Do not show it to children.
     """
+    selected_staff = staff_names(staff_names_override)
+    staff_targets = {
+        _collapse(_digraphs(_letters_only(item))): item
+        for item in selected_staff
+        if len(_letters_only(item)) >= 4
+    }
+    staff_term = _staff_match(name, selected_staff)
+    if staff_term:
+        return {
+            "allowed": False,
+            "message": USERNAME_REJECTED_MESSAGE,
+            "rule": "staff",
+            "term": staff_term,
+        }
+
     names = candidates(name)
     if not names:
         return {"allowed": True, "message": None, "rule": None, "term": None}
 
-    selected_staff = staff_names(staff_names_override)
-    staff_targets = {
-        _collapse(_digraphs(_letters_only(item))): item for item in selected_staff
-    }
     for candidate in names:
         collapsed = _collapse(candidate)
         if collapsed in staff_targets:
@@ -323,3 +444,11 @@ def ensure_allowed(name: str, staff_names_override: list[str] | None = None) -> 
     result = inspect_username(name, staff_names_override)
     if not result["allowed"]:
         raise UsernameRejected(USERNAME_REJECTED_MESSAGE)
+
+
+def public_display_name(name: str) -> str:
+    """Name safe to print on a certificate. A blocked name becomes Student."""
+    text = str(name or "").strip() or "Student"
+    if not is_username_allowed(text):
+        return "Student"
+    return text

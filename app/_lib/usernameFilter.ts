@@ -107,14 +107,26 @@ export type UsernameInspection = {
   term: string | null;
 };
 
-function digraphs(text: string): string {
+function applyRepeated(text: string, pattern: RegExp, replacement: string): string {
   let current = text;
   let previous = "";
   while (previous !== current) {
     previous = current;
-    current = current.replace(/ph/g, "f").replace(/ck/g, "k");
+    current = current.replace(pattern, replacement);
   }
   return current;
+}
+
+function phOnly(text: string): string {
+  return applyRepeated(text, /ph/g, "f");
+}
+
+function ckOnly(text: string): string {
+  return applyRepeated(text, /ck/g, "k");
+}
+
+function digraphs(text: string): string {
+  return ckOnly(phOnly(text));
 }
 
 function collapse(text: string): string {
@@ -151,6 +163,14 @@ function tokenize(foldedText: string): string[] {
       tokens.push("~");
       continue;
     }
+    if (ch === "6") {
+      tokens.push("^");
+      continue;
+    }
+    if (ch === "9") {
+      tokens.push("g");
+      continue;
+    }
     if (LEET[ch]) {
       tokens.push(LEET[ch]);
       continue;
@@ -170,25 +190,30 @@ function tokenize(foldedText: string): string[] {
 function lettersOnly(text: string): string {
   let letters = "";
   for (const token of tokenize(fold(text))) {
-    if (token === "~" || token === "*") continue;
+    if (token === "~" || token === "^" || token === "*") continue;
     letters += token;
   }
   return letters;
 }
 
-function capAmbiguous(tokens: string[]): string[] {
+function capMarker(tokens: string[], marker: string, limit: number, fallback: string): string[] {
   let kept = 0;
   return tokens.map((token) => {
-    if (token !== "~") return token;
+    if (token !== marker) return token;
     kept += 1;
-    return kept <= MAX_AMBIGUOUS ? "~" : "i";
+    return kept <= limit ? marker : fallback;
   });
 }
 
 function expand(tokens: string[], fillWildcards: boolean): string[] {
   const wildcards = tokens.filter((token) => token === "*").length;
-  const ambiguous = tokens.filter((token) => token === "~").length;
-  const source = ambiguous > MAX_AMBIGUOUS ? capAmbiguous(tokens) : tokens;
+  let source = tokens;
+  if (source.filter((token) => token === "~").length > MAX_AMBIGUOUS) {
+    source = capMarker(source, "~", MAX_AMBIGUOUS, "i");
+  }
+  if (source.filter((token) => token === "^").length > MAX_AMBIGUOUS) {
+    source = capMarker(source, "^", MAX_AMBIGUOUS, "g");
+  }
   const expandWild = fillWildcards && wildcards > 0 && wildcards <= MAX_WILDCARDS;
 
   const walk = (input: string[], index: number, fill: boolean, prefix: string, out: string[]) => {
@@ -200,6 +225,11 @@ function expand(tokens: string[], fillWildcards: boolean): string[] {
     if (token === "~") {
       walk(input, index + 1, fill, `${prefix}i`, out);
       walk(input, index + 1, fill, `${prefix}l`, out);
+      return;
+    }
+    if (token === "^") {
+      walk(input, index + 1, fill, `${prefix}g`, out);
+      walk(input, index + 1, fill, `${prefix}b`, out);
       return;
     }
     if (token === "*") {
@@ -232,7 +262,87 @@ function expand(tokens: string[], fillWildcards: boolean): string[] {
 }
 
 function candidatesFor(name: string): string[] {
-  return expand(tokenize(fold(name)), true).map(digraphs);
+  const found: string[] = [];
+  for (const item of expand(tokenize(fold(name)), true)) {
+    const preCk = phOnly(item);
+    found.push(preCk);
+    const postCk = ckOnly(preCk);
+    if (postCk !== preCk) found.push(postCk);
+  }
+  return [...new Set(found)];
+}
+
+const STAFF_AFFIXES = ["official", "staff", "team", "real", "bot", "the", "hq"];
+
+function staffCore(name: string): string {
+  const pieces: Array<[string, string]> = [];
+  for (const ch of fold(name)) {
+    if (SEPARATORS.has(ch)) continue;
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 32 || (code >= 0x200b && code <= 0x200d) || code === 0xfeff) continue;
+    if (ch === "0") {
+      pieces.push(["D", "o"]);
+      continue;
+    }
+    if ((ch >= "0" && ch <= "9") || AMBIGUOUS.has(ch)) {
+      const mapped: Record<string, string> = {
+        "1": "i",
+        "!": "i",
+        "|": "i",
+        "¡": "i",
+        "∣": "i",
+        "ǀ": "i",
+        "│": "i",
+        "2": "",
+        "3": "e",
+        "4": "a",
+        "5": "s",
+        "6": "g",
+        "7": "t",
+        "8": "b",
+        "9": "g",
+      };
+      pieces.push(["D", mapped[ch] ?? ""]);
+      continue;
+    }
+    if (LEET[ch]) {
+      pieces.push(["L", LEET[ch]]);
+      continue;
+    }
+    if (ch >= "a" && ch <= "z") pieces.push(["L", ch]);
+  }
+  while (pieces.length && pieces[0][0] === "D") pieces.shift();
+  while (pieces.length && pieces[pieces.length - 1][0] === "D") pieces.pop();
+  let letters = pieces.map(([, value]) => value).join("");
+  let changed = true;
+  while (changed && letters) {
+    changed = false;
+    for (const affix of STAFF_AFFIXES) {
+      if (letters.startsWith(affix) && letters.length > affix.length) {
+        letters = letters.slice(affix.length);
+        changed = true;
+        break;
+      }
+      if (letters.endsWith(affix) && letters.length > affix.length) {
+        letters = letters.slice(0, -affix.length);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return letters;
+}
+
+function staffMatch(name: string, selected: readonly string[]): string | null {
+  const core = staffCore(name);
+  for (const item of selected) {
+    if (core === item) return item;
+    const extra = core.slice(item.length);
+    if (core.startsWith(item) && extra && [...extra].every((ch) => ch === item[item.length - 1])) {
+      return item;
+    }
+  }
+  return null;
 }
 
 function compileTerms(terms: readonly string[]): Array<[string, RegExp]> {
@@ -241,10 +351,16 @@ function compileTerms(terms: readonly string[]): Array<[string, RegExp]> {
   for (const raw of terms) {
     const term = String(raw || "").trim().toLowerCase();
     if (!term) continue;
-    const normalized = digraphs(lettersOnly(term));
-    if (normalized.length < 3 || seen.has(normalized)) continue;
-    seen.add(normalized);
-    compiled.push([term, runPattern(normalized)]);
+    const letters = lettersOnly(term);
+    if (letters.length < 3) continue;
+    const forms = [phOnly(letters)];
+    const folded = ckOnly(forms[0]);
+    if (folded.length >= 3 && folded !== forms[0]) forms.push(folded);
+    for (const normalized of forms) {
+      if (normalized.length < 3 || seen.has(normalized)) continue;
+      seen.add(normalized);
+      compiled.push([term, runPattern(normalized)]);
+    }
   }
   compiled.sort((a, b) => b[0].length - a[0].length || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   return compiled;
@@ -290,15 +406,28 @@ export function inspectUsername(
   name: string,
   staffNames?: readonly string[] | null
 ): UsernameInspection {
+  const selectedStaff = resolveStaffNames(staffNames);
+  const staffTargets = new Map<string, string>();
+  for (const item of selectedStaff) {
+    if (lettersOnly(item).length >= 4) {
+      staffTargets.set(collapse(digraphs(lettersOnly(item))), item);
+    }
+  }
+  const staffTerm = staffMatch(name, selectedStaff);
+  if (staffTerm) {
+    return {
+      allowed: false,
+      message: USERNAME_REJECTED_MESSAGE,
+      rule: "staff",
+      term: staffTerm,
+    };
+  }
+
   const names = candidatesFor(name);
   if (!names.length) {
     return { allowed: true, message: null, rule: null, term: null };
   }
 
-  const staffTargets = new Map<string, string>();
-  for (const item of resolveStaffNames(staffNames)) {
-    staffTargets.set(collapse(digraphs(lettersOnly(item))), item);
-  }
   for (const candidate of names) {
     const term = staffTargets.get(collapse(candidate));
     if (term) {

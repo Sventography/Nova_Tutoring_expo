@@ -41,6 +41,12 @@ ATTACKS = [
     "ѕhit",
     "sh*t",
     "f2u2c2k",
+    "fck",
+    "f_ck",
+    "ni66er",
+    "n1663r",
+    "n199er",
+    "n!99er",
     "adm1n",
     "n0va",
     "a.d.m.i.n",
@@ -116,6 +122,12 @@ class UsernameFilterTests(unittest.TestCase):
         with patch.dict(os.environ, {"NOVA_USERNAME_STAFF_NAMES": "coach"}):
             self.assertFalse(is_username_allowed("coach"))
             self.assertTrue(is_username_allowed("admin"))
+
+    def test_staff_affixes_and_padding_are_blocked(self):
+        for name in ("admin1", "nova123", "n0va1", "support1", "realnova", "thenova", "NovaBot", "mod", "modd"):
+            self.assertEqual(inspect_username(name)["rule"], "staff", name)
+        for name in ("Novak", "Casanova", "Villanova", "Admiral", "Modesto", "mood"):
+            self.assertTrue(is_username_allowed(name), name)
 
     def test_allowlist_does_not_hide_a_second_blocked_word(self):
         self.assertFalse(inspect_username("dickensfuck")["allowed"])
@@ -234,23 +246,70 @@ class PublicNameEntrypointTests(unittest.TestCase):
         except ImportError as exc:
             self.skipTest(f"certificate route dependencies are not installed: {exc}")
 
+        import routes.certs_pdf as certs
+
         app = Flask(__name__)
         app.register_blueprint(certs_bp)
         app.register_blueprint(verify_bp)
         client = app.test_client()
+        drawn = []
+        original = certs.generate_certificate_pdf
 
-        denied = client.get("/api/certificate.pdf", query_string={"user": "f_u_c_k", "topic": "Math", "score": "100"})
-        self.assertEqual(denied.status_code, 400)
-        self.assertIn(USERNAME_REJECTED_MESSAGE, denied.get_data(as_text=True))
+        def record(username, score, topic):
+            drawn.append(username)
+            return original(username=username, score=score, topic=topic)
 
-        allowed = client.get("/api/certificate.pdf", query_string={"user": "Sam", "topic": "Math", "score": "100"})
+        certs.generate_certificate_pdf = record
+        try:
+            denied = client.get("/api/certificate.pdf", query_string={"user": "f_u_c_k", "topic": "Math", "score": "100"})
+            allowed = client.get("/api/certificate.pdf", query_string={"user": "Sam", "topic": "Math", "score": "100"})
+        finally:
+            certs.generate_certificate_pdf = original
+        self.assertEqual(denied.status_code, 200)
+        self.assertEqual(denied.mimetype, "application/pdf")
+        self.assertEqual(drawn[0], "Student")
         self.assertEqual(allowed.status_code, 200)
-        self.assertEqual(allowed.mimetype, "application/pdf")
+        self.assertEqual(drawn[1], "Sam")
 
         page = client.get("/verify", query_string={"user": "sh1t", "topic": "Math", "score": "100"})
         self.assertEqual(page.status_code, 200)
         self.assertNotIn("sh1t", page.get_data(as_text=True).lower())
         self.assertIn("Student", page.get_data(as_text=True))
+
+    def test_certificate_email_substitutes_student(self):
+        sys.path.insert(0, str(ROOT / "server"))
+        import types
+        try:
+            import gmail_app
+        except ImportError as exc:
+            self.skipTest(f"certificate email dependencies are not installed: {exc}")
+        sent = {}
+
+        def fake_send(to, username, score, topic):
+            sent["username"] = username
+            return "queued"
+
+        fake = types.ModuleType("gmail_service")
+        fake.send_certificate = fake_send
+        previous = {
+            name: sys.modules.get(name)
+            for name in ("gmail_service", "server.gmail_service")
+        }
+        sys.modules["gmail_service"] = fake
+        sys.modules["server.gmail_service"] = fake
+        try:
+            response = gmail_app.app.test_client().post(
+                "/send_certificate",
+                json={"to": "kid@example.com", "username": "fck", "score": "90", "topic": "Math"},
+            )
+        finally:
+            for name, module in previous.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(sent["username"], "Student")
 
     def test_legacy_account_update_rejects_a_new_username(self):
         try:

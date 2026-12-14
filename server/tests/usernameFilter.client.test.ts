@@ -8,7 +8,7 @@ import {
   USERNAME_REJECTED_MESSAGE,
   inspectUsername,
   isUsernameAllowed,
-} from "./usernameFilter.ts";
+} from "../../app/_lib/usernameFilter";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const fixture = resolve(root, "server/tests/fixtures/username_filter");
@@ -31,6 +31,12 @@ const attacks = [
   "ѕhit",
   "sh*t",
   "f2u2c2k",
+  "fck",
+  "f_ck",
+  "ni66er",
+  "n1663r",
+  "n199er",
+  "n!99er",
   "adm1n",
   "n0va",
   "a.d.m.i.n",
@@ -70,6 +76,15 @@ test("allowlisted real names and innocent words pass", () => {
     "administrator",
     "supportive",
   ]) {
+    assert.equal(isUsernameAllowed(name), true, name);
+  }
+});
+
+test("staff titles with padding or affixes are blocked", () => {
+  for (const name of ["admin1", "nova123", "n0va1", "support1", "realnova", "thenova", "NovaBot", "mod"]) {
+    assert.equal(inspectUsername(name).rule, "staff", name);
+  }
+  for (const name of ["Novak", "Casanova", "Villanova", "Admiral", "Modesto", "mood"]) {
     assert.equal(isUsernameAllowed(name), true, name);
   }
 });
