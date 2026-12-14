@@ -75,9 +75,10 @@ export default ({ config }) => {
       ...(config.ios || {}),
       supportsTablet: true,
       bundleIdentifier: "com.sventography.novatutoring.ios",
-      buildNumber: "110",
+      buildNumber: "112",
       infoPlist: {
         ...(config.ios?.infoPlist || {}),
+        ITSAppUsesNonExemptEncryption: false,
         NSMicrophoneUsageDescription:
           "Nova uses the microphone so you can ask a question out loud. You can still type questions if you decline.",
       },
