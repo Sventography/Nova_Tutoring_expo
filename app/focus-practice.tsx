@@ -11,6 +11,8 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { FOCUS_MARGIN } from "./_lib/archiveArtifacts";
 import { LinearGradient } from "expo-linear-gradient";
 
@@ -50,6 +52,7 @@ export default function FocusPracticeScreen() {
 }
 function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [topics, setTopics] = useState<FocusTopicInsight[]>([]);
@@ -107,7 +110,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
       style={styles.page}
     >
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingTop: topSafePadding(insets.top, 18) }]}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
@@ -339,7 +342,6 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: "#020617" },
   content: {
     paddingHorizontal: 18,
-    paddingTop: 62,
     paddingBottom: 44,
     gap: 18,
   },
@@ -349,8 +351,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   back: {
-    width: 42,
-    height: 42,
+    width: BACK_TAP_TARGET,
+    height: BACK_TAP_TARGET,
     borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",

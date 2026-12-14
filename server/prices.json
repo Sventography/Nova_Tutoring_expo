@@ -153,5 +153,35 @@
     "priceId": "price_1SHpvz9kSZMTPLPI62jAW96L",
     "productId": "prod_TEIXJLlS8YHGPQ",
     "quantity": 1
+  },
+  "pillow_nova_10": {
+    "priceId": "price_1UmIBe9kSZMTPLPIXeO654x1",
+    "productId": "prod_Vntz78wTmqAphU",
+    "quantity": 1
+  },
+  "pillow_lunis_10": {
+    "priceId": "price_1UmIBg9kSZMTPLPI25lKa9eV",
+    "productId": "prod_Vntz78wTmqAphU",
+    "quantity": 1
+  },
+  "pillow_nova_16": {
+    "priceId": "price_1UmIBi9kSZMTPLPITOpKUJyb",
+    "productId": "prod_Vntz78wTmqAphU",
+    "quantity": 1
+  },
+  "pillow_lunis_16": {
+    "priceId": "price_1UmIBk9kSZMTPLPIC34Tk02y",
+    "productId": "prod_Vntz78wTmqAphU",
+    "quantity": 1
+  },
+  "pillow_nova_22": {
+    "priceId": "price_1UmIBm9kSZMTPLPIhVDQ66mw",
+    "productId": "prod_Vntz78wTmqAphU",
+    "quantity": 1
+  },
+  "pillow_lunis_22": {
+    "priceId": "price_1UmIBo9kSZMTPLPI9ffwMhtZ",
+    "productId": "prod_Vntz78wTmqAphU",
+    "quantity": 1
   }
 }

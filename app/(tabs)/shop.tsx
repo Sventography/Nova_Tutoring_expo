@@ -31,19 +31,28 @@ import { useUser } from "../context/UserContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useDailyDeal } from "../context/DailyDealContext";
 import { useCompanion } from "../context/CompanionContext";
+import CompanionShopExtras from "../components/CompanionShopExtras";
+import CompanionPresence from "../components/CompanionPresence";
+import {
+  legendaryVisualForId,
+  type PresenceMotion,
+} from "../components/companionStageArt";
 import { useAiPlan } from "../context/AiPlanContext";
 
 import {
-  catalog,
+  catalog as shopCatalog,
   isRetiredNeonBundle,
   CATEGORY_BORDER,
   dollarsToCoins,
-  altImages,
+  altImages as shopAltImages,
   type Category,
   type CatalogItem,
 } from "../_lib/catalog";
+import { hydrateAltImages, hydrateShopCatalog, resolveCatalogArt } from "../_lib/catalogArt";
 
 import { getSizesFor } from "../constants/sizes";
+import { isPhoneModel } from "../constants/phoneModels";
+import PhoneModelField from "../components/PhoneModelPicker";
 import useSelectedSizes from "../utils/useSelectedSizes";
 
 import * as QuickRowNS from "../components/QuickRow";
@@ -60,8 +69,12 @@ const InsufficientCoinsModal =
 
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { canonId } from "../_lib/canonId";
+import {
+  COMING_SOON_PLUSHIE_LABEL,
+  isComingLaterPlushie,
+} from "../_lib/comingLaterPlushie";
 
-import { checkMerchAvailability, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
+import { MERCH_CHECKOUT_UNAVAILABLE, checkMerchAvailability, merchAppCheckoutEnabled, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { showToast } from "../utils/toast";
 import { getArgDiscoveryState, markWhiteRabbitDiscovered, markArchiveFlag } from "../utils/argState";
@@ -80,9 +93,22 @@ import {
   requestNovaAiSubscriptionPurchase,
   verifyNovaAiSubscriptionOnServer,
 } from "../_lib/aiSubscriptionIap";
+import {
+  fetchOneTimePurchasesEnabled,
+  isConsumableOneTimeProduct,
+  isOneTimeAppleProductId,
+  requestOneTimeApplePurchase,
+  verifyOneTimeApplePurchaseOnServer,
+} from "../_lib/appleOneTimeIap";
+import { coinCreditNote } from "../_lib/coinCreditNote";
+import {
+  loadRevokedPurchaseAlerts,
+  mergeRevokedPurchaseAlerts,
+  rememberRevokedPurchaseAlert,
+} from "../_lib/revokedPurchaseAlerts";
 
-
-
+const catalog = hydrateShopCatalog(shopCatalog);
+const altImages = hydrateAltImages(shopAltImages);
 
 // Staging must not initiate payments or finish unverified Apple transactions.
 function showStagingCheckoutClosed() {
@@ -200,6 +226,57 @@ function showIapUnavailableAlert(
 }
 
 const COMING_SOON_TEXT = "Coming in the next update!";
+
+function characterChoices(it: any): string[] {
+  const skus = it?.meta?.characterSkus;
+  return skus && typeof skus === "object" ? Object.keys(skus) : [];
+}
+
+function characterSku(it: any, label: string | null | undefined): string {
+  const skus = it?.meta?.characterSkus || {};
+  if (label && skus[label]) return String(skus[label]);
+  const first = characterChoices(it)[0];
+  return first && skus[first] ? String(skus[first]) : String(it?.id || "");
+}
+
+function characterArt(it: any, label: string | null | undefined) {
+  const images = it?.meta?.characterImages;
+  if (images && label && images[label]) return images[label];
+  const first = characterChoices(it)[0];
+  return images && first ? images[first] : it?.image;
+}
+
+function pillowSizeRows(it: any): { label: string; inches?: number; priceUSD?: number }[] {
+  const sizes = it?.meta?.pillowSizes;
+  return Array.isArray(sizes) ? sizes : [];
+}
+
+function selectedPillowLabel(it: any, stored: string | null | undefined): string {
+  const sizes = pillowSizeRows(it);
+  if (stored && sizes.some((row) => row.label === stored)) return String(stored);
+  const fallback = it?.meta?.defaultPillowSize;
+  if (fallback && sizes.some((row) => row.label === fallback)) return String(fallback);
+  return sizes[0]?.label || "";
+}
+
+function galleryFrames(it: any, label: string | null | undefined): any[] {
+  const galleries = it?.meta?.characterGalleries;
+  const frames = galleries && label ? galleries[label] : null;
+  const source = (frame: any) => (typeof frame === "string" ? resolveCatalogArt(frame) : frame);
+  if (Array.isArray(frames) && frames.length) return frames.map(source).filter(Boolean);
+  const single = characterArt(it, label);
+  const resolved = typeof single === "string" ? resolveCatalogArt(single) : single;
+  return resolved ? [resolved] : [];
+}
+
+function sizesForShopItem(it: any): string[] {
+  for (const key of [it?.id, it?.stripeProductId, it?.productId, it?.stripe?.productId]) {
+    if (!key) continue;
+    const sizes = getSizesFor(String(key));
+    if (sizes.length) return sizes;
+  }
+  return [];
+}
 
 function isAskUpgradeItem(it: any): boolean {
   return (
@@ -363,6 +440,39 @@ function LegendaryBadge({
         {palette.symbol} LEGENDARY {palette.symbol}
       </Text>
     </LinearGradient>
+  );
+}
+
+function ComingLaterBadge() {
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        top: "34%",
+        backgroundColor: "rgba(15,23,42,0.94)",
+        borderTopWidth: 1,
+        borderBottomWidth: 1,
+        borderColor: "rgba(226,232,240,0.88)",
+        paddingVertical: 7,
+        alignItems: "center",
+      }}
+    >
+      <Text
+        style={{
+          color: "#f8fafc",
+          fontWeight: "900",
+          fontSize: 15,
+          letterSpacing: 0.4,
+        }}
+      >
+        {COMING_SOON_PLUSHIE_LABEL}
+      </Text>
+    </View>
   );
 }
 
@@ -847,12 +957,14 @@ function Card({
   comingSoon,
   legendary = false,
   legendaryPalette,
+  muted = false,
 }: {
   children: React.ReactNode;
   color: string;
   comingSoon?: boolean;
   legendary?: boolean;
   legendaryPalette?: LegendaryPalette;
+  muted?: boolean;
 }) {
   const { tokens } = useTheme();
 
@@ -940,15 +1052,17 @@ function Card({
         borderRadius: 14,
         padding: 12,
         borderWidth: 1,
-        borderColor: color,
-        backgroundColor: tokens.isDark
+        borderColor: muted ? "rgba(148,163,184,0.7)" : color,
+        backgroundColor: muted
+          ? "rgba(71,85,105,0.38)"
+          : tokens.isDark
           ? "rgba(255,255,255,0.03)"
           : "rgba(255,255,255,0.60)",
-        opacity: comingSoon ? 0.62 : 1,
+        opacity: muted ? 1 : comingSoon ? 0.62 : 1,
       }}
     >
       <View style={{ position: "relative" }}>
-        {comingSoon ? <ComingSoonRibbon /> : null}
+        {comingSoon && !muted ? <ComingSoonRibbon /> : null}
         {children}
       </View>
     </View>
@@ -964,6 +1078,11 @@ function ItemDetailModal({
   onClose,
   onPrimaryAction,
   primaryLabel,
+  characterChoice,
+  onCharacterChoice,
+  pillowSize,
+  onPillowSize,
+  checkoutReady = false,
 }: {
   owner: string | null;
   visible: boolean;
@@ -973,9 +1092,19 @@ function ItemDetailModal({
   onClose: () => void;
   onPrimaryAction?: () => void;
   primaryLabel?: string;
+  characterChoice?: string | null;
+  onCharacterChoice?: (label: string) => void;
+  pillowSize?: string | null;
+  onPillowSize?: (label: string) => void;
+  checkoutReady?: boolean;
 }) {
   const { tokens } = useTheme();
   const [showAlt, setShowAlt] = useState(false);
+  const [galleryFrame, setGalleryFrame] = useState(0);
+  const [galleryWidth, setGalleryWidth] = useState(0);
+  const galleryRef = useRef<ScrollView | null>(null);
+  const galleryFrameRef = useRef(0);
+  galleryFrameRef.current = galleryFrame;
   const [showWhiteRabbitTrace, setShowWhiteRabbitTrace] = useState(false);
   const [cursorTrace, setCursorTrace] = useState<string | null>(null);
   const revealCursorTrace = (id: string) => {
@@ -990,6 +1119,7 @@ function ItemDetailModal({
 
   useEffect(() => {
     setShowAlt(false);
+    setGalleryFrame(0);
     setShowWhiteRabbitTrace(false);
     setCursorTrace(null);
     setRabbitHintReady(false);
@@ -1002,7 +1132,15 @@ function ItemDetailModal({
       if (alive) setRabbitHintReady(state.whiteRabbitClueUnlocked);
     }).catch(() => {});
     return () => { alive = false; };
-  }, [visible, item?.id, owner]);
+  }, [visible, item?.id, owner, characterChoice]);
+
+  useEffect(() => {
+    if (galleryWidth <= 0) return;
+    galleryRef.current?.scrollTo({
+      x: galleryFrameRef.current * galleryWidth,
+      animated: false,
+    });
+  }, [galleryWidth]);
 
   if (!item) return null;
 
@@ -1010,19 +1148,31 @@ function ItemDetailModal({
   const locked = isComingSoon(item);
   const legendaryPalette = getLegendaryPalette(item.id);
 
-  const hasAlt = !!(item.altImageKey && altImages[item.altImageKey]);
-  const imgSrc =
-    showAlt && hasAlt
+  const comingLater = isComingLaterPlushie(item);
+  const choices = characterChoices(item);
+  const activeCharacter = characterChoice || choices[0] || null;
+  const frames = galleryFrames(item, activeCharacter);
+  const pillowSizes = pillowSizeRows(item);
+  const activePillowSize = pillowSizes.length
+    ? selectedPillowLabel(item, pillowSize)
+    : "";
+  const hasAlt = !choices.length && !!(item.altImageKey && altImages[item.altImageKey]);
+  const imgSrc = frames.length
+    ? frames[Math.min(galleryFrame, frames.length - 1)]
+    : showAlt && hasAlt
       ? altImages[item.altImageKey]
       : item.image || (hasAlt ? altImages[item.altImageKey] : null);
 
   const priceCoins = isPhysicalMerchItem(item)
     ? null
     : item.priceCoins ?? item.coinPrice ?? null;
-  const priceUSD =
-    item.category === "companions"
+  const pillowPrice = pillowSizes.find((row) => row.label === activePillowSize)?.priceUSD;
+  const physicalCashHidden = isPhysicalMerchItem(item) && !checkoutReady;
+  const priceUSD = physicalCashHidden
+    ? null
+    : item.category === "companions"
       ? getCompanionUsdPrice(item)
-      : item.priceUSD ?? null;
+      : pillowPrice ?? item.priceUSD ?? null;
 
   const abilityShort = getCompanionAbilityShort(item.id);
   const abilityNote = item.ability?.note ?? abilityShort ?? null;
@@ -1122,16 +1272,20 @@ function ItemDetailModal({
 
               {imgSrc ? (
                 <View
+                  onLayout={(event) => {
+                    const next = Math.round(event.nativeEvent.layout.width);
+                    if (next > 0 && next !== galleryWidth) setGalleryWidth(next);
+                  }}
                   style={{
                     width: "100%",
-                    height: 240,
+                    height: frames.length > 1 ? 228 : 240,
                     borderRadius: 14,
                     overflow: "hidden",
                     borderWidth: isLegendaryDetail ? 2 : 1,
                     borderColor: isLegendaryDetail
                       ? legendaryPalette.primary
                       : (tokens.border as any),
-                    marginBottom: 12,
+                    marginBottom: frames.length > 1 ? 8 : 12,
                     backgroundColor: isLegendaryDetail
                       ? legendaryPalette.dark
                       : isWhiteLegendDetail
@@ -1141,19 +1295,173 @@ function ItemDetailModal({
                       : "rgba(255,255,255,0.98)",
                   }}
                 >
-                  <Image
-                    source={imgSrc}
+                  {frames.length > 1 && galleryWidth > 0 ? (
+                    <ScrollView
+                      ref={galleryRef}
+                      key={`${item.id}-${activeCharacter}`}
+                      horizontal
+                      pagingEnabled
+                      nestedScrollEnabled
+                      showsHorizontalScrollIndicator={false}
+                      onMomentumScrollEnd={(event) => {
+                        const width = event.nativeEvent.layoutMeasurement.width;
+                        if (width > 0) {
+                          setGalleryFrame(Math.round(event.nativeEvent.contentOffset.x / width));
+                        }
+                      }}
+                    >
+                      {frames.map((frame, index) => (
+                        <Image
+                          key={`${item.id}-${activeCharacter}-${index}`}
+                          source={frame}
+                          accessibilityLabel={
+                            index === 0
+                              ? `${activeCharacter} pillow product photo`
+                              : `${activeCharacter} pillow on a bed`
+                          }
+                          style={{
+                            width: galleryWidth,
+                            height: 228,
+                            opacity: comingLater ? 0.38 : 1,
+                          }}
+                          resizeMode="contain"
+                        />
+                      ))}
+                    </ScrollView>
+                  ) : (
+                    <Image
+                      key={
+                        choices.length
+                          ? `${item.id}-${activeCharacter}`
+                          : item.id
+                      }
+                      source={imgSrc}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        opacity: comingLater ? 0.38 : locked && !isLegendaryDetail ? 0.72 : 1,
+                        transform: [
+                          { scale: isLegendaryDetail ? 1.06 : 1 },
+                        ],
+                      }}
+                      resizeMode="contain"
+                    />
+                  )}
+                  {comingLater ? (
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                        backgroundColor: "rgba(100,116,139,0.62)",
+                      }}
+                    />
+                  ) : null}
+                  {comingLater ? <ComingLaterBadge /> : null}
+                </View>
+              ) : null}
+
+              {frames.length > 1 ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "center",
+                    marginBottom: 12,
+                    gap: 6,
+                  }}
+                >
+                  {frames.map((_, index) => (
+                    <Pressable
+                      key={`${activeCharacter}-dot-${index}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: index === galleryFrame, disabled: false }}
+                      accessibilityLabel={
+                        index === 0
+                          ? `${activeCharacter} pillow product photo`
+                          : `${activeCharacter} pillow on a bed`
+                      }
+                      onPress={() => {
+                        setGalleryFrame(index);
+                        if (galleryWidth > 0) {
+                          galleryRef.current?.scrollTo({ x: index * galleryWidth, animated: true });
+                        }
+                      }}
+                      hitSlop={19}
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: 4,
+                        backgroundColor: index === galleryFrame ? "#14b8a6" : "rgba(148,163,184,0.7)",
+                      }}
+                    />
+                  ))}
+                </View>
+              ) : null}
+
+              {frames.length > 1 ? (
+                <Text
+                  style={{
+                    color: tokens.text as any,
+                    fontSize: 11,
+                    textAlign: "center",
+                    marginBottom: 12,
+                    opacity: 0.75,
+                  }}
+                >
+                  Illustration, final product may vary
+                </Text>
+              ) : null}
+
+              {choices.length > 0 ? (
+                <View style={{ marginBottom: 12 }}>
+                  <Text
                     style={{
-                      width: "100%",
-                      height: "100%",
-                      opacity: locked && !isLegendaryDetail ? 0.72 : 1,
-                      transform: [
-                        { scale: isLegendaryDetail ? 1.06 : 1 },
-                      ],
+                      color: tokens.text as any,
+                      fontSize: 12,
+                      fontWeight: "800",
+                      marginBottom: 6,
+                      textAlign: "center",
                     }}
-                    resizeMode="contain"
+                  >
+                    Character
+                  </Text>
+                  <SizeSelector
+                    sizes={choices}
+                    value={characterChoice || choices[0]}
+                    onChange={(next: string) => onCharacterChoice?.(next)}
                   />
                 </View>
+              ) : null}
+
+              {pillowSizes.length > 0 ? (
+                <View style={{ marginBottom: 12 }}>
+                  <Text
+                    style={{
+                      color: tokens.text as any,
+                      fontSize: 12,
+                      fontWeight: "800",
+                      marginBottom: 6,
+                      textAlign: "center",
+                    }}
+                  >
+                    Size
+                  </Text>
+                  <SizeSelector
+                    sizes={pillowSizes.map((row) => row.label)}
+                    value={activePillowSize}
+                    onChange={(next: string) => onPillowSize?.(next)}
+                  />
+                </View>
+              ) : null}
+
+              {item.id === "phone_case" ? (
+                <PhoneModelField
+                  value={isPhoneModel(characterChoice) ? characterChoice : null}
+                  onChange={(model) => onCharacterChoice?.(model)}
+                />
               ) : null}
 
               {hasAlt && (
@@ -1499,7 +1807,7 @@ function ItemDetailModal({
                 )
               ) : null}
 
-              {(priceCoins || priceUSD) && !locked && !owned ? (
+              {(priceCoins || priceUSD) && !locked && !owned && !comingLater ? (
                 <View
                   style={{
                     marginTop: 8,
@@ -1555,6 +1863,21 @@ function ItemDetailModal({
                 </View>
               ) : null}
 
+              {physicalCashHidden && !comingLater ? (
+                <Text
+                  accessibilityRole="text"
+                  style={{
+                    color: tokens.text as any,
+                    fontSize: 13,
+                    fontWeight: "800",
+                    textAlign: "center",
+                    marginBottom: 12,
+                  }}
+                >
+                  Coming soon
+                </Text>
+              ) : null}
+
               <View
                 style={{
                   flexDirection: "row",
@@ -1563,7 +1886,7 @@ function ItemDetailModal({
                   columnGap: 10,
                 }}
               >
-                {onPrimaryAction && primaryLabel && !locked ? (
+                {onPrimaryAction && primaryLabel && !locked && !comingLater ? (
                   <Pressable
                     onPress={onPrimaryAction}
                     style={({ pressed }) => ({
@@ -2157,12 +2480,20 @@ function ShopCatalog() {
   const [need, setNeed] = useState<number>(0);
   const [showInsufficient, setShowInsufficient] = useState(false);
   const [pendingMerch, setPendingMerch] = useState<MerchSelection | null>(null);
+  const [merchCheckoutEnabled, setMerchCheckoutEnabled] = useState<boolean | null>(null);
   const [addressSubmitting, setAddressSubmitting] = useState(false);
   const requestingMerch = useRef(false);
   const merchOwner = isAuthenticated && session.user.id === supabaseUserId ? String(supabaseUserId) : "";
   const merchOwnerRef = useRef(merchOwner);
   merchOwnerRef.current = merchOwner;
   useEffect(() => { setPendingMerch(null); }, [merchOwner]);
+  useEffect(() => {
+    let live = true;
+    merchAppCheckoutEnabled().then((enabled) => {
+      if (live) setMerchCheckoutEnabled(enabled);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   const { alert: alertMerch, feedback: merchFeedback } = useAuthAlert();
 
   const [detailItem, setDetailItem] = useState<any | null>(null);
@@ -2172,6 +2503,7 @@ function ShopCatalog() {
 
   const themeSectionY = useRef<number>(0);
   const cursorSectionY = useRef<number>(0);
+  const coinPacksSectionY = useRef<number>(0);
 
   const themePulse = useRef(new Animated.Value(0)).current;
   const cursorPulse = useRef(new Animated.Value(0)).current;
@@ -2218,6 +2550,10 @@ function ShopCatalog() {
 
   const [activeEffect, setActiveEffect] = useState<CompanionEffectType>(null);
   const [effectKey, setEffectKey] = useState(0);
+  const [shopCue, setShopCue] = useState<{
+    kind: PresenceMotion;
+    token: number;
+  }>({ kind: "idle", token: 0 });
 
   const pinchDistanceRef = useRef<number | null>(null);
   const pinchBaseScaleRef = useRef<number>(1);
@@ -2245,6 +2581,38 @@ function ShopCatalog() {
     useRef<Set<string>>(new Set());
   const aiSubscriptionCompletedIdsRef =
     useRef<Set<string>>(new Set());
+  const [oneTimeIapEnabled, setOneTimeIapEnabled] = useState(false);
+  const oneTimeIapEnabledRef = useRef(false);
+  const oneTimeProcessingIdsRef = useRef<Set<string>>(new Set());
+  const oneTimeRefusedIdsRef = useRef<Set<string>>(new Set());
+  const oneTimeRevokedAlertIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    oneTimeIapEnabledRef.current = false;
+    setOneTimeIapEnabled(false);
+    void fetchOneTimePurchasesEnabled().then((enabled) => {
+      if (cancelled) return;
+      oneTimeIapEnabledRef.current = enabled;
+      setOneTimeIapEnabled(enabled);
+    });
+    oneTimeRevokedAlertIdsRef.current = new Set();
+    if (supabaseUserId) {
+      const userId = String(supabaseUserId);
+      void loadRevokedPurchaseAlerts(userId).then((ids) => {
+        if (cancelled) return;
+        oneTimeRevokedAlertIdsRef.current = mergeRevokedPurchaseAlerts(
+          oneTimeRevokedAlertIdsRef.current,
+          ids
+        );
+      }).catch((error) => {
+        console.warn("[IAP] refunded purchase alerts could not load", error);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [supabaseUserId]);
 
   const panResponder = useRef(
     PanResponder.create({
@@ -2346,6 +2714,13 @@ function ShopCatalog() {
     track("shop_scroll_to_section", { y, ...meta });
     scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
     if (meta?.section) runPulse(meta.section);
+  };
+
+  const scrollToCoinPacks = () => {
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, coinPacksSectionY.current - 12),
+      animated: true,
+    });
   };
 
   useEffect(() => {
@@ -2593,6 +2968,212 @@ function ShopCatalog() {
       }
     };
 
+  async function processCompletedOneTimePurchase(
+    purchase: any,
+    options?: { restored?: boolean }
+  ) {
+    if (STAGING_CHECKOUT_CLOSED) return false;
+    const restored = options?.restored === true;
+    const productId = getPurchaseProductId(purchase);
+    if (!isOneTimeAppleProductId(productId)) return false;
+
+    if (!oneTimeIapEnabledRef.current) {
+      const enabled = await fetchOneTimePurchasesEnabled();
+      oneTimeIapEnabledRef.current = enabled;
+      setOneTimeIapEnabled(enabled);
+      if (!enabled) return false;
+    }
+
+    const transactionId = getNovaAiPurchaseTransactionId(purchase);
+    const expectedOwnerId =
+      iapPurchaseOwnerIdRef.current || supabaseUserId || null;
+    if (
+      !supabaseUserId ||
+      (expectedOwnerId && expectedOwnerId !== supabaseUserId)
+    ) {
+      if (!restored) {
+        Alert.alert(
+          "Sign in required",
+          "Sign in to the Nova account that started this purchase, then restore Apple purchases."
+        );
+      }
+      clearIapPurchasePendingState();
+      return false;
+    }
+
+    if (transactionId) {
+      if (oneTimeProcessingIdsRef.current.has(transactionId)) {
+        return false;
+      }
+      oneTimeProcessingIdsRef.current.add(transactionId);
+    }
+
+    try {
+      const verification = await verifyOneTimeApplePurchaseOnServer({
+        purchase,
+        expectedProductId: productId,
+        restore: restored && !isConsumableOneTimeProduct(productId),
+      });
+      await Promise.all([refreshCoins(), reload()]);
+      try {
+        await getStoreKit().finishTransaction({
+          purchase,
+          isConsumable: isConsumableOneTimeProduct(productId),
+        });
+      } catch (finishError) {
+        console.warn("[IAP] one-time finishTransaction warning", finishError);
+      }
+      if (!restored) {
+        const coins = Number(verification?.coins || 0);
+        const debtPaid = Number(verification?.debt_paid || 0);
+        const debtNote = coinCreditNote(coins, debtPaid);
+        const message = verification?.already_granted
+          ? "This Apple purchase is already on your Nova account."
+          : debtNote
+            ? debtNote
+            : coins > 0
+              ? `${coins.toLocaleString()} Nova Coins were added to your account.`
+              : "This item is now on your Nova account.";
+        Alert.alert(
+          verification?.already_granted ? "Already purchased" : "Purchase complete",
+          message
+        );
+      }
+      clearIapPurchasePendingState();
+      return true;
+    } catch (error: any) {
+      console.warn("[IAP] one-time verification failed", error);
+      if (error?.revoked) {
+        const seen =
+          !!transactionId &&
+          oneTimeRevokedAlertIdsRef.current.has(transactionId);
+        if (transactionId && supabaseUserId) {
+          void rememberRevokedPurchaseAlert(
+            String(supabaseUserId),
+            transactionId,
+            oneTimeRevokedAlertIdsRef.current
+          ).catch((error) => {
+            console.warn("[IAP] refunded purchase alert could not be saved", error);
+          });
+        }
+        if (!restored && !seen) {
+          Alert.alert(
+            "Purchase refunded",
+            error?.message ||
+              "Apple refunded this purchase, so it is not on your Nova account. If Apple reverses the refund, restore purchases to add it back."
+          );
+        }
+        clearIapPurchasePendingState();
+        return false;
+      }
+      if (error?.permanent) {
+        const seen =
+          !!transactionId &&
+          oneTimeRefusedIdsRef.current.has(transactionId);
+        if (transactionId) oneTimeRefusedIdsRef.current.add(transactionId);
+        if (!restored && !seen) {
+          Alert.alert(
+            "Purchase verification",
+            error?.message ||
+              "Nova cannot grant this Apple purchase."
+          );
+        }
+        try {
+          await getStoreKit().finishTransaction({
+            purchase,
+            isConsumable: isConsumableOneTimeProduct(productId),
+          });
+        } catch (finishError) {
+          console.warn("[IAP] one-time finishTransaction warning", finishError);
+        }
+      } else if (!restored) {
+        Alert.alert(
+          "Purchase verification",
+          error?.message ||
+            "Apple completed the purchase, but Nova could not verify it yet. You do not need to buy it again."
+        );
+      }
+      clearIapPurchasePendingState();
+      return false;
+    } finally {
+      if (transactionId) {
+        oneTimeProcessingIdsRef.current.delete(transactionId);
+      }
+    }
+  }
+
+  async function buyOneTimeDigitalItem(it: any) {
+    if (Platform.OS !== "ios") {
+      Alert.alert(
+        "App Store purchase",
+        "Coin packs, themes, cursors, and other digital items are purchased with Apple In-App Purchase on iOS."
+      );
+      return;
+    }
+    if (!isAuthenticated || !supabaseUserId) {
+      Alert.alert(
+        "Sign in required",
+        "Sign in before buying digital items so the purchase is saved to your Nova account."
+      );
+      return;
+    }
+    const productId = String(it?.meta?.iapProductId || "").trim();
+    if (
+      !productId ||
+      !isOneTimeAppleProductId(productId) ||
+      productId === "bundle_neon"
+    ) {
+      Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+      return;
+    }
+    if (iapPurchaseInFlightRef.current) {
+      const startedAt = iapPurchaseStartedAtRef.current ?? 0;
+      if (startedAt && Date.now() - startedAt <= 45000) {
+        Alert.alert(
+          "Purchase in progress",
+          "Please finish or cancel the current Apple purchase first."
+        );
+        return;
+      }
+      clearIapPurchasePendingState();
+    }
+
+    const session = storeSession.current;
+    const available = await isIapAvailable();
+    if (!available) {
+      showIapUnavailableAlert("module_missing");
+      return;
+    }
+    const connected = await session?.open();
+    if (!connected) {
+      showIapUnavailableAlert("connect_failed");
+      return;
+    }
+
+    try {
+      iapPurchaseOwnerIdRef.current = String(supabaseUserId);
+      iapPurchaseInFlightRef.current = true;
+      iapPurchaseStartedAtRef.current = Date.now();
+      pendingIapProductIdRef.current = productId;
+      await requestOneTimeApplePurchase({
+        productId,
+        appAccountToken: String(supabaseUserId),
+      });
+    } catch (error: any) {
+      const message = String(error?.message || error || "");
+      const code = String(error?.code || "").toLowerCase();
+      const cancelled =
+        code.includes("cancel") || message.toLowerCase().includes("cancel");
+      clearIapPurchasePendingState();
+      if (!cancelled) {
+        Alert.alert(
+          "Purchase error",
+          message || "Could not start the Apple purchase."
+        );
+      }
+    }
+  }
+
   const restoreAvailableIapPurchases = async (silent = true) => {
     if (STAGING_CHECKOUT_CLOSED) { if (!silent) showStagingCheckoutClosed(); return 0; }
     if (!isAuthenticated) {
@@ -2657,12 +3238,29 @@ function ShopCatalog() {
           continue;
         }
 
+        if (
+          oneTimeIapEnabledRef.current &&
+          isOneTimeAppleProductId(productId)
+        ) {
+          const ok = await processCompletedOneTimePurchase(purchase, {
+            restored: true,
+          });
+          if (ok) restoredCount += 1;
+          continue;
+        }
+
         hasUnsupportedItems = true;
       }
 
       if (hasUnsupportedItems) setUnverifiedOwner(supabaseUserId);
       if (!silent) {
-        const summary = restoredCount ? "Your verified subscription was restored." : "No subscription was restored.";
+        const summary = oneTimeIapEnabledRef.current
+          ? restoredCount
+            ? "Your verified Apple purchases were restored."
+            : "No Apple purchases were restored."
+          : restoredCount
+            ? "Your verified subscription was restored."
+            : "No subscription was restored.";
         Alert.alert("Restore Apple purchases", hasUnsupportedItems ? summary + " " + ONE_TIME_PENDING_COPY : summary);
       }
 
@@ -3018,6 +3616,20 @@ function ShopCatalog() {
             return;
           }
 
+          if (isOneTimeAppleProductId(productId)) {
+            const enabled =
+              oneTimeIapEnabledRef.current ||
+              (await fetchOneTimePurchasesEnabled());
+            oneTimeIapEnabledRef.current = enabled;
+            if (mounted) setOneTimeIapEnabled(enabled);
+            if (enabled) {
+              await processCompletedOneTimePurchase(purchase, {
+                restored: false,
+              });
+              return;
+            }
+          }
+
           // Leave unverified one-time transactions pending with Apple.
           setUnverifiedOwner(supabaseUserId);
         });
@@ -3348,7 +3960,7 @@ function ShopCatalog() {
     setNeed(1000);
     setShowInsufficient(true);
     track("shop_modal_insufficient_shown", { needed: 1000, via: "quick_row" });
-    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
+    setTimeout(() => scrollToCoinPacks(), 50);
   }
 
   const groups = useMemo(() => {
@@ -3372,6 +3984,10 @@ function ShopCatalog() {
 
   async function buyWithCoins(it: CatalogItem, meta?: { size?: string; dailyDeal?: boolean }) {
     if (redeeming.current || isRetiredNeonBundle(it?.id)) return;
+    if (isComingLaterPlushie(it)) {
+      alertMerch(COMING_SOON_PLUSHIE_LABEL, "Plushies stay in the Shop, and they are not for sale yet.");
+      return;
+    }
     if (isPhysicalMerchItem(it)) {
       alertMerch("Physical merchandise", PHYSICAL_CHECKOUT_MESSAGE);
       return;
@@ -3433,9 +4049,13 @@ function ShopCatalog() {
     }
   }
 
-  async function moneyBuy(it: any, meta?: { size?: string }) {
+  async function moneyBuy(it: any, meta?: { size?: string; character?: string }) {
     if (STAGING_CHECKOUT_CLOSED) {
       alertMerch("Purchases unavailable in this preview", "This test build does not process payments.");
+      return;
+    }
+    if (isComingLaterPlushie(it)) {
+      alertMerch(COMING_SOON_PLUSHIE_LABEL, "Plushies stay in the Shop, and they are not for sale yet.");
       return;
     }
     if (isComingSoon(it)) {
@@ -3443,21 +4063,87 @@ function ShopCatalog() {
       return;
     }
     if (!isPhysicalMerchItem(it)) {
-      Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+      if (!oneTimeIapEnabled) {
+        Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+        return;
+      }
+      void buyOneTimeDigitalItem(it);
       return;
+    }
+    if (merchCheckoutEnabled !== true) return;
+    const pillowSizes = Array.isArray(it?.meta?.pillowSizes) ? it.meta.pillowSizes : [];
+    const characterOptions = characterChoices(it);
+    if (pillowSizes.length && characterOptions.length) {
+      const choice = meta?.character || sizeCtl.get(it.id) || characterOptions[0];
+      if (!characterOptions.includes(choice)) {
+        alertMerch("Choose a character", "Pick Nova or Lunis before checkout.");
+        return;
+      }
+      const requestedSize = meta?.size && pillowSizes.some((row: any) => row.label === meta.size)
+        ? meta.size
+        : sizeCtl.get(it.id + ":pillowSize");
+      const sizeLabel = pillowSizes.some((row: any) => row.label === requestedSize)
+        ? requestedSize
+        : (it.meta?.defaultPillowSize || pillowSizes[0]?.label);
+      if (!sizeLabel || !pillowSizes.some((row: any) => row.label === sizeLabel)) {
+        alertMerch("Choose a size", "Pick a size before checkout.");
+        return;
+      }
+      if (requestingMerch.current || pendingMerch) return;
+      requestingMerch.current = true;
+      try {
+        await checkMerchAvailability(merchOwner);
+        if (merchOwner !== merchOwnerRef.current) return;
+        const base = characterSku(it, choice);
+        const row = pillowSizes.find((size: any) => size.label === sizeLabel);
+        const sku = row?.inches ? `${base}_${row.inches}` : base;
+        setPendingMerch({ sku, owner: merchOwner });
+      } catch (error) {
+        if (merchOwner !== merchOwnerRef.current) return;
+        const message = error instanceof Error ? error.message : "";
+        if (message === MERCH_CHECKOUT_UNAVAILABLE) {
+          setMerchCheckoutEnabled(false);
+          return;
+        }
+        alertMerch("Physical merchandise", message || "Checkout is unavailable.");
+      } finally {
+        requestingMerch.current = false;
+      }
+      return;
+    }
+    let pickedSize = meta?.size || sizeCtl.get(it.id) || null;
+    if (it?.id === "phone_case") {
+      if (!isPhoneModel(pickedSize)) {
+        alertMerch("Choose your phone", "Pick a phone model before checkout.");
+        return;
+      }
+    } else {
+      const sizes = sizesForShopItem(it);
+      if (sizes.length && (!pickedSize || !sizes.includes(pickedSize))) {
+        alertMerch("Choose a size", "Pick a size before checkout.");
+        return;
+      }
     }
     if (requestingMerch.current || pendingMerch) return;
     requestingMerch.current = true;
     try {
       await checkMerchAvailability(merchOwner);
       if (merchOwner !== merchOwnerRef.current) return;
-      const sizeKey = it.stripeProductId || it.productId || it.stripe?.productId || it.id;
-      const size = meta?.size || sizeCtl.get(sizeKey) || getSizesFor(sizeKey)[0];
-      setPendingMerch({ sku: it.id, size, owner: merchOwner });
-    } catch (error) {
-      if (merchOwner === merchOwnerRef.current) {
-        alertMerch("Physical merchandise", error instanceof Error ? error.message : "Checkout is unavailable.");
+      const choices = characterChoices(it);
+      if (choices.length) {
+        const choice = meta?.size || sizeCtl.get(it.id) || choices[0];
+        setPendingMerch({ sku: characterSku(it, choice), owner: merchOwner });
+        return;
       }
+      setPendingMerch({ sku: it.id, size: pickedSize || undefined, owner: merchOwner });
+    } catch (error) {
+      if (merchOwner !== merchOwnerRef.current) return;
+      const message = error instanceof Error ? error.message : "";
+      if (message === MERCH_CHECKOUT_UNAVAILABLE) {
+        setMerchCheckoutEnabled(false);
+        return;
+      }
+      alertMerch("Physical merchandise", message || "Checkout is unavailable.");
     } finally {
       requestingMerch.current = false;
     }
@@ -3599,26 +4285,14 @@ function ShopCatalog() {
 
     track("companion_click", { mode, id: floatingCompanion?.id });
 
-    switch (mode) {
-      case 0:
-        wiggleAction();
-        break;
-      case 1:
-        hopAction();
-        break;
-      case 2:
-        spinAction();
-        break;
-      case 3:
-        shimmyAction();
-        break;
-      case 4:
-      default:
-        swirlAction();
-        break;
-    }
-
-    if (activeEffect) setEffectKey((k) => k + 1);
+    const kinds: PresenceMotion[] = [
+      "hop",
+      "delight",
+      "lean",
+      "settle",
+      "delight",
+    ];
+    setShopCue({ kind: kinds[mode], token: Date.now() });
   }
 
   async function unequipCompanionNow(
@@ -3664,8 +4338,7 @@ function ShopCatalog() {
       pinchScaleRef.current = 1;
       pinchBaseScaleRef.current = 1;
       floatScale.setValue(1);
-
-      wiggleAction();
+      setShopCue({ kind: "delight", token: Date.now() });
     }
 
     setStripActiveId(id);
@@ -3709,18 +4382,26 @@ function ShopCatalog() {
     const owned =
       isOwnedAny(it.id) || ownedByMemoryLevel;
 
-    const src =
-      it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
+    const comingLater = isComingLaterPlushie(it);
+    const choices = characterChoices(it);
+    const choice = choices.length ? sizeCtl.get(it.id) || choices[0] : null;
+    const pillowSizes = pillowSizeRows(it);
+    const pillowSize = pillowSizes.length
+      ? selectedPillowLabel(it, sizeCtl.get(it.id + ":pillowSize"))
+      : "";
+    const pillowPrice = pillowSizes.find((row) => row.label === pillowSize)?.priceUSD;
+    const src = choice
+      ? characterArt(it, choice)
+      : it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
 
-    const sizeKey =
-      (it as any).stripeProductId ||
-      (it as any).productId ||
-      ((it as any).stripe && (it as any).stripe.productId) ||
-      it.id;
-
-    let sizes = getSizesFor(sizeKey);
-    if (!sizes.length && it.category === "clothing") sizes = ["S", "M", "L", "XL"];
-    const selected = sizes.length ? sizeCtl.get(sizeKey) || sizes[0] : null;
+    const sizeKey = it.id;
+    const sizes = sizesForShopItem(it);
+    const storedSize = sizeCtl.get(sizeKey);
+    const selected = sizes.includes(storedSize) ? storedSize : null;
+    const checkoutClosed =
+      merchCheckoutEnabled !== true &&
+      isPhysicalMerchItem(it) &&
+      !comingLater;
 
     const cid = canonId(it.id);
     const eqTheme = canonId(themeId ?? "");
@@ -3756,9 +4437,16 @@ function ShopCatalog() {
           };
 
     return (
-      <Card key={it.id} color={color} comingSoon={locked}>
+      <Card
+        key={it.id}
+        color={color}
+        comingSoon={locked || checkoutClosed}
+        muted={comingLater}
+      >
         {src ? (
           <Pressable
+            importantForAccessibility={comingLater ? "no-hide-descendants" : "auto"}
+            accessibilityElementsHidden={comingLater}
             onPress={() => onOpenDetail?.(detailItemForDisplay)}
             onLongPress={() => onOpenDetail?.(detailItemForDisplay)}
             delayLongPress={180}
@@ -3768,7 +4456,7 @@ function ShopCatalog() {
               borderRadius: 10,
               overflow: "hidden",
               borderWidth: 1,
-              borderColor: color,
+              borderColor: comingLater ? "rgba(148,163,184,0.55)" : color,
               marginBottom: 8,
               backgroundColor: tokensLocal.isDark
                 ? "rgba(255,255,255,0.02)"
@@ -3776,20 +4464,40 @@ function ShopCatalog() {
             }}
           >
             <Image
+              key={choice ? `${it.id}-${choice}` : it.id}
               source={src}
               style={{
                 width: "100%",
                 height: "100%",
-                opacity: locked ? 0.72 : 1,
+                opacity: comingLater ? 0.38 : locked ? 0.72 : 1,
               }}
               resizeMode="contain"
             />
+            {comingLater ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  backgroundColor: "rgba(100,116,139,0.62)",
+                }}
+              />
+            ) : null}
+            {comingLater ? <ComingLaterBadge /> : null}
           </Pressable>
         ) : null}
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={"View " + it.title + " details"}
+          accessibilityLabel={
+            comingLater
+              ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}, not available yet`
+              : "View " + it.title + " details"
+          }
+          accessibilityHint={comingLater ? "Opens details" : undefined}
           onPress={() => onOpenDetail?.(detailItemForDisplay)}
           style={{ minHeight: 32, justifyContent: "center" }}
         >
@@ -3799,7 +4507,7 @@ function ShopCatalog() {
               fontSize: 14,
               fontWeight: "700",
               textAlign: "center",
-              opacity: locked ? 0.85 : 1,
+              opacity: comingLater ? 0.5 : locked ? 0.85 : 1,
             }}
           >
             {it.title}
@@ -3858,6 +4566,61 @@ function ShopCatalog() {
           )
         ) : null}
 
+        {choices.length > 0 ? (
+          <View style={{ marginTop: 10 }}>
+            <Text
+              style={{
+                color: tokensLocal.text as any,
+                fontSize: 12,
+                marginBottom: 6,
+              }}
+            >
+              Character
+            </Text>
+            <SizeSelector
+              sizes={choices}
+              value={choice}
+              onChange={async (next: string) => {
+                sizeCtl.set(it.id, next);
+                try {
+                  await Haptics.selectionAsync();
+                } catch {}
+              }}
+            />
+          </View>
+        ) : null}
+
+        {pillowSizes.length > 0 ? (
+          <View style={{ marginTop: 10 }}>
+            <Text
+              style={{
+                color: tokensLocal.text as any,
+                fontSize: 12,
+                marginBottom: 6,
+              }}
+            >
+              Size
+            </Text>
+            <SizeSelector
+              sizes={pillowSizes.map((row) => row.label)}
+              value={pillowSize}
+              onChange={async (next: string) => {
+                sizeCtl.set(it.id + ":pillowSize", next);
+                try {
+                  await Haptics.selectionAsync();
+                } catch {}
+              }}
+            />
+          </View>
+        ) : null}
+
+        {it.id === "phone_case" ? (
+          <PhoneModelField
+            value={isPhoneModel(storedSize) ? storedSize : null}
+            onChange={(model) => sizeCtl.set(it.id, model)}
+          />
+        ) : null}
+
         {sizes.length > 0 ? (
           <View
             style={{ marginTop: 10, opacity: locked ? 0.55 : 1 }}
@@ -3876,8 +4639,8 @@ function ShopCatalog() {
               sizes={sizes}
               value={selected}
               onChange={async (s: any) => {
-                sizeCtl.set(sizeKey, s);
-                track("shop_size_change", { sku: it.id, sizeKey, size: s });
+                sizeCtl.set(it.id, s);
+                track("shop_size_change", { sku: it.id, sizeKey: it.id, size: s });
 
                 if (it.category === "clothing") {
                   try {
@@ -4132,13 +4895,34 @@ function ShopCatalog() {
               </Text>
             </Pressable>
           )
+        ) : comingLater || checkoutClosed ? (
+          <View
+            style={{
+              alignItems: "center",
+              paddingVertical: 10,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: "rgba(148,163,184,0.55)",
+              backgroundColor: "rgba(15,23,42,0.55)",
+            }}
+          >
+            <Text style={{ color: "#f8fafc", fontWeight: "900" }}>
+              {comingLater ? COMING_SOON_PLUSHIE_LABEL : "Coming soon"}
+            </Text>
+          </View>
         ) : isPhysicalMerchItem(it) ? (
           <View style={{ gap: 8, opacity: locked ? 0.6 : 1 }}>
             <Pressable
               disabled={locked}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!locked, selected: false }}
+              accessibilityLabel={`Buy ${it.title} for $${(pillowPrice ?? it.priceUSD)?.toFixed(0)}`}
               onPress={() => {
-                const chosen =
-                  sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
+                if (pillowSizes.length && choices.length) {
+                  void moneyBuy(it, { character: choice || choices[0], size: pillowSize });
+                  return;
+                }
+                const chosen = choices.length ? choice : selected;
                 void moneyBuy(it, { size: chosen as any });
               }}
               style={({ pressed }) => ({
@@ -4152,7 +4936,7 @@ function ShopCatalog() {
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                ${(pillowPrice ?? it.priceUSD)?.toFixed(0)}
               </Text>
             </Pressable>
           </View>
@@ -4168,9 +4952,7 @@ function ShopCatalog() {
           >
             <Pressable
               onPress={() => {
-                const chosen =
-                  sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
-                buyWithCoins(it, { size: chosen as any });
+                buyWithCoins(it, { size: selected as any });
               }}
               style={({ pressed }) => ({
                 flex: 1,
@@ -4190,9 +4972,7 @@ function ShopCatalog() {
 
             <Pressable
               onPress={() => {
-                const chosen =
-                  sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
-                void moneyBuy(it, { size: chosen as any });
+                void moneyBuy(it, { size: selected as any });
               }}
               style={({ pressed }) => ({
                 flex: 1,
@@ -4308,7 +5088,7 @@ function ShopCatalog() {
           </View>
         </View>
 
-        {dailyDeal && dailyDealItem ? (
+        {dailyDeal && dailyDealItem && !isComingLaterPlushie(dailyDealItem) ? (
           <View style={{
             marginTop:16,marginBottom:6,borderRadius:18,borderWidth:1,
             borderColor:"#FACC15",backgroundColor:"rgba(250,204,21,0.08)",padding:16
@@ -4451,6 +5231,8 @@ function ShopCatalog() {
                 </Text>
               )}
             </View>
+
+            <CompanionShopExtras />
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {ownedCompanions.map((it: any) => {
@@ -4834,18 +5616,6 @@ function ShopCatalog() {
             onBuy={quickBuy}
           />
         </View>
-
-        <Section title="Plushies">
-          {groups.plushies.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.plushies,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
 
         <Section title="Clothing">
           {groups.clothing.map((it) =>
@@ -5305,14 +6075,32 @@ function ShopCatalog() {
           )}
         </Section>
 
-        <Section title="Coin Packs">
-          <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
-            {NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}
-          </Text>
-          {groups.coin_pack.map((it) =>
+        <View
+          onLayout={(e) => {
+            coinPacksSectionY.current = e.nativeEvent.layout.y;
+          }}
+        >
+          <Section title="Coin Packs">
+            <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
+              {NOVA_COIN_COPY}{oneTimeIapEnabled ? "" : ` ${ONE_TIME_UNAVAILABLE_COPY}`}
+            </Text>
+            {groups.coin_pack.map((it) =>
+              renderItem(
+                it,
+                CATEGORY_BORDER.coin_pack,
+                undefined,
+                setDetailItem,
+                tokens
+              )
+            )}
+          </Section>
+        </View>
+
+        <Section title="Plushies">
+          {groups.plushies.map((it) =>
             renderItem(
               it,
-              CATEGORY_BORDER.coin_pack,
+              CATEGORY_BORDER.plushies,
               undefined,
               setDetailItem,
               tokens
@@ -5398,6 +6186,19 @@ function ShopCatalog() {
             : undefined
         }
         onClose={() => setDetailItem(null)}
+        characterChoice={
+          detailItem ? sizeCtl.get(detailItem.id) || characterChoices(detailItem)[0] || null : null
+        }
+        onCharacterChoice={(label) => {
+          if (detailItem) sizeCtl.set(detailItem.id, label);
+        }}
+        pillowSize={
+          detailItem ? selectedPillowLabel(detailItem, sizeCtl.get(detailItem.id + ":pillowSize")) : null
+        }
+        onPillowSize={(label) => {
+          if (detailItem) sizeCtl.set(detailItem.id + ":pillowSize", label);
+        }}
+        checkoutReady={merchCheckoutEnabled === true}
       />
 
       <InsufficientCoinsModal
@@ -5406,7 +6207,7 @@ function ShopCatalog() {
         onClose={() => setShowInsufficient(false)}
         onGotoCoins={() => {
           setShowInsufficient(false);
-          scrollRef.current?.scrollToEnd({ animated: true });
+          scrollToCoinPacks();
         }}
       />
 
@@ -5422,67 +6223,6 @@ function ShopCatalog() {
         />
       )}
       {merchFeedback}
-
-      {floatingCompanion && (
-        <Animated.View
-          {...panResponder.panHandlers}
-          style={{
-            position: "absolute",
-            left: floatPos.x,
-            top: floatPos.y,
-            width: FLOAT_SIZE,
-            height: FLOAT_SIZE,
-            borderRadius: FLOAT_BORDER_RADIUS,
-            borderWidth: 2,
-            borderColor: NEON_BORDER,
-            backgroundColor: FLOAT_BG_COLOR,
-            overflow: "hidden",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 9998,
-            transform: [
-              { translateY: floatHop },
-              { translateX: shakeX },
-              { scale: floatScale },
-              { rotate: floatRotation },
-            ],
-          }}
-        >
-          <Pressable
-            style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
-            onPress={handleFloatingPress}
-          >
-            {floatingCompanion.image ? (
-              <Image
-                source={floatingCompanion.image}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  opacity: isWhiteLegendId(
-                    floatingCompanion.canonId || floatingCompanion.id
-                  )
-                    ? 0.9
-                    : 1,
-                }}
-                resizeMode="contain"
-              />
-            ) : (
-              <Text
-                style={{
-                  color: tokens.text as any,
-                  fontSize: 12,
-                  fontWeight: "700",
-                  textAlign: "center",
-                  paddingHorizontal: 4,
-                }}
-              >
-                {floatingCompanion.title}
-              </Text>
-            )}
-            <CompanionEffectOverlay type={activeEffect} effectKey={effectKey} />
-          </Pressable>
-        </Animated.View>
-      )}
     </LinearGradient>
   );
 }

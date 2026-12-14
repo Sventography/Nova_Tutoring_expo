@@ -3,11 +3,14 @@ import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View,
 import { Audio } from "expo-av";
 import * as FileSystem from "expo-file-system/legacy";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { useCoins } from "./context/CoinsContext";
 import { useTheme } from "./context/ThemeContext";
 import { useUser } from "./context/UserContext";
 import { buildJournalCopy } from "./_lib/journalModel";
 import { saveJournalCopy, syncJournal } from "./_lib/journalStorage";
+import { recordPractice } from "../features/parentCorner/activityStore";
 import { readStory } from "./_lib/nightStory";
 import { harmonyWave, waveBase64 } from "./_lib/harmonyAudio";
 import {
@@ -39,6 +42,7 @@ export default function NightStudioScreen() {
 
 function NightStudioBody({ owner }: { owner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { tokens } = useTheme();
   const { coins, refreshCoins } = useCoins();
   const key = studioKey(owner);
@@ -80,6 +84,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       const copy = buildJournalCopy("night-studio", challenge.id, challenge.title, challenge.lesson, "Night Studio");
       const saved = await saveJournalCopy(owner, copy);
       const next = await updateStudio(key, current => ({ ...current, done: [...new Set([...current.done, challenge.id])] }));
+      void recordPractice(owner, { kind: "night_studio", topic: challenge.title, outcome: "completed", durationSeconds: 0 });
       if (active.current) {
         setSave(next);
         setStatus(saved.syncFailed ? "Lesson saved on this device. Journal sync can retry." : "Lesson filed in your Journal.");
@@ -138,12 +143,23 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   const card = { backgroundColor: tokens.card, borderColor: tokens.border };
 
   return (
-    <ScrollView contentContainerStyle={styles.page} style={{ backgroundColor: tokens.bg }}>
+    <ScrollView contentContainerStyle={[styles.page, { paddingTop: topSafePadding(insets.top, 18) }]} style={{ backgroundColor: tokens.bg }}>
       <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace("/discover")} style={styles.back}>
         <Text style={ink}>Back</Text>
       </Pressable>
       <Text accessibilityRole="header" style={[styles.title, ink]}>Night Studio</Text>
       <Text style={[styles.body, ink]}>{coins} Nova Coins</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Guitar neck. Tap frets, strum chords, and train your ear."
+        testID="night-studio-guitar"
+        onPress={() => router.push("/guitar-neck")}
+        style={[styles.card, card]}
+      >
+        <Text style={[styles.kicker, { color: tokens.accent }]}>MUSIC</Text>
+        <Text style={[styles.heading, ink]}>Guitar neck</Text>
+        <Text style={ink}>Tap a fret, strum a chord, and guess major or minor by ear.</Text>
+      </Pressable>
       {!!status && <Text accessibilityLiveRegion="polite" style={ink}>{status}</Text>}
       {!save && !status ? <Text style={ink}>Opening tonight…</Text> : null}
       {!save && !!status && <Pressable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)}><Text style={ink}>Retry loading</Text></Pressable>}
@@ -556,7 +572,7 @@ async function playKey(key: number) {
 
 const styles = StyleSheet.create({
   page: { padding: 18, paddingBottom: 48, gap: 12, maxWidth: 720, alignSelf: "center", width: "100%" },
-  back: { minHeight: 44, justifyContent: "center" },
+  back: { minHeight: BACK_TAP_TARGET, justifyContent: "center" },
   title: { fontSize: 32, fontWeight: "700" },
   heading: { fontSize: 20, fontWeight: "700" },
   kicker: { fontSize: 12, letterSpacing: 1 },

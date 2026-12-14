@@ -4,6 +4,7 @@ import { useTheme } from "../context/ThemeContext";
 import { choosePath, startAdventure, advanceAdventure, type Adventure } from "../_lib/adventureModel";
 
 import { adventureKey, readAdventure, saveAdventure } from "../../features/discover/adventureCheckpoint";
+import { emitCompanionActivity } from "../_lib/companionActivity";
 
 export default function LearningAdventure({ owner, adventure, onExit, onComplete, completed, saving, ready, saveStatus, onRetryLoad }: { owner: string | null; adventure: Adventure; onExit: () => void; onComplete: () => void; completed: boolean; saving: boolean; ready: boolean; saveStatus: string; onRetryLoad: () => void }) {
   const { tokens } = useTheme();
@@ -38,7 +39,10 @@ export default function LearningAdventure({ owner, adventure, onExit, onComplete
       setError("");
       setRun(next);
       setSelected(choice);
-      if (finish && !completed) onComplete();
+      if (finish && !completed) {
+        emitCompanionActivity({ activity: "adventure", summary: "Adventure scene saved.", award: true });
+        onComplete();
+      }
     } catch { if (active.current) setError("Could not save this choice. Try again."); }
     finally { pending.current = false; if (active.current) setWriting(false); }
   }

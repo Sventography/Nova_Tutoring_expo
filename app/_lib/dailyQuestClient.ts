@@ -1,6 +1,6 @@
 export type QuestId = 'complete_quiz' | 'quiz_correct_10' | 'quiz_score_80';
 export type ServerQuest = { id: QuestId; target: number; rewardCoins: number; progress: number; claimed: boolean };
-export type QuestReply = { status: 'status' | 'applied' | 'duplicate' | 'incomplete'; dateKey: string; coins_awarded: number; balance: number; quests: ServerQuest[]; bonusClaimed: boolean; bonusRewardCoins: number };
+export type QuestReply = { status: 'status' | 'applied' | 'duplicate' | 'incomplete'; dateKey: string; coins_awarded: number; debt_paid?: number; balance: number; quests: ServerQuest[]; bonusClaimed: boolean; bonusRewardCoins: number };
 const ids: QuestId[] = ['complete_quiz', 'quiz_correct_10', 'quiz_score_80'];
 function integer(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max;
@@ -25,7 +25,11 @@ export function parseDailyQuestReply(value: unknown): QuestReply {
     seen.add(String(quest.id));
     return { id: quest.id as QuestId, target: quest.target, rewardCoins: quest.rewardCoins, progress: quest.progress, claimed: quest.claimed };
   });
+  if (data.debt_paid !== undefined && !integer(data.debt_paid, 0, 9007199254740991)) {
+    throw new Error('Invalid Daily Quest.');
+  }
   return { status: data.status as QuestReply['status'], dateKey: data.dateKey, coins_awarded: data.coins_awarded,
+    ...(typeof data.debt_paid === 'number' ? { debt_paid: data.debt_paid } : {}),
     balance: data.balance, quests, bonusClaimed: data.bonusClaimed, bonusRewardCoins: data.bonusRewardCoins };
 }
 export async function fetchDailyQuests(token: string, claim?: QuestId | 'bonus'): Promise<QuestReply> {

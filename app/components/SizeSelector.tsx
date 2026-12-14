@@ -10,11 +10,21 @@ type Props = {
 export default function SizeSelector({ sizes, value, onChange }: Props) {
   return (
     <View style={styles.row}>
-      {sizes.map(s => (
-        <Pressable key={s} onPress={() => onChange(s)} style={[styles.pill, value === s && styles.pillActive]}>
-          <Text style={styles.label}>{s}</Text>
-        </Pressable>
-      ))}
+      {sizes.map(s => {
+        const selected = value === s;
+        return (
+          <Pressable
+            key={s}
+            accessibilityRole="button"
+            accessibilityState={{ selected, disabled: false }}
+            accessibilityLabel={s}
+            onPress={() => onChange(s)}
+            style={[styles.pill, selected && styles.pillActive]}
+          >
+            <Text style={styles.label}>{s}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }

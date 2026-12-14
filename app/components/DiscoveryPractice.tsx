@@ -29,6 +29,7 @@ export default function DiscoveryPractice({discoveryId}:{discoveryId:string}) {
        <Text style={[s.heading,ink]}>{practice.question}</Text>
        {practice.options.map((option,index)=><View key={option}>{action(option,()=>setSelected(index),selected===index)}</View>)}
        {result&&<View accessibilityLiveRegion="polite" style={[s.feedback,{borderColor:tokens.border}]}>
+         <Text style={[s.body,ink]}>You chose “{practice.options[selected ?? 0]}”.</Text>
          <Text style={[s.label,ink]}>{result.correct?"That fits!":"Here's another way to think about it."}</Text>
          <Text style={[s.body,ink]}>{result.explanation}</Text>
          {action("Try again",()=>setSelected(null))}

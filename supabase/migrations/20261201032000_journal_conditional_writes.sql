@@ -2,7 +2,7 @@ begin;
 
 -- Seven-argument requests remain compatible with earlier queues. Conditional
 -- requests identify the content the learner saw and any superseded sends.
-create function public.nova_apply_journal_mutation(
+create or replace function public.nova_apply_journal_mutation(
   p_owner uuid, p_client uuid, p_sequence bigint, p_mutation uuid,
   p_op text, p_id text, p_note jsonb, p_expected jsonb
 ) returns jsonb

@@ -65,7 +65,9 @@ begin
     v_result := public.nova_wallet_record(p_user_id,'daily-quest:'||p_user_id::text||':'||v_day::text||':'||p_claim,'verified_reward',v_amount);
     if v_result->>'status'<>'applied' then raise exception 'Quest wallet conflict'; end if;
     insert into public.nova_daily_quest_claims values(p_user_id,v_day,p_claim,v_amount);
-    v_balance := (v_result->>'balance')::bigint; v_applied := v_amount; v_status := 'applied';
+    v_balance := (v_result->>'balance')::bigint;
+    v_applied := coalesce((v_result->>'net_coins')::integer, v_amount);
+    v_status := 'applied';
    else v_status := 'incomplete'; end if;
   end if;
  end if;
@@ -73,7 +75,7 @@ begin
   v_quests := v_quests || jsonb_build_array(jsonb_build_object('id',v_ids[v_index],'target',v_targets[v_index], 'rewardCoins',v_rewards[v_index], 'progress',least(v_targets[v_index],v_progress[v_index]), 'claimed',exists(select 1 from public.nova_daily_quest_claims where user_id=p_user_id and day_key=v_day and quest_id=v_ids[v_index])));
  end loop;
  select exists(select 1 from public.nova_daily_quest_claims where user_id=p_user_id and day_key=v_day and quest_id='bonus') into v_bonus;
- return jsonb_build_object('status',v_status,'dateKey',v_day::text,'coins_awarded',v_applied,'balance',v_balance,'quests',v_quests,'bonusClaimed',v_bonus,'bonusRewardCoins',round(40*v_multiplier)::integer);
+ return jsonb_build_object('status',v_status,'dateKey',v_day::text,'coins_awarded',v_applied,'debt_paid',coalesce((v_result->>'debt_paid')::integer,0),'balance',v_balance,'quests',v_quests,'bonusClaimed',v_bonus,'bonusRewardCoins',round(40*v_multiplier)::integer);
 end; $$;
 revoke all on function public.nova_daily_quests(uuid,text) from public,anon,authenticated;
 grant execute on function public.nova_daily_quests(uuid,text) to service_role;

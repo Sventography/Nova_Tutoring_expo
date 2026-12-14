@@ -4,7 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Svg, { Circle, Line, Rect, Text as SvgText } from "react-native-svg";
 import { useTheme } from "../../app/context/ThemeContext";
 import Portrait from "./Portrait";
-import { clamp, decodeSetup, DEFAULT, FILL_START, moveLight, REMBRANDT, SETUP_KEY, type Position, type Setup } from "./model";
+import { clamp, decodeSetup, DEFAULT, BUTTERFLY, SPLIT, LOOP, FILL_START, lightingPattern, moveLight, REMBRANDT, SETUP_KEY, type Position, type Setup } from "./model";
 
 const PAD = 26;
 const MAP_HEIGHT = 180;
@@ -65,11 +65,11 @@ export default function LightingLab() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const inFlight = useRef(false);
-  const [selected, setSelected] = useState<"key" | "fill">("key");
-  const target = setup.fill ? selected : "key";
+  const [selected, setSelected] = useState<"key" | "fill" | "back">("key");
+  const target = selected === "fill" && setup.fill ? "fill" : selected === "back" && setup.back ? "back" : "key";
   const position = setup[target] ?? setup.key;
   const text = { color: tokens.text };
-  const updateLight = (name: "key" | "fill", pos: Position) => {
+  const updateLight = (name: "key" | "fill" | "back", pos: Position) => {
     if (!inFlight.current) setSetup(old => ({ ...old, [name]: pos }));
   };
 
@@ -104,8 +104,9 @@ export default function LightingLab() {
   }
 
   const controls = [
-    { name: "Key height", value: setup.height, unit: "°", field: "height", max: 65, step: 5 },
-    { name: "Key brightness", value: setup.brightness, unit: "%", field: "brightness", max: 100, step: 10 },
+    { name: "Key height", value: setup.height, unit: "°", field: "height" as const, max: 65, step: 5 },
+    { name: "Key brightness", value: setup.brightness, unit: "%", field: "brightness" as const, max: 100, step: 10 },
+    { name: "Softness", value: setup.softness, unit: "%", field: "softness" as const, max: 100, step: 10 },
   ] as const;
   const mapX = (pos: Position) => PAD + (pos.x + 1) / 2 * (width - 2 * PAD);
   const mapY = (pos: Position) => START + (pos.depth - 0.32) / 0.68 * TRAVEL;
@@ -115,10 +116,14 @@ export default function LightingLab() {
   return (
     <View style={[styles.lab, { borderColor: tokens.border, backgroundColor: tokens.bg }]}>
       <Text accessibilityRole="header" style={[styles.title, text]}>Lighting Lab</Text>
-      <Text style={text}>Drag the key light and watch where the shadows fall. This illustrated preview is an approximation.</Text>
+      <Text style={text}>Drag the key, fill, and back lights. Intensity and softness change the portrait. This illustrated preview is an approximation.</Text>
       <View style={styles.portrait}><Portrait setup={setup} /></View>
+      <Text accessibilityLiveRegion="polite" style={[styles.label, text]}>Lighting pattern · {lightingPattern(setup)}</Text>
       <View style={styles.row}>
         <Button title="Rembrandt" label="Rembrandt preset" disabled={busy} onPress={() => replaceSetup(REMBRANDT)} />
+        <Button title="Butterfly" label="Butterfly preset" disabled={busy} onPress={() => replaceSetup(BUTTERFLY)} />
+        <Button title="Split" label="Split preset" disabled={busy} onPress={() => replaceSetup(SPLIT)} />
+        <Button title="Loop" label="Loop preset" disabled={busy} onPress={() => replaceSetup(LOOP)} />
         <Button title="Reset" label="Reset lighting" disabled={busy} onPress={() => replaceSetup(DEFAULT)} />
       </View>
       <Text style={text}>Try Rembrandt, then move the key toward the center. Look for the small bright triangle under the eye on the shadow side.</Text>
@@ -130,6 +135,7 @@ export default function LightingLab() {
               <Line x1={width / 2} y1={34} x2={width / 2} y2={160} stroke="#496078" strokeDasharray="3 6" />
               <Line x1={mapX(setup.key)} y1={mapY(setup.key)} x2={width / 2} y2={34} stroke="#f7c775" strokeDasharray="4 4" />
               {setup.fill && <Line x1={mapX(setup.fill)} y1={mapY(setup.fill)} x2={width / 2} y2={34} stroke="#acd9ff" strokeDasharray="4 4" />}
+              {setup.back && <Line x1={mapX(setup.back)} y1={mapY(setup.back)} x2={width / 2} y2={34} stroke="#f3b6ff" strokeDasharray="4 4" />}
               {setup.reflector && <Rect x={width - 29} y={32} width={9} height={28} rx={2} fill="#ecf2fa" transform={`rotate(24 ${width - 25} 46)`} />}
               <Circle cx={width / 2} cy={31} r={12} fill="#d59c73" />
               <SvgText x={width / 2} y={15} fill="#d5e5f5" textAnchor="middle" fontSize={11}>Subject</SvgText>
@@ -138,6 +144,7 @@ export default function LightingLab() {
           </View>
           <LightHandle label="Key" position={setup.key} width={width} color="#f7c775" onMove={p => updateLight("key", p)} />
           {setup.fill && <LightHandle label="Fill" position={setup.fill} width={width} color="#acd9ff" onMove={p => updateLight("fill", p)} />}
+          {setup.back && <LightHandle label="Back" position={setup.back} width={width} color="#f3b6ff" onMove={p => updateLight("back", p)} />}
         </>}
       </View>
       <View style={styles.row}>
@@ -145,12 +152,15 @@ export default function LightingLab() {
           onPress={() => { setSelected("key"); setSetup(old => ({ ...old, fill: old.fill ? null : FILL_START })); }} />
         <Button title={setup.reflector ? "Remove reflector" : "Add reflector"} disabled={busy}
           onPress={() => setSetup(old => ({ ...old, reflector: !old.reflector }))} />
+        <Button title={setup.back ? "Remove back light" : "Add back light"} disabled={busy}
+          onPress={() => { setSelected("key"); setSetup(old => ({ ...old, back: old.back ? null : { x: old.key.x > 0 ? -0.7 : 0.7, depth: 0.45 } })); }} />
       </View>
-      {setup.fill && <View style={styles.row}>
+      {(setup.fill || setup.back) && <View style={styles.row}>
         <Button title="Adjust key" selected={target === "key"} disabled={busy} onPress={() => setSelected("key")} />
-        <Button title="Adjust fill" selected={target === "fill"} disabled={busy} onPress={() => setSelected("fill")} />
+        {setup.fill && <Button title="Adjust fill" selected={target === "fill"} disabled={busy} onPress={() => setSelected("fill")} />}
+        {setup.back && <Button title="Adjust back" selected={target === "back"} disabled={busy} onPress={() => setSelected("back")} />}
       </View>}
-      <Text style={[styles.label, text]}>{target === "key" ? "Key" : "Fill"} position · {positionText}</Text>
+      <Text style={[styles.label, text]}>{target === "key" ? "Key" : target === "fill" ? "Fill" : "Back"} position · {positionText}</Text>
       <View style={styles.row}>
         {([["Left", -0.15, 0], ["Right", 0.15, 0], ["Closer", 0, -0.12], ["Farther", 0, 0.12]] as const).map(([label, x, depth]) =>
           <Button key={label} title={label} label={`Move ${target} light ${label.toLowerCase()}`} disabled={busy}

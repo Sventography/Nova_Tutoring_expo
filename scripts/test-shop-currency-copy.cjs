@@ -6,7 +6,7 @@ const source = fs.readFileSync(path.join(__dirname, "..", "app/(tabs)/shop.tsx")
 assert.ok(source.includes("Nova Coins are the in-app currency for digital items"));
 assert.ok(source.includes("the only currency you earn by studying"));
 assert.ok(source.includes("New coin packs and one-time digital purchases are unavailable"));
-assert.ok(source.includes("{NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}"));
+assert.ok(source.includes("{NOVA_COIN_COPY}{oneTimeIapEnabled ? \"\" : ` ${ONE_TIME_UNAVAILABLE_COPY}`}"));
 assert.equal(source.includes("merchRewards"), false);
 assert.equal(source.includes("useMerchRewards"), false);
 assert.equal(source.includes("Nova Rewards"), false);

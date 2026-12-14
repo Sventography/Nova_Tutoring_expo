@@ -149,14 +149,17 @@ async function main() {
   for (const id of [null,owner]) {
     const notices=[];
     const env={redeeming:{current:false},STAGING_CHECKOUT_CLOSED:false,supabaseUserId:id, isRetiredNeonBundle:()=>false,
+      isComingLaterPlushie:()=>false,
       isPhysicalMerchItem:i => i.category==='clothing',PHYSICAL_CHECKOUT_MESSAGE:'Physical merchandise',track(){},
       alertMerch:(...args) => notices.push(args)};
     const buy=vm.runInNewContext(fn('buyWithCoins'),env);
     await buy({id:'shirt-fixture',category:'clothing',priceCoins:100});
     assert.equal(notices[0][0],'Physical merchandise');
     const sheet=[];
-    Object.assign(env,{isComingSoon:()=>false,requestingMerch:{current:false},pendingMerch:null,
-      merchOwner:id,merchOwnerRef:{current:id},sizeCtl:{get:()=>null},getSizesFor:()=>[],
+    Object.assign(env,{isComingSoon:()=>false,isComingLaterPlushie:()=>false,requestingMerch:{current:false},pendingMerch:null,
+      merchOwner:id,merchOwnerRef:{current:id},sizeCtl:{get:()=>null},sizesForShopItem:()=>[],
+      characterChoices:()=>[],characterSku:(item)=>item.id,merchCheckoutEnabled:null,setMerchCheckoutEnabled(){},
+      MERCH_CHECKOUT_UNAVAILABLE:'Physical merchandise checkout is currently unavailable.',
       checkMerchAvailability:async () => {throw Error('closed');},setPendingMerch:item=>sheet.push(item)});
     await vm.runInNewContext(fn('moneyBuy'),{...env})({id:'shirt-fixture',category:'clothing'});
     assert.equal(sheet.length,0);

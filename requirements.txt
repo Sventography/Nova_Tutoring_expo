@@ -2,6 +2,9 @@ flask
 flask-cors
 requests
 python-dotenv
-openai
+# 3.66.0 matches server/requirements.txt. run_server.sh installs this root
+# file. Transcription passes file=(filename, bytes, content_type). This
+# release rejects any other file-like object before the request is sent.
+openai==3.66.0
 gunicorn
 stripe

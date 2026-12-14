@@ -88,12 +88,21 @@ where profile.id = auth_user.id
   and public.profile_username_is_placeholder(profile.username)
   and not public.profile_username_is_placeholder(auth_user.raw_user_meta_data->>'username');
 
-insert into storage.buckets (id, name, public)
-values ('avatars', 'avatars', false)
-on conflict (id) do nothing;
+do $$
+begin
+  if pg_catalog.to_regclass('storage.buckets') is not null then
+    insert into storage.buckets (id, name, public)
+    values ('avatars', 'avatars', false)
+    on conflict (id) do nothing;
+  end if;
+end
+$$;
 
 do $$
 begin
+  if pg_catalog.to_regclass('storage.objects') is null then
+    return;
+  end if;
   if not exists (
     select 1 from pg_policies
     where schemaname = 'storage'

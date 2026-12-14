@@ -15,7 +15,7 @@ $$;
 
 -- PostgREST returns numbers for integer IDs and strings for UUIDs. Keep ID
 -- selection and deletion in one owner-scoped statement inside PostgreSQL.
-create function public.nova_trim_ask_memory(p_owner uuid, p_revision uuid, p_limit integer)
+create or replace function public.nova_trim_ask_memory(p_owner uuid, p_revision uuid, p_limit integer)
 returns void language plpgsql security invoker set search_path = '' as $$
 begin
   if p_limit is null or p_limit < 0 then raise exception 'Invalid memory limit'; end if;

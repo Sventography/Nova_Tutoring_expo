@@ -1,0 +1,12 @@
+Test corpora for the username filter. They are not the blocked-word list.
+
+first-names.txt
+  4945 given names from https://github.com/dominictarr/random-name (first-names.txt)
+
+surnames.txt
+  The 5000 most common surnames, in frequency order, from the US Census list
+  mirrored at https://github.com/arineng/arincli/blob/master/lib/last-names.txt
+
+common-words.txt
+  The 10,000 most common English words from
+  https://github.com/first20hours/google-10000-english (google-10000-english.txt)

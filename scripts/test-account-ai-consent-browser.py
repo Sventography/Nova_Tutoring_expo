@@ -115,14 +115,14 @@ def exercise(browser, origin):
         page.goto(origin + "/ask")
         field = page.locator("textarea,input:not([type=hidden])").filter(visible=True).last
         question = "How do astronomers estimate orbital distance?"
-        denied = page.get_by_text("Online tutoring requires an eligible account and current AI permission.", exact=False).last
+        denied = page.get_by_text("Online tutoring is off until you allow sharing with OpenAI.", exact=False).last
         field.fill(question)
         button("Send message").click()
         expect(denied).to_be_visible()
         expect(field).to_have_value(question)
         assert questions == []
 
-        button("AI privacy").click()
+        button("Turn on online tutoring").click()
         expect(page.get_by_text("Optional online tutoring sends your question", exact=False)).to_be_visible()
         button("Allow sharing with OpenAI").click()
         expect(page.get_by_text("Online tutoring is on.", exact=True)).to_be_visible()

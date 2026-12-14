@@ -18,6 +18,10 @@ import { useRouter } from "expo-router";
 
 import { useTheme } from "./context/ThemeContext";
 import { useUser } from "./context/UserContext";
+import {
+  USERNAME_REJECTED_MESSAGE,
+  isUsernameAllowed,
+} from "./_lib/usernameFilter";
 
 const STATUS_TEXT: Record<string, string> = {
   empty: "Enter a username.",
@@ -29,6 +33,7 @@ const STATUS_TEXT: Record<string, string> = {
   cooldown: "Username changes are limited to once every 30 days.",
   ok: "That username is available.",
   error: "Could not check availability right now.",
+  not_allowed: USERNAME_REJECTED_MESSAGE,
 };
 
 function formatDate(value: string | null | undefined): string | null {
@@ -48,6 +53,7 @@ function localUsernameStatus(value: string): string {
   const trimmed = String(value || "").trim();
 
   if (!trimmed) return "";
+  if (!isUsernameAllowed(trimmed)) return "not_allowed";
   if (trimmed.length < 3) return "too_short";
   if (trimmed.length > 8) return "too_long";
   if (!/^[A-Za-z0-9_]+$/.test(trimmed)) return "invalid_chars";

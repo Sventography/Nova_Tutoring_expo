@@ -13,7 +13,13 @@ from unittest.mock import Mock, patch
 import stripe
 from flask import Flask
 
-from merch_checkout import _CONFIG, register_merch_checkout_routes
+from merch_checkout import (
+    _CONFIG,
+    merch_line_description,
+    merch_option_line,
+    register_merch_checkout_routes,
+)
+from phone_models import is_phone_model, phone_models
 
 OWNER = "00000000-0000-4000-8000-000000000001"
 ORDER = "00000000-0000-4000-8000-000000000003"
@@ -67,9 +73,10 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         if name == "nova_expire_stale_merch_orders":
             return self.response(None)
         if name == "nova_create_merch_checkout_order":
-            self.assertEqual(payload["p_user_id"], OWNER)
-            self.assertEqual(payload["p_sku"], "fixture-plush")
-            return self.response({"order_id": ORDER, "merchandise_cash_due_cents": 850, "currency": "usd"})
+            self.created = payload
+            if payload.get("p_sku") == "fixture-plush":
+                self.assertEqual(payload["p_user_id"], OWNER)
+            return self.response({"order_id": ORDER, "merchandise_cash_due_cents": 850, "currency": "usd", "title": "Phone Case"})
         if name == "nova_mark_merch_order_payment_pending":
             self.assertEqual(payload["p_payment_reference"], "cs_test_fixture")
             return self.response(True)
@@ -147,6 +154,41 @@ class MerchCheckoutFlowTests(unittest.TestCase):
             self.assertEqual((config["configured"]["checkout_requested"], config["configured"]["public_origin"]), expected)
             self.assertFalse(config["app_checkout_enabled"])
             self.assertEqual(app.test_client().post("/api/merch/checkout/start", json={}).json["code"], "MERCH_CHECKOUT_DISABLED")
+
+    def test_phone_model_uses_the_size_option_on_stripe_and_in_email_copy(self):
+        self.assertIn("iPhone 16 Pro", phone_models())
+        self.assertTrue(is_phone_model("Samsung Galaxy S26 Ultra"))
+        self.assertTrue(is_phone_model("Samsung Galaxy S22 Plus"))
+        self.assertTrue(is_phone_model("iPhone 17 Air"))
+        self.assertFalse(is_phone_model("iPhone 11"))
+        self.assertFalse(is_phone_model("iPhone 16e"))
+        self.assertFalse(is_phone_model("iPhone Duo"))
+        self.assertFalse(is_phone_model("Samsung Galaxy S22+"))
+        self.assertFalse(is_phone_model("Google Pixel 9"))
+        shipping = {
+            "name": "Fixture", "address1": "1 Example St", "city": "Example", "state": "SC",
+            "postalCode": "29405", "country": "US",
+        }
+        missing = self.client.post("/api/merch/checkout/start", json={"sku": "phone_case", "shipping": shipping})
+        self.assertEqual(missing.status_code, 400)
+        self.assertEqual(missing.json["code"], "PHONE_MODEL_REQUIRED")
+        self.sdk.checkout.Session.create.assert_not_called()
+        unknown = self.client.post("/api/merch/checkout/start", json={
+            "sku": "phone_case", "size": "Carrier pigeon", "shipping": shipping,
+        })
+        self.assertEqual(unknown.status_code, 400)
+        chosen = self.client.post("/api/merch/checkout/start", json={
+            "sku": "phone_case", "size": "iPhone 16 Pro", "shipping": shipping,
+        })
+        self.assertEqual(chosen.status_code, 200, chosen.json)
+        self.assertEqual(self.created["p_size"], "iPhone 16 Pro")
+        self.assertEqual(self.created["p_sku"], "phone_case")
+        description = self.sdk.checkout.Session.create.call_args.kwargs["line_items"][0]["price_data"]["product_data"]["description"]
+        self.assertEqual(description, merch_line_description("iPhone 16 Pro"))
+        self.assertIn("iPhone 16 Pro", description)
+        self.assertEqual(merch_option_line("phone_case", "iPhone 16 Pro"), "Phone model: iPhone 16 Pro")
+        self.assertEqual(merch_option_line("hoodie_nova", "M"), "Size: M")
+        self.assertIsNone(merch_option_line("phone_case", ""))
 
 
 if __name__ == "__main__":

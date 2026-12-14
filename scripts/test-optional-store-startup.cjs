@@ -80,7 +80,7 @@ function requireMapped(modules) {
 
 async function privacyChoices() {
   const values = new Map(), methods = [];
-  let session = null, granted = false, offline = false, failIdRemoval = true;
+  let session = null, granted = false, offline = false, failIdRemoval = true, forceServerEligible = false;
   function device() {
     const r = renderer();
     const {useAskPrivacy} = load('app/_lib/askPrivacy.ts', requireMapped({
@@ -97,6 +97,10 @@ async function privacyChoices() {
       assert.ok(url.endsWith('/api/ask/consent'));
       methods.push(options.method);
       if (offline) throw Error('offline');
+      const claim = session?.user?.app_metadata?.nova_ai_eligible === true || forceServerEligible;
+      if ((options.method === 'GET' || options.method === 'PUT') && !claim) {
+        return {ok:false, status:403, json:async () => ({ok:false, code:'AI_INELIGIBLE'})};
+      }
       if (options.method === 'PUT') granted = true;
       if (options.method === 'DELETE') granted = false;
       return {ok:true, json:async () => ({ok:true, disclosure_version:'ask-openai-v1', granted})};
@@ -115,10 +119,23 @@ async function privacyChoices() {
   assert.equal((await app.render()).granted, false);
   assert.equal(values.has(guestId), false, 'removal retries on the next launch');
   for (const key of survivorKeys) assert.equal(values.get(key), 'synthetic');
-  session = {access_token:'fixture', user:{id:'fixture',user_metadata:{nova_ai_eligible:true}}};
+  session = {access_token:'fixture', user:{id:'fixture', is_anonymous:true, app_metadata:{nova_ai_eligible:true}}};
   assert.equal((await app.render()).eligible, false);
-  assert.deepEqual(methods, []);
+  assert.deepEqual(methods, [], 'anonymous sessions do not ask the tutoring service');
+  session = {access_token:'fixture', user:{id:'fixture', user_metadata:{nova_ai_eligible:true}}};
+  let blocked = await app.render();
+  assert.equal(blocked.eligible, false);
+  assert.equal(blocked.failure, 'ineligible');
+  assert.deepEqual(methods, ['GET'], 'a signed-in account still asks the server');
+  forceServerEligible = true;
+  await blocked.change('GET');
+  blocked = await app.render();
+  assert.equal(blocked.eligible, true, 'a server grant counts even when the cached token is old');
+  assert.equal(blocked.granted, false);
+  assert.equal(blocked.failure, '');
+  forceServerEligible = false;
   session.user.app_metadata = {nova_ai_eligible:true};
+  methods.length = 0;
   let choice = await app.render();
   assert.equal(choice.granted, false);
   assert.deepEqual(methods, ['GET']);
@@ -165,6 +182,7 @@ async function plans() {
     '../_lib/askPrivacy': {useAskPrivacy: () => ({granted: permission})},
     './UserContext': {useUser: () => ({supabaseUserId: owner, ready: true})},
     '../_lib/aiSubscriptionIap': {refreshNovaAiSubscriptionOnServer: () => {reconciliations++;}},
+    '../_lib/profileReadBatch': {batchProfileRead: (_user, columns, run) => run(columns)},
   }));
   const render = async () => (await rendererState.render(() => AiPlanProvider({children: 'lessons'}))).props.value;
   assert.equal((await render()).subscriptionStatus, 'guest');
@@ -276,6 +294,7 @@ async function shop() {
     aiSubscriptionCompletedIdsRef:{current:new Set()}, aiSubscriptionProcessingIdsRef:{current:new Set()},
     clearIapPurchasePendingState() {}, setRestoringIapPurchases() {},
     setUnverifiedOwner:id => notices.push(id), refreshAiPlan:async () => {},
+    oneTimeIapEnabledRef:{current:false}, isOneTimeAppleProductId:() => false,
     Alert:{alert: (...args) => notices.push(args)}, ONE_TIME_PENDING_COPY:'Pending one-time verification',
     console:{log() {},warn() {},error() {}},
     verifyNovaAiSubscriptionOnServer:async ({purchase}) => {
@@ -298,12 +317,55 @@ async function shop() {
   await subscribe({appleProductId:skus[0]});
   assert.equal(notices.at(-1)[0], 'Online tutoring is unavailable');
   const buy = shopHandler('moneyBuy', {
-    ...env, isComingSoon: () => false, isPhysicalMerchItem: () => false, ONE_TIME_UNAVAILABLE_COPY:'Unavailable',
+    ...env, isComingSoon: () => false, isComingLaterPlushie: () => false,
+    isPhysicalMerchItem: () => false, ONE_TIME_UNAVAILABLE_COPY:'Unavailable',
+    oneTimeIapEnabled:false,
   });
   for (const category of ['coin_pack','theme','cursor','companions','ask_memory','ask_personality','bundle']) {
     await buy({category});
     assert.equal(notices.at(-1)[0], 'One-time purchase unavailable');
   }
+}
+
+async function revokedAlertOnce() {
+  const notices = [], finished = [];
+  const env = {
+    STAGING_CHECKOUT_CLOSED: false,
+    supabaseUserId: 'synthetic',
+    iapPurchaseOwnerIdRef: {current: 'synthetic'},
+    oneTimeIapEnabledRef: {current: true},
+    oneTimeProcessingIdsRef: {current: new Set()},
+    oneTimeRefusedIdsRef: {current: new Set()},
+    oneTimeRevokedAlertIdsRef: {current: new Set()},
+    getPurchaseProductId: (purchase) => purchase.productId,
+    getNovaAiPurchaseTransactionId: (purchase) => purchase.transactionId,
+    isOneTimeAppleProductId: () => true,
+    isConsumableOneTimeProduct: () => false,
+    refreshCoins: async () => {},
+    reload: async () => {},
+    clearIapPurchasePendingState() {},
+    rememberRevokedPurchaseAlert: async (_userId, id, current) => { current.add(id); },
+    getStoreKit: () => ({
+      finishTransaction: async ({purchase}) => finished.push(purchase.productId),
+    }),
+    Alert: {alert: (...args) => notices.push(args)},
+    console: {warn() {}, log() {}},
+    verifyOneTimeApplePurchaseOnServer: async () => {
+      const error = new Error('Apple refunded this purchase, so it is not on your Nova account.');
+      error.revoked = true;
+      error.permanent = false;
+      throw error;
+    },
+  };
+  const handler = shopHandler('processCompletedOneTimePurchase', env);
+  const purchase = {productId: 'theme_neon', transactionId: 'tx-refunded'};
+  assert.equal(await handler(purchase, {restored: false}), false);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][0], 'Purchase refunded');
+  assert.equal(finished.length, 0);
+  assert.equal(await handler(purchase, {restored: false}), false);
+  assert.equal(notices.length, 1);
+  assert.equal(finished.length, 0);
 }
 
 async function lifecycle() {
@@ -334,5 +396,6 @@ async function lifecycle() {
   await island();
   await lifecycle();
   await shop();
+  await revokedAlertOnce();
   console.log('PASS: guest plan boot, stale-account results, event pass closure and owned access, verified-only Shop restore and pending one-time items, store failure/retry and shared connection cleanup (synthetic).');
 })().catch(error => { console.error(error); process.exitCode = 1; });

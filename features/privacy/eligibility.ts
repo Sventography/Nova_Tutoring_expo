@@ -5,6 +5,10 @@ const claims = { ask: "nova_ai_eligible" } as const;
 
 export const REGISTRATION_PAUSED = "New account registration is paused.";
 
+// Online tutoring stays off until an admin sets app_metadata.nova_ai_eligible
+// to boolean true. Signup does not write that claim. user_metadata is
+// client-writable and cannot grant it. A missing claim is not eligible.
+// Consent is a second step and is still required after this flag is on.
 export function isEligible(user: User | null | undefined, feature: Feature): boolean {
   return Boolean(user?.id && !user.is_anonymous && user.app_metadata?.[claims[feature]] === true);
 }

@@ -26,6 +26,8 @@ export type LegendaryIslandInfo = {
 type Props = {
   ownedCompanionIds?: string[];
   selectedLegendaryId?: LegendaryIslandId | null;
+  /** False dims Axolotl's pool after the server shield is spent. */
+  shieldArmed?: boolean;
   onSelectLegendary?: (
     legendary: LegendaryIslandInfo
   ) => void;
@@ -831,6 +833,7 @@ function AetherwyrmSatellite() {
 export default function LegendarySatelliteIslands({
   ownedCompanionIds = [],
   selectedLegendaryId = null,
+  shieldArmed,
   onSelectLegendary,
 }: Props) {
   const tokens = useMemo(
@@ -865,11 +868,14 @@ export default function LegendarySatelliteIslands({
 
     const legendary =
       LEGENDARY_ISLAND_INFO[id];
+    const shown = id === "axolotlOracle" && shieldArmed === false
+      ? { ...legendary, accent: "#64748b" }
+      : legendary;
 
     return (
       <ClickableLegendary
         key={id}
-        legendary={legendary}
+        legendary={shown}
         selected={
           selectedLegendaryId === id
         }

@@ -5,7 +5,8 @@ export type Question = IslandReceipt & { status: "question"; attempt_id: string;
 export type Complete = IslandReceipt & { status: "complete"; attempt_id: string; correct_count: number; total: number };
 export type QuizState = Question | Complete;
 export type AnswerReceipt = { status: "answered" | "duplicate"; correct: boolean;
-  coins_awarded: number; perfect_bonus?: number; balance: number; next: QuizState };
+  coins_awarded: number; debt_paid?: number; perfect_bonus?: number; perfect_debt_paid?: number;
+  balance: number; next: QuizState };
 type Checkpoint = { topic: string; request: string; attempt?: string;
   pending?: { attempt_id: string; question_id: string; choice: number } };
 type Store = { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void>;
@@ -27,9 +28,11 @@ export function parseAnswer(raw: unknown): AnswerReceipt {
   const r = raw as Partial<AnswerReceipt>;
   if (!r || !["answered", "duplicate"].includes(r.status) || typeof r.correct !== "boolean" ||
       !integer(r.balance, 0, Number.MAX_SAFE_INTEGER) || !integer(r.coins_awarded, 0, 5) ||
+      (r.debt_paid !== undefined && !integer(r.debt_paid, 0, 5)) ||
       (r.perfect_bonus !== undefined && !integer(r.perfect_bonus, 0, 50)) ||
-      (r.status === "duplicate" && r.coins_awarded !== 0) ||
-      (!r.correct && (r.coins_awarded || r.perfect_bonus))) throw Error("Quiz reward could not be verified.");
+      (r.perfect_debt_paid !== undefined && !integer(r.perfect_debt_paid, 0, 50)) ||
+      (r.status === "duplicate" && (r.coins_awarded !== 0 || r.debt_paid || r.perfect_debt_paid)) ||
+      (!r.correct && (r.coins_awarded || r.debt_paid || r.perfect_bonus || r.perfect_debt_paid))) throw Error("Quiz reward could not be verified.");
   return { ...r, next: parseQuizState(r.next) } as AnswerReceipt;
 }
 export function createVerifiedQuiz(input: { owner: string; store: Store; newId(): string;

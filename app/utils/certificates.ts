@@ -1,6 +1,7 @@
 // app/utils/certificates.ts
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
+import { isUsernameAllowed } from "../_lib/usernameFilter";
 
 export type CertificateRecord = {
   id: string;
@@ -36,7 +37,8 @@ export async function createCertificate(
   input: CertificateInput
 ): Promise<CertificateRecord> {
   const userId = await getUserId();
-  const safeName = (input.name || "Nova Student").trim();
+  const requestedName = (input.name || "Nova Student").trim() || "Student";
+  const safeName = isUsernameAllowed(requestedName) ? requestedName : "Student";
   const dateISO = input.dateISO || new Date().toISOString();
 
   const raw = (await AsyncStorage.getItem(KEY)) || "[]";

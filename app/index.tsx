@@ -29,6 +29,7 @@ import * as Haptics from "expo-haptics";
 import { useUser } from "./context/UserContext";
 import { useIsland } from "./context/IslandContext";
 import { useStreak } from "./context/StreakContext";
+import { coinCreditNote } from "./_lib/coinCreditNote";
 
 const TUTORIAL_KEY =
   "onboarding.tutorial.done.v2";
@@ -270,6 +271,7 @@ export default function HomeScreen() {
   ] = useState<{
     streakDays: number;
     coinsAwarded: number;
+    debtPaid: number;
     nextCoins: number;
     islandXpAwarded: boolean;
   } | null>(null);
@@ -381,6 +383,7 @@ export default function HomeScreen() {
         setDailyLoginReward({
           streakDays: streakResult.streakDays,
           coinsAwarded: streakResult.coinsAwarded,
+          debtPaid: streakResult.debtPaid || 0,
           nextCoins: streakResult.nextCoins,
           islandXpAwarded,
         });
@@ -618,7 +621,14 @@ export default function HomeScreen() {
             🔥 {dailyLoginReward.streakDays} Day Streak
           </Text>
 
-          {dailyLoginReward.coinsAwarded > 0 ? (
+          {dailyLoginReward.debtPaid > 0 ? (
+            <Text style={styles.dailyLoginToastText}>
+              {coinCreditNote(
+                dailyLoginReward.coinsAwarded,
+                dailyLoginReward.debtPaid
+              )}
+            </Text>
+          ) : dailyLoginReward.coinsAwarded > 0 ? (
             <Text style={styles.dailyLoginToastText}>
               🪙 +{dailyLoginReward.coinsAwarded} Nova Coins
             </Text>

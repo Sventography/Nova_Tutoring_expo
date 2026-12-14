@@ -70,7 +70,7 @@ begin
  if xp>=target then xp:=xp-target; lvl:=lvl+1; end if;
  update public.profiles set island_xp=xp,island_level=lvl where id=uid;
  update nova_garden_private.checks set outcome='credited' where id=c.id;
- return jsonb_build_object('status','credited','coins',5,'xp',4,'balance',receipt->'balance','island_level',lvl,'island_xp',xp);
+ return jsonb_build_object('status','credited','coins',coalesce((receipt->>'net_coins')::integer,5),'debt_paid',coalesce((receipt->>'debt_paid')::integer,0),'xp',4,'balance',receipt->'balance','island_level',lvl,'island_xp',xp);
 end $$;
 revoke all on function public.nova_garden_begin(text),public.nova_garden_answer(uuid,integer) from public,anon,authenticated;
 grant execute on function public.nova_garden_begin(text),public.nova_garden_answer(uuid,integer) to authenticated;

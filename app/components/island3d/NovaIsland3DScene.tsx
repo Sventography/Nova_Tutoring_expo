@@ -3,13 +3,13 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import {
   AppState,
-  Image,
   PanResponder,
   Platform,
   Pressable,
@@ -18,6 +18,7 @@ import {
   View,
 } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
+import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -28,9 +29,41 @@ import {
 import ShoreClearance from "../../../features/adaptiveIsland/ShoreClearance";
 import DistrictShore from "../../../features/adaptiveIsland/DistrictShore";
 import {districts,DISTRICT_SHORE_X,stageAt,stageNames} from "../../../features/adaptiveIsland/districts";
+import {
+  ISLAND_GROUP_YAW,
+  SHORE_LIFT,
+  blockersOutsideLanes,
+  setApproachLaneShift,
+  shoreOverviewPose,
+  shoreWalkLayout,
+  type ShoreOverviewPose,
+} from "../../_lib/islandBridges";
+import { ISLAND_BASE_NAME } from "../../_lib/shoreClearance";
+import { habitatComment, HABITAT_LEVEL, HABITAT_WALKS, LEGENDARY_VISITS } from "../../_lib/habitatVisit";
+import { useStreak } from "../../context/StreakContext";
 import type {Interest} from "../../_lib/discoveryModel";
 import * as THREE from "three";
 import ChibiResidentBody from "../../../components/island3d/ChibiResidentBody";
+import {
+  DAILY_QUEST_STATION_BLOCKER,
+  HOME_PAD,
+  ISLAND_WALK_FPS_ENABLED,
+  LANDMARK_FOOTPRINTS,
+  clearWalkStick,
+  createIslandWalkControl,
+  makeWalkWorld,
+  noteWalkActivity,
+  obstaclesForLandmarks,
+  orbitCameraPosition,
+  walkPaintIntervalMs,
+  type IslandWalkControl,
+  type WalkWorld,
+} from "../../_lib/islandWalk";
+import { decorationGroundRadius } from "../../_lib/islandAutoPlacement";
+import IslandWalkRig from "./IslandWalkRig";
+import IslandShoreBridges from "./IslandShoreBridges";
+import WalkJoystick from "./WalkJoystick";
+import IslandWalkFps from "./IslandWalkFps";
 
 import {
   ISLAND_MILESTONES,
@@ -125,13 +158,6 @@ type Vec3 = [
   number
 ];
 
-type NovaOverlayProjection = {
-  x: number;
-  y: number;
-  visible: boolean;
-  scale: number;
-};
-
 type OrbitControlsState = {
   azimuth: number;
   polar: number;
@@ -171,77 +197,84 @@ const DEFAULT_TARGET: Vec3 = [
 
 /*
  * Expo GL on phones can become GPU-bound long before the React side looks
- * busy. Keep the Island continuously animated, but cap native rendering to
- * 30 FPS. The web build can continue rendering at 60 FPS.
+ * busy. The overview stays animated, capped at 30 FPS on native and at the
+ * display rate on web. Walking paints only while the player or the camera is
+ * moving. Android walk frames are capped near 45 FPS and iOS near 30 FPS,
+ * because the island is GPU-bound above that. An idle stroll parks the loop.
+ * Waking that loop drops the clock gap so the next step is not the whole pause.
  */
-function IslandFrameDriver() {
+function IslandFrameDriver({
+  controlRef,
+  samplesRef,
+  wakeRef,
+}: {
+  controlRef: React.MutableRefObject<IslandWalkControl>;
+  samplesRef: React.MutableRefObject<number[]>;
+  wakeRef: React.MutableRefObject<() => void>;
+}) {
   const { invalidate } = useThree();
 
   useEffect(() => {
     let frame = 0;
     let lastPaint = 0;
-    const targetFps =
-      Platform.OS === "web"
-        ? 60
-        : 30;
-    const interval =
-      1000 / targetFps;
+    let stopped = false;
+    const ambientInterval = Platform.OS === "web" ? 0 : 1000 / 30;
+    const walkInterval = walkPaintIntervalMs(Platform.OS);
 
-    const tick = (
-      now: number
-    ) => {
-      if (
-        now - lastPaint >=
-        interval
-      ) {
-        lastPaint = now;
-        invalidate();
+    const tick = (now: number) => {
+      if (stopped) return;
+      if (controlRef.current.activity === "idle") {
+        frame = 0;
+        return;
       }
-
-      frame =
-        requestAnimationFrame(
-          tick
-        );
+      const minInterval =
+        controlRef.current.activity === "walk" ? walkInterval : ambientInterval;
+      if (now - lastPaint >= minInterval) {
+        if (lastPaint > 0 && ISLAND_WALK_FPS_ENABLED) {
+          const samples = samplesRef.current;
+          samples.push(now - lastPaint);
+          if (samples.length > 90) samples.splice(0, samples.length - 90);
+        }
+        lastPaint = now;
+        try {
+          invalidate();
+        } catch {
+          stopped = true;
+          frame = 0;
+          return;
+        }
+      }
+      frame = requestAnimationFrame(tick);
     };
 
-    frame =
-      requestAnimationFrame(
-        tick
-      );
+    const wake = () => {
+      if (stopped || frame !== 0) return;
+      controlRef.current.dropDelta = true;
+      lastPaint = 0;
+      frame = requestAnimationFrame(tick);
+    };
+    wakeRef.current = wake;
+    wake();
 
     return () => {
-      cancelAnimationFrame(
-        frame
-      );
+      stopped = true;
+      wakeRef.current = () => {};
+      if (frame) cancelAnimationFrame(frame);
     };
-  }, [invalidate]);
+  }, [controlRef, invalidate, samplesRef, wakeRef]);
 
   return null;
 }
 
 /*
- * Polished temporary Nova Island resident.
- *
- * This is the transparent mascot rendering created specifically for the
- * Island pedestal. It remains a lightweight React Native image until the
- * final professionally modeled and rigged GLB replaces it.
+ * Early study spirits use this garden point when fewer than two landmarks
+ * are awake. The flat mascot and its pedestal used to stand here.
  */
-const NOVA_ISLAND_MASCOT_ART =
-  require("../../assets/island/nova_island_placeholder.png");
-
-/*
- * Nova's temporary sprite is projected from this genuine 3D world anchor.
- * The pedestal lives in the Canvas; only the transparent mascot artwork is
- * drawn by React Native, avoiding native Three.js texture-loader problems.
- */
-const NOVA_PEDESTAL_WORLD: Vec3 = [
+const EARLY_SPIRIT_WAYPOINT: Vec3 = [
   -3.0,
   0.8,
   1.6,
 ];
-
-const NOVA_SPRITE_BASE_WIDTH = 62;
-const NOVA_SPRITE_BASE_HEIGHT = 93;
 
 const LANDMARK_POSITIONS: Record<
   string,
@@ -628,9 +661,13 @@ function paletteForDate(
 function CameraRig({
   controlsRef,
   velocityRef,
+  walkRef,
+  cameraFar = 100,
 }: {
   controlsRef: React.MutableRefObject<OrbitControlsState>;
   velocityRef: React.MutableRefObject<OrbitVelocityState>;
+  walkRef: React.MutableRefObject<IslandWalkControl>;
+  cameraFar?: number;
 }) {
   const currentTarget =
     useRef(
@@ -638,9 +675,31 @@ function CameraRig({
         ...DEFAULT_TARGET
       )
     );
+  const seenSnap = useRef(0);
 
   useFrame(
     ({ camera }, delta) => {
+      if (camera.far !== cameraFar) {
+        camera.far = cameraFar;
+        camera.updateProjectionMatrix();
+      }
+      const walk = walkRef.current;
+      if (walk.ownsCamera) return;
+      if (walk.snap !== seenSnap.current) {
+        seenSnap.current = walk.snap;
+        const snapped = controlsRef.current;
+        snapped.azimuth = snapped.desiredAzimuth;
+        snapped.polar = snapped.desiredPolar;
+        snapped.distance = snapped.desiredDistance;
+        currentTarget.current.set(
+          snapped.desiredTarget[0],
+          snapped.desiredTarget[1],
+          snapped.desiredTarget[2]
+        );
+        velocityRef.current.azimuth = 0;
+        velocityRef.current.polar = 0;
+      }
+
       const controls =
         controlsRef.current;
 
@@ -725,38 +784,21 @@ function CameraRig({
           )
       );
 
-      const sinPolar =
-        Math.sin(
-          controls.polar
-        );
-
-      const x =
-        currentTarget.current.x +
-        controls.distance *
-          sinPolar *
-          Math.sin(
-            controls.azimuth
-          );
-
-      const y =
-        currentTarget.current.y +
-        controls.distance *
-          Math.cos(
-            controls.polar
-          );
-
-      const z =
-        currentTarget.current.z +
-        controls.distance *
-          sinPolar *
-          Math.cos(
-            controls.azimuth
-          );
+      const orbitPosition = orbitCameraPosition(
+        {
+          x: currentTarget.current.x,
+          y: currentTarget.current.y,
+          z: currentTarget.current.z,
+        },
+        controls.azimuth,
+        controls.polar,
+        controls.distance
+      );
 
       camera.position.set(
-        x,
-        y,
-        z
+        orbitPosition.x,
+        orbitPosition.y,
+        orbitPosition.z
       );
 
       camera.lookAt(
@@ -1421,6 +1463,7 @@ function IslandBase({
 }) {
   return (
     <group
+      name={ISLAND_BASE_NAME}
       onClick={(event) => {
         event.stopPropagation();
         onDeselect?.();
@@ -6268,368 +6311,6 @@ function MoonTemple() {
         </group>
       ))}
     </group>
-  );
-}
-
-function NovaPedestal() {
-  const upperRing =
-    useRef<THREE.Mesh>(
-      null
-    );
-
-  const aura =
-    useRef<THREE.Mesh>(
-      null
-    );
-
-  useFrame(
-    ({ clock }, delta) => {
-      if (upperRing.current) {
-        upperRing.current.rotation.z +=
-          delta * 0.28;
-      }
-
-      if (aura.current) {
-        const pulse =
-          1 +
-          Math.sin(
-            clock.elapsedTime *
-              1.9
-          ) *
-            0.055;
-
-        aura.current.scale.set(
-          pulse,
-          pulse,
-          pulse
-        );
-      }
-    }
-  );
-
-  return (
-    <group>
-      {/* Ground shadow */}
-      <mesh
-        position={[
-          0,
-          0.015,
-          0,
-        ]}
-        rotation={[
-          -Math.PI / 2,
-          0,
-          0,
-        ]}
-        scale={[
-          1.12,
-          0.72,
-          1,
-        ]}
-      >
-        <circleGeometry
-          args={[
-            0.62,
-            34,
-          ]}
-        />
-        <meshBasicMaterial
-          color="#020617"
-          transparent
-          opacity={0.2}
-          depthWrite={false}
-        />
-      </mesh>
-
-      {/* Wide lower plinth */}
-      <mesh
-        position={[
-          0,
-          0.09,
-          0,
-        ]}
-      >
-        <cylinderGeometry
-          args={[
-            0.56,
-            0.66,
-            0.18,
-            34,
-          ]}
-        />
-        <meshStandardMaterial
-          color="#4a1b35"
-          emissive="#5e173c"
-          emissiveIntensity={0.16}
-          roughness={0.5}
-          metalness={0.12}
-        />
-      </mesh>
-
-      {/* Raised middle tier */}
-      <mesh
-        position={[
-          0,
-          0.215,
-          0,
-        ]}
-      >
-        <cylinderGeometry
-          args={[
-            0.45,
-            0.52,
-            0.12,
-            34,
-          ]}
-        />
-        <meshStandardMaterial
-          color="#77244c"
-          emissive="#a21f55"
-          emissiveIntensity={0.22}
-          roughness={0.4}
-          metalness={0.16}
-        />
-      </mesh>
-
-      {/* Top platform */}
-      <mesh
-        position={[
-          0,
-          0.315,
-          0,
-        ]}
-      >
-        <cylinderGeometry
-          args={[
-            0.35,
-            0.41,
-            0.09,
-            34,
-          ]}
-        />
-        <meshStandardMaterial
-          color="#a93462"
-          emissive="#fb7185"
-          emissiveIntensity={0.28}
-          roughness={0.32}
-          metalness={0.14}
-        />
-      </mesh>
-
-      {/* Rotating luminous rim */}
-      <mesh
-        ref={upperRing}
-        position={[
-          0,
-          0.365,
-          0,
-        ]}
-        rotation={[
-          -Math.PI / 2,
-          0,
-          0,
-        ]}
-      >
-        <torusGeometry
-          args={[
-            0.29,
-            0.033,
-            10,
-            40,
-          ]}
-        />
-        <meshBasicMaterial
-          color="#fda4af"
-          transparent
-          opacity={0.9}
-          depthWrite={false}
-        />
-      </mesh>
-
-      {/* Soft magical aura around the base */}
-      <mesh
-        ref={aura}
-        position={[
-          0,
-          0.035,
-          0,
-        ]}
-        rotation={[
-          -Math.PI / 2,
-          0,
-          0,
-        ]}
-      >
-        <ringGeometry
-          args={[
-            0.64,
-            0.84,
-            42,
-          ]}
-        />
-        <meshBasicMaterial
-          color="#f9a8d4"
-          transparent
-          opacity={0.22}
-          side={THREE.DoubleSide}
-          depthWrite={false}
-        />
-      </mesh>
-
-      <pointLight
-        position={[
-          0,
-          0.62,
-          0,
-        ]}
-        color="#fb7185"
-        intensity={0.42}
-        distance={2.8}
-      />
-    </group>
-  );
-}
-
-function NovaOverlayAnchor({
-  onProject,
-}: {
-  onProject: (
-    projection: NovaOverlayProjection
-  ) => void;
-}) {
-  const anchor =
-    useRef<THREE.Group>(
-      null
-    );
-
-  const worldPosition =
-    useMemo(
-      () => new THREE.Vector3(),
-      []
-    );
-
-  const projectedPosition =
-    useMemo(
-      () => new THREE.Vector3(),
-      []
-    );
-
-  const lastProjection =
-    useRef<NovaOverlayProjection>({
-      x: -1000,
-      y: -1000,
-      visible: false,
-      scale: 1,
-    });
-
-  useFrame(
-    ({
-      camera,
-      size,
-    }) => {
-      if (!anchor.current) {
-        return;
-      }
-
-      anchor.current.getWorldPosition(
-        worldPosition
-      );
-
-      projectedPosition.copy(
-        worldPosition
-      );
-
-      projectedPosition.project(
-        camera
-      );
-
-      const x =
-        (projectedPosition.x *
-          0.5 +
-          0.5) *
-        size.width;
-
-      const y =
-        (-projectedPosition.y *
-          0.5 +
-          0.5) *
-        size.height;
-
-      const distance =
-        camera.position.distanceTo(
-          worldPosition
-        );
-
-      const scale =
-        clamp(
-          14.8 /
-            Math.max(
-              0.01,
-              distance
-            ),
-          0.72,
-          1.34
-        );
-
-      const visible =
-        projectedPosition.z >
-          -1 &&
-        projectedPosition.z < 1 &&
-        projectedPosition.x >
-          -1.25 &&
-        projectedPosition.x < 1.25 &&
-        projectedPosition.y >
-          -1.3 &&
-        projectedPosition.y < 1.3;
-
-      const previous =
-        lastProjection.current;
-
-      if (
-        Math.abs(
-          previous.x - x
-        ) < 0.35 &&
-        Math.abs(
-          previous.y - y
-        ) < 0.35 &&
-        Math.abs(
-          previous.scale -
-            scale
-        ) < 0.004 &&
-        previous.visible ===
-          visible
-      ) {
-        return;
-      }
-
-      const next = {
-        x,
-        y,
-        visible,
-        scale,
-      };
-
-      lastProjection.current =
-        next;
-
-      onProject(next);
-    }
-  );
-
-  /*
-   * The sprite's feet align to this point just above the real pedestal.
-   * Because this group is inside the Island's rotated group, its projected
-   * screen position follows every orbit, tilt, zoom, and focus movement.
-   */
-  return (
-    <group
-      ref={anchor}
-      position={[
-        0,
-        0.39,
-        0,
-      ]}
-    />
   );
 }
 
@@ -12395,7 +12076,7 @@ function IslandAmbientLife({
       ? unlocked
       : [
           LANDMARK_POSITIONS.study_grove,
-          NOVA_PEDESTAL_WORLD,
+          EARLY_SPIRIT_WAYPOINT,
         ];
 
   const spiritCount =
@@ -13667,6 +13348,7 @@ function IslandWorld({
   selectedDecorationPlacementId,
   discoveries,
   legendaryCompanionIds,
+  shieldCharges = null,
   builderPlacements,
   onBuilderDragStart,
   selectedLegendaryId,
@@ -13676,7 +13358,11 @@ function IslandWorld({
   onSelectLegendary,
   controlsRef,
   velocityRef,
-  onNovaProject,
+  walkRef,
+  walkWorldRef,
+  fogNear = 40,
+  fogFar = 110,
+  cameraFar = 100,
 }: {
   reduceResidentMotion: boolean;
   level: number;
@@ -13700,6 +13386,7 @@ function IslandWorld({
   selectedDecorationPlacementId: string | null;
   discoveries: Island3DDiscovery[];
   legendaryCompanionIds: string[];
+  shieldCharges?: number | null;
   builderPlacements?: IslandPlacement[];
   onBuilderDragStart: (
     milestoneId: string
@@ -13721,9 +13408,11 @@ function IslandWorld({
   ) => void;
   controlsRef: React.MutableRefObject<OrbitControlsState>;
   velocityRef: React.MutableRefObject<OrbitVelocityState>;
-  onNovaProject: (
-    projection: NovaOverlayProjection
-  ) => void;
+  walkRef: React.MutableRefObject<IslandWalkControl>;
+  walkWorldRef: React.MutableRefObject<WalkWorld>;
+  fogNear?: number;
+  fogFar?: number;
+  cameraFar?: number;
 }) {
   const builderEnabled =
     Array.isArray(
@@ -13753,8 +13442,8 @@ function IslandWorld({
         attach="fog"
         args={[
           palette.skyTop,
-          40,
-          110,
+          fogNear,
+          fogFar,
         ]}
       />
 
@@ -13905,7 +13594,7 @@ function IslandWorld({
       <group
         rotation={[
           0,
-          -0.08,
+          ISLAND_GROUP_YAW,
           0,
         ]}
       >
@@ -13997,25 +13686,15 @@ function IslandWorld({
           selectedLegendaryId={
             selectedLegendaryId
           }
+          shieldArmed={
+            shieldCharges === null
+              ? undefined
+              : shieldCharges === 1
+          }
           onSelectLegendary={
             onSelectLegendary
           }
         />
-
-        {level >= 1 ? (
-          <group
-            position={
-              NOVA_PEDESTAL_WORLD
-            }
-          >
-            <NovaPedestal />
-            <NovaOverlayAnchor
-              onProject={
-                onNovaProject
-              }
-            />
-          </group>
-        ) : null}
 
         <React.Suspense fallback={null}>
           <StoryResidents
@@ -14114,16 +13793,23 @@ function IslandWorld({
             />
           )
         )}
+        <IslandWalkRig
+          controlRef={walkRef}
+          worldRef={walkWorldRef}
+          controlsRef={controlsRef}
+        />
       </group>
 
-      <CameraRig
-        controlsRef={
-          controlsRef
-        }
-        velocityRef={
-          velocityRef
-        }
-      />
+        <CameraRig
+          controlsRef={
+            controlsRef
+          }
+          velocityRef={
+            velocityRef
+          }
+          walkRef={walkRef}
+          cameraFar={cameraFar}
+        />
     </>
   );
 }
@@ -14157,6 +13843,8 @@ export default function NovaIsland3DScene({
   onSelectDecoration,
   onInteractionChange,
 }: Props) {
+  const router = useRouter();
+  const { shieldCharges } = useStreak();
   const {
     isEditing: builderEditing,
     movePlacement,
@@ -14181,11 +13869,39 @@ export default function NovaIsland3DScene({
   const focused = useIsFocused();
   const [foreground, setForeground] = useState(() => AppState.currentState === "active");
   const sceneActive = focused && foreground;
+  const [glMounted, setGlMounted] = useState(focused);
+  const [glStopping, setGlStopping] = useState(false);
+  const glCancelled = useRef(!focused);
+  // The blur render sets this before effects, so a frame already queued
+  // skips endFrameEXP instead of touching a view that is about to go away.
+  glCancelled.current = !focused || glStopping || !glMounted;
   useEffect(() => {
     const subscription = AppState.addEventListener("change", state => setForeground(state === "active"));
     setForeground(AppState.currentState === "active");
     return () => subscription?.remove();
   }, []);
+
+  useEffect(() => {
+    if (focused) {
+      if (glStopping) {
+        setGlStopping(false);
+        return;
+      }
+      if (glMounted) return;
+      const timer = setTimeout(() => setGlMounted(true), 250);
+      return () => clearTimeout(timer);
+    }
+    if (!glMounted) return;
+    if (!glStopping) {
+      setGlStopping(true);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setGlMounted(false);
+      setGlStopping(false);
+    }, 48);
+    return () => clearTimeout(timer);
+  }, [focused, glMounted, glStopping]);
 
   const [now, setNow] =
     useState(
@@ -14286,45 +14002,6 @@ export default function NovaIsland3DScene({
   const interactionActiveRef =
     useRef(false);
 
-  const novaOverlayRef =
-    useRef<View | null>(
-      null
-    );
-
-  const updateNovaOverlay =
-    useCallback(
-      (
-        projection: NovaOverlayProjection
-      ) => {
-        const width =
-          NOVA_SPRITE_BASE_WIDTH *
-          projection.scale;
-
-        const height =
-          NOVA_SPRITE_BASE_HEIGHT *
-          projection.scale;
-
-        const overlay = novaOverlayRef.current;
-        if (!overlay) return;
-        const left = projection.x - width / 2;
-        const top = projection.y - height + 4;
-        const opacity = projection.visible ? 1 : 0;
-
-        if (Platform.OS === "web") {
-          // React Native Web forwards its View ref to the backing DOM node.
-          const element = overlay as unknown as {style:Record<string,string>};
-          element.style.left = left + "px";
-          element.style.top = top + "px";
-          element.style.width = width + "px";
-          element.style.height = height + "px";
-          element.style.opacity = String(opacity);
-        } else {
-          overlay.setNativeProps({ style: { left, top, width, height, opacity } });
-        }
-      },
-      []
-    );
-
   const setInteractionActive =
     useCallback(
       (active: boolean) => {
@@ -14363,16 +14040,34 @@ export default function NovaIsland3DScene({
     if (selectedLegendaryId) {
       return;
     }
+    if (!builderEditing && shoreFrameRef.current) {
+      return;
+    }
 
     controlsRef.current.desiredDistance =
       fullViewDistance;
   }, [
+    builderEditing,
     fullViewDistance,
     selectedLegendaryId,
   ]);
 
   useEffect(() => {
     if (selectedLegendaryId) {
+      return;
+    }
+
+    const frame = builderEditing ? null : shoreFrameRef.current;
+    if (frame) {
+      controlsRef.current.desiredTarget = [
+        frame.targetX,
+        frame.targetY,
+        frame.targetZ,
+      ];
+      controlsRef.current.desiredDistance = frame.distance;
+      controlsRef.current.desiredAzimuth = frame.azimuth;
+      controlsRef.current.desiredPolar = frame.polar;
+      velocityRef.current = { azimuth: 0, polar: 0 };
       return;
     }
 
@@ -14431,26 +14126,24 @@ export default function NovaIsland3DScene({
       []
     );
 
+  const shoreFrameRef = useRef<ShoreOverviewPose | null>(null);
+
   const resetView =
     useCallback(() => {
-      controlsRef.current.desiredTarget =
-        [
-          ...DEFAULT_TARGET,
-        ];
+      const frame = builderEditing ? null : shoreFrameRef.current;
+      controlsRef.current.desiredTarget = frame
+        ? [frame.targetX, frame.targetY, frame.targetZ]
+        : [...DEFAULT_TARGET];
 
-      controlsRef.current.desiredDistance =
-        builderEditing
-          ? Math.max(
-              fullViewDistance,
-              32
-            )
+      controlsRef.current.desiredDistance = frame
+        ? frame.distance
+        : builderEditing
+          ? Math.max(fullViewDistance, 32)
           : fullViewDistance;
 
-      controlsRef.current.desiredAzimuth =
-        0.58;
+      controlsRef.current.desiredAzimuth = frame ? frame.azimuth : 0.58;
 
-      controlsRef.current.desiredPolar =
-        0.98;
+      controlsRef.current.desiredPolar = frame ? frame.polar : 0.98;
 
       velocityRef.current = {
         azimuth: 0,
@@ -14458,7 +14151,170 @@ export default function NovaIsland3DScene({
       };
     }, [builderEditing, fullViewDistance]);
 
-  const [shoreClear,setShoreClear]=useState(false);
+  const walkRef = useRef<IslandWalkControl>(createIslandWalkControl());
+  const walkWorldRef = useRef<WalkWorld>(makeWalkWorld());
+  const [shoreClear, setShoreClear] = useState(false);
+  useLayoutEffect(() => {
+    setApproachLaneShift(districtIds.length > 0);
+    return () => setApproachLaneShift(false);
+  }, [districtIds]);
+  // Phase 3 can set locked. Every district on screen is open in this phase.
+  const shoreLayout = useMemo(
+    () =>
+      shoreWalkLayout(
+        (shoreClear ? districtIds : []).map((id) => ({
+          id,
+          locked: false,
+        })),
+        level
+      ),
+    [districtIds, shoreClear, level]
+  );
+  const shorePose =
+    shoreClear && districtIds.length > 0
+      ? shoreOverviewPose(legendaryCompanionIds.length > 0)
+      : null;
+  shoreFrameRef.current = shorePose;
+  const frameSamplesRef = useRef<number[]>([]);
+  const wakeWalkRef = useRef<() => void>(() => {});
+  const resetWalkKnobRef = useRef<() => void>(() => {});
+  const [walking, setWalking] = useState(false);
+  const walkWorld = useMemo(() => {
+    const placed = new Map(
+      (builderPlacements ?? []).map((placement) => [placement.itemId, placement])
+    );
+    const landmarks = ISLAND_MILESTONES.filter(
+      (milestone) =>
+        level >= milestone.level &&
+        LANDMARK_FOOTPRINTS[milestone.id] &&
+        LANDMARK_POSITIONS[milestone.id]
+    ).map((milestone) => {
+      const spot = placed.get(milestone.id);
+      const fallback = LANDMARK_POSITIONS[milestone.id];
+      return {
+        id: milestone.id,
+        x: spot ? spot.transform.x : fallback[0],
+        z: spot ? spot.transform.z : fallback[2],
+        scale: spot?.transform.scale ?? 1,
+      };
+    });
+    const obstacles = obstaclesForLandmarks(landmarks);
+    const extras = [
+      DAILY_QUEST_STATION_BLOCKER,
+      ...decorationPlacements.map((decor) => ({
+        id: decor.placementId,
+        x: decor.transform.x,
+        z: decor.transform.z,
+        radius: decorationGroundRadius(decor.itemId, decor.transform.scale),
+      })),
+      ...placedKeepsakes.map((keepsake) => ({
+        id: keepsake.key,
+        x: keepsake.transform.x,
+        z: keepsake.transform.z,
+        radius: 0.5 * Math.max(0.2, keepsake.transform.scale || 1),
+      })),
+    ].filter(
+      (item) =>
+        Number.isFinite(item.x) &&
+        Number.isFinite(item.z) &&
+        Number.isFinite(item.radius) &&
+        item.radius > 0
+    );
+    const laneFree = blockersOutsideLanes(
+      [...obstacles.blockers, ...extras],
+      shoreLayout.bridges.length > 0 ? shoreLayout.bridges : []
+    );
+    return makeWalkWorld(
+      [...laneFree, ...shoreLayout.blockers],
+      obstacles.solids,
+      shoreLayout.bridges,
+      [HOME_PAD, ...shoreLayout.pads]
+    );
+  }, [builderPlacements, decorationPlacements, level, placedKeepsakes, shoreLayout]);
+  walkWorldRef.current = walkWorld;
+
+  const wakeWalk = useCallback(() => {
+    wakeWalkRef.current();
+  }, []);
+
+  const stopWalk = useCallback(() => {
+    const control = walkRef.current;
+    if (control.mode === "off" || control.mode === "exit") {
+      setWalking(false);
+      return;
+    }
+    resetView();
+    control.mode = "exit";
+    control.blend = 0;
+    control.ownsCamera = true;
+    control.moving = true;
+    noteWalkActivity(control);
+    clearWalkStick(control);
+    setWalking(false);
+    wakeWalkRef.current();
+  }, [resetView]);
+
+  const startWalk = useCallback(() => {
+    if (builderEditing || visitingShore) return;
+    const control = walkRef.current;
+    control.mode = "enter";
+    control.blend = 0;
+    control.ownsCamera = true;
+    control.moving = true;
+    noteWalkActivity(control);
+    setWalking(true);
+    wakeWalkRef.current();
+  }, [builderEditing, visitingShore]);
+
+  useEffect(() => {
+    if (!builderEditing && !visitingShore) return;
+    const control = walkRef.current;
+    if (control.mode === "off") return;
+    control.mode = "off";
+    control.ownsCamera = false;
+    control.moving = false;
+    control.activity = "ambient";
+    clearWalkStick(control);
+    control.snap += 1;
+    setWalking(false);
+    wakeWalkRef.current();
+  }, [builderEditing, visitingShore]);
+
+  useEffect(
+    () => () => {
+      const control = walkRef.current;
+      control.mode = "off";
+      control.ownsCamera = false;
+      control.activity = "ambient";
+      clearWalkStick(control);
+      resetWalkKnobRef.current();
+    },
+    []
+  );
+
+  useEffect(() => {
+    const control = walkRef.current;
+    if (sceneActive) {
+      control.inputEnabled = true;
+      if (control.mode === "enter" || control.mode === "exit") {
+        control.moving = true;
+        noteWalkActivity(control);
+        wakeWalkRef.current();
+      } else if (control.mode === "off" && control.activity === "idle") {
+        control.activity = "ambient";
+        wakeWalkRef.current();
+      }
+      return;
+    }
+    // A lost touch while the tab blurs or the app backgrounds must not
+    // keep the stick deflected. Idle also parks the frame driver.
+    control.inputEnabled = false;
+    clearWalkStick(control);
+    control.moving = false;
+    resetWalkKnobRef.current();
+    control.activity = control.mode === "off" ? "ambient" : "idle";
+  }, [sceneActive]);
+
   const wasAtShore=useRef(false);
   const focusIndex=focusedDistrict?districtIds.indexOf(focusedDistrict):-1;
   const shoreTarget=DISTRICT_SHORE_X+(focusIndex<0?(districtIds.length-1)/2-1:focusIndex-1)*4;
@@ -14468,10 +14324,25 @@ export default function NovaIsland3DScene({
   const portraitFit = viewportWidth > 0 ? Math.max(1, height / viewportWidth) : 1;
   const shoreDistance = focusIndex < 0 ? Math.min(28, overviewDistance * portraitFit) : 7.8;
   useEffect(()=>{
-    if(visitingShore && shoreClear){focusPosition([shoreTarget,0,0],shoreDistance);}
+    if(visitingShore && shoreClear){focusPosition([shoreTarget,SHORE_LIFT,0],shoreDistance);}
     else if(wasAtShore.current){resetView();}
     wasAtShore.current=visitingShore && shoreClear;
   },[visitingShore,shoreClear,shoreTarget,shoreDistance,focusPosition,resetView]);
+
+  const shorePoseKey = shorePose
+    ? `${shorePose.distance}:${shorePose.azimuth}:${districtIds.length}`
+    : "";
+  useEffect(() => {
+    const pose = shoreFrameRef.current;
+    if (!pose || visitingShore || builderEditing) return;
+    if (walkRef.current.ownsCamera) return;
+    const controls = controlsRef.current;
+    controls.desiredTarget = [pose.targetX, pose.targetY, pose.targetZ];
+    controls.desiredDistance = pose.distance;
+    controls.desiredAzimuth = pose.azimuth;
+    controls.desiredPolar = pose.polar;
+    velocityRef.current = { azimuth: 0, polar: 0 };
+  }, [shorePoseKey, visitingShore, builderEditing]);
 
   const selectMilestone =
     useCallback(
@@ -14696,6 +14567,15 @@ const selectLegendary =
     []
   );
 
+  useEffect(() => {
+    if (focused) return;
+    if (builderMoveFrameRef.current !== null) {
+      cancelAnimationFrame(builderMoveFrameRef.current);
+      builderMoveFrameRef.current = null;
+    }
+    pendingBuilderMoveRef.current = null;
+  }, [focused]);
+
   const startBuilderDrag =
     useCallback(
       (milestoneId: string) => {
@@ -14751,6 +14631,9 @@ const selectLegendary =
               event,
               gesture
             ) => {
+              if (walkRef.current.ownsCamera || walkRef.current.claimed) {
+                return false;
+              }
               const touches =
                 event.nativeEvent
                   .touches;
@@ -14772,6 +14655,9 @@ const selectLegendary =
               event,
               gesture
             ) => {
+              if (walkRef.current.ownsCamera || walkRef.current.claimed) {
+                return false;
+              }
               const touches =
                 event.nativeEvent
                   .touches;
@@ -14881,8 +14767,9 @@ const selectLegendary =
 
                 if (pinch > 0 && s.pinchDistance > 0) {
                   const ratio = pinch / s.pinchDistance;
+                  const maxDistance = shoreFrameRef.current ? 150 : 90;
                   controlsRef.current.desiredDistance =
-                    clamp(s.distance / Math.pow(ratio, 0.82), 6.5, 90);
+                    clamp(s.distance / Math.pow(ratio, 0.82), 6.5, maxDistance);
                 }
 
                 velocityRef.current = { azimuth: 0, polar: 0 };
@@ -15189,8 +15076,29 @@ const selectLegendary =
         }
       />
 
+      {/*
+        * Drop the GL view when this screen is covered or the tab is left.
+        * Pausing the frame loop is not enough: the context stays allocated
+        * and phones run out of GPU memory. Stop frames first, then remove
+        * the view, and wait before creating another one.
+        * Backgrounding keeps the view so returning does not rebuild the island.
+        */}
+      {glMounted ? (
       <Canvas
-        frameloop={sceneActive ? "demand" : "never"}
+        releasing={!focused || glStopping}
+        onCreated={(state) => {
+          const renderer = state.gl as {
+            getContext?: () => { endFrameEXP?: () => void };
+          };
+          const context = renderer.getContext?.();
+          const endFrame = context?.endFrameEXP;
+          if (!context || typeof endFrame !== "function") return;
+          context.endFrameEXP = () => {
+            if (glCancelled.current) return;
+            endFrame.call(context);
+          };
+        }}
+        frameloop={sceneActive && !glStopping ? "demand" : "never"}
         onPointerMissed={() => {
           if (builderEditing) {
             selectMilestone(
@@ -15222,8 +15130,14 @@ const selectLegendary =
           ],
         }}
       >
-        {sceneActive && <IslandFrameDriver />}
-        {districtIds.length>0 && <ShoreClearance revision={[level,builderPlacements,decorationPlacements,placedKeepsakes,districtIds,legendaryCompanionIds,builderEditing]} onResult={setShoreClear}><DistrictShore ids={districtIds} level={level} activity={visitingShore&&residentMotion} celebrate={visitingShore&&construction} onExplore={visitingShore?onDistrictPress:undefined}/></ShoreClearance>}
+        {sceneActive && !glStopping && (
+          <IslandFrameDriver
+            controlRef={walkRef}
+            samplesRef={frameSamplesRef}
+            wakeRef={wakeWalkRef}
+          />
+        )}
+        {districtIds.length>0 && <ShoreClearance revision={[level,builderPlacements,decorationPlacements,placedKeepsakes,districtIds,legendaryCompanionIds,builderEditing]} onResult={setShoreClear}><DistrictShore ids={districtIds} level={level} activity={visitingShore&&residentMotion} celebrate={visitingShore&&construction} onExplore={visitingShore?onDistrictPress:undefined}/><IslandShoreBridges decks={shoreLayout.decks}/></ShoreClearance>}
         <IslandWorld
           reduceResidentMotion={reduceResidentMotion}
           level={level}
@@ -15285,6 +15199,7 @@ const selectLegendary =
           legendaryCompanionIds={
             legendaryCompanionIds
           }
+          shieldCharges={shieldCharges}
           builderPlacements={
             builderPlacements
           }
@@ -15312,34 +15227,14 @@ const selectLegendary =
           velocityRef={
             velocityRef
           }
-          onNovaProject={
-            updateNovaOverlay
-          }
+          walkRef={walkRef}
+          walkWorldRef={walkWorldRef}
+          fogNear={shorePose ? shorePose.fogNear : 40}
+          fogFar={shorePose ? shorePose.fogFar : 110}
+          cameraFar={shorePose ? shorePose.far : 100}
         />
       </Canvas>
-
-      {/*
-       * Only Nova's transparent artwork is a native overlay. Its position and
-       * scale come from a real anchor above the 3D pedestal inside the Canvas,
-       * so it follows orbit, tilt, zoom, focus, and Island rotation.
-       */}
-      <View
-        ref={novaOverlayRef}
-        pointerEvents="none"
-        style={
-          styles.novaResidentWrap
-        }
-      >
-        <Image
-          source={
-            NOVA_ISLAND_MASCOT_ART
-          }
-          style={
-            styles.novaResidentImage
-          }
-          resizeMode="contain"
-        />
-      </View>
+      ) : null}
 
       <View
         pointerEvents="box-none"
@@ -15395,7 +15290,17 @@ const selectLegendary =
         </View>
 
         <Pressable
-          onPress={visitingShore&&shoreClear?()=>focusPosition([shoreTarget,0,0],shoreDistance):resetView}
+          onPress={() => {
+            if (walkRef.current.mode !== "off") {
+              stopWalk();
+              return;
+            }
+            if (visitingShore && shoreClear) {
+              focusPosition([shoreTarget, 0, 0], shoreDistance);
+            } else {
+              resetView();
+            }
+          }}
           style={({ pressed }) => [
             styles.resetButton,
             {
@@ -15419,6 +15324,46 @@ const selectLegendary =
           </Text>
         </Pressable>
 
+        {!builderEditing && !visitingShore ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              walking
+                ? "Return to the island overview"
+                : "Walk around the island at eye level"
+            }
+            onPress={() => {
+              if (walking || walkRef.current.mode !== "off") stopWalk();
+              else startWalk();
+            }}
+            style={({ pressed }) => [
+              styles.walkButton,
+              { opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Ionicons
+              name={walking ? "eye-outline" : "walk-outline"}
+              color="#e0f2fe"
+              size={18}
+            />
+            <Text style={styles.resetText}>
+              {walking ? "Overview" : "Walk"}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {walking ? (
+          <View style={styles.joystickDock}>
+            <WalkJoystick
+              controlRef={walkRef}
+              wake={wakeWalk}
+              resetRef={resetWalkKnobRef}
+            />
+          </View>
+        ) : null}
+
+        <IslandWalkFps samplesRef={frameSamplesRef} />
+
         {visitingShore && shoreClear && <View style={{position:"absolute",top:90,right:8,gap:3}}>
           {(["Turn view","Zoom closer","Zoom out"] as const).map(label=><Pressable key={label}
             accessibilityRole="button" onPress={()=>{
@@ -15431,9 +15376,10 @@ const selectLegendary =
         </View>}
         <View
           pointerEvents="none"
-          style={
-            styles.selectedCard
-          }
+          style={[
+            styles.selectedCard,
+            walking ? { opacity: 0 } : null,
+          ]}
         >
           <View
             style={
@@ -15479,14 +15425,39 @@ const selectLegendary =
             }
           >
             {visitingShore?(shoreClear?districtIds.map(id=>districts[id].name).join(" · "):"This space is occupied. Your Island layout has been preserved."):selectedLore}
+            {selectedLegendary?.id === "axolotlOracle" && shieldCharges === 1 ? " The reflection pool is lit: the shield is charged." : ""}
+            {selectedLegendary?.id === "axolotlOracle" && shieldCharges === 0 ? " The reflection pool is still: the shield is spent." : ""}
+            {level >= HABITAT_LEVEL && (selectedMilestone.id === "companion_habitat" || selectedDiscovery?.kind === "resident")
+              ? " " + (habitatComment({
+                  islandLevel: level,
+                  milestoneTitle: selectedMilestone.title,
+                  districtName: districtIds[0] ? districts[districtIds[0]].name : null,
+                  residentTitle: selectedDiscovery?.kind === "resident" ? selectedDiscovery.title : null,
+                }) || "")
+              : ""}
           </Text>
+          {selectedLegendary && LEGENDARY_VISITS[selectedLegendary.id] ? (
+            <Pressable accessibilityRole="button" onPress={() => router.push(LEGENDARY_VISITS[selectedLegendary.id].href as never)} style={{ marginTop: 8 }}>
+              <Text style={{ color: selectedLegendary.accent, fontWeight: "700" }}>{LEGENDARY_VISITS[selectedLegendary.id].label}</Text>
+            </Pressable>
+          ) : null}
+          {level >= HABITAT_LEVEL && (selectedMilestone.id === "companion_habitat" || selectedDiscovery?.kind === "resident") ? (
+            <View style={{ marginTop: 8, gap: 6 }}>
+              {HABITAT_WALKS.map((walk) => (
+                <Pressable key={walk.id} accessibilityRole="button" onPress={() => router.push(walk.href as never)}>
+                  <Text style={{ color: "#d7ecff", fontWeight: "700" }}>{walk.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
         </View>
 
         <View
           pointerEvents="none"
-          style={
-            styles.hint
-          }
+          style={[
+            styles.hint,
+            walking ? styles.hintWhileWalking : null,
+          ]}
         >
           <Ionicons
             name="hand-left-outline"
@@ -15498,7 +15469,11 @@ const selectLegendary =
               styles.hintText
             }
           >
-            {visitingShore?"Drag to pan · Two fingers to rotate or zoom · Tap to focus":"Drag to pan · Pinch to zoom · Tap to explore"}
+            {walking
+              ? "Slide up to walk · Slide sideways to turn · Overview brings the full island back"
+              : visitingShore
+              ? "Drag to pan · Two fingers to rotate or zoom · Tap to focus"
+              : "Drag to pan · Pinch to zoom · Tap to explore"}
           </Text>
         </View>
       </View>
@@ -15513,21 +15488,6 @@ const styles =
       overflow: "hidden",
       backgroundColor:
         "#07152f",
-    },
-    novaResidentWrap: {
-      position: "absolute",
-      left: 0,
-      top: 0,
-      width:
-        NOVA_SPRITE_BASE_WIDTH,
-      height:
-        NOVA_SPRITE_BASE_HEIGHT,
-      opacity: 0,
-      zIndex: 4,
-    },
-    novaResidentImage: {
-      width: "100%",
-      height: "100%",
     },
     topRow: {
       position: "absolute",
@@ -15594,6 +15554,29 @@ const styles =
       color: "#e0f2fe",
       fontSize: 10,
       fontWeight: "800",
+    },
+    walkButton: {
+      position: "absolute",
+      top: 98,
+      right: 12,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      minHeight: 38,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: "rgba(246,214,111,0.55)",
+      backgroundColor: "rgba(2,6,23,0.72)",
+      paddingHorizontal: 10,
+    },
+    joystickDock: {
+      position: "absolute",
+      left: 12,
+      bottom: 16,
+    },
+    hintWhileWalking: {
+      left: 142,
+      right: 12,
     },
     selectedCard: {
       position: "absolute",

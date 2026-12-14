@@ -16,6 +16,10 @@ import {
   preferSavedUsername,
   usernameForNewAccount,
 } from "../app/_lib/profileIdentity";
+import {
+  USERNAME_REJECTED_MESSAGE,
+  isUsernameAllowed,
+} from "../app/_lib/usernameFilter";
 
 type LocalUserProfile = {
   id: string;
@@ -151,7 +155,10 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
       // 2) If there's no row yet, seed one so the backend has something real
       if (!rowData) {
-        const seededUsername = normalizeUsername(metaUsername);
+        const requestedUsername = normalizeUsername(metaUsername);
+        const seededUsername = isUsernameAllowed(requestedUsername)
+          ? requestedUsername
+          : "Student";
         const seededEmail = authEmail;
 
         const seedRow: any = {
@@ -416,6 +423,18 @@ export function UserProvider({ children }: { children: ReactNode }) {
         null;
 
       usernameNormalized = normalizeUsername(rawCandidate);
+
+      const savedName =
+        profile?.username || profile?.name || profile?.displayName || null;
+      if (
+        usernameNormalized &&
+        usernameNormalized !== String(savedName || "").trim() &&
+        !isUsernameAllowed(usernameNormalized)
+      ) {
+        const rejected = new Error(USERNAME_REJECTED_MESSAGE);
+        (rejected as any).code = "USERNAME_NOT_ALLOWED";
+        throw rejected;
+      }
 
       if (supabaseUserId && usernameNormalized) {
         try {

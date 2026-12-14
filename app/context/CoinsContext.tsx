@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
+import { batchProfileRead } from "../_lib/profileReadBatch";
 import { useUser } from "./UserContext";
 import { withStorageLock } from "../../features/storage/withStorageLock";
 import { GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, withGuestCredit, writeGuestWallet } from "../_lib/guestWallet";
@@ -144,7 +145,8 @@ export function CoinsProvider({
       // Never accept or upload device balances for registered accounts.
       // Keep old cache keys untouched for later reconciliation.
       if (ownerId) {
-        const { data, error } = await supabase.from("profiles").select("id, coins").eq("id", ownerId).maybeSingle();
+        const { data, error } = await batchProfileRead(ownerId, "id, coins", select =>
+          supabase.from("profiles").select(select).eq("id", ownerId).maybeSingle());
         if (error || !data?.id) throw error ?? new Error("Wallet profile not ready");
         return normalizeCoinValue(data.coins);
       }

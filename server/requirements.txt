@@ -2,7 +2,10 @@ flask
 flask-cors
 requests
 python-dotenv
-openai
+# 3.66.0 is what an unpinned install resolves to on Render. Transcription
+# passes file=(filename, bytes, content_type). This release rejects any other
+# file-like object before the request is sent.
+openai==3.66.0
 gunicorn
 stripe
 app-store-server-library>=3.0.0,<4.0.0

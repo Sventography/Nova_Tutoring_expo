@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback } from "react";
 import { View, Text, Pressable, StyleSheet, FlatList } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
@@ -8,9 +8,30 @@ const CYAN = "#00E5FF";
 const BLUE = "#0B2239";
 const BLACK = "#000";
 
+const TopicRow = React.memo(function TopicRow({
+  item,
+  onOpen,
+}: {
+  item: { id: string; title: string; count: number };
+  onOpen: (id: string, title: string) => void;
+}) {
+  return (
+    <Pressable
+      style={S.item}
+      onPress={() => onOpen(item.id, item.title)}
+    >
+      <Text style={S.itemTitle}>{item.title}</Text>
+      <Text style={S.itemMeta}>{item.count} cards</Text>
+    </Pressable>
+  );
+});
+
 export default function QuizTopics() {
   const router = useRouter();
   const topics = getTopics(); // [{id,title,count}]
+  const openTopic = useCallback((id: string, title: string) => {
+    router.push({ pathname: "/quiz/[topic]", params: { id, title } });
+  }, [router]);
 
   return (
     <LinearGradient colors={[BLACK, BLUE]} style={{flex:1}}>
@@ -27,16 +48,11 @@ export default function QuizTopics() {
         <FlatList
           data={topics}
           keyExtractor={(t) => t.id}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
           renderItem={({ item }) => (
-            <Pressable
-              style={S.item}
-              onPress={() =>
-                router.push({ pathname: "/quiz/[topic]", params: { id: item.id, title: item.title } })
-              }
-            >
-              <Text style={S.itemTitle}>{item.title}</Text>
-              <Text style={S.itemMeta}>{item.count} cards</Text>
-            </Pressable>
+            <TopicRow item={item} onOpen={openTopic} />
           )}
           ItemSeparatorComponent={() => <View style={{height:10}} />}
           ListEmptyComponent={<Text style={S.itemMeta}>No topics found.</Text>}

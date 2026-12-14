@@ -12,6 +12,8 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 
 import {
   getFocusMistakesForTopic,
@@ -78,6 +80,7 @@ export default function FocusPracticeSessionScreen() {
 }
 function PracticeSession({ owner }: { owner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     topicId?: string;
     title?: string;
@@ -221,11 +224,16 @@ function PracticeSession({ owner }: { owner: string | null }) {
       style={styles.page}
     >
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingTop: topSafePadding(insets.top, 18) }]}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} style={styles.back}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to focus practice"
+            onPress={() => router.canGoBack() ? router.back() : router.replace("/focus-practice")}
+            style={styles.back}
+          >
             <Ionicons name="chevron-back" size={20} color="#67e8f9" />
           </Pressable>
           <View style={{ flex: 1 }}>
@@ -373,7 +381,6 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: "#020617" },
   content: {
     paddingHorizontal: 18,
-    paddingTop: 62,
     paddingBottom: 44,
     gap: 16,
   },
@@ -383,8 +390,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   back: {
-    width: 42,
-    height: 42,
+    width: BACK_TAP_TARGET,
+    height: BACK_TAP_TARGET,
     borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",

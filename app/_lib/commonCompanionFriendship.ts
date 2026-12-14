@@ -87,7 +87,10 @@ export type CompanionActivityKey =
   | "coins_earned"
   | "relax"
   | "island_level_up"
-  | "daily_login";
+  | "daily_login"
+  | "daily_quest"
+  | "expedition"
+  | "adventure";
 
 export type CompanionDialogueSet = {
   tap: string[];
