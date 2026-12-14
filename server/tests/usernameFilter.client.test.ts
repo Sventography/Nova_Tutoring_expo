@@ -64,6 +64,14 @@ const attacks = [
   "n!qqa",
   "xniqqa",
   "nikka1",
+  "niqq",
+  "nikk",
+  "n1qq",
+  "n1kk",
+  "n!qq",
+  "n!kk",
+  "xniqq",
+  "xnikk",
   "crapheller",
   "scraphoe",
 ];
@@ -124,6 +132,10 @@ test("allowlisted real names and innocent words pass", () => {
     "Nickers",
     "Knickers",
     "Nikaniki",
+    "snicker",
+    "snickers",
+    "snickered",
+    "snickering",
     "Kuntz",
     "Nigam",
     "titan",
@@ -184,12 +196,14 @@ test("nika names pass and the slur spellings still fail", () => {
     "Monika", "Veronika", "Danika", "Annika", "Anika", "Nika", "Nikita",
     "Nikki", "Jessika", "Dominika", "Angelika", "Nickerson", "Nickers",
     "Knickers", "Nikaniki",
+    "snicker", "snickers", "snickered", "snickering",
   ]) {
     assert.equal(isUsernameAllowed(name), true, name);
   }
   for (const name of [
     "niqqa", "nikka", "niqqer", "nikker", "n1qqa", "n1kka", "n1qq3r",
     "n1kk3r", "n!qqa", "xniqqa", "nikka1", "monikanikka",
+    "niqq", "nikk", "n1qq", "n1kk", "n!kk", "xnikk", "snickernikka",
   ]) {
     assert.equal(isUsernameAllowed(name), false, name);
   }

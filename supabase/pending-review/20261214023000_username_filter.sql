@@ -1351,6 +1351,8 @@ declare
     'niker',
     'niqaz',
     'nikaz',
+    'niqq',
+    'nikk',
     'secks',
     'pedo',
     'paedo',
@@ -1742,7 +1744,11 @@ declare
     'nickerson',
     'nickers',
     'knickers',
-    'nikaniki'
+    'nikaniki',
+    'snicker',
+    'snickers',
+    'snickered',
+    'snickering'
   ]::text[];
   staff text[] := array[
     'admin',
@@ -1765,8 +1771,11 @@ declare
   extra text;
   allow_starts integer[];
   allow_ends integer[];
+  allow_keys integer[];
   block_starts integer[];
   block_ends integer[];
+  block_keys integer[];
+  span_key integer;
   tight_allow_starts integer[];
   tight_allow_ends integer[];
   tight_block_starts integer[];
@@ -1839,28 +1848,35 @@ begin
 
     allow_starts := array[]::integer[];
     allow_ends := array[]::integer[];
+    allow_keys := array[]::integer[];
     block_starts := array[]::integer[];
     block_ends := array[]::integer[];
+    block_keys := array[]::integer[];
+    span_key := 0;
     foreach term in array allow_list loop
       if term = any(blocked) then
         continue;
       end if;
       pattern := public.username_filter_pattern(term, term = 'nikaniki');
       if pattern <> '' then
+        span_key := span_key + 1;
         for span_start, span_end in
           select start_at, end_at from public.username_filter_spans(candidate, pattern)
         loop
           allow_starts := array_append(allow_starts, span_start);
           allow_ends := array_append(allow_ends, span_end);
+          allow_keys := array_append(allow_keys, span_key);
         end loop;
       end if;
       pattern := public.username_filter_pattern_ck(term, term = 'nikaniki');
       if pattern <> '' then
+        span_key := span_key + 1;
         for span_start, span_end in
           select start_at, end_at from public.username_filter_spans(candidate, pattern)
         loop
           allow_starts := array_append(allow_starts, span_start);
           allow_ends := array_append(allow_ends, span_end);
+          allow_keys := array_append(allow_keys, span_key);
         end loop;
       end if;
     end loop;
@@ -1868,20 +1884,24 @@ begin
     foreach term in array blocked loop
       pattern := public.username_filter_pattern(term);
       if pattern <> '' then
+        span_key := span_key + 1;
         for span_start, span_end in
           select start_at, end_at from public.username_filter_spans(candidate, pattern)
         loop
           block_starts := array_append(block_starts, span_start);
           block_ends := array_append(block_ends, span_end);
+          block_keys := array_append(block_keys, span_key);
         end loop;
       end if;
       pattern := public.username_filter_pattern_ck(term);
       if pattern <> '' then
+        span_key := span_key + 1;
         for span_start, span_end in
           select start_at, end_at from public.username_filter_spans(candidate, pattern)
         loop
           block_starts := array_append(block_starts, span_start);
           block_ends := array_append(block_ends, span_end);
+          block_keys := array_append(block_keys, span_key);
         end loop;
       end if;
     end loop;
@@ -1896,6 +1916,7 @@ begin
       keep_span := true;
       for j in 1..coalesce(array_length(allow_starts, 1), 0) loop
         if i <> j
+           and allow_keys[i] = allow_keys[j]
            and allow_starts[i] <= allow_starts[j]
            and allow_ends[j] <= allow_ends[i]
            and (allow_starts[i] <> allow_starts[j] or allow_ends[i] <> allow_ends[j]) then
@@ -1915,6 +1936,7 @@ begin
       keep_span := true;
       for j in 1..coalesce(array_length(block_starts, 1), 0) loop
         if i <> j
+           and block_keys[i] = block_keys[j]
            and block_starts[i] <= block_starts[j]
            and block_ends[j] <= block_ends[i]
            and (block_starts[i] <> block_starts[j] or block_ends[i] <> block_ends[j]) then

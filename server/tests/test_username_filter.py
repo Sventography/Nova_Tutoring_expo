@@ -77,6 +77,14 @@ ATTACKS = [
     "n!qqa",
     "xniqqa",
     "nikka1",
+    "niqq",
+    "nikk",
+    "n1qq",
+    "n1kk",
+    "n!qq",
+    "n!kk",
+    "xniqq",
+    "xnikk",
     "crapheller",
     "scraphoe",
 ]
@@ -129,6 +137,10 @@ ALLOW = [
     "Nickers",
     "Knickers",
     "Nikaniki",
+    "snicker",
+    "snickers",
+    "snickered",
+    "snickering",
     "Kuntz",
     "Nigam",
     "titan",
@@ -218,11 +230,13 @@ class UsernameFilterTests(unittest.TestCase):
             "Monika", "Veronika", "Danika", "Annika", "Anika", "Nika", "Nikita",
             "Nikki", "Jessika", "Dominika", "Angelika", "Nickerson", "Nickers",
             "Knickers", "Nikaniki",
+            "snicker", "snickers", "snickered", "snickering",
         ):
             self.assertTrue(is_username_allowed(name), name)
         for name in (
             "niqqa", "nikka", "niqqer", "nikker", "n1qqa", "n1kka", "n1qq3r",
             "n1kk3r", "n!qqa", "xniqqa", "nikka1", "monikanikka",
+            "niqq", "nikk", "n1qq", "n1kk", "n!kk", "xnikk", "snickernikka",
         ):
             self.assertFalse(is_username_allowed(name), name)
 
