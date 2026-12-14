@@ -68,7 +68,6 @@ ATTACKS = [
     "niqqer",
     "nikker",
     "niqa",
-    "nika",
     "niqaz",
     "nikaz",
     "n1qqa",
@@ -115,6 +114,21 @@ ALLOW = [
     "graphic",
     "alphabet",
     "saphire",
+    "Monika",
+    "Veronika",
+    "Danika",
+    "Annika",
+    "Anika",
+    "Nika",
+    "Nikita",
+    "Nikki",
+    "Jessika",
+    "Dominika",
+    "Angelika",
+    "Nickerson",
+    "Nickers",
+    "Knickers",
+    "Nikaniki",
     "Kuntz",
     "Nigam",
     "titan",
@@ -194,8 +208,21 @@ class UsernameFilterTests(unittest.TestCase):
 
     def test_nword_q_and_k_spellings_are_blocked(self):
         for name in (
-            "niqqa", "nikka", "niqqer", "nikker", "niqa", "nika", "niqaz", "nikaz",
+            "niqqa", "nikka", "niqqer", "nikker", "niqa", "niqaz", "nikaz",
             "n1qqa", "n1kka", "n1qq3r", "n1kk3r", "n!qqa", "xniqqa", "nikka1",
+        ):
+            self.assertFalse(is_username_allowed(name), name)
+
+    def test_nika_names_pass_and_slur_spellings_still_fail(self):
+        for name in (
+            "Monika", "Veronika", "Danika", "Annika", "Anika", "Nika", "Nikita",
+            "Nikki", "Jessika", "Dominika", "Angelika", "Nickerson", "Nickers",
+            "Knickers", "Nikaniki",
+        ):
+            self.assertTrue(is_username_allowed(name), name)
+        for name in (
+            "niqqa", "nikka", "niqqer", "nikker", "n1qqa", "n1kka", "n1qq3r",
+            "n1kk3r", "n!qqa", "xniqqa", "nikka1", "monikanikka",
         ):
             self.assertFalse(is_username_allowed(name), name)
 

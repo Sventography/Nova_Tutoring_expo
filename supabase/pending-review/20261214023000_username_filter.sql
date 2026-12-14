@@ -847,7 +847,7 @@ as $fn$
   select replace(replace(replace(public.username_filter_tokens(coalesce(raw, '')), '~', ''), '^', ''), '*', '');
 $fn$;
 
-create or replace function public.username_filter_pattern(term text)
+create or replace function public.username_filter_pattern(term text, exact boolean default false)
 returns text
 language plpgsql
 immutable
@@ -858,6 +858,7 @@ declare
   norm text;
   i integer := 1;
   j integer;
+  count integer;
   out text := '';
 begin
   -- Length is fixed before ck→k so "fck" is kept instead of shrinking to "fk".
@@ -870,14 +871,19 @@ begin
     while j < char_length(norm) and substr(norm, j + 1, 1) = substr(norm, i, 1) loop
       j := j + 1;
     end loop;
-    out := out || substr(norm, i, 1) || '{' || (j - i + 1) || ',}?';
+    count := j - i + 1;
+    if exact then
+      out := out || substr(norm, i, 1) || '{' || count || '}';
+    else
+      out := out || substr(norm, i, 1) || '{' || count || ',}?';
+    end if;
     i := j + 1;
   end loop;
   return out;
 end;
 $fn$;
 
-create or replace function public.username_filter_pattern_ck(term text)
+create or replace function public.username_filter_pattern_ck(term text, exact boolean default false)
 returns text
 language plpgsql
 immutable
@@ -888,6 +894,7 @@ declare
   norm text;
   i integer := 1;
   j integer;
+  count integer;
   out text := '';
 begin
   if char_length(public.username_filter_letters(term)) < 3 then
@@ -902,7 +909,12 @@ begin
     while j < char_length(norm) and substr(norm, j + 1, 1) = substr(norm, i, 1) loop
       j := j + 1;
     end loop;
-    out := out || substr(norm, i, 1) || '{' || (j - i + 1) || ',}?';
+    count := j - i + 1;
+    if exact then
+      out := out || substr(norm, i, 1) || '{' || count || '}';
+    else
+      out := out || substr(norm, i, 1) || '{' || count || ',}?';
+    end if;
     i := j + 1;
   end loop;
   return out;
@@ -1715,7 +1727,22 @@ declare
     'mazzone',
     'lazzaro',
     'nigam',
-    'tsunigami'
+    'tsunigami',
+    'monika',
+    'veronika',
+    'danika',
+    'annika',
+    'anika',
+    'nika',
+    'nikita',
+    'nikki',
+    'jessika',
+    'dominika',
+    'angelika',
+    'nickerson',
+    'nickers',
+    'knickers',
+    'nikaniki'
   ]::text[];
   staff text[] := array[
     'admin',
@@ -1798,6 +1825,9 @@ begin
 
   for candidate in select public.username_filter_candidates(raw_name) loop
     candidate := public.username_filter_boundary(candidate, blocked);
+    if candidate = any(allow_list) and candidate = any(blocked) then
+      continue;
+    end if;
     collapsed := public.username_filter_collapse(candidate);
     foreach staff_name in array staff loop
       if char_length(staff_name) >= 4 and collapsed = public.username_filter_collapse(
@@ -1812,7 +1842,10 @@ begin
     block_starts := array[]::integer[];
     block_ends := array[]::integer[];
     foreach term in array allow_list loop
-      pattern := public.username_filter_pattern(term);
+      if term = any(blocked) then
+        continue;
+      end if;
+      pattern := public.username_filter_pattern(term, term = 'nikaniki');
       if pattern <> '' then
         for span_start, span_end in
           select start_at, end_at from public.username_filter_spans(candidate, pattern)
@@ -1821,7 +1854,7 @@ begin
           allow_ends := array_append(allow_ends, span_end);
         end loop;
       end if;
-      pattern := public.username_filter_pattern_ck(term);
+      pattern := public.username_filter_pattern_ck(term, term = 'nikaniki');
       if pattern <> '' then
         for span_start, span_end in
           select start_at, end_at from public.username_filter_spans(candidate, pattern)

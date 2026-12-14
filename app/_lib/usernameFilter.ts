@@ -135,13 +135,15 @@ function collapse(text: string): string {
   return text.replace(/(.)\1+/g, "$1");
 }
 
-function runPattern(text: string): RegExp {
+function runPattern(text: string, exact = false): RegExp {
   let source = "";
   let index = 0;
   while (index < text.length) {
     let end = index + 1;
     while (end < text.length && text[end] === text[index]) end += 1;
-    source += `${text[index].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}{${end - index},}?`;
+    const count = end - index;
+    const quantifier = exact ? `{${count}}` : `{${count},}?`;
+    source += `${text[index].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${quantifier}`;
     index = end;
   }
   return new RegExp(source);
@@ -436,7 +438,16 @@ function staffMatch(name: string, selected: readonly string[]): string | null {
   return null;
 }
 
-function compileTerms(terms: readonly string[]): Array<[string, RegExp]> {
+function normalizedForms(term: string): string[] {
+  const letters = lettersOnly(term);
+  if (letters.length < 3) return [];
+  const forms = [phOnly(letters)];
+  const folded = ckOnly(forms[0]);
+  if (folded.length >= 3 && folded !== forms[0]) forms.push(folded);
+  return forms.filter((form) => form.length >= 3);
+}
+
+function compileTerms(terms: readonly string[], exactTerms?: ReadonlySet<string>): Array<[string, RegExp]> {
   const compiled: Array<[string, RegExp]> = [];
   const seen = new Set<string>();
   for (const raw of terms) {
@@ -450,15 +461,22 @@ function compileTerms(terms: readonly string[]): Array<[string, RegExp]> {
     for (const normalized of forms) {
       if (normalized.length < 3 || seen.has(normalized)) continue;
       seen.add(normalized);
-      compiled.push([term, runPattern(normalized)]);
+      compiled.push([term, runPattern(normalized, exactTerms?.has(term) ?? false)]);
     }
   }
   compiled.sort((a, b) => b[0].length - a[0].length || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   return compiled;
 }
 
+const BLOCKED_FORMS = new Set(WORDS.blocked.flatMap((term) => normalizedForms(term)));
+const EXACT_ALLOW = new Set(
+  WORDS.allow.flatMap((term) => normalizedForms(term)).filter((form) => BLOCKED_FORMS.has(form)),
+);
 const BLOCKED = compileTerms(WORDS.blocked);
-const ALLOW = compileTerms(WORDS.allow);
+const ALLOW = compileTerms(
+  WORDS.allow.filter((term) => !normalizedForms(term).some((form) => BLOCKED_FORMS.has(form))),
+  new Set(["nikaniki"]),
+);
 
 export function resolveStaffNames(override?: readonly string[] | null): string[] {
   if (override) {
@@ -574,6 +592,7 @@ export function inspectUsername(
   }
 
   for (const candidate of names) {
+    if (EXACT_ALLOW.has(candidate)) continue;
     const term = blockedHit(candidate);
     if (term) {
       return {

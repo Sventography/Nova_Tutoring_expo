@@ -126,20 +126,28 @@ def _collapse(text: str) -> str:
     return re.sub(r"(.)\1+", r"\1", text)
 
 
-def _run_pattern(text: str) -> re.Pattern[str]:
-    """Match the word, allowing extra repeated letters but not fewer."""
+def _run_pattern(text: str, exact: bool = False) -> re.Pattern[str]:
+    """Match the word, allowing extra repeated letters but not fewer.
+
+    Allowlist spans use the word's own run lengths. An open-ended run would
+    let Nikaniki swallow the extra k in nikanikki.
+    """
     parts: list[str] = []
     index = 0
     while index < len(text):
         end = index + 1
         while end < len(text) and text[end] == text[index]:
             end += 1
-        parts.append(f"{re.escape(text[index])}{{{end - index},}}?")
+        count = end - index
+        quantifier = f"{{{count}}}" if exact else f"{{{count},}}?"
+        parts.append(f"{re.escape(text[index])}{quantifier}")
         index = end
     return re.compile("".join(parts))
 
 
-def _compile_terms(terms: list[str]) -> list[tuple[str, re.Pattern[str]]]:
+def _compile_terms(
+    terms: list[str], exact_terms: set[str] | None = None
+) -> list[tuple[str, re.Pattern[str]]]:
     compiled: list[tuple[str, re.Pattern[str]]] = []
     seen: set[str] = set()
     for term in terms:
@@ -156,7 +164,7 @@ def _compile_terms(terms: list[str]) -> list[tuple[str, re.Pattern[str]]]:
             if len(normalized) < 3 or normalized in seen:
                 continue
             seen.add(normalized)
-            compiled.append((term, _run_pattern(normalized)))
+            compiled.append((term, _run_pattern(normalized, exact=bool(exact_terms and term in exact_terms))))
     compiled.sort(key=lambda item: (-len(item[0]), item[0]))
     return compiled
 
@@ -450,8 +458,32 @@ def staff_names(override: list[str] | None = None) -> list[str]:
     return [part.strip().lower() for part in raw.split(",") if part.strip()]
 
 
+def _normalized_forms(term: str) -> list[str]:
+    letters = _letters_only(term)
+    if len(letters) < 3:
+        return []
+    forms = [_ph(letters)]
+    folded = _ck(forms[0])
+    if len(folded) >= 3 and folded != forms[0]:
+        forms.append(folded)
+    return [form for form in forms if len(form) >= 3]
+
+
+_BLOCKED_FORMS = {form for term in _WORDS["blocked"] for form in _normalized_forms(term)}
+# Nika is both a real name and a blocked spelling. A span for it would hide
+# nikka and echoesnika, so only the whole name is allowlisted.
+_EXACT_ALLOW = {
+    form
+    for term in _WORDS["allow"]
+    for form in _normalized_forms(term)
+    if form in _BLOCKED_FORMS
+}
 _BLOCKED = _compile_terms(_WORDS["blocked"])
-_ALLOW = _compile_terms(_WORDS["allow"])
+_ALLOW = _compile_terms(
+    [term for term in _WORDS["allow"] if not any(form in _BLOCKED_FORMS for form in _normalized_forms(term))],
+    # Open k+ would let this name cover nikanikki.
+    exact_terms={"nikaniki"},
+)
 
 
 def _match_spans(text: str, pattern: re.Pattern[str]) -> list[tuple[int, int]]:
@@ -559,6 +591,8 @@ def inspect_username(name: str, staff_names_override: list[str] | None = None) -
 
     allow_terms = _ALLOW
     for candidate in names:
+        if candidate in _EXACT_ALLOW:
+            continue
         term = _blocked_hit(candidate, allow_terms)
         if term:
             return {
