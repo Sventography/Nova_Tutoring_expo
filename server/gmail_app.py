@@ -10,6 +10,11 @@ except ImportError:
 app = Flask(__name__)
 app.register_blueprint(verify_bp)
 
+try:
+    from username_filter import public_display_name
+except ImportError:
+    from server.username_filter import public_display_name
+
 @app.route("/")
 def home():
     return "Nova Tutoring Gmail API is running ✨"
@@ -30,6 +35,8 @@ def send_cert():
         if not to:
             return jsonify({"status": "error", "error": "Missing 'to' email"}), 400
 
+        username = public_display_name(username)
+
         # Import inside the function to avoid circular import on startup
         try:
             from server.gmail_service import send_certificate
@@ -49,7 +56,7 @@ def test_send():
     If 'to' is omitted, falls back to NOVA_TEST_TO or contact.novatutoring@gmail.com
     """
     to = request.args.get("to") or os.getenv("NOVA_TEST_TO", "contact.novatutoring@gmail.com")
-    username = request.args.get("username", "Test Student")
+    username = public_display_name(request.args.get("username", "Test Student"))
     topic = request.args.get("topic", "Algebra")
     score = request.args.get("score", "100")
 

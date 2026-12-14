@@ -91,6 +91,12 @@ def _build_branded_html(username, score, topic, verify_url):
 """.strip()
 
 def send_certificate(to, username, score, topic):
+    try:
+        from username_filter import public_display_name
+    except ImportError:
+        from server.username_filter import public_display_name
+    username = public_display_name(username)
+
     subject = f"Certificate of Achievement – {topic}"
     verify_url = f"{BASE_URL}/verify?user={username}&topic={topic}&score={score}"
 
