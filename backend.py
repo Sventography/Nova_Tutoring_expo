@@ -11,6 +11,13 @@ from sqlalchemy.orm import sessionmaker, declarative_base, scoped_session
 from werkzeug.security import check_password_hash
 from werkzeug.utils import secure_filename
 import jwt
+import sys
+from pathlib import Path
+
+_SERVER_DIR = Path(__file__).resolve().parent / "server"
+if str(_SERVER_DIR) not in sys.path:
+    sys.path.insert(0, str(_SERVER_DIR))
+from username_filter import UsernameRejected, ensure_allowed
 
 # =========================
 # Env & global setup
@@ -229,6 +236,10 @@ def create_app():
             if username:
                 username = username.strip()
                 if username and username != u.username:
+                    try:
+                        ensure_allowed(username)
+                    except UsernameRejected as exc:
+                        return jsonify(error=str(exc)), 400
                     if db.query(User).filter(User.username == username).first():
                         return jsonify(error="username taken"), 400
                     u.username = username

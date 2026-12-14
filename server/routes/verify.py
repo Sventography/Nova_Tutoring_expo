@@ -2,11 +2,18 @@ from flask import Blueprint, request
 from html import escape
 from datetime import datetime
 
+try:
+    from username_filter import is_username_allowed
+except ImportError:
+    from server.username_filter import is_username_allowed
+
 bp = Blueprint("verify", __name__)
 
 @bp.get("/verify")
 def verify():
     user = request.args.get("user", "").strip()
+    if user and not is_username_allowed(user):
+        user = "Student"
     topic = request.args.get("topic", "").strip()
     score = request.args.get("score", "").strip()
     issued_at = request.args.get("issued_at", "").strip()

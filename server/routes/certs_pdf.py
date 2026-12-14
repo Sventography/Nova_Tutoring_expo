@@ -1,4 +1,9 @@
 from flask import Blueprint, request, send_file
+
+try:
+    from username_filter import UsernameRejected, ensure_allowed
+except ImportError:
+    from server.username_filter import UsernameRejected, ensure_allowed
 from io import BytesIO
 from datetime import datetime
 import os, time, urllib.parse
@@ -140,6 +145,10 @@ def generate_certificate_pdf(username: str, score: int, topic: str):
 @bp.get("/api/certificate.pdf")
 def certificate_pdf():
     username = (request.args.get("user") or "Student").strip()
+    try:
+        ensure_allowed(username)
+    except UsernameRejected as exc:
+        return (str(exc), 400)
     topic = (request.args.get("topic") or "Quiz").strip()
     try:
         score = int(float(request.args.get("score") or 0))

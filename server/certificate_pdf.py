@@ -144,6 +144,11 @@ def generate_certificate_pdf(username, score, topic):
     return buf
 
 def send_certificate_pdf(username, score, topic):
+    try:
+        from username_filter import ensure_allowed
+    except ImportError:
+        from server.username_filter import ensure_allowed
+    ensure_allowed(str(username or ""))
     pdf = generate_certificate_pdf(username, score, topic)
     return send_file(pdf, as_attachment=True,
                      download_name=f"certificate_{topic}.pdf",

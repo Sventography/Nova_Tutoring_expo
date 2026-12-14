@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  USERNAME_REJECTED_MESSAGE,
+  inspectUsername,
+  isUsernameAllowed,
+} from "./usernameFilter.ts";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const fixture = resolve(root, "server/tests/fixtures/username_filter");
+
+const attacks = [
+  "xXsh1tlordXx",
+  "f_u_c_k",
+  "B1tchQueen",
+  "N!gger",
+  "n1gga",
+  "n.i.g.g.e.r",
+  "N!gg",
+  "fuuuuck",
+  "phuck",
+  "$@ss",
+  "a55",
+  "8itch",
+  "f*ck",
+  "fu💩ck",
+  "ѕhit",
+  "sh*t",
+  "f2u2c2k",
+  "adm1n",
+  "n0va",
+  "a.d.m.i.n",
+];
+
+test("disguised names are rejected with the kid-safe message", () => {
+  for (const name of attacks) {
+    const info = inspectUsername(name);
+    assert.equal(info.allowed, false, name);
+    assert.equal(info.message, USERNAME_REJECTED_MESSAGE);
+  }
+});
+
+test("allowlisted real names and innocent words pass", () => {
+  for (const name of [
+    "Dickens",
+    "Cassandra",
+    "Hancock",
+    "Shitara",
+    "Sussex",
+    "assistant",
+    "class",
+    "Grass",
+    "Pushkin",
+    "Titus",
+    "Analise",
+    "Matsuko",
+    "Cockburn",
+    "Scunthorpe",
+    "Essex",
+    "hello",
+    "therapist",
+    "password",
+    "classic",
+    "Student",
+    "novak",
+    "administrator",
+    "supportive",
+  ]) {
+    assert.equal(isUsernameAllowed(name), true, name);
+  }
+});
+
+test("there is no proper-name exemption", () => {
+  assert.equal(inspectUsername("Dick").term, "dick");
+  assert.equal(inspectUsername("Molly").term, "molly");
+});
+
+test("staff names are exact and configurable", () => {
+  for (const name of ["admin", "Nova", "moderator", "official", "support"]) {
+    assert.equal(inspectUsername(name).rule, "staff", name);
+  }
+  assert.equal(isUsernameAllowed("admin", []), true);
+  assert.equal(isUsernameAllowed("coach", ["coach"]), false);
+  assert.equal(isUsernameAllowed("admin", ["coach"]), true);
+});
+
+test("a blocked word hidden beside an allowlisted name is still rejected", () => {
+  assert.equal(inspectUsername("dickensfuck").allowed, false);
+  assert.equal(inspectUsername("ScunthorpeCunt").term, "cunt");
+});
+
+test("name and word lists match the locked rejection report", () => {
+  const expected = JSON.parse(
+    readFileSync(resolve(fixture, "expected-rejections.json"), "utf8")
+  ) as Record<string, { total: number; rejected: Array<{ name: string; rule: string; term: string }> }>;
+  const files: Record<string, string> = {
+    "first-names": "first-names.txt",
+    surnames: "surnames.txt",
+    words: "common-words.txt",
+  };
+  for (const [label, filename] of Object.entries(files)) {
+    const names = readFileSync(resolve(fixture, filename), "utf8")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    assert.equal(names.length, expected[label].total, label);
+    const rejected = names
+      .map((name) => ({ name, ...inspectUsername(name) }))
+      .filter((info) => !info.allowed)
+      .map((info) => `${info.name}\t${info.rule}\t${info.term}`);
+    const wanted = expected[label].rejected.map(
+      (row) => `${row.name}\t${row.rule}\t${row.term}`
+    );
+    assert.deepEqual(rejected, wanted, label);
+  }
+});

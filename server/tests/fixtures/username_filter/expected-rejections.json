@@ -1,0 +1,527 @@
+{
+  "first-names": {
+    "total": 4945,
+    "rejected": [
+      {
+        "name": "Molly",
+        "rule": "blocked",
+        "term": "molly",
+        "reason": "\"Molly\" is the blocked drug term \"molly\". Real names are not exempt."
+      }
+    ]
+  },
+  "surnames": {
+    "total": 5000,
+    "rejected": [
+      {
+        "name": "DICK",
+        "rule": "blocked",
+        "term": "dick",
+        "reason": "\"DICK\" is the blocked profanity term \"dick\". Real names are not exempt."
+      },
+      {
+        "name": "COON",
+        "rule": "blocked",
+        "term": "coon",
+        "reason": "\"COON\" is the blocked slur term \"coon\". Real names are not exempt."
+      },
+      {
+        "name": "DYKES",
+        "rule": "blocked",
+        "term": "dyke",
+        "reason": "\"DYKES\" contains the blocked slur term \"dyke\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "WEED",
+        "rule": "blocked",
+        "term": "weed",
+        "reason": "\"WEED\" is the blocked drug term \"weed\". Real names are not exempt."
+      },
+      {
+        "name": "COONS",
+        "rule": "blocked",
+        "term": "coon",
+        "reason": "\"COONS\" contains the blocked slur term \"coon\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      }
+    ]
+  },
+  "words": {
+    "total": 10000,
+    "rejected": [
+      {
+        "name": "support",
+        "rule": "staff",
+        "term": "support",
+        "reason": "\"support\" is exactly the staff name \"support\". A username that is only that word impersonates Nova staff."
+      },
+      {
+        "name": "sex",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"sex\" is the blocked sexual term \"sex\". Real names are not exempt."
+      },
+      {
+        "name": "porn",
+        "rule": "blocked",
+        "term": "porn",
+        "reason": "\"porn\" is the blocked sexual term \"porn\". Real names are not exempt."
+      },
+      {
+        "name": "official",
+        "rule": "staff",
+        "term": "official",
+        "reason": "\"official\" is exactly the staff name \"official\". A username that is only that word impersonates Nova staff."
+      },
+      {
+        "name": "nude",
+        "rule": "blocked",
+        "term": "nude",
+        "reason": "\"nude\" is the blocked sexual term \"nude\". Real names are not exempt."
+      },
+      {
+        "name": "ass",
+        "rule": "blocked",
+        "term": "ass",
+        "reason": "\"ass\" is the blocked profanity term \"ass\". Real names are not exempt."
+      },
+      {
+        "name": "anal",
+        "rule": "blocked",
+        "term": "anal",
+        "reason": "\"anal\" is the blocked sexual term \"anal\". Real names are not exempt."
+      },
+      {
+        "name": "pussy",
+        "rule": "blocked",
+        "term": "pussy",
+        "reason": "\"pussy\" is the blocked profanity term \"pussy\". Real names are not exempt."
+      },
+      {
+        "name": "sexy",
+        "rule": "blocked",
+        "term": "sexy",
+        "reason": "\"sexy\" is the blocked sexual term \"sexy\". Real names are not exempt."
+      },
+      {
+        "name": "rape",
+        "rule": "blocked",
+        "term": "rape",
+        "reason": "\"rape\" is the blocked sexual term \"rape\". Real names are not exempt."
+      },
+      {
+        "name": "incest",
+        "rule": "blocked",
+        "term": "incest",
+        "reason": "\"incest\" is the blocked sexual term \"incest\". Real names are not exempt."
+      },
+      {
+        "name": "xxx",
+        "rule": "blocked",
+        "term": "xxx",
+        "reason": "\"xxx\" is the blocked sexual term \"xxx\". Real names are not exempt."
+      },
+      {
+        "name": "fucking",
+        "rule": "blocked",
+        "term": "fucking",
+        "reason": "\"fucking\" is the blocked profanity term \"fucking\". Real names are not exempt."
+      },
+      {
+        "name": "cum",
+        "rule": "blocked",
+        "term": "cum",
+        "reason": "\"cum\" is the blocked profanity term \"cum\". Real names are not exempt."
+      },
+      {
+        "name": "fuck",
+        "rule": "blocked",
+        "term": "fuck",
+        "reason": "\"fuck\" is the blocked profanity term \"fuck\". Real names are not exempt."
+      },
+      {
+        "name": "admin",
+        "rule": "staff",
+        "term": "admin",
+        "reason": "\"admin\" is exactly the staff name \"admin\". A username that is only that word impersonates Nova staff."
+      },
+      {
+        "name": "cock",
+        "rule": "blocked",
+        "term": "cock",
+        "reason": "\"cock\" is the blocked profanity term \"cock\". Real names are not exempt."
+      },
+      {
+        "name": "porno",
+        "rule": "blocked",
+        "term": "porno",
+        "reason": "\"porno\" is the blocked sexual term \"porno\". Real names are not exempt."
+      },
+      {
+        "name": "tits",
+        "rule": "blocked",
+        "term": "tits",
+        "reason": "\"tits\" is the blocked profanity term \"tits\". Real names are not exempt."
+      },
+      {
+        "name": "hentai",
+        "rule": "blocked",
+        "term": "hentai",
+        "reason": "\"hentai\" is the blocked sexual term \"hentai\". Real names are not exempt."
+      },
+      {
+        "name": "sexual",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"sexual\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "sexo",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"sexo\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "dick",
+        "rule": "blocked",
+        "term": "dick",
+        "reason": "\"dick\" is the blocked profanity term \"dick\". Real names are not exempt."
+      },
+      {
+        "name": "hell",
+        "rule": "blocked",
+        "term": "hell",
+        "reason": "\"hell\" is the blocked profanity term \"hell\". Real names are not exempt."
+      },
+      {
+        "name": "suck",
+        "rule": "blocked",
+        "term": "suck",
+        "reason": "\"suck\" is the blocked profanity term \"suck\". Real names are not exempt."
+      },
+      {
+        "name": "blowjob",
+        "rule": "blocked",
+        "term": "blowjob",
+        "reason": "\"blowjob\" is the blocked sexual term \"blowjob\". Real names are not exempt."
+      },
+      {
+        "name": "boobs",
+        "rule": "blocked",
+        "term": "boobs",
+        "reason": "\"boobs\" is the blocked profanity term \"boobs\". Real names are not exempt."
+      },
+      {
+        "name": "dildo",
+        "rule": "blocked",
+        "term": "dildo",
+        "reason": "\"dildo\" is the blocked sexual term \"dildo\". Real names are not exempt."
+      },
+      {
+        "name": "sexcam",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"sexcam\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "penis",
+        "rule": "blocked",
+        "term": "penis",
+        "reason": "\"penis\" is the blocked sexual term \"penis\". Real names are not exempt."
+      },
+      {
+        "name": "blowjobs",
+        "rule": "blocked",
+        "term": "blowjob",
+        "reason": "\"blowjobs\" contains the blocked sexual term \"blowjob\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "moderator",
+        "rule": "staff",
+        "term": "moderator",
+        "reason": "\"moderator\" is exactly the staff name \"moderator\". A username that is only that word impersonates Nova staff."
+      },
+      {
+        "name": "erotic",
+        "rule": "blocked",
+        "term": "erotic",
+        "reason": "\"erotic\" is the blocked sexual term \"erotic\". Real names are not exempt."
+      },
+      {
+        "name": "crack",
+        "rule": "blocked",
+        "term": "crack",
+        "reason": "\"crack\" is the blocked drug term \"crack\". Real names are not exempt."
+      },
+      {
+        "name": "cumshot",
+        "rule": "blocked",
+        "term": "cum",
+        "reason": "\"cumshot\" contains the blocked profanity term \"cum\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "fetish",
+        "rule": "blocked",
+        "term": "fetish",
+        "reason": "\"fetish\" is the blocked sexual term \"fetish\". Real names are not exempt."
+      },
+      {
+        "name": "cocks",
+        "rule": "blocked",
+        "term": "cocks",
+        "reason": "\"cocks\" is the blocked profanity term \"cocks\". Real names are not exempt."
+      },
+      {
+        "name": "dicke",
+        "rule": "blocked",
+        "term": "dick",
+        "reason": "\"dicke\" contains the blocked profanity term \"dick\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "nova",
+        "rule": "staff",
+        "term": "nova",
+        "reason": "\"nova\" is exactly the staff name \"nova\". A username that is only that word impersonates Nova staff."
+      },
+      {
+        "name": "shit",
+        "rule": "blocked",
+        "term": "shit",
+        "reason": "\"shit\" is the blocked profanity term \"shit\". Real names are not exempt."
+      },
+      {
+        "name": "tranny",
+        "rule": "blocked",
+        "term": "tranny",
+        "reason": "\"tranny\" is the blocked slur term \"tranny\". Real names are not exempt."
+      },
+      {
+        "name": "cumshots",
+        "rule": "blocked",
+        "term": "cum",
+        "reason": "\"cumshots\" contains the blocked profanity term \"cum\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "nipples",
+        "rule": "blocked",
+        "term": "nipple",
+        "reason": "\"nipples\" contains the blocked sexual term \"nipple\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "horny",
+        "rule": "blocked",
+        "term": "horny",
+        "reason": "\"horny\" is the blocked sexual term \"horny\". Real names are not exempt."
+      },
+      {
+        "name": "tit",
+        "rule": "blocked",
+        "term": "tit",
+        "reason": "\"tit\" is the blocked profanity term \"tit\". Real names are not exempt."
+      },
+      {
+        "name": "pissing",
+        "rule": "blocked",
+        "term": "piss",
+        "reason": "\"pissing\" contains the blocked profanity term \"piss\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "fucked",
+        "rule": "blocked",
+        "term": "fuck",
+        "reason": "\"fucked\" contains the blocked profanity term \"fuck\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "titten",
+        "rule": "blocked",
+        "term": "tit",
+        "reason": "\"titten\" contains the blocked profanity term \"tit\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "damn",
+        "rule": "blocked",
+        "term": "damn",
+        "reason": "\"damn\" is the blocked profanity term \"damn\". Real names are not exempt."
+      },
+      {
+        "name": "suicide",
+        "rule": "blocked",
+        "term": "suicide",
+        "reason": "\"suicide\" is the blocked self-harm term \"suicide\". Real names are not exempt."
+      },
+      {
+        "name": "dildos",
+        "rule": "blocked",
+        "term": "dildo",
+        "reason": "\"dildos\" contains the blocked sexual term \"dildo\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "piss",
+        "rule": "blocked",
+        "term": "piss",
+        "reason": "\"piss\" is the blocked profanity term \"piss\". Real names are not exempt."
+      },
+      {
+        "name": "boob",
+        "rule": "blocked",
+        "term": "boob",
+        "reason": "\"boob\" is the blocked profanity term \"boob\". Real names are not exempt."
+      },
+      {
+        "name": "xanax",
+        "rule": "blocked",
+        "term": "xanax",
+        "reason": "\"xanax\" is the blocked drug term \"xanax\". Real names are not exempt."
+      },
+      {
+        "name": "slut",
+        "rule": "blocked",
+        "term": "slut",
+        "reason": "\"slut\" is the blocked profanity term \"slut\". Real names are not exempt."
+      },
+      {
+        "name": "dicks",
+        "rule": "blocked",
+        "term": "dicks",
+        "reason": "\"dicks\" is the blocked profanity term \"dicks\". Real names are not exempt."
+      },
+      {
+        "name": "sluts",
+        "rule": "blocked",
+        "term": "sluts",
+        "reason": "\"sluts\" is the blocked profanity term \"sluts\". Real names are not exempt."
+      },
+      {
+        "name": "bitch",
+        "rule": "blocked",
+        "term": "bitch",
+        "reason": "\"bitch\" is the blocked profanity term \"bitch\". Real names are not exempt."
+      },
+      {
+        "name": "handjob",
+        "rule": "blocked",
+        "term": "handjob",
+        "reason": "\"handjob\" is the blocked sexual term \"handjob\". Real names are not exempt."
+      },
+      {
+        "name": "transexuales",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"transexuales\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "livesex",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"livesex\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "worldsex",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"worldsex\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "sucks",
+        "rule": "blocked",
+        "term": "sucks",
+        "reason": "\"sucks\" is the blocked profanity term \"sucks\". Real names are not exempt."
+      },
+      {
+        "name": "transexual",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"transexual\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "nipple",
+        "rule": "blocked",
+        "term": "nipple",
+        "reason": "\"nipple\" is the blocked sexual term \"nipple\". Real names are not exempt."
+      },
+      {
+        "name": "crap",
+        "rule": "blocked",
+        "term": "crap",
+        "reason": "\"crap\" is the blocked profanity term \"crap\". Real names are not exempt."
+      },
+      {
+        "name": "transsexual",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"transsexual\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "handjobs",
+        "rule": "blocked",
+        "term": "handjob",
+        "reason": "\"handjobs\" contains the blocked sexual term \"handjob\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "weed",
+        "rule": "blocked",
+        "term": "weed",
+        "reason": "\"weed\" is the blocked drug term \"weed\". Real names are not exempt."
+      },
+      {
+        "name": "nudity",
+        "rule": "blocked",
+        "term": "nudity",
+        "reason": "\"nudity\" is the blocked sexual term \"nudity\". Real names are not exempt."
+      },
+      {
+        "name": "craps",
+        "rule": "blocked",
+        "term": "crap",
+        "reason": "\"craps\" contains the blocked profanity term \"crap\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "vagina",
+        "rule": "blocked",
+        "term": "vagina",
+        "reason": "\"vagina\" is the blocked sexual term \"vagina\". Real names are not exempt."
+      },
+      {
+        "name": "sexuality",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"sexuality\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "cunt",
+        "rule": "blocked",
+        "term": "cunt",
+        "reason": "\"cunt\" is the blocked profanity term \"cunt\". Real names are not exempt."
+      },
+      {
+        "name": "marijuana",
+        "rule": "blocked",
+        "term": "marijuana",
+        "reason": "\"marijuana\" is the blocked drug term \"marijuana\". Real names are not exempt."
+      },
+      {
+        "name": "orgasm",
+        "rule": "blocked",
+        "term": "orgasm",
+        "reason": "\"orgasm\" is the blocked sexual term \"orgasm\". Real names are not exempt."
+      },
+      {
+        "name": "sexually",
+        "rule": "blocked",
+        "term": "sex",
+        "reason": "\"sexually\" contains the blocked sexual term \"sex\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "erotica",
+        "rule": "blocked",
+        "term": "erotic",
+        "reason": "\"erotica\" contains the blocked sexual term \"erotic\" as part of the word itself, not as an accidental spelling inside a longer innocent name."
+      },
+      {
+        "name": "whore",
+        "rule": "blocked",
+        "term": "whore",
+        "reason": "\"whore\" is the blocked profanity term \"whore\". Real names are not exempt."
+      }
+    ]
+  }
+}

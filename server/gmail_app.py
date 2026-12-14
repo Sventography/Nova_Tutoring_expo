@@ -10,6 +10,11 @@ except ImportError:
 app = Flask(__name__)
 app.register_blueprint(verify_bp)
 
+try:
+    from username_filter import UsernameRejected, ensure_allowed
+except ImportError:
+    from server.username_filter import UsernameRejected, ensure_allowed
+
 @app.route("/")
 def home():
     return "Nova Tutoring Gmail API is running ✨"
@@ -29,6 +34,11 @@ def send_cert():
 
         if not to:
             return jsonify({"status": "error", "error": "Missing 'to' email"}), 400
+
+        try:
+            ensure_allowed(str(username or ""))
+        except UsernameRejected as exc:
+            return jsonify({"status": "error", "error": str(exc)}), 400
 
         # Import inside the function to avoid circular import on startup
         try:
@@ -50,6 +60,10 @@ def test_send():
     """
     to = request.args.get("to") or os.getenv("NOVA_TEST_TO", "contact.novatutoring@gmail.com")
     username = request.args.get("username", "Test Student")
+    try:
+        ensure_allowed(username)
+    except UsernameRejected as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
     topic = request.args.get("topic", "Algebra")
     score = request.args.get("score", "100")
 
