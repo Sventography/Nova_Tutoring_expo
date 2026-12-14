@@ -178,6 +178,7 @@ _EMOJI_PAIRS = (
     ("\U0001F34C", "\U0001F4A6"),
     ("\U0001F351", "\U0001F525"),
     ("\U0001F33F", "\U0001F6AC"),
+    ("\U0001F346", "\U0001F4A6"),
 )
 _GUARD_WINDOW = 3
 _LIST_PATH = Path(__file__).resolve().parent / "safety_lists" / "variants.json"
@@ -250,7 +251,13 @@ def _shorten_run(token: str, keep: int) -> str:
 
 def _tokens(text: str) -> list[str]:
     # Keep leet and mask characters inside the token so listed spellings match.
+    # # and _ stay separators here so "f_u_c_k" and "#fuck" still split.
     return re.findall(r"[a-z0-9*$@!]+", text)
+
+
+def _mask_tokens(text: str) -> list[str]:
+    """Whole tokens that include # or _, which are vowel masks in the variant list."""
+    return [token for token in re.findall(r"[a-z0-9*$@!#_]+", text) if "#" in token or "_" in token]
 
 
 def _emoji_hit(text: str) -> bool:
@@ -345,11 +352,6 @@ def _kms_harm(raw: str) -> bool:
     return any(not _kms_occurrence_is_distance(text, match.start()) for match in spans)
 
 
-def _possessive_words(raw: str) -> set[str]:
-    text = (raw or "").casefold().replace("\u2019", "'").replace("\u2018", "'")
-    return set(re.findall(r"\b([a-z]+)'s\b", text))
-
-
 _ANALYZE_CACHE: dict[str, tuple[bool, bool, bool, bool, bool]] = {}
 _MAX_ANALYZE_CHARS = 12_000
 
@@ -383,6 +385,11 @@ def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool, bool]:
             hard = True
         elif token in _CONTEXT_WORDS:
             context = True
+    for token in _mask_tokens(prepared):
+        if len(token) > 48:
+            token = token[:48]
+        if _token_listed(token):
+            hard = True
     return hard, context, self_harm, harassment, False
 
 

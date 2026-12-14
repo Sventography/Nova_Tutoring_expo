@@ -1,13 +1,8 @@
 apud	apud
 cips	cips
-cooner	cooner
-coonier	coonier
-cooniest	cooniest
-coony	coony
 esra	esra
 ftw	ftw
 gookin	gookin
-gooky	gooky
 knaw	knaw
 kutter	kutter
 kutty	kutty
@@ -17,8 +12,6 @@ kysy	kysy
 norbac	norbac
 porras	porras
 sff	sff
-shaggier	shaggier
-shaggiest	shaggiest
 shaggin	shaggin
 shaggy	shaggy
 skoog	skoog

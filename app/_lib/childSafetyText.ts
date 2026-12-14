@@ -45,6 +45,10 @@ function tokensOf(text: string): string[] {
   return text.match(/[a-z0-9*$@!]+/g) ?? [];
 }
 
+function maskTokens(text: string): string[] {
+  return (text.match(/[a-z0-9*$@!#_]+/g) ?? []).filter((token) => token.includes("#") || token.includes("_"));
+}
+
 function shortenRun(token: string, keep: number): string {
   return token.replace(/(.)\1{2,}/g, (run) => run[0].repeat(keep));
 }
@@ -135,7 +139,8 @@ export function isHardBlocked(text: string): boolean {
   if (data.selfHarmPhrases.some((phrase) => prepared.includes(phrase)) || kmsHarm(text || "")) return true;
   const tokens = tokensOf(prepared);
   if (phraseListed(tokens) || emojiHit(text || "") || charRunListed(tokens)) return true;
-  return tokens.some((token) => tokenListed(token));
+  if (tokens.some((token) => tokenListed(token))) return true;
+  return maskTokens(prepared).some((token) => tokenListed(token.length > 48 ? token.slice(0, 48) : token));
 }
 
 function nonbenignContextWord(text: string): boolean {

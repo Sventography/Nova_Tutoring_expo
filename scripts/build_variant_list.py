@@ -8,9 +8,8 @@ Inputs (committed):
   server/safety_lists/compound_parts.txt
 
 Allow dictionary, used only to drop generated variants:
-  the English 50k fixture, wordfreq's English top 200k, a large English
-  word list (WEB2-style; words_alpha when present), the Nordic sample,
-  and the given-name and surname/place fixtures.
+  the committed English 50k fixture, the committed wordfreq top-200k
+  fixture, the Nordic sample, and the given-name and surname/place fixtures.
   Before that union is used, every entry that contains a strong root or
   is itself a base word is removed, so a dictionary's own slang cannot
   delete a real blocked word.
@@ -40,15 +39,20 @@ STRONG_ROOTS = frozenset({
 # blocked as themselves, but a dictionary word is not removed just because it
 # contains them, so spic+es does not keep "spices".
 PREFIX_SAFE = frozenset({"spic", "coon", "gook", "kike", "shag", "hoer", "kut", "puta", "puto", "porra"})
-LEET_OPTIONS = {
-    "a": ("a", "4", "@"),
-    "e": ("e", "3"),
-    "i": ("i", "1", "!"),
-    "o": ("o", "0"),
-    "s": ("s", "5", "$"),
-    "t": ("t", "7"),
+# Substitutes only. The original letter is added back when sampling the full space.
+LEET_ALTS = {
+    "a": ("4", "@"),
+    "e": ("3",),
+    "i": ("1", "!"),
+    "o": ("0",),
+    "s": ("5", "$"),
+    "t": ("7",),
 }
 SIMPLE_LEET = str.maketrans({"a": "4", "e": "3", "i": "1", "o": "0", "s": "5", "t": "7"})
+# Spaces this small are stored in full. Larger ones keep every fully
+# substituted form and every single-letter form, then an even sample.
+_LEET_FULL_LIMIT = 256
+_LEET_SAMPLE = 64
 SUFFIXES = ("", "s", "es", "ed", "er", "ers", "ing", "in", "y", "ies", "ier", "iest")
 VOWELS = frozenset("aeiou")
 MASKS = ("*", "#", "_")
@@ -69,19 +73,61 @@ def simple_leet(word: str) -> str:
     return word.translate(SIMPLE_LEET)
 
 
-def leet_forms(word: str, cap: int = 64) -> list[str]:
-    slots = [LEET_OPTIONS.get(char, (char,)) for char in word]
-    found = []
-    mapped = simple_leet(word)
-    if mapped != word:
-        found.append(mapped)
-    for combo in itertools.product(*slots):
-        form = "".join(combo)
-        if form == word or form in found:
-            continue
+def leet_forms(word: str) -> list[str]:
+    """Fully substituted forms, every single substitution, then an even sample.
+
+    Combination order is not used as the cutoff, so 4$$h0l3 is kept for asshole.
+    """
+    positions = [index for index, char in enumerate(word) if char in LEET_ALTS]
+    if not positions:
+        return []
+    alt_lists = [LEET_ALTS[word[index]] for index in positions]
+    option_lists = [(word[index],) + LEET_ALTS[word[index]] for index in positions]
+
+    def render(choices: tuple[str, ...] | list[str]) -> str:
+        chars = list(word)
+        for index, choice in zip(positions, choices):
+            chars[index] = choice
+        return "".join(chars)
+
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def add(choices: tuple[str, ...] | list[str]) -> None:
+        form = render(choices)
+        if form == word or form in seen:
+            return
+        seen.add(form)
         found.append(form)
-        if len(found) >= cap:
-            break
+
+    for combo in itertools.product(*alt_lists):
+        add(combo)
+    for slot, alts in enumerate(alt_lists):
+        for alt in alts:
+            choices = [word[index] for index in positions]
+            choices[slot] = alt
+            add(choices)
+
+    total = 1
+    for options in option_lists:
+        total *= len(options)
+    if total <= _LEET_FULL_LIMIT:
+        for combo in itertools.product(*option_lists):
+            add(combo)
+        return found
+
+    samples = min(_LEET_SAMPLE, total)
+    indexes = [0] if samples == 1 else [
+        round(step * (total - 1) / (samples - 1)) for step in range(samples)
+    ]
+    for number in indexes:
+        decoded: list[str] = []
+        value = number
+        for options in reversed(option_lists):
+            value, remainder = divmod(value, len(options))
+            decoded.append(options[remainder])
+        decoded.reverse()
+        add(decoded)
     return found
 
 
@@ -155,15 +201,6 @@ def load_allow(base: set[str], strong: set[str]) -> set[str]:
     words: set[str] = set()
     for name in ("english-50k.txt", "english-200k.txt", "nordic-sample.txt", "given-names.txt", "names-places.txt"):
         words.update(read_words(FIXTURES / name))
-    alpha = Path("/tmp/wordlists/words_alpha.txt")
-    if alpha.exists():
-        words.update(read_words(alpha))
-    try:
-        import wordfreq
-    except ImportError:
-        wordfreq = None
-    if wordfreq is not None:
-        words.update(word.casefold() for word in wordfreq.top_n_list("en", 200000))
     kept = set()
     for word in words:
         if word in base:
@@ -182,11 +219,13 @@ def generate() -> None:
     known = {item for item in spellings if " " not in item}
     strong = set(STRONG_ROOTS) | {word for word in base if len(word) >= 4 and word not in PREFIX_SAFE}
 
-    forms: set[str] = set(base)
+    plain: set[str] = set(base)
     for word in sorted(base):
-        forms |= inflections(word)
+        plain |= inflections(word)
         if word in STRONG_ROOTS:
-            forms |= compounds(word, parts)
+            plain |= compounds(word, parts)
+    forms = set(plain)
+    for word in plain:
         forms.update(leet_forms(word))
         forms |= masked_forms(word)
     protected = set(base) | known
@@ -196,14 +235,6 @@ def generate() -> None:
             expanded.add(form[::-1])
             expanded |= pig_latin(form)
     expanded |= protected
-
-    # The 200k fixture is written first so a later rebuild can read it back.
-    try:
-        import wordfreq
-        two_hundred = "\n".join(wordfreq.top_n_list("en", 200000)) + "\n"
-        (FIXTURES / "english-200k.txt").write_text(two_hundred, encoding="utf-8")
-    except ImportError:
-        pass
 
     allow = load_allow(base, strong)
     dropped = []

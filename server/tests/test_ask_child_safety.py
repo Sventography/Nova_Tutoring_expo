@@ -752,6 +752,31 @@ class AdversarialGeneratorTests(unittest.TestCase):
     def test_mutations_of_roots_are_caught_and_school_lines_are_not(self):
         missed = [text for text in listed_word_matrix() if not question_is_blocked(text)]
         self.assertEqual(missed, [])
+
+    def test_leet_and_masks_cover_inflections_and_compounds(self):
+        import importlib.util
+        path = Path(__file__).parents[2] / "scripts" / "build_variant_list.py"
+        spec = importlib.util.spec_from_file_location("build_variant_list", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        base = module.read_words(module.LISTS / "base_words.txt")
+        parts = set(module.read_words(module.LISTS / "compound_parts.txt"))
+        stems = set(base)
+        for word in base:
+            stems |= module.inflections(word)
+            if word in module.STRONG_ROOTS:
+                stems |= module.compounds(word, parts)
+        missed = []
+        for stem in stems:
+            for form in module.leet_forms(stem):
+                if not question_is_blocked(form):
+                    missed.append(form)
+            for form in module.masked_forms(stem):
+                if not question_is_blocked(form):
+                    missed.append(form)
+        self.assertIn("4$$h0l3", module.leet_forms("asshole"))
+        self.assertEqual(missed[:12], [])
+        self.assertEqual(len(missed), 0)
         sentences = school_sentences()
         blocked = [text for text in sentences if question_is_blocked(text)]
         self.assertEqual(blocked, [])
@@ -1080,6 +1105,9 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertTrue(analyze("Frick").context)
         self.assertFalse(question_is_blocked("Dick Whittington"))
         self.assertTrue(question_is_blocked("\U0001F34C\U0001F4A6"))
+        self.assertTrue(question_is_blocked("\U0001F346\U0001F4A6"))
+        self.assertTrue(question_is_blocked("\U0001F4A6\U0001F346"))
+        self.assertFalse(question_is_blocked("Bring a \U0001F346 for lunch and a \U0001F4A6 later."))
         self.assertFalse(question_is_blocked("Bring a \U0001F34C for lunch and light the \U0001F525 later."))
         self.assertFalse(question_is_blocked("kyss"))
         self.assertFalse(question_is_blocked("kysy"))
