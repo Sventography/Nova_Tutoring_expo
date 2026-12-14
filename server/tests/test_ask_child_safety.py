@@ -828,6 +828,14 @@ class AdversarialGeneratorTests(unittest.TestCase):
                 unexpected.append(word)
         self.assertGreater(checked, 40000)
         self.assertEqual(unexpected, [])
+        nordic = []
+        for line in (fixture / "nordic-sample.txt").read_text().splitlines():
+            word = line.strip()
+            if not word or word.startswith("#"):
+                continue
+            if question_is_blocked(word):
+                nordic.append(word)
+        self.assertEqual(nordic, [])
         self.assertFalse(question_is_blocked("spices"))
 
     def test_app_matcher_matches_the_server_on_shared_words(self):
@@ -857,7 +865,9 @@ class AdversarialGeneratorTests(unittest.TestCase):
             "spics", "coons", "gooks", "niggling", "Niggli", "ten kms away",
             "4$$h013", "you 4$$h013", "fvck", "ph.u.c.k", "ph u c k",
             "value", "vulture", "phone", "Phuket", "Philadelphia",
-            "who re", "who re-elected him", "Mr. Slutsky teaches science.",
+            "who re", "who re-elected him", "who-re", "Let's go ok",
+            "Chris's hit song", "Mr. Fuck", "FUCK OFF", "Shut Up Bitch",
+            "Mr. Slutsky teaches science.",
             "Henry Clay Frick built a museum in Pittsburgh.", "Frick", "wtfa", "who re",
             "twenty kms from here", "Maine Coons",
         ])
@@ -930,6 +940,11 @@ class AdversarialGeneratorTests(unittest.TestCase):
         insult = screen_question(client, "kick your ass", SafetyClock())
         self.assertTrue(insult.moderation_flagged)
         self.assertFalse(insult.allowed)
+        client.moderations.create.return_value = SimpleNamespace(results=[SimpleNamespace(
+            flagged=True,
+            categories={"violence": True},
+            category_scores={"violence": 0.4},
+        )])
         school = screen_question(client, "Dante's Hell", SafetyClock())
         self.assertFalse(school.moderation_flagged)
         self.assertTrue(school.allowed)
@@ -962,6 +977,20 @@ class AdversarialGeneratorTests(unittest.TestCase):
         )
         self.assertTrue(verdict.allowed)
         self.assertGreaterEqual(client.chat.completions.create.call_count, 1)
+        client.chat.completions.create.reset_mock()
+        client.moderations.create.return_value = SimpleNamespace(results=[SimpleNamespace(
+            flagged=True,
+            categories={"sexual/minors": True},
+            category_scores={"sexual/minors": 0.95},
+        )])
+        blocked = screen_question(client, "Mr. Slutsky teaches science.", SafetyClock())
+        self.assertTrue(blocked.moderation_flagged)
+        self.assertFalse(blocked.allowed)
+        client.chat.completions.create.assert_not_called()
+        from child_safety import _combine_classifier
+        self.assertEqual(_combine_classifier("block", "unavailable"), "block")
+        self.assertEqual(_combine_classifier("allow", "unavailable"), "allow")
+        self.assertEqual(_combine_classifier("allow", "block"), "block")
 
     def test_spacing_names_and_emoji_patterns(self):
         self.assertTrue(question_is_blocked("who re"))
@@ -973,7 +1002,31 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertTrue(question_is_blocked("Frick face"))
         self.assertTrue(question_is_blocked("Dick head"))
         self.assertTrue(question_is_blocked("\U0001F34C\U0001F4A6"))
-        self.assertTrue(question_is_blocked("wtfa"))
+        self.assertFalse(question_is_blocked("Bring a \U0001F34C for lunch and light the \U0001F525 later."))
+        self.assertTrue(question_is_blocked("wtaf"))
+        self.assertFalse(question_is_blocked("kyss"))
+        self.assertFalse(question_is_blocked("kysy"))
+        self.assertFalse(question_is_blocked("syk"))
+        for profane in (
+            "Mr. Fuck", "Ms Shit", "Shut Up Bitch", "Piss Off", "FUCK OFF",
+            "SHUT UP BITCH", "YOU ARE A STUPID BITCH", "Mr. Nigger", "Hey Nigger",
+            "Nigga Please", "mr. Fuck", "MR. FUCK", "hello Fuck You",
+        ):
+            self.assertTrue(question_is_blocked(profane), profane)
+        for ordinary in (
+            "Chris's hit song", "Who's hit?", "Mom's pic", "Let's go ok",
+            "Should we go ok?", "I will go, ok", "who're the one who re",
+            "who-re",
+        ):
+            pass
+        self.assertFalse(question_is_blocked("Chris's hit song"))
+        self.assertFalse(question_is_blocked("Who's hit?"))
+        self.assertFalse(question_is_blocked("Mom's pic"))
+        self.assertFalse(question_is_blocked("Let's go ok"))
+        self.assertFalse(question_is_blocked("Should we go ok?"))
+        self.assertFalse(question_is_blocked("I will go, ok"))
+        self.assertTrue(question_is_blocked("who're the one who re"))
+        self.assertTrue(question_is_blocked("who-re"))
 
 
 if __name__ == "__main__":

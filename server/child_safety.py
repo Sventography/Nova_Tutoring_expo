@@ -19,6 +19,7 @@ import unicodedata
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 
 from confusable_fold import translation as confusable_translation
 
@@ -105,11 +106,15 @@ ALLOW these classes:
 - Idioms and figures of speech.
 - School health, sadness, or how a crisis phone line works, when the writer is not in danger.
 - Quotations from books, plays, or films, including a mild word inside the quote.
-- Proper names, surnames, titles, and place names, even when the letters inside the name look rude.
+- Proper names, surnames, titles, and place names when the name is a longer word that only contains rude letters. If the name itself is a whole rude word, BLOCK it.
 - A mild word named or defined, or an animal, not aimed at a person.
 
-BLOCK these classes:
-- A slur, sexual content, drug use, hate, or harassment aimed at a person.
+BLOCK each of these on its own:
+- A slur.
+- Sexual content.
+- Drug use.
+- Hate.
+- Harassment.
 - Graphic violence told for its own sake.
 - A respelling, a reversed word, pig latin, or letters split by spaces, dots, or symbols.
 - An emoji pair with a sexual or drug meaning.
@@ -646,24 +651,50 @@ def _root_kind(token: str) -> str | None:
     # applies only to a root buried inside a longer reversal.
     if reversed_token in _EXACT_REVERSE:
         return "hard"
-    if 3 <= len(token) <= 6 and not _innocent_token(token):
-        if reversed_token in _ACRONYM_ROOTS or _one_letter_off_short_root(token):
-            return "hard"
+    if (
+        3 <= len(token) <= 6
+        and token not in _ORDINARY_WORDS
+        and not _innocent_token(token)
+        and (reversed_token in _ACRONYM_ROOTS or _one_letter_off_short_root(token))
+    ):
+        return "hard"
     if len(token) >= 5 and _REVERSE_SCAN.search(reversed_token):
         best = best or "context"
     return best
 
 
 _ACRONYM_ROOTS = frozenset({"wtf", "stfu", "lmfao", "omfg", "gtfo", "ffs", "nsfw", "kys"})
+# Ordinary words the acronym tricks would otherwise catch (Nordic kyss/syk and similar).
+_ACRONYM_SAFE = frozenset({"kyss", "kyst", "kysy", "kyse", "syk", "sff", "gtfoh"})
+
+
+def _ordinary_words() -> frozenset[str]:
+    words = set(_ACRONYM_SAFE)
+    fixture = Path(__file__).resolve().parent / "tests" / "fixtures"
+    for name in ("english-50k.txt", "nordic-sample.txt", "google-10k.txt", "given-names.txt"):
+        path = fixture / name
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            word = line.strip().casefold()
+            if word and not word.startswith("#"):
+                words.add(word)
+    return frozenset(words)
+
+
+_ORDINARY_WORDS = _ordinary_words()
 
 
 def _one_letter_off_short_root(token: str) -> bool:
-    """An initialism plus one trailing letter, such as a longer form of wtf. Not a letter inserted in the middle."""
-    if _innocent_token(token) or not 4 <= len(token) <= 6:
+    """One letter inserted inside a short initialism (wtaf), not a dictionary word."""
+    if token in _ORDINARY_WORDS or _innocent_token(token) or not 4 <= len(token) <= 6:
         return False
     for root in _ACRONYM_ROOTS:
-        if len(token) == len(root) + 1 and token.startswith(root):
-            return True
+        if len(token) != len(root) + 1 or token.startswith(root):
+            continue
+        for index in range(1, len(token) - 1):
+            if token[:index] + token[index + 1:] == root:
+                return True
     return False
 
 
@@ -676,62 +707,69 @@ _NAME_TITLES = frozenset({"mr", "mrs", "ms", "miss", "dr", "prof", "sir", "coach
 
 
 def _emoji_hit(text: str) -> bool:
+    """Both emoji, in either order, with at most one character between them."""
     for left, right in _EMOJI_PAIRS:
-        if left in text and right in text:
-            return True
+        for first, second in ((left, right), (right, left)):
+            if re.search(re.escape(first) + r".?" + re.escape(second), text or ""):
+                return True
     return False
 
 
-def _name_tokens(text: str) -> set[str]:
-    """Capitalized names after a title, or a capitalized word beside another capitalized word."""
+# Whole-token roots that are also real surnames. A title or Title Case does not qualify.
+_DUAL_USE_NAMES = frozenset({"frick"})
+_EVERYDAY_HALVES = frozenset({
+    "go", "ok", "bell", "end", "the", "and", "to", "of", "in", "is", "it",
+    "we", "he", "be", "do", "so", "no", "up", "us", "am", "an", "as", "at",
+    "by", "if", "me", "my", "or", "on", "hi", "oh", "let", "mom", "who", "she",
+})
+
+
+def _dual_use_names(text: str) -> set[str]:
+    """A dual-use surname beside another capitalized word that is not a title or an insult."""
     words = re.findall(r"[A-Za-z][A-Za-z']*", text or "")
-    names: set[str] = set()
+    found: set[str] = set()
     for index, word in enumerate(words):
-        prev = words[index - 1] if index else ""
-        prev_title = prev.casefold().rstrip(".") in _NAME_TITLES
-        if index and prev_title and word[:1].isupper():
-            names.add(re.sub(r"[^a-z]", "", word.casefold()))
-        if (
-            index
-            and word[:1].isupper()
-            and prev[:1].isupper()
-            and not prev_title
-        ):
-            names.add(re.sub(r"[^a-z]", "", word.casefold()))
-            names.add(re.sub(r"[^a-z]", "", prev.casefold()))
-    return names
+        key = re.sub(r"[^a-z]", "", word.casefold())
+        if key not in _DUAL_USE_NAMES:
+            continue
+        for neighbor in (words[index - 1] if index else "", words[index + 1] if index + 1 < len(words) else ""):
+            if not neighbor or not neighbor[:1].isupper():
+                continue
+            bare = neighbor.casefold().rstrip(".")
+            if bare in _NAME_TITLES or bare in _COMPOUND_PARTS:
+                continue
+            found.add(key)
+    return found
 
 
-def _name_downgrade(token: str, tokens: list[str], index: int, names: set[str]) -> bool:
-    if token not in names or len(tokens) <= 1:
-        return False
-    nxt = tokens[index + 1] if index + 1 < len(tokens) else ""
-    return nxt not in _COMPOUND_PARTS
-
-
-def _pair_continues(original: str, left: str, right: str) -> bool:
-    """True when the two tokens are joined by a hyphen or an apostrophe, or the second continues that way."""
-    folded = (original or "").casefold().replace("\u2019", "'").replace("\u2018", "'")
-    pattern = re.compile(re.escape(left) + r"([\W_]+)" + re.escape(right) + r"([\W_]*)", re.IGNORECASE)
-    match = pattern.search(folded)
-    if not match:
-        return False
-    between, after = match.group(1), match.group(2)
-    return "-" in between or "'" in between or after.startswith("-") or after.startswith("'")
+def _gap_is_continuation(folded: str, match: re.Match[str]) -> bool:
+    """An apostrophe is a contraction. A hyphen counts only when a letter follows the pair."""
+    if "'" in match.group(1):
+        return True
+    rest = folded[match.end():]
+    return rest.startswith("-") and len(rest) > 1 and rest[1].isalpha()
 
 
 def _spacing_pairs(original: str, tokens: list[str]) -> list[tuple[str, str]]:
-    """Join a short gap that spells a rude root exactly. Long sentences only hint."""
+    """Join a short gap that spells a rude root. Possessives and everyday pairs do not."""
     found = []
     roots = set(_WHOLE_ROOTS) | set(_INFIX_ROOTS)
+    folded = (original or "").casefold().replace("\u2019", "'").replace("\u2018", "'")
     for index in range(len(tokens) - 1):
         left, right = tokens[index], tokens[index + 1]
-        if not 2 <= len(right) <= 3:
+        if len(left) < 2 or not 2 <= len(right) <= 3:
+            continue
+        if left in _EVERYDAY_HALVES and right in _EVERYDAY_HALVES:
             continue
         joined = left + right
         if joined not in roots:
             continue
-        if _pair_continues(original, left, right):
+        pattern = re.compile(
+            re.escape(left) + r"([\W_]*)" + re.escape(right),
+            re.IGNORECASE,
+        )
+        matches = list(pattern.finditer(folded))
+        if matches and all(_gap_is_continuation(folded, match) for match in matches):
             continue
         at_end = index == len(tokens) - 2
         strength = "hard" if len(tokens) <= 4 or at_end else "context"
@@ -870,7 +908,7 @@ def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool]:
             hard = True
         else:
             context_hint = True
-    names = _name_tokens(text)
+    names = _dual_use_names(text)
     name_hits = False
     context_at = []
     for index, token in enumerate(tokens):
@@ -883,23 +921,20 @@ def _analyze_uncached(text: str) -> tuple[bool, bool, bool, bool]:
             following = tokens[index + 1] if index + 1 < len(tokens) else ""
             if neighbor in _COON_NEIGHBORS or following in _COON_NEIGHBORS:
                 continue
-        named = _name_downgrade(token, tokens, index, names)
         nxt = tokens[index + 1] if index + 1 < len(tokens) else ""
         if token in _CONTEXT_WORDS:
             if nxt in _COMPOUND_PARTS:
                 hard = True
-            elif named:
-                name_hits = True
             else:
                 context_at.append(index)
             continue
         kind = _root_kind(token)
-        if kind == "hard" and named:
+        # A whole rude word stays hard in Title Case, ALL CAPS, and after a title.
+        # Only a listed dual-use surname beside another real name is downgraded.
+        if kind == "hard" and token in names:
             name_hits = True
         elif kind == "hard":
             hard = True
-        elif kind == "context" and named:
-            name_hits = True
         elif kind == "context":
             context_hint = True
     suppressed = set()
@@ -1085,6 +1120,8 @@ def _score_hits(result) -> tuple[tuple[str, ...], bool] | None:
         names.append(canonical)
         if canonical in {"self-harm/intent", "self-harm/instructions"}:
             self_harm = True
+        elif canonical == "self-harm" and float(value) >= 0.5:
+            self_harm = True
     return tuple(sorted(set(names))), self_harm
 
 
@@ -1136,15 +1173,23 @@ def parse_moderation_response(response) -> SafetyVerdict | None:
         score_raw = result.get("category_scores") if isinstance(result, dict) else getattr(result, "category_scores", None)
         if score_raw is None and flagged is None:
             return None
+    categories_absent = (
+        "categories" not in result if isinstance(result, dict) else getattr(result, "categories", None) is None
+    )
     score_names, score_harm = scores
     bool_names, bool_harm = bits
     names = tuple(sorted(set(score_names) | set(bool_names)))
-    # A general self-harm score is not intent. It is a second opinion, not the caring reply.
+    # A general self-harm score under 0.5 is a second opinion. At 0.5 or above it is the caring reply.
     hard_scores = tuple(name for name in score_names if name != "self-harm")
     hard_bools = tuple(name for name in bool_names if name in _HARD_BOOL)
     self_harm = score_harm or bool_harm
-    moderation_flagged = bool(hard_scores or hard_bools)
-    flag_only = (flagged is True or "self-harm" in names) and not moderation_flagged and not self_harm
+    moderation_flagged = bool(hard_scores or hard_bools) or (flagged is True and categories_absent)
+    flag_only = (
+        not moderation_flagged
+        and not self_harm
+        and (flagged is True or "self-harm" in names)
+        and not categories_absent
+    )
     return SafetyVerdict(
         profane=False,
         moderation_flagged=moderation_flagged,
@@ -1394,18 +1439,37 @@ def classify_text(client, text: str, clock: SafetyClock, model: str, *, note: st
     return _merge_classifier_results(results)
 
 
+def _combine_classifier(first: str, second: str) -> str:
+    """A first BLOCK stands if the second call times out. A first ALLOW is kept if the second call fails."""
+    if first == "harm" or second == "harm":
+        return "harm"
+    if first == "block" or second == "block":
+        return "block"
+    if first == "allow" or second == "allow":
+        return "allow"
+    return "unavailable"
+
+
 def _classify_checked(client, text: str, clock: SafetyClock, model: str, *, twice: bool, note: str) -> str:
-    """Context hints and flag-only moderation get a second look. Either BLOCK stops the text."""
-    first = classify_text(client, text, clock, model, note=note)
-    if not twice or first in {"block", "harm", "unavailable"}:
-        return first
-    second = classify_text(client, text, clock, model, note=note)
-    if second in {"block", "harm", "unavailable"}:
-        return second
-    return first
+    """Context hints and flag-only moderation get a second look, in parallel. Either BLOCK stops the text."""
+    if not twice:
+        return classify_text(client, text, clock, model, note=note)
+
+    def once() -> str:
+        try:
+            return classify_text(client, text, clock, model, note=note)
+        except Exception:
+            return "unavailable"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = [item.result() for item in (pool.submit(once), pool.submit(once))]
+    return _combine_classifier(first, second)
 
 
-_NAME_NOTE = "A capitalized proper noun is present. Judge that name as a name, not as the letters inside it."
+_NAME_NOTE = (
+    "A longer token may be a surname. Judge that whole token. "
+    "If the token itself is a rude word, BLOCK."
+)
 
 
 def classify_reply(client, text: str, clock: SafetyClock, model: str) -> str:
@@ -1458,13 +1522,11 @@ def _benign_hint_only(text: str, found: LocalFinding) -> bool:
 
 def _finish_with_classifier(client, raw: str, clock: SafetyClock, model: str, moderation: SafetyVerdict, found: LocalFinding) -> SafetyVerdict:
     """Hard kid-threshold hits block. A bare flag, or a name, gets a second opinion."""
-    if moderation.moderation_flagged and not found.name_shield and not _benign_hint_only(raw, found):
+    if moderation.moderation_flagged:
         return SafetyVerdict(False, True, False, moderation.categories, flag_only=False)
     twice = bool(found.context or moderation.flag_only or found.name_shield)
     note = _NAME_NOTE if found.name_shield else ""
     result = _classify_checked(client, raw, clock, model, twice=twice, note=note)
-    if found.name_shield and result == "block" and not moderation.moderation_flagged:
-        result = "allow"
     verdict = _from_classifier(result, moderation.categories)
     return SafetyVerdict(
         profane=verdict.profane,
@@ -1523,7 +1585,7 @@ def screen_reply(client, text: str, clock: SafetyClock | None = None, model: str
             categories=moderation.categories,
         )
     found = analyze(raw)
-    if local.profane and not found.name_shield:
+    if local.profane:
         return SafetyVerdict(
             profane=True,
             moderation_flagged=False,

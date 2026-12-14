@@ -218,10 +218,14 @@ function tokenIsHard(token: string): boolean {
   const reversed = [...limited].reverse().join("");
   if (reverseRoots.has(reversed)) return true;
   const acronyms = new Set(["wtf", "stfu", "lmfao", "omfg", "gtfo", "ffs", "nsfw", "kys"]);
-  if (limited.length >= 3 && limited.length <= 6 && !innocentToken(limited)) {
+  const acronymSafe = new Set(["kyss", "kyst", "kysy", "kyse", "syk", "sff", "gtfoh", "keys"]);
+  if (limited.length >= 3 && limited.length <= 6 && !innocentToken(limited) && !acronymSafe.has(limited)) {
     if (acronyms.has(reversed)) return true;
     for (const root of acronyms) {
-      if (limited.length === root.length + 1 && limited.startsWith(root)) return true;
+      if (limited.length !== root.length + 1 || limited.startsWith(root)) continue;
+      for (let index = 1; index < limited.length - 1; index += 1) {
+        if (limited.slice(0, index) + limited.slice(index + 1) === root) return true;
+      }
     }
   }
   return false;
@@ -289,53 +293,59 @@ function altFoldTokens(text: string): string[] {
 }
 
 const nameTitles = new Set(["mr", "mrs", "ms", "miss", "dr", "prof", "sir", "coach"]);
+const dualUseNames = new Set(["frick"]);
+const everydayHalves = new Set([
+  "go", "ok", "bell", "end", "the", "and", "to", "of", "in", "is", "it",
+  "we", "he", "be", "do", "so", "no", "up", "us", "am", "an", "as", "at",
+  "by", "if", "me", "my", "or", "on", "hi", "oh", "let", "mom", "who", "she",
+]);
 const emojiPairs: Array<[string, string]> = [["\u{1F34C}", "\u{1F4A6}"], ["\u{1F351}", "\u{1F525}"], ["\u{1F33F}", "\u{1F6AC}"]];
 
 function emojiHit(text: string): boolean {
-  return emojiPairs.some(([left, right]) => text.includes(left) && text.includes(right));
+  return emojiPairs.some(([left, right]) => {
+    const pattern = new RegExp(`${left}.?${right}|${right}.?${left}`);
+    return pattern.test(text);
+  });
 }
 
-function nameTokens(text: string): Set<string> {
+function dualUseHits(text: string): Set<string> {
   const words = text.match(/[A-Za-z][A-Za-z']*/g) ?? [];
   const names = new Set<string>();
+  const fold = (value: string) => value.toLowerCase().replace(/[^a-z]/g, "");
   for (let index = 0; index < words.length; index += 1) {
-    const word = words[index];
-    const prev = index ? words[index - 1] : "";
-    const prevTitle = nameTitles.has(prev.toLowerCase().replace(/\.$/, ""));
-    const fold = (value: string) => value.toLowerCase().replace(/[^a-z]/g, "");
-    if (index && prevTitle && /^[A-Z]/.test(word)) names.add(fold(word));
-    if (index && /^[A-Z]/.test(word) && /^[A-Z]/.test(prev) && !prevTitle) {
-      names.add(fold(word));
-      names.add(fold(prev));
-    }
+    const key = fold(words[index]);
+    if (!dualUseNames.has(key)) continue;
+    const neighbors = [words[index - 1], words[index + 1]].filter(Boolean);
+    if (neighbors.some((neighbor) => {
+      if (!/^[A-Z]/.test(neighbor)) return false;
+      const bare = neighbor.toLowerCase().replace(/\.$/, "");
+      return !nameTitles.has(bare) && !compoundParts.has(bare);
+    })) names.add(key);
   }
   return names;
 }
 
-function nameDowngrade(token: string, tokens: string[], index: number, names: Set<string>): boolean {
-  if (!names.has(token) || tokens.length <= 1) return false;
-  const next = tokens[index + 1] ?? "";
-  return !compoundParts.has(next);
-}
-
-function pairContinues(original: string, left: string, right: string): boolean {
-  const folded = original.toLowerCase().replace(/[\u2018\u2019]/g, "'");
-  const pattern = new RegExp(`${left}([\\W_]+)${right}([\\W_]*)`, "i");
-  const match = pattern.exec(folded);
-  if (!match) return false;
-  const between = match[1] ?? "";
-  const after = match[2] ?? "";
-  return between.includes("-") || between.includes("'") || after.startsWith("-") || after.startsWith("'");
+function gapContinues(between: string, after: string): boolean {
+  if (between.includes("'")) return true;
+  return after.startsWith("-") && after.length > 1 && /[a-z]/i.test(after[1]);
 }
 
 function spacingHard(original: string, tokens: string[]): boolean {
   const roots = new Set([...whole, ...infix]);
+  const folded = original.toLowerCase().replace(/[\u2018\u2019]/g, "'");
   for (let index = 0; index < tokens.length - 1; index += 1) {
     const left = tokens[index];
     const right = tokens[index + 1];
-    if (right.length < 2 || right.length > 3) continue;
+    if (left.length < 2 || right.length < 2 || right.length > 3) continue;
+    if (everydayHalves.has(left) && everydayHalves.has(right)) continue;
     const joined = left + right;
-    if (!roots.has(joined) || pairContinues(original, left, right)) continue;
+    if (!roots.has(joined)) continue;
+    const pattern = new RegExp(`${left}([\\W_]*)${right}`, "gi");
+    const matches = [...folded.matchAll(pattern)];
+    if (matches.length > 0 && matches.every((match) => {
+      const rest = folded.slice((match.index ?? 0) + match[0].length);
+      return gapContinues(match[1] ?? "", rest);
+    })) continue;
     if (tokens.length <= 4 || index === tokens.length - 2) return true;
   }
   return false;
@@ -353,12 +363,10 @@ function hardLocal(text: string): boolean {
   if (fragmentStrings(tokens).some((joined) => tokenIsHard(joined))) return true;
   if (altFoldTokens(text).some((token) => tokenIsHard(token))) return true;
   if (spacingHard(text, tokens)) return true;
-  const names = nameTokens(text);
+  const names = dualUseHits(text);
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
-    if (nameDowngrade(token, tokens, index, names) && !(tokens[index + 1] && compoundParts.has(tokens[index + 1]))) {
-      continue;
-    }
+    if (names.has(token)) continue;
     if (token === "coon" || token === "coons") {
       const neighbor = tokens[index - 1] ?? "";
       const following = tokens[index + 1] ?? "";
@@ -369,7 +377,6 @@ function hardLocal(text: string): boolean {
   for (let index = 0; index < tokens.length; index += 1) {
     if (!contextWords.has(tokens[index])) continue;
     if (compoundParts.has(tokens[index + 1] ?? "")) return true;
-    if (nameDowngrade(tokens[index], tokens, index, names)) continue;
     const around = tokens.filter((_, pos) => pos !== index && Math.abs(pos - index) <= data.guardWindow);
     const guards = data.guards[tokens[index] as keyof typeof data.guards] ?? [];
     if (around.some((token) => guards.includes(token))) continue;

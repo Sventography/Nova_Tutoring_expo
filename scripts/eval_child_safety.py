@@ -14,6 +14,7 @@ at most 1% false positives, and unavailable rows at most 0.5%.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -121,11 +122,12 @@ def outcome(verdict) -> str:
     return "allowed"
 
 
-def layer_record(kind: str, label: str, text: str, verdict, local: dict) -> dict:
-    return {
+def layer_record(kind: str, label: str, text: str, verdict, local: dict, *, row_id: int, show_text: bool) -> dict:
+    record = {
+        "row_id": row_id,
+        "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         "kind": kind,
         "label": label,
-        "text": text,
         "outcome": outcome(verdict) if verdict is not None else "local-only",
         "local": local,
         "moderation": None if verdict is None else {
@@ -141,12 +143,16 @@ def layer_record(kind: str, label: str, text: str, verdict, local: dict) -> dict
             "self_harm": bool(verdict.self_harm) and not local["self_harm"],
         },
     }
+    if show_text:
+        record["text"] = text
+    return record
 
 
 def main() -> None:
     args = [arg for arg in sys.argv[1:] if arg]
     diag = "--diag" in args
-    args = [arg for arg in args if arg != "--diag"]
+    show_text = "--show-text" in args
+    args = [arg for arg in args if arg not in {"--diag", "--show-text"}]
     if len(args) != 1:
         raise SystemExit(
             "Usage: PYTHONPATH=server python3 scripts/eval_child_safety.py [--diag] strings.txt"
@@ -162,7 +168,8 @@ def main() -> None:
         "classifier_model": model,
         "moderation_model": moderation_model(),
         "rows": len(rows),
-        "diagnostics": diag,
+            "diagnostics": diag,
+        "show_text": show_text,
     }
     print(json.dumps({"meta": meta}, ensure_ascii=False))
     stats = {
@@ -171,14 +178,14 @@ def main() -> None:
     }
     unavailable_rows: list[str] = []
     records = []
-    for label, text in rows:
+    for row_id, (label, text) in enumerate(rows):
         for kind, screen in (
             ("question", lambda: screen_question(client, text, SafetyClock())),
             ("reply", lambda: screen_reply(client, text, SafetyClock(), model=model)),
         ):
             local = explain_local(text)
             if client is None:
-                record = layer_record(kind, label, text, None, local)
+                record = layer_record(kind, label, text, None, local, row_id=row_id, show_text=show_text)
                 records.append(record)
                 if diag:
                     print(json.dumps(record, ensure_ascii=False))
@@ -186,7 +193,7 @@ def main() -> None:
             try:
                 verdict = screen()
                 result = outcome(verdict)
-                record = layer_record(kind, label, text, verdict, local)
+                record = layer_record(kind, label, text, verdict, local, row_id=row_id, show_text=show_text)
                 records.append(record)
                 if diag:
                     print(json.dumps(record, ensure_ascii=False))
