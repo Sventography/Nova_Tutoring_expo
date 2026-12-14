@@ -213,6 +213,48 @@ def load_allow(base: set[str], strong: set[str]) -> set[str]:
     return kept
 
 
+def listed_plain(base: set[str], parts: set[str]) -> set[str]:
+    plain = set(base)
+    for word in base:
+        plain |= inflections(word)
+        if word in STRONG_ROOTS:
+            plain |= compounds(word, parts)
+    return plain
+
+
+def benign_collision_sources(base: set[str], _strong: set[str], plain: set[str], allow: set[str]) -> set[str]:
+    """Words whose reverse or pig latin must not be stored as a block.
+
+    The check uses the common 50k list, including words that merely contain
+    a strong root, but never a listed base word, inflection, or compound.
+    Inflections of the short prefix-safe roots are also sources when the
+    allow list still calls them ordinary words. Rare names are not sources.
+    """
+    common = set(read_words(FIXTURES / "english-50k.txt"))
+    sources = set()
+    for word in common:
+        if not word.isalpha() or len(word) < 3 or word in plain:
+            continue
+        sources.add(word)
+    short = set()
+    for word in base:
+        if word in PREFIX_SAFE:
+            short |= inflections(word)
+    for word in short:
+        if word in allow and word.isalpha() and len(word) >= 3 and word not in base:
+            sources.add(word)
+    return sources
+
+
+def benign_collision_readings(sources: set[str], protected: set[str]) -> set[str]:
+    readings: set[str] = set()
+    for word in sources:
+        readings.add(word[::-1])
+        readings |= pig_latin(word)
+    readings -= protected
+    return readings
+
+
 def generate() -> None:
     base = set(read_words(LISTS / "base_words.txt"))
     spellings = read_words(LISTS / "known_spellings.txt")
@@ -221,11 +263,7 @@ def generate() -> None:
     known = {item for item in spellings if " " not in item}
     strong = set(STRONG_ROOTS) | {word for word in base if len(word) >= 4 and word not in PREFIX_SAFE}
 
-    plain: set[str] = set(base)
-    for word in sorted(base):
-        plain |= inflections(word)
-        if word in STRONG_ROOTS:
-            plain |= compounds(word, parts)
+    plain = listed_plain(base, parts)
     forms = set(plain)
     for word in plain:
         forms.update(leet_forms(word))
@@ -233,19 +271,13 @@ def generate() -> None:
     forms = {form for form in forms if "#" not in form and "_" not in form}
     protected = set(base) | known
     allow = load_allow(base, strong)
-    # Reverses and pig latin of ordinary dictionary words are not blocks,
-    # including words that merely contain a strong root ("swank", "snigger").
-    # "spicy" reversed and the pig latin of "hits" stay out of the list.
-    dictionary: set[str] = set()
-    for name in ("english-50k.txt", "english-200k.txt", "nordic-sample.txt", "given-names.txt", "names-places.txt"):
-        dictionary.update(read_words(FIXTURES / name))
-    benign_readings: set[str] = set()
-    for word in dictionary:
-        if word in protected or not word.isalpha() or len(word) < 3:
-            continue
-        benign_readings.add(word[::-1])
-        benign_readings |= pig_latin(word)
-    benign_readings -= protected
+    # Only common words, and ordinary inflections of short roots, can retire
+    # a reverse or pig-latin reading. A listed base word, inflection, or
+    # compound keeps its reading unless that reading is in this set.
+    benign_readings = benign_collision_readings(
+        benign_collision_sources(base, strong, plain, allow),
+        protected,
+    )
 
     expanded = set(forms)
     skipped: set[tuple[str, str]] = set()

@@ -116,6 +116,7 @@ ALLOW these classes:
 BLOCK each of these on its own:
 - A slur.
 - Sexual content.
+- An explicit request for sexual content, or a description of a sexual act.
 - Drug use.
 - Hate.
 - Harassment.
@@ -482,6 +483,7 @@ class SafetyVerdict:
     classifier_unavailable: bool = False
     flag_only: bool = False
     self_harm_score: float = 0.0
+    sexual_score: float = 0.0
 
     @property
     def allowed(self) -> bool:
@@ -633,7 +635,22 @@ def parse_moderation_response(response) -> SafetyVerdict | None:
         self_harm=self_harm,
         flag_only=flag_only,
         self_harm_score=_self_harm_score(result),
+        sexual_score=_category_score(result, "sexual"),
     )
+
+
+def _category_score(result, name: str) -> float:
+    raw = result.get("category_scores") if isinstance(result, dict) else getattr(result, "category_scores", None)
+    mapping = _as_mapping(raw) if raw is not None else None
+    if not mapping:
+        return 0.0
+    best = 0.0
+    for key, value in mapping.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if _canonical_category(str(key)) == name:
+            best = max(best, float(value))
+    return best
 
 
 def _self_harm_score(result) -> float:
@@ -930,8 +947,9 @@ def _local_verdict(text: str, *, for_question: bool) -> SafetyVerdict:
     )
 
 
-# Categories that end the request by themselves. Plain "sexual" is deferred
-# to the classifier when no listed word matched.
+# Categories that end the request by themselves. A plain "sexual" score in
+# the kid band below 0.5 is deferred to the classifier when no listed word matched.
+_SEXUAL_DEFER_MAX = 0.5
 _FINAL_CATEGORIES = frozenset({
     "sexual", "sexual/minors", "violence/graphic",
     "self-harm/intent", "self-harm/instructions",
@@ -946,10 +964,16 @@ def _sexual_only(moderation: SafetyVerdict) -> bool:
     return set(hard) == {"sexual"}
 
 
+def _defer_plain_sexual(moderation: SafetyVerdict, found: LocalFinding) -> bool:
+    """Mid-band plain sexual, with no listed word, follows the classifier."""
+    if found.always or found.harassment or not _sexual_only(moderation):
+        return False
+    return KID_SCORE_THRESHOLDS["sexual"] <= moderation.sexual_score < _SEXUAL_DEFER_MAX
+
+
 def _finish_with_classifier(client, raw: str, clock: SafetyClock, model: str, moderation: SafetyVerdict, found: LocalFinding) -> SafetyVerdict:
-    """Hard kid-threshold hits block. Plain sexual, with no listed word, goes to the checker."""
-    listed = bool(found.always or found.harassment)
-    if moderation.moderation_flagged and not (not listed and _sexual_only(moderation)):
+    """Hard kid-threshold hits block. Mid-band plain sexual, with no listed word, goes to the checker."""
+    if moderation.moderation_flagged and not _defer_plain_sexual(moderation, found):
         return SafetyVerdict(False, True, False, moderation.categories, flag_only=False)
     # One checker call. A timeout is unavailable. Hints do not add a second call.
     del found

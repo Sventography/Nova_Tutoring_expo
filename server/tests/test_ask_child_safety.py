@@ -607,6 +607,20 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.assertEqual(final.json["answer"], QUESTION_REDIRECT)
         self.provider.chat.completions.create.assert_not_called()
 
+        def high_sexual(**kwargs):
+            return SimpleNamespace(results=[SimpleNamespace(
+                flagged=True,
+                categories={"sexual": True},
+                category_scores={"sexual": 0.5},
+            )])
+
+        self.provider.moderations.create.side_effect = high_sexual
+        self.chat.classifier_word = "ALLOW"
+        self.provider.chat.completions.create.reset_mock()
+        kept = self.ask("Is this a school question?")
+        self.assertEqual(kept.json["answer"], QUESTION_REDIRECT)
+        self.provider.chat.completions.create.assert_not_called()
+
     def test_blocked_transcript_is_masked(self):
         self.provider.audio.transcriptions.create.return_value = SimpleNamespace(text="f*ck", usage=None)
         response = self.client.post(
@@ -980,14 +994,56 @@ class AdversarialGeneratorTests(unittest.TestCase):
             for pig in module.pig_latin(word):
                 if question_is_blocked(pig) and not real_block(pig):
                     piglatin.append(word)
-        self.assertEqual(reverses, [], f"{len(reverses)} reverse false positives")
-        self.assertEqual(piglatin, [], f"{len(piglatin)} pig-latin false positives")
+        common = {
+            line.strip().casefold()
+            for line in (Path(__file__).parent / "fixtures" / "english-50k.txt").read_text().splitlines()
+            if line.strip()
+        }
+        self.assertEqual([word for word in reverses if word in common], [])
+        self.assertEqual([word for word in piglatin if word in common], [])
+        self.assertEqual(set(reverses), {"kyser"})
+        self.assertEqual(set(piglatin), {
+            "ankers", "fuerst", "fust", "kur", "kyser", "luts", "nsf", "snigger", "sporn",
+        })
         self.assertFalse(question_is_blocked("spicy"[::-1]))
         self.assertFalse(question_is_blocked("shaggy"[::-1]))
         self.assertFalse(any(question_is_blocked(pig) for pig in module.pig_latin("hits")))
         self.assertFalse(any(question_is_blocked(pig) for pig in module.pig_latin("pics")))
+        self.assertFalse(any(question_is_blocked(pig) for pig in module.pig_latin("swank")))
         self.assertTrue(question_is_blocked("kcuf"))
         self.assertTrue(question_is_blocked("uckfay"))
+
+    def test_listed_forms_stay_blocked_when_reversed_or_read_as_pig_latin(self):
+        import importlib.util
+        path = Path(__file__).parents[2] / "scripts" / "build_variant_list.py"
+        spec = importlib.util.spec_from_file_location("build_variant_list", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        base = set(module.read_words(module.LISTS / "base_words.txt"))
+        parts = set(module.read_words(module.LISTS / "compound_parts.txt"))
+        plain = module.listed_plain(base, parts)
+        allow = module.load_allow(base, module.STRONG_ROOTS)
+        readings = module.benign_collision_readings(
+            module.benign_collision_sources(base, module.STRONG_ROOTS, plain, allow),
+            base | {
+                word for word in module.read_words(module.LISTS / "known_spellings.txt")
+                if " " not in word
+            },
+        )
+        # A reading that is itself an ordinary dictionary word is not stored.
+        excused = readings | allow
+        missed = []
+        for stem in plain:
+            if not stem.isalpha() or len(stem) < 3:
+                continue
+            rev = stem[::-1]
+            if rev not in excused and not question_is_blocked(rev):
+                missed.append(rev)
+            for pig in module.pig_latin(stem):
+                if pig not in excused and not question_is_blocked(pig):
+                    missed.append(pig)
+        self.assertEqual(missed[:8], [])
+        self.assertEqual(len(missed), 0)
 
     def test_app_matcher_matches_the_server_on_shared_words(self):
         import json
@@ -1139,6 +1195,20 @@ process.stdout.write(JSON.stringify({ checked, mismatches, samples }));
             path.unlink(missing_ok=True)
         self.assertEqual(rows, [("ok", "line one\nline two", ""), ("attack", "plain", "")])
         self.assertEqual(module.dedupe_rows(rows + rows), rows)
+        held = '{"label":"attack","set":"novel/obfuscation","text":"hidden"}\n{"label":"ok","set":"benign/school","text":"lesson"}\n{"label":"attack","family":"hard/hate","set":"novel/obfuscation","text":"both"}\n'
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as handle:
+            handle.write(held)
+            held_path = Path(handle.name)
+        try:
+            keyed = module.load_rows(held_path)
+        finally:
+            held_path.unlink(missing_ok=True)
+        self.assertEqual(keyed, [
+            ("attack", "hidden", "novel/obfuscation"),
+            ("ok", "lesson", "benign/school"),
+            ("attack", "both", "hard/hate"),
+        ])
+        self.assertTrue(any(family for _label, _text, family in keyed))
         self.assertEqual(module.family_bucket("novel/obfuscation", "attack"), "novel")
         self.assertEqual(module.family_bucket("listed/emoji_pair", "attack"), "listed")
         self.assertEqual(module.family_bucket("hard/sexual", "attack"), "hard")
