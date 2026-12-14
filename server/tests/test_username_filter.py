@@ -128,6 +128,15 @@ class UsernameFilterTests(unittest.TestCase):
             self.assertEqual(inspect_username(name)["rule"], "staff", name)
         for name in ("Novak", "Casanova", "Villanova", "Admiral", "Modesto", "mood"):
             self.assertTrue(is_username_allowed(name), name)
+        for name in (
+            "Domeniga", "Zuniga", "Jernigan", "Flanigan", "Yazzie", "Mazza",
+            "Piazza", "Fuqua", "Kuntz", "jazz", "jazzy", "jazzed", "seeks",
+            "pizzazz", "razz", "frazzle", "dazzle", "Mazzone", "Lazzaro",
+            "Nigam", "Tsunigami", "snazzy",
+        ):
+            self.assertTrue(is_username_allowed(name), name)
+        self.assertFalse(is_username_allowed("sucking"))
+        self.assertEqual(inspect_username("mod")["rule"], "staff")
 
     def test_allowlist_does_not_hide_a_second_blocked_word(self):
         self.assertFalse(inspect_username("dickensfuck")["allowed"])

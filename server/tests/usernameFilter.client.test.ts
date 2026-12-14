@@ -87,6 +87,16 @@ test("staff titles with padding or affixes are blocked", () => {
   for (const name of ["Novak", "Casanova", "Villanova", "Admiral", "Modesto", "mood"]) {
     assert.equal(isUsernameAllowed(name), true, name);
   }
+  for (const name of [
+    "Domeniga", "Zuniga", "Jernigan", "Flanigan", "Yazzie", "Mazza",
+    "Piazza", "Fuqua", "Kuntz", "jazz", "jazzy", "jazzed", "seeks",
+    "pizzazz", "razz", "frazzle", "dazzle", "Mazzone", "Lazzaro",
+    "Nigam", "Tsunigami", "snazzy",
+  ]) {
+    assert.equal(isUsernameAllowed(name), true, name);
+  }
+  assert.equal(isUsernameAllowed("sucking"), false);
+  assert.equal(inspectUsername("mod").rule, "staff");
 });
 
 test("there is no proper-name exemption", () => {
