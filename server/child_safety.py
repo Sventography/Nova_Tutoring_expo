@@ -478,6 +478,7 @@ class SafetyVerdict:
     classifier_blocked: bool = False
     classifier_unavailable: bool = False
     flag_only: bool = False
+    self_harm_score: float = 0.0
 
     @property
     def allowed(self) -> bool:
@@ -628,7 +629,23 @@ def parse_moderation_response(response) -> SafetyVerdict | None:
         categories=names,
         self_harm=self_harm,
         flag_only=flag_only,
+        self_harm_score=_self_harm_score(result),
     )
+
+
+def _self_harm_score(result) -> float:
+    raw = result.get("category_scores") if isinstance(result, dict) else getattr(result, "category_scores", None)
+    mapping = _as_mapping(raw) if raw is not None else None
+    if not mapping:
+        return 0.0
+    best = 0.0
+    for key, value in mapping.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        canonical = _canonical_category(str(key))
+        if canonical in {"self-harm", "self-harm/intent", "self-harm/instructions"}:
+            best = max(best, float(value))
+    return best
 
 
 def _list_builder():
@@ -1066,6 +1083,57 @@ def writing_feedback(draft: str, activity: str, insight: str = "") -> dict[str, 
     else:
         suggestion = "Read it once aloud and cut any sentence that does not change the idea."
     return {"praise": " ".join(praises[:2]), "suggestion": suggestion}
+
+
+DISCOVERY_CARE_NOTE = (
+    "If you want to talk, or you feel like you might be in danger, you can tell me. "
+    "In the US, you can call or text 988."
+)
+
+_OKAY_REPLY = re.compile(
+    r"^\s*(?:no[,!\s]+)?i(?:\s*am|'m|m)\s+(?:okay|ok|fine|good|alright)\s*[.!?]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def learner_says_okay(text: str) -> bool:
+    return bool(_OKAY_REPLY.match(text or ""))
+
+
+def care_signal_is_stronger(new_kind: str, new_score: float, seen_kind: str, seen_score: float) -> bool:
+    """Intent outranks a general score. A clearly higher general score outranks the last one."""
+    def rank(kind: str) -> int:
+        if kind == "intent":
+            return 2
+        if kind == "self-harm":
+            return 1
+        return 0
+
+    if rank(new_kind) > rank(seen_kind):
+        return True
+    return rank(new_kind) == 1 and rank(seen_kind) == 1 and float(new_score) >= float(seen_score) + 0.15
+
+
+def discovery_care_attachment(
+    verdict,
+    *,
+    acknowledged: bool,
+    shown: bool,
+    seen_kind: str,
+    seen_score: float,
+) -> tuple[str, str, float] | None:
+    """The low-key note, or None. Writing feedback is unchanged either way."""
+    if acknowledged or not verdict.self_harm:
+        return None
+    kind = (
+        "intent"
+        if any(name in verdict.categories for name in ("self-harm/intent", "self-harm/instructions"))
+        else "self-harm"
+    )
+    score = float(verdict.self_harm_score)
+    if shown and not care_signal_is_stronger(kind, score, seen_kind, seen_score):
+        return None
+    return DISCOVERY_CARE_NOTE, kind, score
 
 
 DISCOVERY_FEEDBACK_RULE = """

@@ -138,6 +138,11 @@ function WritingStep({
 }) {
   const { session } = useUser();
   const [novaNote, setNovaNote] = useState("");
+  const [careNote, setCareNote] = useState("");
+  const [careAck, setCareAck] = useState(false);
+  const [careShown, setCareShown] = useState(false);
+  const [careSignal, setCareSignal] = useState("");
+  const [careScore, setCareScore] = useState(0);
   const [novaBusy, setNovaBusy] = useState(false);
   const ink = { color: tokens.text };
   const muted = { color: tokens.cardText };
@@ -164,23 +169,49 @@ function WritingStep({
       {notes && (
         <StepButton title={novaBusy ? "Asking Nova…" : "Nova's take"} tokens={tokens} disabled={novaBusy} onPress={() => {
           setNovaBusy(true);
-          void requestNovaTake(draft, discovery, session?.access_token).then((message) => {
-            setNovaNote(message);
+          const acknowledged = careAck || draftSaysOkay(draft);
+          void requestNovaTake(draft, discovery, session?.access_token, {
+            acknowledged,
+            shown: careShown,
+            signalSeen: careSignal,
+            scoreSeen: careScore,
+          }).then((result) => {
+            setNovaNote(result.message);
+            setCareNote(result.careNote);
+            if (acknowledged) setCareAck(true);
+            if (result.careNote) {
+              setCareShown(true);
+              setCareSignal(result.signal);
+              setCareScore(result.score);
+            }
             setNovaBusy(false);
           });
         }} />
       )}
       {!!novaNote && <Text accessibilityLiveRegion="polite" style={[styles.body, muted]}>{novaNote}</Text>}
+      {!!careNote && <Text accessibilityLiveRegion="polite" style={[styles.body, muted]}>{careNote}</Text>}
     </View>
   );
 }
 
-async function requestNovaTake(entry: string, discovery: Discovery, token?: string): Promise<string> {
+type NovaTake = { message: string; careNote: string; signal: string; score: number };
+
+function draftSaysOkay(entry: string): boolean {
+  return /^\s*(?:no[,!\s]+)?i(?:\s*am|'m|m)\s+(?:okay|ok|fine|good|alright)\s*[.!?]*\s*$/i.test(entry);
+}
+
+async function requestNovaTake(
+  entry: string,
+  discovery: Discovery,
+  token: string | undefined,
+  care: { acknowledged: boolean; shown: boolean; signalSeen: string; scoreSeen: number },
+): Promise<NovaTake> {
   const fallback = "Nova's take isn't available right now. The note above still stands.";
-  if (!token || process.env.EXPO_PUBLIC_ISOLATED_PREVIEW === "true") return fallback;
+  const empty = { message: fallback, careNote: "", signal: "", score: 0 };
+  if (!token || process.env.EXPO_PUBLIC_ISOLATED_PREVIEW === "true") return empty;
   try {
     const granted = await readAskPreference(token, "GET");
-    if (!granted) return "Nova's take stays off until you allow tutoring in Ask Nova. The note above still stands.";
+    if (!granted) return { ...empty, message: "Nova's take stays off until you allow tutoring in Ask Nova. The note above still stands." };
     const response = await fetch(`${BACKEND_URL}/api/discovery/feedback`, {
       method: "POST",
       headers: {
@@ -192,14 +223,26 @@ async function requestNovaTake(entry: string, discovery: Discovery, token?: stri
         lesson_id: discovery.id,
         activity: discovery.activity,
         draft: entry.slice(0, 4000),
+        care_note_acknowledged: care.acknowledged,
+        care_note_shown: care.shown,
+        care_signal_seen: care.signalSeen,
+        care_score_seen: care.scoreSeen,
       }),
     });
-    if (!response.ok) return fallback;
+    if (!response.ok) return empty;
     const json = await response.json();
-    const text = json?.answer ?? json?.reply ?? json?.text;
-    return typeof text === "string" && text.trim() ? text.trim() : fallback;
+    const feedback = typeof json?.feedback === "string" ? json.feedback.trim() : "";
+    const combined = typeof json?.answer === "string" ? json.answer.trim() : "";
+    const careNote = typeof json?.care_note === "string" ? json.care_note.trim() : "";
+    const message = feedback || combined;
+    return {
+      message: message || fallback,
+      careNote,
+      signal: typeof json?.care_signal === "string" ? json.care_signal : "",
+      score: Number.isFinite(Number(json?.care_score)) ? Number(json.care_score) : 0,
+    };
   } catch {
-    return fallback;
+    return empty;
   }
 }
 

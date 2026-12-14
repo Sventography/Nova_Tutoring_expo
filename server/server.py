@@ -58,7 +58,10 @@ from child_safety import (
   screen_question,
   screen_reply,
   DISCOVERY_FEEDBACK_RULE,
+  discovery_care_attachment,
   discovery_feedback_check,
+  learner_says_okay,
+  moderate_text,
   writing_feedback,
 )
 from archive_completion import register_archive_routes
@@ -3585,13 +3588,26 @@ def discovery_feedback():
   if not request.is_json:
     return jsonify(ok=False, error="Discovery feedback accepts text only."), 415
   body = request.get_json(silent=True)
-  allowed_fields = {"lesson_id", "activity", "draft"}
+  allowed_fields = {
+    "lesson_id", "activity", "draft",
+    "care_note_acknowledged", "care_note_shown",
+    "care_signal_seen", "care_score_seen",
+  }
   if not isinstance(body, dict) or set(body) - allowed_fields:
     return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
   lesson_id = body.get("lesson_id") or ""
   activity = body.get("activity") or ""
   draft = body.get("draft") or ""
   if not all(isinstance(value, str) for value in (lesson_id, activity, draft)):
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  for flag in ("care_note_acknowledged", "care_note_shown"):
+    if flag in body and not isinstance(body.get(flag), bool):
+      return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  if "care_signal_seen" in body and not isinstance(body.get("care_signal_seen"), str):
+    return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  if "care_score_seen" in body and (
+    isinstance(body.get("care_score_seen"), bool) or not isinstance(body.get("care_score_seen"), (int, float))
+  ):
     return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
   draft = draft[:4000]
   activity = activity[:2000]
@@ -3670,6 +3686,7 @@ def discovery_feedback():
   if not answer:
     notes = writing_feedback(draft, activity)
     answer = f"{notes['praise']} {notes['suggestion']}"
+  feedback = answer
 
   if request_id:
     usage = extract_completion_usage(completion) if completion is not None else {
@@ -3689,10 +3706,39 @@ def discovery_feedback():
     except Exception as error:
       print("[discovery] quota finalize failed:", type(error).__name__)
 
-  body_out = {"ok": True, "answer": answer, "lesson_id": lesson_id}
+  acknowledged = body.get("care_note_acknowledged") is True or learner_says_okay(draft)
+  shown = body.get("care_note_shown") is True
+  seen_kind = body.get("care_signal_seen") if isinstance(body.get("care_signal_seen"), str) else ""
+  seen_score = float(body["care_score_seen"]) if isinstance(body.get("care_score_seen"), (int, float)) and not isinstance(body.get("care_score_seen"), bool) else 0.0
+  care = None
+  if not acknowledged:
+    try:
+      signal = moderate_text(openai_client, draft, SafetyClock())
+    except Exception as error:
+      print("[discovery] care check failed:", type(error).__name__)
+      signal = None
+    if signal is not None:
+      care = discovery_care_attachment(
+        signal,
+        acknowledged=False,
+        shown=shown,
+        seen_kind=seen_kind,
+        seen_score=seen_score,
+      )
+  if care:
+    note, kind, score = care
+    answer = feedback + "\n\n" + note
+  else:
+    note, kind, score = "", "", 0.0
+
+  body_out = {"ok": True, "answer": answer, "feedback": feedback, "lesson_id": lesson_id}
   if notes:
     body_out["praise"] = notes["praise"]
     body_out["suggestion"] = notes["suggestion"]
+  if note:
+    body_out["care_note"] = note
+    body_out["care_signal"] = kind
+    body_out["care_score"] = score
   return jsonify(body_out)
 
 

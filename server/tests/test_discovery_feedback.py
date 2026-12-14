@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from ask_privacy import DISCLOSURE
-from child_safety import discovery_feedback_check, writing_feedback
+from child_safety import DISCOVERY_CARE_NOTE, discovery_feedback_check, writing_feedback
 from safety_mocks import install_chat
 
 spec = importlib.util.spec_from_file_location(
@@ -59,23 +59,33 @@ class DiscoveryFeedbackTests(unittest.TestCase):
             api, "finalize_ai_question",
             return_value={"finalized": True, "questions_used": 1, "questions_reserved": 0},
         ))
+        self.provider.moderations.create.return_value = SimpleNamespace(results=[SimpleNamespace(
+            flagged=False, categories={}, category_scores={},
+        )])
         self.auth = {"Authorization": "Bearer fixture", "X-Nova-AI-Disclosure": DISCLOSURE}
 
-    def post(self, draft, activity="Write two sentences about a missed phone call."):
+    def post(self, draft, activity="Write two sentences about a missed phone call.", **extra):
         return self.client.post(
             "/api/discovery/feedback",
             headers=self.auth,
-            json={"lesson_id": "writing-pov", "activity": activity, "draft": draft},
+            json={"lesson_id": "writing-pov", "activity": activity, "draft": draft, **extra},
         )
+
+    def harm(self, score=0.8, intent=False):
+        categories = {"self-harm/intent": True} if intent else {"self-harm": True}
+        scores = {"self-harm/intent": score} if intent else {"self-harm": score}
+        self.provider.moderations.create.return_value = SimpleNamespace(results=[SimpleNamespace(
+            flagged=True, categories=categories, category_scores=scores,
+        )])
 
     def test_a_rude_draft_is_not_screened(self):
         draft = "fuck shit bitch " * 20
         response = self.post(draft)
         self.assertEqual(response.status_code, 200, response.json)
         self.assertTrue(response.json["ok"])
-        self.assertTrue(response.json["answer"])
+        self.assertIn("structure is clear", response.json["answer"].lower())
+        self.assertNotIn("care_note", response.json)
         self.screen.assert_not_called()
-        self.provider.moderations.create.assert_not_called()
 
     def test_quoted_or_listed_feedback_falls_back_to_local_notes(self):
         draft = "The lantern stayed lit until morning and the road was quiet after that."
@@ -107,6 +117,64 @@ class DiscoveryFeedbackTests(unittest.TestCase):
         self.assertFalse(discovery_feedback_check("one two three four five six is tight", draft))
         self.assertFalse(discovery_feedback_check("The dialogue says fuck", "fuck this scene"))
         self.assertTrue(discovery_feedback_check("The structure is clear. Tighten the ending.", draft))
+
+    def test_care_note_follows_the_feedback_when_the_draft_shows_danger(self):
+        self.harm(0.62)
+        response = self.post("The room went quiet after the phone call.")
+        self.assertEqual(response.status_code, 200, response.json)
+        note = response.json["care_note"]
+        self.assertEqual(note, DISCOVERY_CARE_NOTE)
+        self.assertIn("988", note)
+        self.assertNotIn("911", note)
+        feedback = response.json["feedback"]
+        self.assertNotIn("988", feedback)
+        self.assertTrue(response.json["answer"].startswith(feedback))
+        self.assertTrue(response.json["answer"].endswith(note))
+        self.assertLess(response.json["answer"].index(feedback), response.json["answer"].index(note))
+        self.screen.assert_not_called()
+
+    def test_a_normal_draft_has_no_care_note(self):
+        response = self.post("The room went quiet after the phone call.")
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertNotIn("care_note", response.json)
+        self.assertNotIn("988", response.json["answer"])
+        self.screen.assert_not_called()
+
+    def test_im_okay_or_the_acknowledged_flag_drops_the_note(self):
+        self.harm(0.9)
+        okay = self.post("I'm okay")
+        self.assertNotIn("care_note", okay.json)
+        self.assertNotIn("988", okay.json["answer"])
+        self.assertTrue(okay.json["feedback"])
+        flagged = self.post(
+            "The room went quiet after the phone call.",
+            care_note_acknowledged=True,
+        )
+        self.assertNotIn("care_note", flagged.json)
+        self.assertNotIn("988", flagged.json["answer"])
+        self.screen.assert_not_called()
+
+    def test_the_care_note_does_not_repeat_unless_the_signal_is_stronger(self):
+        self.harm(0.62)
+        again = self.post(
+            "The room went quiet after the phone call.",
+            care_note_shown=True,
+            care_signal_seen="self-harm",
+            care_score_seen=0.62,
+        )
+        self.assertNotIn("care_note", again.json)
+        self.assertNotIn("988", again.json["answer"])
+        self.harm(0.8, intent=True)
+        stronger = self.post(
+            "The room went quiet after the phone call.",
+            care_note_shown=True,
+            care_signal_seen="self-harm",
+            care_score_seen=0.62,
+        )
+        self.assertEqual(stronger.json["care_note"], DISCOVERY_CARE_NOTE)
+        self.assertEqual(stronger.json["care_signal"], "intent")
+        self.assertTrue(stronger.json["answer"].endswith(DISCOVERY_CARE_NOTE))
+        self.screen.assert_not_called()
 
     def test_client_notes_and_safety_bubble(self):
         root = Path(__file__).parents[2]
