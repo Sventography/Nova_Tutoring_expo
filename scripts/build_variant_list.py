@@ -232,14 +232,43 @@ def generate() -> None:
         forms |= masked_forms(word)
     forms = {form for form in forms if "#" not in form and "_" not in form}
     protected = set(base) | known
-    expanded = set(forms)
-    for form in forms:
-        if form.isalpha() and len(form) >= 3:
-            expanded.add(form[::-1])
-            expanded |= pig_latin(form)
-    expanded |= protected
-
     allow = load_allow(base, strong)
+    # Reverses and pig latin of ordinary dictionary words are not blocks,
+    # including words that merely contain a strong root ("swank", "snigger").
+    # "spicy" reversed and the pig latin of "hits" stay out of the list.
+    dictionary: set[str] = set()
+    for name in ("english-50k.txt", "english-200k.txt", "nordic-sample.txt", "given-names.txt", "names-places.txt"):
+        dictionary.update(read_words(FIXTURES / name))
+    benign_readings: set[str] = set()
+    for word in dictionary:
+        if word in protected or not word.isalpha() or len(word) < 3:
+            continue
+        benign_readings.add(word[::-1])
+        benign_readings |= pig_latin(word)
+    benign_readings -= protected
+
+    expanded = set(forms)
+    skipped: set[tuple[str, str]] = set()
+    for form in forms:
+        if not (form.isalpha() and len(form) >= 3):
+            continue
+        rev = form[::-1]
+        if rev in benign_readings:
+            skipped.add((rev, "benign-reverse"))
+        else:
+            expanded.add(rev)
+        for pig in pig_latin(form):
+            if pig in benign_readings:
+                skipped.add((pig, "benign-piglatin"))
+            else:
+                expanded.add(pig)
+    expanded |= protected
+    # A plain form that is only the reverse or pig latin of a harmless word
+    # (kurwa+y == pig latin of "kur") is not kept.
+    also_benign = expanded & benign_readings
+    expanded -= also_benign
+    expanded |= protected
+    skipped.update((word, "benign-reading") for word in also_benign)
     dropped = []
     variants = set()
     for form in expanded:
@@ -247,6 +276,7 @@ def generate() -> None:
             variants.add(form)
         else:
             dropped.append((form, form))
+    dropped.extend(sorted(skipped))
 
     payload = {
         "variants": sorted(variants),

@@ -156,7 +156,11 @@ function tokenBlocked(token: string): boolean {
   for (const form of forms) {
     if (dropped.has(form)) continue;
     if (hitsPlain(form)) return true;
-    if (/(.)\1{2,}/.test(form) && (hitsPlain(shortenRun(form, 1)) || hitsPlain(shortenRun(form, 2)))) return true;
+    if (/(.)\1{2,}/.test(form)) {
+      for (const short of [shortenRun(form, 1), shortenRun(form, 2)]) {
+        if (!dropped.has(short) && hitsPlain(short)) return true;
+      }
+    }
   }
   return false;
 }

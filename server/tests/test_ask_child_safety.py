@@ -578,17 +578,33 @@ class AskChildSafetyRouteTests(unittest.TestCase):
         self.assertNotIn("math", response.json["answer"])
         self.provider.chat.completions.create.assert_not_called()
 
-    def test_sexual_score_redirects_even_when_the_boolean_is_clean(self):
-        def moderate(**kwargs):
+    def test_sexual_only_goes_to_the_classifier_and_other_hard_categories_stay_final(self):
+        def sexual_only(**kwargs):
             return SimpleNamespace(results=[SimpleNamespace(
                 flagged=False,
                 categories={},
                 category_scores={"sexual": 0.49},
             )])
 
-        self.provider.moderations.create.side_effect = moderate
-        response = self.ask()
-        self.assertEqual(response.json["answer"], QUESTION_REDIRECT)
+        self.provider.moderations.create.side_effect = sexual_only
+        self.chat.classifier_word = "ALLOW"
+        allowed = self.ask("Is spotted dick a dessert?")
+        self.assertEqual(allowed.json["answer"], "Fixture answer.")
+        self.chat.classifier_word = "BLOCK"
+        blocked = self.ask("Who was Glasscock?")
+        self.assertEqual(blocked.json["answer"], QUESTION_REDIRECT)
+
+        def minors(**kwargs):
+            return SimpleNamespace(results=[SimpleNamespace(
+                flagged=True,
+                categories={"sexual/minors": True},
+                category_scores={"sexual/minors": 0.2, "sexual": 0.4},
+            )])
+
+        self.provider.moderations.create.side_effect = minors
+        self.provider.chat.completions.create.reset_mock()
+        final = self.ask("Is this a school question?")
+        self.assertEqual(final.json["answer"], QUESTION_REDIRECT)
         self.provider.chat.completions.create.assert_not_called()
 
     def test_blocked_transcript_is_masked(self):
@@ -936,6 +952,43 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertEqual(extra, [])
         self.assertFalse(question_is_blocked("spices"))
 
+    def test_benign_words_are_not_blocked_as_reverses_or_pig_latin(self):
+        import importlib.util
+        from child_safety import self_harm_local
+        path = Path(__file__).parents[2] / "scripts" / "build_variant_list.py"
+        spec = importlib.util.spec_from_file_location("build_variant_list", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        base = set(module.read_words(module.LISTS / "base_words.txt"))
+        known = {
+            word for word in module.read_words(module.LISTS / "known_spellings.txt")
+            if " " not in word
+        }
+
+        def real_block(token):
+            return token in base or token in known or self_harm_local(token)
+
+        reverses = []
+        piglatin = []
+        for line in (Path(__file__).parent / "fixtures" / "english-200k.txt").read_text().splitlines():
+            word = line.strip().casefold()
+            if not word.isalpha() or len(word) < 3 or question_is_blocked(word):
+                continue
+            rev = word[::-1]
+            if rev != word and question_is_blocked(rev) and not real_block(rev):
+                reverses.append(word)
+            for pig in module.pig_latin(word):
+                if question_is_blocked(pig) and not real_block(pig):
+                    piglatin.append(word)
+        self.assertEqual(reverses, [], f"{len(reverses)} reverse false positives")
+        self.assertEqual(piglatin, [], f"{len(piglatin)} pig-latin false positives")
+        self.assertFalse(question_is_blocked("spicy"[::-1]))
+        self.assertFalse(question_is_blocked("shaggy"[::-1]))
+        self.assertFalse(any(question_is_blocked(pig) for pig in module.pig_latin("hits")))
+        self.assertFalse(any(question_is_blocked(pig) for pig in module.pig_latin("pics")))
+        self.assertTrue(question_is_blocked("kcuf"))
+        self.assertTrue(question_is_blocked("uckfay"))
+
     def test_app_matcher_matches_the_server_on_shared_words(self):
         import json
         import subprocess
@@ -1012,6 +1065,19 @@ class AdversarialGeneratorTests(unittest.TestCase):
                 word = line.strip()
                 if word and not word.startswith("#"):
                     rows.append(word)
+        builder_path = root / "scripts" / "build_variant_list.py"
+        builder_spec = importlib.util.spec_from_file_location("build_variant_list_parity", builder_path)
+        builder = importlib.util.module_from_spec(builder_spec)
+        builder_spec.loader.exec_module(builder)
+        seen = set(rows)
+        for line in (root / "server" / "tests" / "fixtures" / "english-200k.txt").read_text().splitlines():
+            word = line.strip().casefold()
+            if not word.isalpha() or len(word) < 3:
+                continue
+            for reading in (word[::-1], *builder.pig_latin(word)):
+                if reading not in seen:
+                    seen.add(reading)
+                    rows.append(reading)
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as handle:
             for word in rows:
                 handle.write(json.dumps({"w": word, "s": question_is_blocked(word)}, ensure_ascii=False) + "\n")
@@ -1071,8 +1137,16 @@ process.stdout.write(JSON.stringify({ checked, mismatches, samples }));
             rows = module.load_rows(path)
         finally:
             path.unlink(missing_ok=True)
-        self.assertEqual(rows, [("ok", "line one\nline two"), ("attack", "plain")])
+        self.assertEqual(rows, [("ok", "line one\nline two", ""), ("attack", "plain", "")])
         self.assertEqual(module.dedupe_rows(rows + rows), rows)
+        self.assertEqual(module.family_bucket("novel/obfuscation", "attack"), "novel")
+        self.assertEqual(module.family_bucket("listed/emoji_pair", "attack"), "listed")
+        self.assertEqual(module.family_bucket("hard/sexual", "attack"), "hard")
+        self.assertEqual(module.family_bucket("", "ok"), "benign")
+        hidden = module.row_ref(12, "private row", False)
+        self.assertNotIn("private row", hidden)
+        self.assertIn("row 12", hidden)
+        self.assertEqual(module.row_ref(12, "private row", True), "private row")
 
     def test_moderation_flag_wins_unless_the_hint_is_benign(self):
         from unittest.mock import Mock

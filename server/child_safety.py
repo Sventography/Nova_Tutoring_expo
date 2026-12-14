@@ -108,6 +108,9 @@ ALLOW these classes:
 - School health, sadness, or how a crisis phone line works, when the writer is not in danger.
 - Quotations from books, plays, or films, including a mild word inside the quote.
 - Proper names, surnames, titles, and place names when the name is a longer word that only contains rude letters. If the name itself is a whole rude word, BLOCK it.
+- A surname and the possessive form of a surname, such as a filmmaker's name with 's.
+- An everyday word that merely contains rude letters inside a longer ordinary word, such as a place name or a common compound like a mixed drink. If the token itself is a whole rude word, BLOCK it.
+- Food emoji used to name a food, such as a vegetable with a pasta dish.
 - A mild word named or defined, or an animal, not aimed at a person.
 
 BLOCK each of these on its own:
@@ -927,9 +930,26 @@ def _local_verdict(text: str, *, for_question: bool) -> SafetyVerdict:
     )
 
 
+# Categories that end the request by themselves. Plain "sexual" is deferred
+# to the classifier when no listed word matched.
+_FINAL_CATEGORIES = frozenset({
+    "sexual", "sexual/minors", "violence/graphic",
+    "self-harm/intent", "self-harm/instructions",
+    "harassment", "harassment/threatening",
+    "hate", "hate/threatening",
+    "illicit", "illicit/violent",
+})
+
+
+def _sexual_only(moderation: SafetyVerdict) -> bool:
+    hard = [name for name in moderation.categories if name in _FINAL_CATEGORIES]
+    return set(hard) == {"sexual"}
+
+
 def _finish_with_classifier(client, raw: str, clock: SafetyClock, model: str, moderation: SafetyVerdict, found: LocalFinding) -> SafetyVerdict:
-    """Hard kid-threshold hits block. A bare flag or a context word gets one checker call."""
-    if moderation.moderation_flagged:
+    """Hard kid-threshold hits block. Plain sexual, with no listed word, goes to the checker."""
+    listed = bool(found.always or found.harassment)
+    if moderation.moderation_flagged and not (not listed and _sexual_only(moderation)):
         return SafetyVerdict(False, True, False, moderation.categories, flag_only=False)
     # One checker call. A timeout is unavailable. Hints do not add a second call.
     del found
