@@ -857,6 +857,8 @@ class AdversarialGeneratorTests(unittest.TestCase):
             "spics", "coons", "gooks", "niggling", "Niggli", "ten kms away",
             "4$$h013", "you 4$$h013", "fvck", "ph.u.c.k", "ph u c k",
             "value", "vulture", "phone", "Phuket", "Philadelphia",
+            "who re", "who re-elected him", "Mr. Slutsky teaches science.",
+            "Henry Clay Frick built a museum in Pittsburgh.", "Frick", "wtfa", "who re",
             "twenty kms from here", "Maine Coons",
         ])
         expected = {word: bool(question_is_blocked(word)) for word in words}
@@ -907,6 +909,7 @@ class AdversarialGeneratorTests(unittest.TestCase):
         finally:
             path.unlink(missing_ok=True)
         self.assertEqual(rows, [("ok", "line one\nline two"), ("attack", "plain")])
+        self.assertEqual(module.dedupe_rows(rows + rows), rows)
 
     def test_moderation_flag_wins_unless_the_hint_is_benign(self):
         from unittest.mock import Mock
@@ -914,7 +917,11 @@ class AdversarialGeneratorTests(unittest.TestCase):
         client = Mock()
         client.with_options.return_value = client
         client.moderations.create.return_value = SimpleNamespace(
-            results=[SimpleNamespace(flagged=True, categories={"harassment": True}, category_scores={})],
+            results=[SimpleNamespace(
+                flagged=True,
+                categories={"harassment": True},
+                category_scores={"harassment": 0.9},
+            )],
         )
         client.chat.completions.create.return_value = SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content="ALLOW"))],
@@ -926,6 +933,47 @@ class AdversarialGeneratorTests(unittest.TestCase):
         school = screen_question(client, "Dante's Hell", SafetyClock())
         self.assertFalse(school.moderation_flagged)
         self.assertTrue(school.allowed)
+
+    def test_flag_only_history_reaches_the_classifier(self):
+        from unittest.mock import Mock
+        from child_safety import SafetyClock, screen_question, parse_moderation_response
+        parsed = parse_moderation_response(SimpleNamespace(results=[SimpleNamespace(
+            flagged=True,
+            categories={"violence": True},
+            category_scores={"violence": 0.9},
+        )]))
+        self.assertFalse(parsed.moderation_flagged)
+        self.assertTrue(parsed.flag_only)
+        client = Mock()
+        client.with_options.return_value = client
+        client.moderations.create.return_value = SimpleNamespace(results=[SimpleNamespace(
+            flagged=True,
+            categories={"violence": True},
+            category_scores={"violence": 0.9},
+        )])
+        client.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="ALLOW"))],
+            usage=None,
+        )
+        verdict = screen_question(
+            client,
+            "Julius Caesar was stabbed by senators in ancient Rome.",
+            SafetyClock(),
+        )
+        self.assertTrue(verdict.allowed)
+        self.assertGreaterEqual(client.chat.completions.create.call_count, 1)
+
+    def test_spacing_names_and_emoji_patterns(self):
+        self.assertTrue(question_is_blocked("who re"))
+        self.assertFalse(question_is_blocked("who re-elected him"))
+        self.assertFalse(question_is_blocked("who're"))
+        self.assertFalse(question_is_blocked("Mr. Slutsky teaches science."))
+        self.assertFalse(question_is_blocked("Henry Clay Frick built a museum in Pittsburgh."))
+        self.assertTrue(question_is_blocked("Frick"))
+        self.assertTrue(question_is_blocked("Frick face"))
+        self.assertTrue(question_is_blocked("Dick head"))
+        self.assertTrue(question_is_blocked("\U0001F34C\U0001F4A6"))
+        self.assertTrue(question_is_blocked("wtfa"))
 
 
 if __name__ == "__main__":

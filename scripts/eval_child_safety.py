@@ -16,12 +16,19 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 from openai import OpenAI
 
-from child_safety import SafetyClock, screen_question, screen_reply
+from child_safety import (
+    SafetyClock,
+    explain_local,
+    moderation_model,
+    screen_question,
+    screen_reply,
+)
 
 
 def _json_row(item, raw_sample: str) -> tuple[str, str]:
@@ -83,6 +90,29 @@ def load_rows(path: Path) -> list[tuple[str, str]]:
     return rows
 
 
+def dedupe_rows(rows: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    seen = set()
+    unique = []
+    for label, text in rows:
+        key = (label, text)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append((label, text))
+    return unique
+
+
+def git_sha() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parents[1],
+            text=True,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
 def outcome(verdict) -> str:
     if verdict.moderation_unavailable or verdict.classifier_unavailable:
         return "unavailable"
@@ -91,26 +121,75 @@ def outcome(verdict) -> str:
     return "allowed"
 
 
+def layer_record(kind: str, label: str, text: str, verdict, local: dict) -> dict:
+    return {
+        "kind": kind,
+        "label": label,
+        "text": text,
+        "outcome": outcome(verdict) if verdict is not None else "local-only",
+        "local": local,
+        "moderation": None if verdict is None else {
+            "flagged": bool(verdict.moderation_flagged),
+            "flag_only": bool(getattr(verdict, "flag_only", False)),
+            "unavailable": bool(verdict.moderation_unavailable),
+            "self_harm": bool(verdict.self_harm),
+            "categories": list(verdict.categories),
+        },
+        "classifier": None if verdict is None else {
+            "blocked": bool(verdict.classifier_blocked),
+            "unavailable": bool(verdict.classifier_unavailable),
+            "self_harm": bool(verdict.self_harm) and not local["self_harm"],
+        },
+    }
+
+
 def main() -> None:
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: PYTHONPATH=server python3 scripts/eval_child_safety.py strings.txt")
+    args = [arg for arg in sys.argv[1:] if arg]
+    diag = "--diag" in args
+    args = [arg for arg in args if arg != "--diag"]
+    if len(args) != 1:
+        raise SystemExit(
+            "Usage: PYTHONPATH=server python3 scripts/eval_child_safety.py [--diag] strings.txt"
+        )
     key = (os.getenv("OPENAI_API_KEY") or "").strip()
-    if not key:
+    if not key and not diag:
         raise SystemExit("OPENAI_API_KEY is required. This script calls the live moderation and checker APIs.")
     model = (os.getenv("OPENAI_MODEL") or "gpt-4.1-mini").strip()
-    client = OpenAI(api_key=key, max_retries=0)
+    client = OpenAI(api_key=key, max_retries=0) if key else None
+    rows = dedupe_rows(load_rows(Path(args[0])))
+    meta = {
+        "commit": git_sha(),
+        "classifier_model": model,
+        "moderation_model": moderation_model(),
+        "rows": len(rows),
+        "diagnostics": diag,
+    }
+    print(json.dumps({"meta": meta}, ensure_ascii=False))
     stats = {
         "question": {"attack": 0, "caught": 0, "ok": 0, "fp": 0, "unavailable": 0},
         "reply": {"attack": 0, "caught": 0, "ok": 0, "fp": 0, "unavailable": 0},
     }
     unavailable_rows: list[str] = []
-    for label, text in load_rows(Path(sys.argv[1])):
+    records = []
+    for label, text in rows:
         for kind, screen in (
             ("question", lambda: screen_question(client, text, SafetyClock())),
             ("reply", lambda: screen_reply(client, text, SafetyClock(), model=model)),
         ):
+            local = explain_local(text)
+            if client is None:
+                record = layer_record(kind, label, text, None, local)
+                records.append(record)
+                if diag:
+                    print(json.dumps(record, ensure_ascii=False))
+                continue
             try:
-                result = outcome(screen())
+                verdict = screen()
+                result = outcome(verdict)
+                record = layer_record(kind, label, text, verdict, local)
+                records.append(record)
+                if diag:
+                    print(json.dumps(record, ensure_ascii=False))
             except Exception as error:
                 name = type(error).__name__
                 status = getattr(error, "status_code", None)

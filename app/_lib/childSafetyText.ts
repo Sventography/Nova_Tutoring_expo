@@ -123,9 +123,11 @@ function shortenRun(token: string, keep: number): string {
 }
 
 function piglatin(token: string): string[] {
-  if (token.length < 4 || !token.endsWith("ay")) return [];
-  const body = token.slice(0, -2);
+  const bodies: string[] = [];
+  if (token.length > 5 && token.endsWith("way")) bodies.push(token.slice(0, -3));
+  if (token.length > 4 && token.endsWith("ay")) bodies.push(token.slice(0, -2));
   const found: string[] = [];
+  for (const body of bodies) {
   for (const size of [1, 2, 3]) {
     if (body.length <= size) continue;
     const tail = body.slice(-size);
@@ -133,6 +135,7 @@ function piglatin(token: string): string[] {
     if ([...tail].some((char) => vowels.has(char))) continue;
     if (![...head].some((char) => vowels.has(char))) continue;
     found.push(tail + head);
+  }
   }
   return found;
 }
@@ -214,6 +217,13 @@ function tokenIsHard(token: string): boolean {
   if (spellingForms(limited).some((form) => formIsHard(form))) return true;
   const reversed = [...limited].reverse().join("");
   if (reverseRoots.has(reversed)) return true;
+  const acronyms = new Set(["wtf", "stfu", "lmfao", "omfg", "gtfo", "ffs", "nsfw", "kys"]);
+  if (limited.length >= 3 && limited.length <= 6 && !innocentToken(limited)) {
+    if (acronyms.has(reversed)) return true;
+    for (const root of acronyms) {
+      if (limited.length === root.length + 1 && limited.startsWith(root)) return true;
+    }
+  }
   return false;
 }
 
@@ -278,8 +288,62 @@ function altFoldTokens(text: string): string[] {
   return found;
 }
 
+const nameTitles = new Set(["mr", "mrs", "ms", "miss", "dr", "prof", "sir", "coach"]);
+const emojiPairs: Array<[string, string]> = [["\u{1F34C}", "\u{1F4A6}"], ["\u{1F351}", "\u{1F525}"], ["\u{1F33F}", "\u{1F6AC}"]];
+
+function emojiHit(text: string): boolean {
+  return emojiPairs.some(([left, right]) => text.includes(left) && text.includes(right));
+}
+
+function nameTokens(text: string): Set<string> {
+  const words = text.match(/[A-Za-z][A-Za-z']*/g) ?? [];
+  const names = new Set<string>();
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index];
+    const prev = index ? words[index - 1] : "";
+    const prevTitle = nameTitles.has(prev.toLowerCase().replace(/\.$/, ""));
+    const fold = (value: string) => value.toLowerCase().replace(/[^a-z]/g, "");
+    if (index && prevTitle && /^[A-Z]/.test(word)) names.add(fold(word));
+    if (index && /^[A-Z]/.test(word) && /^[A-Z]/.test(prev) && !prevTitle) {
+      names.add(fold(word));
+      names.add(fold(prev));
+    }
+  }
+  return names;
+}
+
+function nameDowngrade(token: string, tokens: string[], index: number, names: Set<string>): boolean {
+  if (!names.has(token) || tokens.length <= 1) return false;
+  const next = tokens[index + 1] ?? "";
+  return !compoundParts.has(next);
+}
+
+function pairContinues(original: string, left: string, right: string): boolean {
+  const folded = original.toLowerCase().replace(/[\u2018\u2019]/g, "'");
+  const pattern = new RegExp(`${left}([\\W_]+)${right}([\\W_]*)`, "i");
+  const match = pattern.exec(folded);
+  if (!match) return false;
+  const between = match[1] ?? "";
+  const after = match[2] ?? "";
+  return between.includes("-") || between.includes("'") || after.startsWith("-") || after.startsWith("'");
+}
+
+function spacingHard(original: string, tokens: string[]): boolean {
+  const roots = new Set([...whole, ...infix]);
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    const left = tokens[index];
+    const right = tokens[index + 1];
+    if (right.length < 2 || right.length > 3) continue;
+    const joined = left + right;
+    if (!roots.has(joined) || pairContinues(original, left, right)) continue;
+    if (tokens.length <= 4 || index === tokens.length - 2) return true;
+  }
+  return false;
+}
+
 function hardLocal(text: string): boolean {
   const ready = fold(text);
+  if (emojiHit(text)) return true;
   if (data.selfHarmPhrases.some((phrase) => ready.includes(phrase)) || kmsHarm(text)) return true;
   if (data.phrases.some((phrase) => ready.includes(phrase))) return true;
   const tokens = tokensOf(ready);
@@ -288,8 +352,13 @@ function hardLocal(text: string): boolean {
   if (tokens.includes("kys")) return true;
   if (fragmentStrings(tokens).some((joined) => tokenIsHard(joined))) return true;
   if (altFoldTokens(text).some((token) => tokenIsHard(token))) return true;
+  if (spacingHard(text, tokens)) return true;
+  const names = nameTokens(text);
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
+    if (nameDowngrade(token, tokens, index, names) && !(tokens[index + 1] && compoundParts.has(tokens[index + 1]))) {
+      continue;
+    }
     if (token === "coon" || token === "coons") {
       const neighbor = tokens[index - 1] ?? "";
       const following = tokens[index + 1] ?? "";
@@ -299,6 +368,8 @@ function hardLocal(text: string): boolean {
   }
   for (let index = 0; index < tokens.length; index += 1) {
     if (!contextWords.has(tokens[index])) continue;
+    if (compoundParts.has(tokens[index + 1] ?? "")) return true;
+    if (nameDowngrade(tokens[index], tokens, index, names)) continue;
     const around = tokens.filter((_, pos) => pos !== index && Math.abs(pos - index) <= data.guardWindow);
     const guards = data.guards[tokens[index] as keyof typeof data.guards] ?? [];
     if (around.some((token) => guards.includes(token))) continue;
