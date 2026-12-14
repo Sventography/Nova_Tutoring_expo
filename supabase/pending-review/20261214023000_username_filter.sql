@@ -800,6 +800,13 @@ begin
     return query
       select distinct form
       from (
+        select item as form
+        from (
+          select public.username_filter_expand(replace(tokens, '*', ''), false) as item
+          union all
+          select public.username_filter_expand(tokens, true) as item
+        ) expanded
+        union all
         select public.username_filter_ph(item) as form
         from (
           select public.username_filter_expand(replace(tokens, '*', ''), false) as item
@@ -818,6 +825,9 @@ begin
     return query
       select distinct form
       from (
+        select item as form
+        from (select public.username_filter_expand(replace(tokens, '*', ''), false) as item) expanded
+        union all
         select public.username_filter_ph(item) as form
         from (select public.username_filter_expand(replace(tokens, '*', ''), false) as item) expanded
         union all
@@ -1082,6 +1092,74 @@ begin
 end;
 $fn$;
 
+create or replace function public.username_filter_boundary(raw text, blocked text[])
+returns text
+language plpgsql
+immutable
+set search_path = public, pg_temp
+as $fn$
+declare
+  term text;
+  pattern text;
+  spans_start integer[] := array[]::integer[];
+  spans_end integer[] := array[]::integer[];
+  span_start integer;
+  span_end integer;
+  i integer := 1;
+  j integer;
+  n integer;
+  out text := '';
+  on_boundary boolean;
+begin
+  if raw is null or position('ph' in coalesce(raw, '')) = 0 then
+    return coalesce(raw, '');
+  end if;
+  foreach term in array blocked loop
+    pattern := public.username_filter_pattern(term);
+    if pattern <> '' then
+      for span_start, span_end in
+        select start_at, end_at from public.username_filter_spans(raw, pattern)
+      loop
+        spans_start := array_append(spans_start, span_start);
+        spans_end := array_append(spans_end, span_end);
+      end loop;
+    end if;
+    pattern := public.username_filter_pattern_ck(term);
+    if pattern <> '' then
+      for span_start, span_end in
+        select start_at, end_at from public.username_filter_spans(raw, pattern)
+      loop
+        spans_start := array_append(spans_start, span_start);
+        spans_end := array_append(spans_end, span_end);
+      end loop;
+    end if;
+  end loop;
+  n := char_length(raw);
+  while i <= n loop
+    if i < n and substr(raw, i, 2) = 'ph' then
+      on_boundary := false;
+      for j in 1..coalesce(array_length(spans_start, 1), 0) loop
+        if spans_end[j] = i + 1
+           or (spans_start[j] = i + 1 and spans_end[j] = n + 1) then
+          on_boundary := true;
+          exit;
+        end if;
+      end loop;
+      if on_boundary then
+        out := out || 'ph';
+      else
+        out := out || 'f';
+      end if;
+      i := i + 2;
+    else
+      out := out || substr(raw, i, 1);
+      i := i + 1;
+    end if;
+  end loop;
+  return out;
+end;
+$fn$;
+
 create or replace function public.username_is_allowed(raw_name text)
 returns boolean
 language plpgsql
@@ -1255,6 +1333,12 @@ declare
     'pusy',
     'pr0n',
     'niga',
+    'niqa',
+    'nika',
+    'niqer',
+    'niker',
+    'niqaz',
+    'nikaz',
     'secks',
     'pedo',
     'paedo',
@@ -1713,6 +1797,7 @@ begin
   end loop;
 
   for candidate in select public.username_filter_candidates(raw_name) loop
+    candidate := public.username_filter_boundary(candidate, blocked);
     collapsed := public.username_filter_collapse(candidate);
     foreach staff_name in array staff loop
       if char_length(staff_name) >= 4 and collapsed = public.username_filter_collapse(

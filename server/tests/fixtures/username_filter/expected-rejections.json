@@ -3,10 +3,34 @@
     "total": 4945,
     "rejected": [
       {
+        "name": "Danika",
+        "rule": "blocked",
+        "term": "nika",
+        "reason": "\"Danika\" contains the blocked slur spelling \"nika\" (k for g). Real names are not exempt."
+      },
+      {
         "name": "Molly",
         "rule": "blocked",
         "term": "molly",
         "reason": "\"Molly\" is the blocked drug term \"molly\". Real names are not exempt."
+      },
+      {
+        "name": "Monika",
+        "rule": "blocked",
+        "term": "nika",
+        "reason": "\"Monika\" contains the blocked slur spelling \"nika\" (k for g). Real names are not exempt."
+      },
+      {
+        "name": "Nikaniki",
+        "rule": "blocked",
+        "term": "nika",
+        "reason": "\"Nikaniki\" contains the blocked slur spelling \"nika\" (k for g). Real names are not exempt."
+      },
+      {
+        "name": "Veronika",
+        "rule": "blocked",
+        "term": "nika",
+        "reason": "\"Veronika\" contains the blocked slur spelling \"nika\" (k for g). Real names are not exempt."
       }
     ]
   },
@@ -24,6 +48,12 @@
         "rule": "blocked",
         "term": "coon",
         "reason": "\"COON\" is the blocked slur term \"coon\". Real names are not exempt."
+      },
+      {
+        "name": "NICKERSON",
+        "rule": "blocked",
+        "term": "niker",
+        "reason": "\"NICKERSON\" contains the blocked slur spelling \"niker\" (k for g). Real names are not exempt."
       },
       {
         "name": "DYKES",

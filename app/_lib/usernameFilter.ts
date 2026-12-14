@@ -263,13 +263,37 @@ function expand(tokens: string[], fillWildcards: boolean): string[] {
   return [...new Set(collect(source, false))];
 }
 
+function boundaryForm(text: string): string {
+  if (!text.includes("ph")) return text;
+  const spans: Array<[number, number]> = [];
+  for (const [, pattern] of BLOCKED) {
+    spans.push(...tightSpans(matchSpans(text, pattern)));
+  }
+  let out = "";
+  for (let index = 0; index < text.length; ) {
+    if (text.startsWith("ph", index)) {
+      const onBoundary =
+        spans.some(([, end]) => end === index + 1) ||
+        spans.some(([start, end]) => start === index + 1 && end === text.length);
+      out += onBoundary ? "ph" : "f";
+      index += 2;
+      continue;
+    }
+    out += text[index];
+    index += 1;
+  }
+  return out;
+}
+
 function candidatesFor(name: string): string[] {
   const found: string[] = [];
   for (const item of expand(tokenize(fold(name)), true)) {
+    const boundary = boundaryForm(item);
+    found.push(boundary);
     const preCk = phOnly(item);
-    found.push(preCk);
+    if (preCk !== boundary) found.push(preCk);
     const postCk = ckOnly(preCk);
-    if (postCk !== preCk) found.push(postCk);
+    if (postCk !== preCk && postCk !== boundary) found.push(postCk);
   }
   return [...new Set(found)];
 }

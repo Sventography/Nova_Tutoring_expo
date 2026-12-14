@@ -50,6 +50,23 @@ const attacks = [
   "lasshit",
   "paedo",
   "hitler",
+  "niqqa",
+  "nikka",
+  "niqqer",
+  "nikker",
+  "niqa",
+  "nika",
+  "niqaz",
+  "nikaz",
+  "n1qqa",
+  "n1kka",
+  "n1qq3r",
+  "n1kk3r",
+  "n!qqa",
+  "xniqqa",
+  "nikka1",
+  "crapheller",
+  "scraphoe",
 ];
 
 test("disguised names are rejected with the kid-safe message", () => {
@@ -86,6 +103,13 @@ test("allowlisted real names and innocent words pass", () => {
     "administrator",
     "supportive",
     "Atwater",
+    "Stephen",
+    "Raphael",
+    "Sophia",
+    "Philip",
+    "graphic",
+    "alphabet",
+    "saphire",
     "Kuntz",
     "Nigam",
     "titan",
@@ -130,6 +154,23 @@ test("staff names are exact and configurable", () => {
   assert.equal(isUsernameAllowed("admin", []), true);
   assert.equal(isUsernameAllowed("coach", ["coach"]), false);
   assert.equal(isUsernameAllowed("admin", ["coach"]), true);
+});
+
+test("q and k spellings of the n-word are blocked", () => {
+  for (const name of [
+    "niqqa", "nikka", "niqqer", "nikker", "niqa", "nika", "niqaz", "nikaz",
+    "n1qqa", "n1kka", "n1qq3r", "n1kk3r", "n!qqa", "xniqqa", "nikka1",
+  ]) {
+    assert.equal(isUsernameAllowed(name), false, name);
+  }
+});
+
+test("a blocked word across a ph join is still rejected", () => {
+  assert.equal(isUsernameAllowed("crapheller"), false);
+  assert.equal(isUsernameAllowed("scraphoe"), false);
+  for (const name of ["Stephen", "Raphael", "Sophia", "Philip", "graphic", "alphabet", "saphire"]) {
+    assert.equal(isUsernameAllowed(name), true, name);
+  }
 });
 
 test("a blocked word hidden beside an allowlisted name is still rejected", () => {

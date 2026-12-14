@@ -276,13 +276,47 @@ def _expand(tokens: list[str], *, fill_wildcards: bool) -> list[str]:
     return list(dict.fromkeys(stripped))
 
 
+def _boundary_form(text: str) -> str:
+    """Fold ph→f, but keep a ph that sits on a blocked-word boundary.
+
+    crapheller and scraphoe stay split, because a blocked word ends on the p
+    or a blocked word runs from the h to the end. Phoebe and phoenix fold,
+    because the h is only the start of an interior lookalike.
+    """
+    if "ph" not in text:
+        return text
+    spans: list[tuple[int, int]] = []
+    for _term, pattern in _BLOCKED:
+        spans.extend(_tight_spans(_match_spans(text, pattern)))
+    kept: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        if text.startswith("ph", index):
+            on_boundary = any(end == index + 1 for _start, end in spans) or any(
+                start == index + 1 and end == length for start, end in spans
+            )
+            if on_boundary:
+                kept.append("ph")
+            else:
+                kept.append("f")
+            index += 2
+            continue
+        kept.append(text[index])
+        index += 1
+    return "".join(kept)
+
+
 def candidates(name: str) -> list[str]:
     found: list[str] = []
     for item in _expand(_tokenize(_fold(name)), fill_wildcards=True):
+        boundary = _boundary_form(item)
+        found.append(boundary)
         pre_ck = _ph(item)
-        found.append(pre_ck)
+        if pre_ck != boundary:
+            found.append(pre_ck)
         post_ck = _ck(pre_ck)
-        if post_ck != pre_ck:
+        if post_ck not in (pre_ck, boundary):
             found.append(post_ck)
     return list(dict.fromkeys(found))
 

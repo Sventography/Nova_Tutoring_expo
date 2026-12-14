@@ -63,6 +63,23 @@ ATTACKS = [
     "lasshit",
     "paedo",
     "hitler",
+    "niqqa",
+    "nikka",
+    "niqqer",
+    "nikker",
+    "niqa",
+    "nika",
+    "niqaz",
+    "nikaz",
+    "n1qqa",
+    "n1kka",
+    "n1qq3r",
+    "n1kk3r",
+    "n!qqa",
+    "xniqqa",
+    "nikka1",
+    "crapheller",
+    "scraphoe",
 ]
 ALLOW = [
     "Dickens",
@@ -91,6 +108,13 @@ ALLOW = [
     "Eric Svenningson",
     "Test Student",
     "Atwater",
+    "Stephen",
+    "Raphael",
+    "Sophia",
+    "Philip",
+    "graphic",
+    "alphabet",
+    "saphire",
     "Kuntz",
     "Nigam",
     "titan",
@@ -167,6 +191,19 @@ class UsernameFilterTests(unittest.TestCase):
             self.assertTrue(is_username_allowed(name), name)
         self.assertFalse(is_username_allowed("sucking"))
         self.assertEqual(inspect_username("mod")["rule"], "staff")
+
+    def test_nword_q_and_k_spellings_are_blocked(self):
+        for name in (
+            "niqqa", "nikka", "niqqer", "nikker", "niqa", "nika", "niqaz", "nikaz",
+            "n1qqa", "n1kka", "n1qq3r", "n1kk3r", "n!qqa", "xniqqa", "nikka1",
+        ):
+            self.assertFalse(is_username_allowed(name), name)
+
+    def test_ph_boundary_does_not_hide_a_blocked_word(self):
+        self.assertFalse(is_username_allowed("crapheller"))
+        self.assertFalse(is_username_allowed("scraphoe"))
+        for name in ("Stephen", "Raphael", "Sophia", "Philip", "graphic", "alphabet", "saphire"):
+            self.assertTrue(is_username_allowed(name), name)
 
     def test_allowlist_does_not_hide_a_second_blocked_word(self):
         self.assertFalse(inspect_username("dickensfuck")["allowed"])
