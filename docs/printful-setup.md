@@ -54,13 +54,19 @@ Generate a long random `PRINTFUL_WEBHOOK_SECRET` and set it on Render. In Printf
 
 `https://<render-host>/api/merch/printful/webhook?secret=<PRINTFUL_WEBHOOK_SECRET>`
 
+or, as a path segment:
+
+`https://<render-host>/api/merch/printful/webhook/<PRINTFUL_WEBHOOK_SECRET>`
+
 Subscribe to `package_shipped`, `package_returned`, `order_failed`, `order_canceled`, and `order_refunded`.
 
-The same secret is accepted in the `X-Printful-Webhook-Secret` header or as `Authorization: Bearer <secret>`. Printful's dashboard stores a URL, so the query secret is the one to configure. Query strings can show up in host access logs; keep those logs private. The app does not write the secret into its own logs or into `/api/merch/config`.
+Printful's dashboard stores a URL and cannot set custom headers, on webhook v1 or v2. v1 authenticates with the secret in that URL. The comparison is constant-time. The same secret is also accepted in `X-Printful-Webhook-Secret` or `Authorization: Bearer` when the caller can set a header. Application logs replace the query value and the path segment with `[redacted]`. Render's access logs may still show the full URL, so keep those logs private. The secret is not written into `/api/merch/config`.
 
-`package_shipped` stores the carrier, tracking number, and https tracking link, then emails the customer through the existing Resend notification helper. One tracking email is sent per order.
+Webhook v2 is also URL-only. Printful signs the raw body with HMAC-SHA256 and sends the hex digest in `x-pf-webhook-signature`. `x-pf-webhook-public-key` identifies which Printful configuration signed it. For v2, set `PRINTFUL_WEBHOOK_SECRET` to the hex `secret_key` Printful returns (it is decoded from hex before the HMAC) and you can omit `?secret=` from the URL. A request that includes a signature is accepted only when that signature matches. A bad signature is rejected even if the URL secret is right.
 
-A later `order_failed` or `order_canceled` webhook does not replace a `shipped` or `delivered` status, and it does not send the owner failure email for that order.
+`package_shipped` stores the carrier, tracking number, and https tracking link, then emails the customer through the existing Resend notification helper. One tracking email is sent per order. Sending `package_shipped` again while the order is already `shipped` retries that email and does not create a second one.
+
+Status changes from a webhook only move forward. `manual` is never overwritten. `order_failed`, `order_canceled`, and `order_refunded` do not replace `shipped` or `delivered`, so a refund after shipment does not clear tracking. `package_shipped` does not replace `delivered` or `returned`. `shipped` may become `delivered` or `returned`, and `delivered` may become `returned`.
 
 ## 6. Resale certificate
 
@@ -88,13 +94,13 @@ Leave `PRINTFUL_AUTO_CONFIRM` false for the first orders. A draft appears in Pri
 4. Insert active `merch_printful_variants` rows from the template. Do not map plushies or keychains.
 5. Upload the resale certificate and wait for Printful to accept it.
 6. On Render, set `PRINTFUL_API_KEY`, `PRINTFUL_WEBHOOK_SECRET`, and `PRINTFUL_STORE_ID` if you need it. Leave both flags false. Redeploy so the process sees them.
-7. Register the webhook URL and the five events.
+7. Register the webhook URL Printful can actually call. v1 needs the secret in the URL (`?secret=` or a path segment) because Printful cannot set headers. v2 can use the bare URL when `PRINTFUL_WEBHOOK_SECRET` is Printful's hex `secret_key`; Printful signs each body in `x-pf-webhook-signature`. Render access logs may show a URL that contains the secret.
 8. Set `PRINTFUL_FULFILLMENT_ENABLED=true` and redeploy. Check `/api/merch/config`: `printful_fulfillment.enabled` is true and the secret is not in the JSON.
 9. With merchandise checkout already enabled on your side, pay one mapped test order. Confirm one Printful **draft** whose external id is the Nova order UUID without dashes. Pay the same order's success page or replay the Stripe event and confirm a second Printful order was not created.
 10. Ship a Printful webhook test for `package_shipped` and confirm the customer tracking email.
 11. Only then set `PRINTFUL_AUTO_CONFIRM=true`.
 
-If Printful returns a transient error, the server retries three times with backoff and still answers Stripe with success. The order stays `failed`, `fulfillment_error` is stored, and `SHOP_OWNER_EMAIL` is emailed. Replay the Stripe `checkout.session.completed` event to try again. Replaying does not create a duplicate when Printful already has that external id.
+If Printful returns a transient error, the server retries three times with backoff and still answers Stripe with success. The order stays `failed`, `fulfillment_error` is stored, and `SHOP_OWNER_EMAIL` is emailed once. Replay the Stripe `checkout.session.completed` event to try again. Replaying does not create a duplicate when Printful already has that external id, and a second failure does not send another owner email. An unexpected error does not replace a terminal status (`draft`, `submitted`, `shipped`, `delivered`, `returned`, `canceled`, `refunded`, `printful_failed`, or `manual`). The failure write is conditional, so a shipped webhook that lands while the attempt is still running is not overwritten.
 
 Unmapped sizes and phone models are `manual`, not sent, and emailed to the shop owner once. The success page and the Stripe webhook share that attempt: an order already marked `manual` is left alone, so the owner is not emailed again. After you add the missing row, clear `fulfillment_status` and `fulfillment_error` on that order and replay the Stripe event. Orders marked `manual:not_print_on_demand` stay manual.
 

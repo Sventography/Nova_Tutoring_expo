@@ -32,6 +32,8 @@ _TRUTHY = {"1", "true", "yes", "on"}
 # manual is handled: a second trigger (success page, then the Stripe
 # webhook) must not send another owner email. delivered is not written
 # by this client, but a row already in that state is finished.
+# A crash must not replace any of these. "failed" and "submitting" are
+# still open, and a null status is open too.
 _TERMINAL_STATUSES = {
     "draft",
     "submitted",
@@ -43,8 +45,42 @@ _TERMINAL_STATUSES = {
     "printful_failed",
     "manual",
 }
-_LATE_FAILURE_EVENTS = {"order_failed", "order_canceled"}
-_KEEP_AFTER_SHIPMENT = {"shipped", "delivered"}
+TERMINAL_FULFILLMENT_STATUSES = _TERMINAL_STATUSES
+# PostgREST filter for the crash-path update. Anything else, including a
+# status that landed while this attempt was in flight, is left alone.
+_NON_FINAL_STATUSES = ("submitting", "failed")
+# Webhooks only move forward. manual is never overwritten. A refund or
+# cancel after shipment is ignored so the tracking we stored stays.
+# Repeating package_shipped on an order that is already shipped is allowed
+# so a failed customer email can be retried. package_shipped does not
+# replace delivered or returned.
+_FORWARD_FROM = {
+    "submitting": frozenset({
+        "draft", "submitted", "failed", "shipped", "delivered", "returned",
+        "canceled", "refunded", "printful_failed", "manual",
+    }),
+    "draft": frozenset({
+        "submitted", "shipped", "delivered", "returned",
+        "canceled", "refunded", "printful_failed", "failed",
+    }),
+    "submitted": frozenset({
+        "shipped", "delivered", "returned",
+        "canceled", "refunded", "printful_failed", "failed",
+    }),
+    "failed": frozenset({
+        "draft", "submitted", "shipped", "delivered", "returned",
+        "canceled", "refunded", "printful_failed", "manual",
+    }),
+    "printful_failed": frozenset({
+        "draft", "submitted", "shipped", "canceled", "refunded",
+    }),
+    "shipped": frozenset({"delivered", "returned"}),
+    "delivered": frozenset({"returned"}),
+    "returned": frozenset(),
+    "canceled": frozenset(),
+    "refunded": frozenset(),
+    "manual": frozenset(),
+}
 _WEBHOOK_STATUS = {
     "package_shipped": "shipped",
     "package_returned": "returned",
@@ -663,28 +699,72 @@ def _mark_manual(order, reason, *, update_order, notify_owner) -> None:
 
 
 def _mark_failed(order, reason, *, update_order, notify_owner) -> None:
+    already_failed = str(order.get("fulfillment_status") or "") == "failed"
     patch = {
         "fulfillment_status": "failed",
         "fulfillment_error": sanitize_error(reason) or "printful_failed",
     }
     _update(update_order, patch)
     order.update(patch)
+    if already_failed:
+        return
     _notify(notify_owner, "owner_printful_failure", order)
 
 
-def presented_webhook_secrets(args: Any, headers: Any) -> list[str]:
+_QUERY_SECRET_RE = re.compile(
+    r"([?&](?:secret|token)=)[^&\s#]+",
+    re.IGNORECASE,
+)
+_PATH_SECRET_RE = re.compile(
+    r"(/api/merch/printful/webhook/)([^/?#\s]+)"
+)
+_HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
+_SIGNATURE_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def redact_webhook_location(location: str) -> str:
+    """Strip a URL or path secret before it is written to an application log."""
+    text = _QUERY_SECRET_RE.sub(r"\1[redacted]", str(location or ""))
+    return _PATH_SECRET_RE.sub(r"\1[redacted]", text)
+
+
+def non_final_status_filter() -> str:
+    allowed = ",".join(_NON_FINAL_STATUSES)
+    return f"(fulfillment_status.is.null,fulfillment_status.in.({allowed}))"
+
+
+def webhook_transition_allowed(current: str, new_status: str) -> bool:
+    current = str(current or "")
+    new_status = str(new_status or "")
+    if current == "manual" or not new_status:
+        return False
+    if not current:
+        return True
+    # Same status again is not a forward move, except a shipped replay so
+    # the tracking email can be retried without rolling the status back.
+    if current == new_status:
+        return current == "shipped"
+    return new_status in _FORWARD_FROM.get(current, frozenset())
+
+
+def presented_webhook_secrets(
+    headers: Any,
+    *,
+    query_secret: str = "",
+    path_secret: str = "",
+) -> list[str]:
+    """Shared secrets from a header, a bearer token, ?secret=, or the path.
+
+    Printful v1 can only set the webhook URL, so the secret has to travel
+    in that URL. Header secrets stay available for callers that can set them.
+    """
     found: list[str] = []
 
     def add(value: Any) -> None:
         text = str(value or "").strip()
-        if text and text not in found and len(found) < 4:
+        if text and text not in found and len(found) < 6 and len(text) <= 256:
             found.append(text)
 
-    for key in ("secret", "token"):
-        try:
-            add(args.get(key))
-        except Exception:
-            continue
     try:
         add(headers.get("X-Printful-Webhook-Secret"))
     except Exception:
@@ -695,7 +775,67 @@ def presented_webhook_secrets(args: Any, headers: Any) -> list[str]:
         authorization = ""
     if authorization.lower().startswith("bearer "):
         add(authorization[7:])
+    add(query_secret)
+    add(path_secret)
     return found
+
+
+def hmac_key_for_secret(secret: str) -> bytes:
+    """Printful v2 returns secret_key as hex. Decode that before HMAC."""
+    text = str(secret or "").strip()
+    if len(text) >= 2 and len(text) % 2 == 0 and _HEX_RE.fullmatch(text):
+        try:
+            return bytes.fromhex(text)
+        except ValueError:
+            pass
+    return text.encode("utf-8")
+
+
+def webhook_signature_matches(raw_body: bytes, signature: str, secret: str) -> bool:
+    """HMAC-SHA256 of the raw body, hex digest in x-pf-webhook-signature."""
+    presented = str(signature or "").strip().lower()
+    if not _SIGNATURE_RE.fullmatch(presented):
+        return False
+    digest = hmac.new(
+        hmac_key_for_secret(secret),
+        raw_body or b"",
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(digest, presented)
+
+
+def header_value(headers: Any, name: str) -> str:
+    try:
+        return str(headers.get(name) or "").strip()
+    except Exception:
+        return ""
+
+
+def webhook_request_authorized(
+    *,
+    headers: Any,
+    query_secret: str,
+    path_secret: str,
+    raw_body: bytes,
+    expected: str,
+) -> bool:
+    """v2 signature when Printful signed the body, otherwise a shared secret.
+
+    A present signature is checked and a bad one is rejected. v1 deliveries
+    have no signature; those still pass with ?secret=, the path segment, or
+    a header. x-pf-webhook-public-key identifies the Printful configuration
+    and is not itself the signing key.
+    """
+    signature = header_value(headers, "X-PF-Webhook-Signature")
+    public_key = header_value(headers, "X-PF-Webhook-Public-Key")
+    if signature or public_key:
+        return webhook_signature_matches(raw_body, signature, expected)
+    presented = presented_webhook_secrets(
+        headers,
+        query_secret=query_secret,
+        path_secret=path_secret,
+    )
+    return webhook_secret_matches(presented, expected)
 
 
 def webhook_secret_matches(presented: list[str], expected: str) -> bool:
@@ -703,7 +843,7 @@ def webhook_secret_matches(presented: list[str], expected: str) -> bool:
     if not expected or not presented:
         return False
     expected_hash = hashlib.sha256(expected.encode("utf-8")).digest()
-    for value in presented[:4]:
+    for value in presented[:6]:
         candidate = hashlib.sha256(str(value).encode("utf-8")).digest()
         if hmac.compare_digest(candidate, expected_hash):
             return True
@@ -762,10 +902,11 @@ def apply_webhook(
         return {"ignored": True, "reason": "unknown_order"}
 
     current = str(order.get("fulfillment_status") or "")
-    if event in _LATE_FAILURE_EVENTS and current in _KEEP_AFTER_SHIPMENT:
-        return {"ignored": True, "reason": current}
+    new_status = _WEBHOOK_STATUS[event]
+    if not webhook_transition_allowed(current, new_status):
+        return {"ignored": True, "reason": current or "not_forward"}
 
-    patch: dict[str, Any] = {"fulfillment_status": _WEBHOOK_STATUS[event]}
+    patch: dict[str, Any] = {"fulfillment_status": new_status}
     if printful_order_id.isdigit() and not order.get("printful_order_id"):
         patch["printful_order_id"] = printful_order_id
 
