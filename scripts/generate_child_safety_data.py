@@ -14,7 +14,10 @@ TARGET = ROOT / "app" / "_lib" / "childSafetyData.json"
 
 
 def main() -> None:
-    TARGET.write_text(json.dumps(safety_export(), indent=2, sort_keys=True) + "\n")
+    payload = json.dumps(safety_export(), indent=2, sort_keys=True) + "\n"
+    if len(payload.encode("utf-8")) > 50_000:
+        payload = json.dumps(safety_export(), separators=(",", ":"), sort_keys=True) + "\n"
+    TARGET.write_text(payload)
     print(TARGET)
 
 

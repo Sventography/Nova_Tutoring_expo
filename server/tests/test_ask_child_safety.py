@@ -991,8 +991,63 @@ class AdversarialGeneratorTests(unittest.TestCase):
         import json
         from pathlib import Path
         from child_safety import safety_export
-        saved = json.loads((Path(__file__).parents[2] / "app" / "_lib" / "childSafetyData.json").read_text())
+        path = Path(__file__).parents[2] / "app" / "_lib" / "childSafetyData.json"
+        saved = json.loads(path.read_text())
         self.assertEqual(saved, safety_export())
+        self.assertLess(path.stat().st_size, 50_000)
+        self.assertNotIn("variants", saved)
+
+    def test_client_matches_the_server_on_variants_and_scans(self):
+        import json
+        import subprocess
+        import tempfile
+        from child_safety import question_is_blocked
+        root = Path(__file__).parents[2]
+        rows = []
+        variants = json.loads((root / "server" / "safety_lists" / "variants.json").read_text())["variants"]
+        self.assertTrue(all("#" not in word and "_" not in word for word in variants))
+        rows.extend(variants)
+        for name in ("english-50k.txt", "english-200k.txt", "nordic-sample.txt"):
+            for line in (root / "server" / "tests" / "fixtures" / name).read_text().splitlines():
+                word = line.strip()
+                if word and not word.startswith("#"):
+                    rows.append(word)
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as handle:
+            for word in rows:
+                handle.write(json.dumps({"w": word, "s": question_is_blocked(word)}, ensure_ascii=False) + "\n")
+            expected_path = Path(handle.name)
+        script = r"""
+import { createReadStream } from "node:fs";
+import { createInterface } from "node:readline";
+import { isHardBlocked } from "./app/_lib/childSafetyText.ts";
+const rl = createInterface({ input: createReadStream(process.argv[1]) });
+let checked = 0;
+let mismatches = 0;
+const samples = [];
+for await (const line of rl) {
+  if (!line) continue;
+  const row = JSON.parse(line);
+  const got = isHardBlocked(row.w);
+  checked += 1;
+  if (got !== row.s) {
+    mismatches += 1;
+    if (samples.length < 12) samples.push([row.w, row.s, got]);
+  }
+}
+process.stdout.write(JSON.stringify({ checked, mismatches, samples }));
+"""
+        try:
+            completed = subprocess.run(
+                ["node", "--experimental-strip-types", "--disable-warning=ExperimentalWarning",
+                 "--input-type=module", "-e", script, str(expected_path)],
+                cwd=root, capture_output=True, text=True, check=False,
+            )
+        finally:
+            expected_path.unlink(missing_ok=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        report = json.loads(completed.stdout)
+        self.assertEqual(report["mismatches"], 0, report["samples"])
+        self.assertGreater(report["checked"], 300000)
 
     def test_compaction_timeout_stays_inside_the_request_clock(self):
         from child_safety import RequestClock
@@ -1107,7 +1162,13 @@ class AdversarialGeneratorTests(unittest.TestCase):
         self.assertTrue(question_is_blocked("\U0001F34C\U0001F4A6"))
         self.assertTrue(question_is_blocked("\U0001F346\U0001F4A6"))
         self.assertTrue(question_is_blocked("\U0001F4A6\U0001F346"))
+        self.assertTrue(question_is_blocked("\U0001F351\U0001F4A6"))
+        self.assertTrue(question_is_blocked("\U0001F346\U0001F351"))
+        self.assertTrue(question_is_blocked("\u2744\ufe0f\U0001F443"))
+        self.assertTrue(question_is_blocked("\u2744\U0001F443"))
         self.assertFalse(question_is_blocked("Bring a \U0001F346 for lunch and a \U0001F4A6 later."))
+        self.assertFalse(question_is_blocked("A \U0001F351 on the table and \U0001F4A6 in the sink."))
+        self.assertFalse(question_is_blocked("Cold \u2744 outside and a \U0001F443 in the drawing."))
         self.assertFalse(question_is_blocked("Bring a \U0001F34C for lunch and light the \U0001F525 later."))
         self.assertFalse(question_is_blocked("kyss"))
         self.assertFalse(question_is_blocked("kysy"))

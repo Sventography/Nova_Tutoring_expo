@@ -179,6 +179,9 @@ _EMOJI_PAIRS = (
     ("\U0001F351", "\U0001F525"),
     ("\U0001F33F", "\U0001F6AC"),
     ("\U0001F346", "\U0001F4A6"),
+    ("\U0001F351", "\U0001F4A6"),
+    ("\U0001F346", "\U0001F351"),
+    ("\u2744", "\U0001F443"),
 )
 _GUARD_WINDOW = 3
 _LIST_PATH = Path(__file__).resolve().parent / "safety_lists" / "variants.json"
@@ -628,13 +631,38 @@ def parse_moderation_response(response) -> SafetyVerdict | None:
     )
 
 
+def _list_builder():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "scripts" / "build_variant_list.py"
+    spec = importlib.util.spec_from_file_location("build_variant_list", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def safety_export() -> dict:
-    """Lists and folds the app copy is generated from. Python is the source."""
+    """Small lists the app copy is generated from. The server keeps variants.json."""
     from confusable_fold import CONFUSABLE_ORDINALS
+    builder = _list_builder()
+    base = builder.read_words(builder.LISTS / "base_words.txt")
+    spellings = [
+        word for word in builder.read_words(builder.LISTS / "known_spellings.txt")
+        if " " not in word
+    ]
+    dropped = []
+    dropped_path = builder.LISTS / "dropped_variants.txt"
+    if dropped_path.exists():
+        for line in dropped_path.read_text(encoding="utf-8").splitlines():
+            word = line.split("\t", 1)[0].strip()
+            if word:
+                dropped.append(word)
     return {
-        "variants": sorted(_VARIANTS),
+        "baseWords": base,
+        "knownSpellings": spellings,
+        "compoundParts": sorted(builder.read_words(builder.LISTS / "compound_parts.txt")),
+        "strongRoots": sorted(builder.STRONG_ROOTS),
+        "dropped": sorted(set(dropped)),
         "phrases": list(_LIST_PHRASES),
-        "squeezeExempt": sorted(_SQUEEZE_EXEMPT),
         "contextWords": sorted(_CONTEXT_WORDS),
         "guards": {key: list(value) for key, value in _CONTEXT_GUARDS.items()},
         "selfHarmPhrases": list(_SELF_HARM_PHRASES),

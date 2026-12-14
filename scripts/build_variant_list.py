@@ -55,7 +55,9 @@ _LEET_FULL_LIMIT = 256
 _LEET_SAMPLE = 64
 SUFFIXES = ("", "s", "es", "ed", "er", "ers", "ing", "in", "y", "ies", "ier", "iest")
 VOWELS = frozenset("aeiou")
-MASKS = ("*", "#", "_")
+# Hash and underscore masks are not generated. They were about 19k extra
+# strings and the client does not need them.
+MASKS = ("*",)
 
 
 def read_words(path: Path) -> list[str]:
@@ -228,6 +230,7 @@ def generate() -> None:
     for word in plain:
         forms.update(leet_forms(word))
         forms |= masked_forms(word)
+    forms = {form for form in forms if "#" not in form and "_" not in form}
     protected = set(base) | known
     expanded = set(forms)
     for form in forms:
