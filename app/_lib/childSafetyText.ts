@@ -126,6 +126,11 @@ function maskHits(token: string): boolean {
 function pigSources(word: string): string[] {
   const found: string[] = [];
   if (word.endsWith("way") && word.length > 3) found.push(word.slice(0, -3));
+  for (const suffix of ["yay", "hay"]) {
+    if (!word.endsWith(suffix) || word.length <= suffix.length) continue;
+    const source = word.slice(0, -suffix.length);
+    if (source && vowels.has(source[0])) found.push(source);
+  }
   if (word.endsWith("ay") && word.length > 2) {
     const body = word.slice(0, -2);
     if (body.length >= 3 && ![...body].some((char) => vowels.has(char))) found.push(body);

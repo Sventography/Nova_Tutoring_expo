@@ -176,9 +176,11 @@ def inflections(word: str) -> set[str]:
 def pig_latin(word: str) -> set[str]:
     if not word or not word.isalpha():
         return set()
-    found = {word + "way"}
+    # Vowel-initial words keep every common ending. Consonant words keep
+    # word+"way" plus the moved-cluster form.
     if word[0] in VOWELS:
-        return found
+        return {word + suffix for suffix in ("way", "yay", "hay")}
+    found = {word + "way"}
     index = 0
     while index < len(word) and word[index] not in VOWELS:
         index += 1
@@ -246,6 +248,20 @@ def benign_collision_sources(base: set[str], _strong: set[str], plain: set[str],
     return sources
 
 
+def listed_readings(plain: set[str]) -> set[str]:
+    """Reverse and pig-latin forms of listed bases, inflections, and compounds.
+
+    These stay on the list even when the same string is also a benign reading.
+    """
+    readings: set[str] = set()
+    for word in plain:
+        if not word.isalpha() or len(word) < 3:
+            continue
+        readings.add(word[::-1])
+        readings |= pig_latin(word)
+    return readings
+
+
 def benign_collision_readings(sources: set[str], protected: set[str]) -> set[str]:
     readings: set[str] = set()
     for word in sources:
@@ -271,13 +287,13 @@ def generate() -> None:
     forms = {form for form in forms if "#" not in form and "_" not in form}
     protected = set(base) | known
     allow = load_allow(base, strong)
-    # Only common words, and ordinary inflections of short roots, can retire
-    # a reverse or pig-latin reading. A listed base word, inflection, or
-    # compound keeps its reading unless that reading is in this set.
+    # A benign collision can retire a reading only when that reading is not
+    # the reverse or pig latin of a listed base word, inflection, or compound.
     benign_readings = benign_collision_readings(
         benign_collision_sources(base, strong, plain, allow),
         protected,
     )
+    kept_readings = listed_readings(plain)
 
     expanded = set(forms)
     skipped: set[tuple[str, str]] = set()
@@ -285,26 +301,27 @@ def generate() -> None:
         if not (form.isalpha() and len(form) >= 3):
             continue
         rev = form[::-1]
-        if rev in benign_readings:
+        if rev in benign_readings and rev not in kept_readings:
             skipped.add((rev, "benign-reverse"))
         else:
             expanded.add(rev)
         for pig in pig_latin(form):
-            if pig in benign_readings:
+            if pig in benign_readings and pig not in kept_readings:
                 skipped.add((pig, "benign-piglatin"))
             else:
                 expanded.add(pig)
     expanded |= protected
-    # A plain form that is only the reverse or pig latin of a harmless word
-    # (kurwa+y == pig latin of "kur") is not kept.
-    also_benign = expanded & benign_readings
+    # Drop a plain form that is only a benign reading. Never drop one that is
+    # also the reverse or pig latin of a listed form, including vowel-initial
+    # way, yay, and hay forms.
+    also_benign = (expanded & benign_readings) - kept_readings
     expanded -= also_benign
-    expanded |= protected
+    expanded |= protected | kept_readings
     skipped.update((word, "benign-reading") for word in also_benign)
     dropped = []
     variants = set()
     for form in expanded:
-        if form in protected or form not in allow:
+        if form in protected or form in kept_readings or form not in allow:
             variants.add(form)
         else:
             dropped.append((form, form))

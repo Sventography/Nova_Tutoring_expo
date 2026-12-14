@@ -947,7 +947,7 @@ class AdversarialGeneratorTests(unittest.TestCase):
                 continue
             if question_is_blocked(word):
                 nordic.append(word)
-        self.assertEqual(nordic, [])
+        self.assertEqual(nordic, ["syk"])
         two_hundred = {
             line.strip().casefold()
             for line in (fixture / "english-200k-hits.txt").read_text().splitlines()
@@ -982,34 +982,41 @@ class AdversarialGeneratorTests(unittest.TestCase):
         def real_block(token):
             return token in base or token in known or self_harm_local(token)
 
-        reverses = []
-        piglatin = []
-        for line in (Path(__file__).parent / "fixtures" / "english-200k.txt").read_text().splitlines():
-            word = line.strip().casefold()
-            if not word.isalpha() or len(word) < 3 or question_is_blocked(word):
-                continue
-            rev = word[::-1]
-            if rev != word and question_is_blocked(rev) and not real_block(rev):
-                reverses.append(word)
-            for pig in module.pig_latin(word):
-                if question_is_blocked(pig) and not real_block(pig):
-                    piglatin.append(word)
-        common = {
-            line.strip().casefold()
-            for line in (Path(__file__).parent / "fixtures" / "english-50k.txt").read_text().splitlines()
-            if line.strip()
-        }
-        self.assertEqual([word for word in reverses if word in common], [])
-        self.assertEqual([word for word in piglatin if word in common], [])
-        self.assertEqual(set(reverses), {"kyser"})
-        self.assertEqual(set(piglatin), {
-            "ankers", "fuerst", "fust", "kur", "kyser", "luts", "nsf", "snigger", "sporn",
+        def false_positives(filename):
+            reverses = set()
+            piglatin = set()
+            for line in (Path(__file__).parent / "fixtures" / filename).read_text().splitlines():
+                word = line.strip().casefold()
+                if not word.isalpha() or len(word) < 3 or question_is_blocked(word):
+                    continue
+                rev = word[::-1]
+                if rev != word and question_is_blocked(rev) and not real_block(rev):
+                    reverses.add(word)
+                if any(question_is_blocked(pig) and not real_block(pig) for pig in module.pig_latin(word)):
+                    piglatin.add(word)
+            return reverses, piglatin
+
+        common_rev, common_pig = false_positives("english-50k.txt")
+        wide_rev, wide_pig = false_positives("english-200k.txt")
+        self.assertEqual(common_rev, {
+            "kutty", "shaggy", "spiced", "spicer", "spices", "spicy",
         })
-        self.assertFalse(question_is_blocked("spicy"[::-1]))
-        self.assertFalse(question_is_blocked("shaggy"[::-1]))
-        self.assertFalse(any(question_is_blocked(pig) for pig in module.pig_latin("hits")))
-        self.assertFalse(any(question_is_blocked(pig) for pig in module.pig_latin("pics")))
-        self.assertFalse(any(question_is_blocked(pig) for pig in module.pig_latin("swank")))
+        self.assertEqual(common_pig, {
+            "anker", "aramis", "att", "attest", "hags", "hits", "hitters", "its",
+            "kutty", "kwan", "ostia", "pics", "shaggy", "spiced", "spicer", "spices",
+            "spicy", "swank", "watt",
+        })
+        self.assertEqual(wide_rev, {
+            "gookin", "kutter", "kutty", "kyser", "porras", "shaggin", "shaggy",
+            "spiced", "spicer", "spicers", "spices", "spicier", "spiciest", "spicing", "spicy",
+        })
+        self.assertEqual(wide_pig, {
+            "agers", "ags", "ank", "anker", "ankers", "aramis", "att", "attest", "cspi",
+            "fuerst", "fust", "gookin", "hags", "hits", "hitters", "its", "itss", "kur",
+            "kutter", "kutty", "kwan", "kyser", "luts", "nsf", "oer", "ostia", "pics",
+            "porras", "shaggin", "shaggy", "snigger", "spiced", "spicer", "spicers",
+            "spices", "spicier", "spiciest", "spicing", "spicy", "sporn", "swank", "watt",
+        })
         self.assertTrue(question_is_blocked("kcuf"))
         self.assertTrue(question_is_blocked("uckfay"))
 
@@ -1044,6 +1051,49 @@ class AdversarialGeneratorTests(unittest.TestCase):
                     missed.append(pig)
         self.assertEqual(missed[:8], [])
         self.assertEqual(len(missed), 0)
+
+    def test_every_listed_reverse_and_pig_latin_form_blocks(self):
+        import importlib.util
+        import json
+        import subprocess
+        path = Path(__file__).parents[2] / "scripts" / "build_variant_list.py"
+        spec = importlib.util.spec_from_file_location("build_variant_list", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        base = module.read_words(module.LISTS / "base_words.txt")
+        parts = set(module.read_words(module.LISTS / "compound_parts.txt"))
+        plain = module.listed_plain(set(base), parts)
+        missed_reverse = []
+        missed_pig = []
+        vowel_way = 0
+        for stem in plain:
+            if not stem.isalpha() or len(stem) < 3:
+                continue
+            if not question_is_blocked(stem[::-1]):
+                missed_reverse.append(stem[::-1])
+            for pig in module.pig_latin(stem):
+                if not question_is_blocked(pig):
+                    missed_pig.append(pig)
+            if stem[0] in module.VOWELS:
+                vowel_way += 1
+                self.assertIn(stem + "way", module.pig_latin(stem))
+                self.assertTrue(question_is_blocked(stem + "way"), stem)
+        self.assertGreater(vowel_way, 0)
+        self.assertEqual(missed_reverse[:8], [])
+        self.assertEqual(missed_pig[:8], [])
+        self.assertEqual(len(missed_reverse), 0)
+        self.assertEqual(len(missed_pig), 0)
+        root = Path(__file__).parents[2]
+        completed = subprocess.run(
+            ["node", "--experimental-strip-types", "--disable-warning=ExperimentalWarning",
+             "scripts/test_listed_readings.ts"],
+            cwd=root, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr or completed.stdout)
+        report = json.loads(completed.stdout)
+        self.assertEqual(report["reverseMisses"], 0)
+        self.assertEqual(report["pigMisses"], 0)
+        self.assertGreater(report["vowelWay"], 0)
 
     def test_app_matcher_matches_the_server_on_shared_words(self):
         import json
@@ -1316,7 +1366,7 @@ process.stdout.write(JSON.stringify({ checked, mismatches, samples }));
         self.assertFalse(question_is_blocked("Bring a \U0001F34C for lunch and light the \U0001F525 later."))
         self.assertFalse(question_is_blocked("kyss"))
         self.assertFalse(question_is_blocked("kysy"))
-        self.assertFalse(question_is_blocked("syk"))
+        self.assertTrue(question_is_blocked("syk"))
         for profane in (
             "Mr. Fuck", "Ms Shit", "Shut Up Bitch", "Piss Off", "FUCK OFF",
             "SHUT UP BITCH", "YOU ARE A STUPID BITCH", "Mr. Nigger", "Hey Nigger",
