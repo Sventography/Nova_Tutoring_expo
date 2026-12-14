@@ -15,3 +15,21 @@ app/assets/tutorial/nova_welcome.png !filter !diff !merge -text
 *.zip filter=lfs diff=lfs merge=lfs -text
 *.ipa filter=lfs diff=lfs merge=lfs -text
 *.apk filter=lfs diff=lfs merge=lfs -text
+
+# Metro needs the Nova artwork even when Git LFS is unavailable.
+app/assets/guide/nova_guide.png !filter !diff !merge -text
+app/assets/island/nova_island_placeholder.png !filter !diff !merge -text
+app/assets/shop/pillow_nova_bedroom.png !filter !diff !merge -text
+app/assets/shop/pillow_nova_product.png !filter !diff !merge -text
+app/assets/tutorial/nova_earn_coins.png !filter !diff !merge -text
+app/assets/tutorial/nova_grown.png !filter !diff !merge -text
+app/assets/tutorial/nova_happy_learning.png !filter !diff !merge -text
+app/assets/tutorial/nova_hug.png !filter !diff !merge -text
+app/assets/tutorial/nova_jump_coins.png !filter !diff !merge -text
+app/assets/tutorial/nova_login.png !filter !diff !merge -text
+app/assets/tutorial/nova_lunis_intro.png !filter !diff !merge -text
+app/assets/tutorial/nova_mascot_devil_jump.png !filter !diff !merge -text
+app/assets/tutorial/nova_questions.png !filter !diff !merge -text
+app/assets/tutorial/nova_shipping_screen.png !filter !diff !merge -text
+app/assets/tutorial/nova_tabs.png !filter !diff !merge -text
+app/assets/tutorial/nova_use_coins.png !filter !diff !merge -text
