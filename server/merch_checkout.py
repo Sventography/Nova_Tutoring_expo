@@ -14,6 +14,7 @@ import requests
 from flask import Response, jsonify, request
 
 import merch_catalog
+import merch_variants
 import printful_fulfillment
 from phone_models import is_phone_model
 
@@ -495,6 +496,10 @@ def register_merch_checkout_routes(
             f"Item: {title}",
             f"SKU: {sku}",
         ]
+        variant = merch_variants.VARIANTS.get(sku)
+        if variant:
+            label = "Color" if variant.sizes else "Design"
+            common.append(f"{label}: {variant.label}")
         option_line = merch_option_line(sku, size)
         if option_line:
             common.append(option_line)
@@ -1019,6 +1024,10 @@ def register_merch_checkout_routes(
                 "Stripe session references an unknown Nova order."
             )
 
+        # Two designs can cost exactly the same. Check the identity before
+        # updating shipping details or taking any fulfillment action.
+        merch_variants.verify_payment_selection(order, metadata)
+
         expected_cash_due = int(
             order.get("merchandise_cash_due_cents") or 0
         )
@@ -1148,11 +1157,37 @@ def register_merch_checkout_routes(
             "payment_total_cents": amount_total,
         }
 
+    def _variant_available(variant: merch_variants.Variant, size: str | None) -> bool:
+        if not variant.requires_mapping:
+            return True
+        try:
+            # The same database predicate runs at order insertion. A missing
+            # migration or inactive SKU is unavailable even if checkout is on.
+            return _rpc("nova_merch_variant_available", {
+                "p_sku": variant.sku, "p_size": size,
+            }) is True
+        except Exception as error:
+            print("[merch] variant readiness failed:", type(error).__name__)
+            return False
+
     @app.get("/api/merch/config")
     def merch_config():
-        return jsonify(
+        configured = merch_checkout_configuration_status()
+        extra = {}
+        if "sku" in request.args:
+            sku = merch_catalog.normalize_sku(request.args.get("sku"))
+            size = (request.args.get("size") or "").strip() or None
+            try:
+                variant, size = merch_variants.selection(sku, size)
+                extra["variant_available"] = bool(
+                    variant and checkout_enabled and all(configured.values())
+                    and _variant_available(variant, size)
+                )
+            except ValueError:
+                extra["variant_available"] = False
+        response = jsonify(
             ok=True,
-            configured=merch_checkout_configuration_status(),
+            configured=configured,
             rewards_to_cent=2,
             max_discount_percent=25,
             flat_shipping_cents=FLAT_SHIPPING_CENTS,
@@ -1164,7 +1199,10 @@ def register_merch_checkout_routes(
             printful_fulfillment=(
                 printful_fulfillment.configuration_status()
             ),
+            **extra,
         )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/api/merch/checkout/start")
     def merch_checkout_start():
@@ -1268,6 +1306,25 @@ def register_merch_checkout_routes(
         if catalog_price is not None:
             sku = str(catalog_price["sku"])
 
+        try:
+            variant, size = merch_variants.selection(merch_catalog.normalize_sku(sku), size)
+            selection_fields = {}
+            if variant:
+                # Only SKU and size can identify a variant. Never merge
+                # client-provided metadata, artwork, prices or vendor IDs.
+                if set(body) - {"sku", "size", "shipping", "requestedRewardPoints", "requested_reward_points"}:
+                    raise ValueError("Unexpected variant fields")
+                if body.get("size") is not None and not isinstance(body["size"], str):
+                    raise ValueError("Invalid size")
+                sku = variant.sku
+                selection_fields = variant.fields(size)
+        except ValueError:
+            return jsonify(
+                ok=False,
+                code="MERCH_VARIANT_INVALID",
+                error="Choose a valid merchandise option and size.",
+            ), 400
+
         if sku == PHONE_CASE_SKU and not is_phone_model(size):
             return jsonify(
                 ok=False,
@@ -1296,6 +1353,13 @@ def register_merch_checkout_routes(
 
         user_id = str(user.get("id"))
 
+        if variant and not _variant_available(variant, size):
+            return jsonify(
+                ok=False,
+                code="MERCH_VARIANT_UNAVAILABLE",
+                error="This merchandise option is currently unavailable.",
+            ), 409
+
         # Opportunistic cleanup; failure must not block a valid new checkout.
         try:
             _rpc("nova_expire_stale_merch_orders", {})
@@ -1318,6 +1382,7 @@ def register_merch_checkout_routes(
                         "p_metadata": {
                             "cancelTokenHash": cancel_hash,
                             "createdBy": "api/merch/checkout/start",
+                            **selection_fields,
                         },
                     },
                 )
@@ -1375,6 +1440,13 @@ def register_merch_checkout_routes(
             not order_id
             or cash_due <= 0
             or shipping_cents != FLAT_SHIPPING_CENTS
+            or (variant and (
+                order_row.get("sku") != sku
+                or not merch_variants.matches_order(variant, size, order_snapshot or {})
+                or order_snapshot.get("user_id") != user_id
+                or order_snapshot.get("merchandise_cash_due_cents") != cash_due
+                or order_snapshot.get("currency") != currency
+            ))
         ):
             if order_id:
                 try:
@@ -1390,6 +1462,17 @@ def register_merch_checkout_routes(
                 error="Nova could not create a valid merchandise checkout.",
             ), 500
 
+        # Both the Checkout line item and the payment visible in Stripe's
+        # dashboard identify the selection, independent of discount amount.
+        stripe_variant = {}
+        if variant:
+            title = variant.title
+            if size:
+                title += f" · {size}"
+            stripe_variant["payment_intent_data"] = {
+                "metadata": {"nova_merch_order_id": order_id, **selection_fields},
+                "description": title,
+            }
         root = origin.geturl()
         success_url = (
             f"{root}/checkout/merch/success"
@@ -1414,8 +1497,9 @@ def register_merch_checkout_routes(
                             "product_data": {
                                 "name": title,
                                 "description": merch_line_description(
-                                    option, reward_points
+                                    None if variant else option, reward_points
                                 ),
+                                **({"metadata": selection_fields} if variant else {}),
                                 "tax_code": "txcd_99999999",
                             },
                             "tax_behavior": "exclusive",
@@ -1454,9 +1538,10 @@ def register_merch_checkout_routes(
                 cancel_url=cancel_url,
                 expires_at=int(time.time()) + (35 * 60),
                 client_reference_id=order_id,
+                **stripe_variant,
                 metadata={
                     "nova_merch_order_id": order_id,
-                    "nova_sku": sku,
+                    **(selection_fields or {"nova_sku": sku}),
                     "nova_reward_points_reserved": str(reward_points),
                     "nova_reward_discount_cents": str(discount_cents),
                     "nova_cash_due_cents": str(cash_due),
@@ -1512,6 +1597,8 @@ def register_merch_checkout_routes(
         return jsonify(
             ok=True,
             orderId=order_id,
+            sku=sku,
+            size=option or None,
             checkoutUrl=session.url,
             stripeSessionId=session.id,
             currency=currency,

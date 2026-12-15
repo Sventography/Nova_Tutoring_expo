@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import { celebrateQuest } from "../../features/learning/coinCelebration";
 import { fetchDailyQuests, parseDailyQuestReply, type QuestReply } from "../_lib/dailyQuestClient";
 import { contentCacheKey, readContent, ttlUntilLocalMidnight, writeContent } from "../_lib/deviceCache";
 import { noteTransportFailure, noteTransportSuccess } from "../_lib/connectivity";
@@ -367,6 +368,7 @@ export function DailyQuestsProvider({
     }, ttlUntilLocalMidnight()).catch(() => undefined);
     // Read the authoritative wallet, never call local addCoins for an account.
     await refreshCoins({ throwOnError: true });
+    if (claim && serverOwnerRef.current === account) celebrateQuest(account, claim, result);
     return result;
     });
     serverQueue.current = run;

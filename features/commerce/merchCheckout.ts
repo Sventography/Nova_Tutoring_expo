@@ -3,11 +3,13 @@ import { URL } from "react-native-url-polyfill";
 import { verifyShopSession } from "../privacy/eligibility";
 import { supabase } from "../../app/lib/supabase";
 import { STAGING_CHECKOUT_CLOSED } from "./staging";
+import { isNewMerchVariant } from "./merchVariants";
 
 const BACKEND = "https://nove-tutoring-backend.onrender.com";
 const CONFIGURED_BACKEND = (process.env.EXPO_PUBLIC_BACKEND_URL || BACKEND).trim().replace(/\/+$/, "");
 export const MERCH_CHECKOUT_UNAVAILABLE = "Physical merchandise checkout is currently unavailable.";
 const CLOSED = MERCH_CHECKOUT_UNAVAILABLE;
+const VARIANT_CLOSED = "This option is currently unavailable. Choose another option.";
 const SIGN_IN = "Sign in to your Nova account before ordering merchandise.";
 const UNCERTAIN = "The payment handoff could not be confirmed. Check your receipt before trying again in 40 minutes.";
 // The server expires its Stripe session after 35 minutes. A lost response
@@ -79,20 +81,44 @@ export async function merchAppCheckoutEnabled(): Promise<boolean | null> {
   }
 }
 
-export async function checkMerchAvailability(owner: string) {
-  checkoutBase();
-  if (!owner) throw new Error(SIGN_IN);
-  await tokenFor(owner);
-  await checkHold(owner);
-  const { ok, value: config } = await readMerch("/api/merch/config").catch(() => {
-    throw new Error(CLOSED);
+type MerchOption = Pick<MerchSelection, "sku" | "size">;
+
+// Legacy selections continue to use the global check. New designs need their
+// own readiness response even if the server has enabled the original item.
+async function checkMerchConfig(option?: MerchOption) {
+  const variant = option && isNewMerchVariant(option.sku) ? option : null;
+  const query = variant
+    ? "?sku=" + encodeURIComponent(variant.sku) + (variant.size ? "&size=" + encodeURIComponent(variant.size) : "")
+    : "";
+  const { ok, value: config } = await readMerch("/api/merch/config" + query).catch(() => {
+    throw new Error(variant ? VARIANT_CLOSED : CLOSED);
   });
   const ready = config?.configured;
   if (!ok || config?.ok !== true || config.app_checkout_enabled !== true ||
     !["registered", "checkout_enabled", "stripe", "supabase", "webhook_secret", "notifications"]
       .every(flag => ready?.[flag] === true)) {
-    throw new Error(CLOSED);
+    throw new Error(variant ? VARIANT_CLOSED : CLOSED);
   }
+  if (variant && config.variant_available !== true) throw new Error(VARIANT_CLOSED);
+}
+
+/** Read-only preview. Does not collect an address or create an order. */
+export async function merchVariantAvailable(option: MerchOption): Promise<boolean> {
+  try {
+    if (!isNewMerchVariant(option.sku)) return false;
+    await checkMerchConfig(option);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function checkMerchAvailability(owner: string, option?: MerchOption) {
+  checkoutBase();
+  if (!owner) throw new Error(SIGN_IN);
+  await tokenFor(owner);
+  await checkHold(owner);
+  await checkMerchConfig(option);
 }
 
 export async function openMerchCheckout(
@@ -104,7 +130,6 @@ export async function openMerchCheckout(
   starting.add(owner);
   try {
     await checkHold(owner);
-    const token = await tokenFor(owner);
     const shipping = {
       name: address.name?.trim(),
       address1: address.address1?.trim(),
@@ -117,6 +142,10 @@ export async function openMerchCheckout(
     if (!shipping.name || !shipping.address1 || !shipping.city || !shipping.state || !shipping.postalCode) {
       throw new Error("Enter the recipient and a complete US shipping address.");
     }
+    // Revalidate before creating a session. The mapping may have changed
+    // while the address form was open. No fallback to the original SKU.
+    if (isNewMerchVariant(sku)) await checkMerchConfig(selection);
+    const token = await tokenFor(owner);
     const key = holdKey(owner);
     await AsyncStorage.setItem(key, String(Date.now() + RETRY_DELAY_MS));
     let response;
@@ -133,13 +162,18 @@ export async function openMerchCheckout(
     // These canonical responses are emitted before an order can be created.
     if (!response.ok && result?.ok === false &&
       ["MERCH_CHECKOUT_DISABLED", "MERCH_FULFILLMENT_NOT_CONFIGURED", "STRIPE_NOT_CONFIGURED",
+        "MERCH_VARIANT_UNAVAILABLE", "MERCH_VARIANT_INVALID",
         "AUTH_REQUIRED", "SHOP_INELIGIBLE", "AUTH_UNAVAILABLE", "CUSTOMER_EMAIL_REQUIRED"].includes(result.code)) {
       await AsyncStorage.removeItem(key);
-      throw new Error(result.code === "AUTH_REQUIRED" ? SIGN_IN :
+      throw new Error(result.code === "MERCH_VARIANT_UNAVAILABLE" || result.code === "MERCH_VARIANT_INVALID" ? VARIANT_CLOSED :
+        result.code === "AUTH_REQUIRED" ? SIGN_IN :
         result.code === "CUSTOMER_EMAIL_REQUIRED" ? "A verified account email is required." : CLOSED);
     }
     if (!response.ok || result?.ok !== true || !result.orderId || !result.stripeSessionId ||
       typeof result.checkoutUrl !== "string") throw new Error(UNCERTAIN);
+    if (isNewMerchVariant(sku) && (result.sku !== sku || result.size !== (size ?? null))) {
+      throw new Error(UNCERTAIN);
+    }
     try {
       const url = new URL(result.checkoutUrl);
       if (url.origin !== "https://checkout.stripe.com" || url.username || url.password ||

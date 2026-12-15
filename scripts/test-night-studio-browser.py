@@ -80,7 +80,9 @@ def check(browser, origin):
     assert len(fixture.notes) == 1
     page.get_by_text("HVAC", exact=True).click()
     page.get_by_text("Open it in your journal", exact=True).click()
-    expect(page.get_by_text("The return", exact=True)).to_be_visible()
+    # The inactive bench retains its "The return" heading behind the Journal.
+    expect(page.get_by_role("heading", name="My Journal", exact=True)).to_be_visible()
+    expect(page.get_by_text("The return", exact=True).filter(visible=True)).to_be_visible()
     page.get_by_role("button", name="Share", exact=True).click()
     assert page.evaluate("window.__shared.title") == "The return"
     for label in ("Print", "PDF"):

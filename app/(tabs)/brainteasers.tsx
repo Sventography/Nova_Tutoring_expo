@@ -15,7 +15,8 @@ import {
   StyleSheet,
   Alert,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
+import { useFocusEffect } from "expo-router";
+import { StudyStage } from "../../features/immersive/StudyStage";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTheme } from "../context/ThemeContext";
 import { useLegendaryCompanions } from "../hooks/useLegendaryCompanions";
@@ -790,16 +791,21 @@ export default function BrainteasersTab() {
 
   const cur = pair[idx];
   const left = leftToday ?? 2;
+  const [fullscreen, setFullscreen] = useState(true);
+  // Returning to the tab opens the activity. Collapsing it keeps typed text.
+  useFocusEffect(useCallback(() => { setFullscreen(true); }, []));
 
   return (
-    <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
+    <StudyStage
+      title="Brainteasers"
+      subtitle={`${results.length} of 2 answered`}
+      step={results.length}
+      total={2}
+      exitLabel="Show navigation"
+      onExit={() => { inputRef.current?.blur(); setFullscreen(false); }}
+      onExpand={fullscreen ? undefined : () => setFullscreen(true)}
+    >
       <View style={S.wrap}>
-        <View style={S.header}>
-          <Text style={[S.title, { color: tokens.text }]}>Brainteasers</Text>
-          <Text style={[S.subtle, { color: tokens.cardText }]}>
-            {results.length}/2 answered
-          </Text>
-        </View>
         {banner ? (
           <View
             style={[
@@ -832,6 +838,7 @@ export default function BrainteasersTab() {
                   color: tokens.text,
                 },
               ]}
+              accessibilityLabel="Your answer"
               value={answer}
               onChangeText={setAnswer}
               placeholder="Type your answer…"
@@ -861,6 +868,7 @@ export default function BrainteasersTab() {
                         : "rgba(0,0,0,0.04)",
                     },
               ]}
+              accessibilityRole="button"
               onPress={submit}
               disabled={!answer || locked || (serverBrainteaser.serverBacked && leftToday === null)}
             >
@@ -874,30 +882,26 @@ export default function BrainteasersTab() {
           </>
         )}
       </View>
-    </LinearGradient>
+    </StudyStage>
   );
 }
 
 export const S = StyleSheet.create({
-  wrap: { flex: 1, padding: 16 },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  title: { fontWeight: "800", fontSize: 20 },
-  subtle: {},
-  qMeta: { marginTop: 6, marginBottom: 4 },
-  qText: { fontSize: 18, lineHeight: 24, marginBottom: 10 },
+  wrap: { flexGrow: 1, justifyContent: "center", paddingVertical: 12 },
+  qMeta: { fontSize: 14, fontWeight: "700", marginVertical: 12 },
+  qText: { fontSize: 23, fontWeight: "800", lineHeight: 31, marginBottom: 24 },
   input: {
+    minHeight: 52,
+    fontSize: 17,
     borderWidth: 1.5,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
   btn: {
-    marginTop: 10,
+    minHeight: 50,
+    justifyContent: "center",
+    marginTop: 12,
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: "center",

@@ -8,11 +8,14 @@ import json
 import time
 import unittest
 from contextlib import ExitStack
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import stripe
 from flask import Flask
 
+import printful_fulfillment
+from merch_variants import VARIANTS
 from merch_checkout import (
     _CONFIG,
     merch_line_description,
@@ -189,6 +192,192 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         self.assertEqual(merch_option_line("phone_case", "iPhone 16 Pro"), "Phone model: iPhone 16 Pro")
         self.assertEqual(merch_option_line("hoodie_nova", "M"), "Size: M")
         self.assertIsNone(merch_option_line("phone_case", ""))
+
+    def setup_variants(self):
+        self.ready = True
+        self.created = None
+        self.checked = []
+        self.sent = {}
+        self.enterContext(patch("printful_fulfillment.fulfillment_enabled", return_value=False))
+        self.post.side_effect = self.variant_rpc
+
+    def variant_rpc(self, url, **kwargs):
+        name = url.rsplit("/", 1)[-1]
+        payload = kwargs["json"]
+        if name == "nova_merch_variant_available":
+            self.checked.append(payload)
+            if self.ready is None:
+                return Mock(status_code=404)
+            return self.response(self.ready)
+        if name == "nova_create_merch_checkout_order":
+            self.created = payload
+            sku = payload["p_sku"]
+            choice = VARIANTS[sku]
+            # Synthetic server prices with 200 reward points applied.
+            price = {"hoodie_nova": 12000, "tee_nova_glow": 8000, "sweat_bottoms": 7000,
+                     "beanie_nova": 4500, "hat": 6000, "keychain_nova": 3000}[choice.base]
+            metadata = dict(payload["p_metadata"])
+            if choice.requires_mapping and choice.sizes:
+                metadata["nova_printful_variant_id"] = 77  # disposable fixture only
+            self.order.update(
+                sku=sku, size=payload["p_size"], metadata=metadata, status="pending_payment",
+                merchandise_cash_due_cents=price - 100, title_snapshot=choice.title,
+            )
+            if getattr(self, "drift", False):
+                metadata["nova_size"] = "XL"
+            return self.response({
+                "order_id": ORDER, "sku": sku, "title": choice.title, "currency": "usd",
+                "merchandise_cash_due_cents": price - 100,
+                "merchandise_subtotal_cents": price,
+                "reward_discount_cents": 100, "reward_points_reserved": 200,
+            })
+        if name == "nova_cancel_merch_checkout_order":
+            self.cancelled = payload["p_order_id"]
+            return self.response(True)
+        if name == "nova_finalize_merch_payment":
+            self.assertEqual(payload["p_paid_amount_cents"], self.order["merchandise_cash_due_cents"] + 695 + 75)
+            self.finalizations += 1
+            self.order.update(status="paid")
+            return self.response({"finalized": True, "order_status": "paid"})
+        if name == "nova_claim_merch_notification":
+            self.sent[payload["p_kind"]] = payload["p_payload"]["text"]
+        return self.rpc(url, **kwargs)
+
+    def start_variant(self, sku, size=None, **extra):
+        return self.client.post("/api/merch/checkout/start", json={
+            "sku": sku, "size": size, "requestedRewardPoints": 200,
+            "shipping": {"name": "Fixture", "address1": "1 Example St", "city": "Example",
+                         "state": "SC", "postalCode": "29405", "country": "US"}, **extra,
+        })
+
+    def paid_variant_event(self):
+        event = self.event()
+        amount = self.order["merchandise_cash_due_cents"]
+        event["data"]["object"].update(
+            metadata=dict(self.sdk.checkout.Session.create.call_args.kwargs["metadata"]),
+            amount_subtotal=amount, amount_total=amount + 695 + 75,
+        )
+        return event
+
+    def test_each_color_size_and_design_has_an_unambiguous_stripe_and_owner_receipt(self):
+        self.setup_variants()
+        seed = json.loads((Path(__file__).resolve().parents[2] / "supabase" / "seeds"
+                           / "merch_color_variants.template.json").read_text())
+        options = [(row["sku"], row["option"], row["color"]) for row in seed["variants"]]
+        options += [(row["sku"], None, row["design"]) for row in seed["manual_keychains"]]
+        self.assertEqual(len(options), 70)
+        self.assertEqual(set(options), {
+            (choice.sku, size, choice.label) for choice in VARIANTS.values() if choice.requires_mapping
+            for size in choice.sizes or (None,)
+        })
+        options += [(choice.sku, size, choice.label) for choice in VARIANTS.values() if not choice.requires_mapping
+                    for size in choice.sizes or (None,)]
+        titles = set()
+        for sku, size, label in options:
+            with self.subTest(sku=sku, size=size):
+                self.sent.clear()
+                self.checked.clear()
+                start = self.start_variant(sku, size)
+                self.assertEqual(start.status_code, 200, start.json)
+                self.assertEqual((start.json["sku"], start.json["size"]), (sku, size))
+                self.assertEqual((self.created["p_sku"], self.created["p_size"]), (sku, size))
+                self.assertEqual(self.checked, [{"p_sku": sku, "p_size": size}] if VARIANTS[sku].requires_mapping else [])
+                stripe_args = self.sdk.checkout.Session.create.call_args.kwargs
+                line = stripe_args["line_items"][0]["price_data"]
+                self.assertEqual(line["unit_amount"], start.json["merchandiseSubtotalCents"] - 100)
+                self.assertEqual(start.json["preTaxTotalCents"], line["unit_amount"] + 695)
+                title = line["product_data"]["name"]
+                titles.add(title)
+                self.assertIn(label, title)
+                self.assertEqual(stripe_args["payment_intent_data"]["description"], title)
+                for fields in (self.created["p_metadata"], line["product_data"]["metadata"], stripe_args["metadata"],
+                               stripe_args["payment_intent_data"]["metadata"]):
+                    self.assertEqual(fields["nova_sku"], sku)
+                    self.assertEqual(fields["nova_color" if size else "nova_design"], label)
+                    self.assertEqual(fields.get("nova_size"), size)
+                    self.assertNotIn("nova_user_id", fields)
+                self.assertEqual(self.webhook(self.paid_variant_event()).status_code, 200)
+                for recipient in ("owner_fulfillment", "customer_confirmation"):
+                    lines = self.sent[recipient].splitlines()
+                    self.assertIn(f"SKU: {sku}", lines)
+                    self.assertIn(("Color: " if size else "Design: ") + label, lines)
+                    if size:
+                        self.assertIn(f"Size: {size}", lines)
+        self.assertEqual(len(titles), 96)
+        self.assertEqual(self.finalizations, len(titles))
+
+    def test_checkout_rechecks_readiness_and_fails_closed_without_reserving(self):
+        self.setup_variants()
+        query = {"sku": "hoodie_nova_maroon", "size": "2XL"}
+        self.assertTrue(self.client.get("/api/merch/config", query_string=query).json["variant_available"])
+        self.assertEqual(self.checked, [{"p_sku": "hoodie_nova_maroon", "p_size": "2XL"}])
+        for self.ready in (False, None, "true"):
+            for sku, size in (("hoodie_nova_maroon", "2XL"), ("keychain_logo", None)):
+                result = self.start_variant(sku, size)
+                self.assertEqual(result.status_code, 409)
+                self.assertEqual(result.json["code"], "MERCH_VARIANT_UNAVAILABLE")
+            self.assertFalse(self.client.get("/api/merch/config", query_string=query).json["variant_available"])
+        self.assertIsNone(self.created)
+        self.sdk.checkout.Session.create.assert_not_called()
+
+    def test_unsupported_or_conflicting_variant_cannot_reserve_an_order(self):
+        self.setup_variants()
+        for sku, size in (("hoodie_nova_navy", "XS"), ("hat_navy", "L"),
+                          ("sweat_bottoms_maroon", "4XL"), ("beanie_nova_navy", None),
+                          ("hat_sport_grey", "One size"), ("keychain_logo", "L"), ("keychain_alien", None)):
+            self.assertEqual(self.start_variant(sku, size).json["code"], "MERCH_VARIANT_INVALID")
+        for field in ("color", "design", "printful_variant_id", "metadata", "price_cents"):
+            self.assertEqual(self.start_variant("keychain_logo", **{field: "forged"}).status_code, 400)
+        self.assertFalse(self.checked)
+        self.assertIsNone(self.created)
+        self.sdk.checkout.Session.create.assert_not_called()
+
+    def test_stale_size_or_same_price_design_substitution_blocks_checkout_or_receipt(self):
+        self.setup_variants()
+        self.drift = True
+        self.assertEqual(self.start_variant("hoodie_nova_navy", "M").status_code, 500)
+        self.assertEqual(self.cancelled, ORDER)
+        self.sdk.checkout.Session.create.assert_not_called()
+        self.drift = False
+        self.assertEqual(self.start_variant("keychain_lunis").status_code, 200)
+        event = self.paid_variant_event()
+        event["data"]["object"]["metadata"].update(nova_sku="keychain_logo", nova_design="Logo")
+        self.assertEqual(self.webhook(event).status_code, 500)
+        self.update.assert_not_called()
+        self.assertEqual(self.finalizations, 0)
+        self.assertFalse(self.sent)
+
+    def test_frozen_color_and_size_go_to_the_matching_printful_draft(self):
+        self.setup_variants()
+        self.assertEqual(self.start_variant("hoodie_nova_navy", "M").status_code, 200)
+        self.assertEqual(self.webhook(self.paid_variant_event()).status_code, 200)
+        client = Mock()
+        client.create_order.return_value = {"id": 1234, "status": "draft"}
+        printful_fulfillment.fulfill_paid_order(
+            self.order, variants=[
+                {"sku": "hoodie_nova_navy", "option": size, "printful_variant_id": vendor_id,
+                 "active": True, "printful_files": [{"url": "https://cdn.example.invalid/nova.png"}]}
+                for size, vendor_id in (("S", 76), ("M", 77), ("L", 78))
+            ],
+            client=client, confirm=False, update_order=Mock(), notify_owner=Mock(),
+        )
+        client.create_order.assert_called_once()
+        self.assertEqual(client.create_order.call_args.kwargs, {"confirm": False})
+        self.assertEqual(client.create_order.call_args.args[0]["items"][0]["variant_id"], 77)
+
+    def test_changed_printful_mapping_requires_manual_review(self):
+        for sku, vendor_id in (("hoodie_nova_navy", 78), ("hoodie_nova_maroon", 77)):
+            client = Mock()
+            result = printful_fulfillment.fulfill_paid_order(
+                {"sku": "hoodie_nova_navy", "size": "L", "status": "paid",
+                 "metadata": {"nova_printful_variant_id": 77}},
+                variants=[{"sku": sku, "option": "L", "active": True, "printful_variant_id": vendor_id}],
+                client=client, confirm=False, update_order=Mock(), notify_owner=Mock(),
+            )
+            self.assertEqual(result, {"manual": True, "reason": "changed_variant"})
+            client.create_order.assert_not_called()
+        for sku in ("keychain_nova", "keychain_logo", "keychain_lunis", "keychain_nova_charm"):
+            self.assertTrue(printful_fulfillment.manual_sku({"sku": sku}))
 
 
 if __name__ == "__main__":

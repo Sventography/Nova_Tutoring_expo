@@ -12,6 +12,8 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { buildJournalCopy } from "../_lib/journalModel";
 import { saveJournalCopy } from "../_lib/journalStorage";
@@ -33,6 +35,7 @@ import {
 } from "../_lib/discoveryEngagement";
 import { updateStoredJourney } from "../../features/discover/journeyStorage";
 import { withStorageLock } from "../../features/storage/withStorageLock";
+import { StudyStage } from "../../features/immersive/StudyStage";
 import LearningAdventure from "../components/LearningAdventure";
 import DiscoveryLabs from "../components/DiscoveryLabs";
 import { DiscoverySteps, LessonArt, PaceSlider, ShotArrange, discoveryHasHandsOn } from "../components/DiscoverySteps";
@@ -65,6 +68,12 @@ import {
 const ON_ACCENT = "#071018";
 const CARD_H = 188;
 const CARD_GAP = 12;
+
+const QUICK_LESSONS = [
+  { id: "music-mood", label: "Play a chord", icon: "musical-notes", tint: "#73EDDA", bg: "#114144" },
+  { id: "film-light", label: "Light a portrait", icon: "camera", tint: "#FFCE81", bg: "#44334A" },
+  { id: "math-scale", label: "Scale a square", icon: "grid", tint: "#C2B2FF", bg: "#322C60" },
+] as const;
 
 const STUDY_TOOLS = [
   ["Ask Nova", "/ask"],
@@ -126,13 +135,12 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     districtAdventure?: string;
     fromShore?: string;
   }>();
-  const arrival = useRef(false);
   const { tokens } = useTheme();
   const router = useRouter();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth } = useWindowDimensions();
   const listRef = useRef<ScrollView>(null);
-  const anchors = useRef<Record<string, number>>({});
-  const scrollLesson = useRef(false);
+  const [lessonStep, setLessonStep] = useState(0);
+  const [scene, setScene] = useState("");
   const [interests, setInterests] = useState<Interest[]>([]);
   const [draft, setDraft] = useState<Interest[]>([]);
   const [editing, setEditing] = useState(false);
@@ -168,13 +176,18 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const catalogIds = useMemo(() => new Set(DISCOVERIES.map((item) => item.id)), []);
 
   useEffect(() => {
-    arrival.current = false;
     if (districtLesson && Object.values(districts).some((d) => d.lessons.includes(districtLesson))) {
       const match = DISCOVERIES.find((d) => d.id === districtLesson) ?? null;
       setChosen(match);
-      if (match) setExpanded(true);
+      if (match) {
+        setAdventure(null);
+        setEntryStep(0);
+        setLessonStep(0);
+        setExpanded(true);
+      }
     }
     if (districtAdventure && Object.values(districts).some((d) => d.adventure === districtAdventure)) {
+      setExpanded(false);
       setAdventure(ADVENTURES.find((a) => a.id === districtAdventure) ?? null);
     }
   }, [districtLesson, districtAdventure]);
@@ -332,24 +345,6 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     return Math.round(Math.min(300, inner * 0.84));
   }, [windowWidth]);
 
-  const scrollTo = useCallback((anchor: string, animated = true) => {
-    const y = anchors.current[anchor] ?? 0;
-    listRef.current?.scrollTo({ y: Math.max(0, y - 4), animated });
-  }, []);
-
-  const place = useCallback((anchor: string) => (event: { nativeEvent: { layout: { y: number } } }) => {
-    anchors.current[anchor] = event.nativeEvent.layout.y;
-    const districtTarget = (anchor === "lesson" && !!districtLesson) || (anchor === "adventure" && !!districtAdventure);
-    if (districtTarget && !arrival.current) {
-      arrival.current = true;
-      listRef.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false });
-    }
-    if (anchor === "lesson" && scrollLesson.current) {
-      scrollLesson.current = false;
-      listRef.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 4), animated: true });
-    }
-  }, [districtAdventure, districtLesson]);
-
   const recordVisit = useCallback((id: string) => {
     const date = localDateKey();
     setToday(date);
@@ -374,9 +369,10 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   }, [catalogIds, recordVisit, districtLesson]);
 
   const openDiscovery = useCallback((discovery: Discovery) => {
-    scrollLesson.current = true;
+    const first = discovery.id !== "math-scale" && discoveryHasHandsOn(discovery.id) ? 2 : 0;
     setChosen(discovery);
-    setEntryStep(discoveryHasHandsOn(discovery.id) ? 2 : 0);
+    setEntryStep(first);
+    setLessonStep(first);
     setExpanded(true);
     recordVisit(discovery.id);
   }, [recordVisit]);
@@ -392,7 +388,9 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   }, [router]);
 
   const backToday = useCallback(() => {
+    setExpanded(false);
     setChosen(null);
+    listRef.current?.scrollTo({ y: 0, animated: false });
   }, []);
 
   if (!loaded) {
@@ -403,6 +401,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     );
   }
 
+  const studying = expanded || !!adventure;
   const savedCurrent = journey.saved.includes(current.id);
   const ink = { color: tokens.text };
   const muted = { color: tokens.cardText };
@@ -411,7 +410,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     <View style={[s.page, { backgroundColor: tokens.bg }]}>
       <ScrollView
         ref={listRef}
-        style={s.frame}
+        style={[s.frame, studying && { display: "none" }]}
         contentContainerStyle={s.list}
         keyboardShouldPersistTaps="handled"
       >
@@ -419,60 +418,56 @@ function DiscoverBody({ owner }: { owner: string | null }) {
             {fromShore === "1" && (
               <ActionButton title="Return to my district view" tokens={tokens} onPress={() => router.navigate("/island" as never)} />
             )}
-            {!expanded ? (
-              <View onLayout={place("featured")} style={[s.card, s.featured, s.focus, { backgroundColor: tokens.card, borderColor: tokens.accent, minHeight: Math.max(560, windowHeight - 210) }]}>
-                <View accessibilityLabel="Step 1 of 3" style={s.progress}>
-                  <View style={[s.progressBar, { backgroundColor: tokens.accent }]} />
-                  <View style={[s.progressBar, { backgroundColor: tokens.border }]} />
-                  <View style={[s.progressBar, { backgroundColor: tokens.border }]} />
-                </View>
-                <LessonArt discovery={current} step={0} accent={tokens.accent} />
-                <Text style={[s.eyebrow, { color: tokens.accent }]}>
-                  {chosen ? "EXPLORE" : "TODAY’S DISCOVERY"} · {interestLabel(current.interest)}
-                </Text>
-                <Text accessibilityRole="header" style={[s.featuredTitle, ink]}>{current.title}</Text>
-                <Text style={[s.body, muted]}>{current.hook}</Text>
-                <ActionButton
-                  primary
-                  tokens={tokens}
-                  title="Start this lesson"
-                  onPress={() => {
-                    scrollLesson.current = true;
-                    setEntryStep(1);
-                    setExpanded(true);
-                    recordVisit(current.id);
-                  }}
-                />
+            <View style={[s.card, s.featured, { backgroundColor: tokens.card, borderColor: tokens.accent }]}>
+              <View accessibilityLabel="Step 1 of 3" style={s.progress}>
+                <View style={[s.progressBar, { backgroundColor: tokens.accent }]} />
+                <View style={[s.progressBar, { backgroundColor: tokens.border }]} />
+                <View style={[s.progressBar, { backgroundColor: tokens.border }]} />
               </View>
-            ) : (
-              <View onLayout={place("lesson")}>
-                <DiscoverySteps
-                  key={`${current.id}-${entryStep}`}
-                  discovery={current}
-                  startAt={entryStep}
-                  tokens={tokens}
-                  showBack={!!chosen}
-                  handsOn={<>
-                    {current.id === "space-gravity" && <GravityLab />}
-                    {current.id === "art-color" && <ColorLab />}
-                    {current.id === "film-cut" && <ShotArrange />}
-                    {current.id === "writing-pacing" && <PaceSlider />}
-                    <DiscoveryLabs key={`lab-${current.id}`} discoveryId={current.id} />
-                  </>}
-                  saved={savedCurrent}
-                  saveDisabled={!journeyReady || journeyBusy}
-                  onToggleSave={() => updateJourney(old => setDiscoverySaved(old, current.id, !savedCurrent))}
-                  onGarden={() => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never)}
-                  onAsk={() => router.push({ pathname: "/ask", params: { discovery: current.id } } as never)}
-                  onBack={backToday}
-                  reflection={<DiscoveryReflection discoveryId={current.id} owner={owner} onOpenJournal={openJournal} />}
-                  related={relatedDiscoveries(current.id)[0] ?? null}
-                  onOpenRelated={openDiscovery}
-                />
-              </View>
-            )}
+              <LessonArt discovery={current} step={0} accent={tokens.accent} />
+              <Text style={[s.eyebrow, { color: tokens.accent }]}>
+                {chosen ? "EXPLORE" : "TODAY’S DISCOVERY"} · {interestLabel(current.interest)}
+              </Text>
+              <Text accessibilityRole="header" style={[s.featuredTitle, ink]}>{displayTitle(current)}</Text>
+              <Text style={[s.body, muted]}>{current.hook}</Text>
+              <ActionButton
+                primary
+                tokens={tokens}
+                title="Start this lesson"
+                onPress={() => {
+                  const first = current.id === "math-scale" ? 0 : 1;
+                  setChosen(current);
+                  setEntryStep(first);
+                  setLessonStep(first);
+                  setExpanded(true);
+                  recordVisit(current.id);
+                }}
+              />
+            </View>
 
-            <View onLayout={place("library")} style={s.streakRow}>
+            <View style={s.block}>
+              <Text accessibilityRole="header" style={[s.heading, ink]}>Learn by doing</Text>
+              <View style={s.quickRow}>
+                {QUICK_LESSONS.map(({ id, label, icon, tint, bg }) => {
+                  const lesson = DISCOVERIES.find(item => item.id === id);
+                  if (!lesson) return null;
+                  const standard = tokens.id === "theme:default";
+                  return (
+                    <Pressable key={id} accessibilityRole="button" accessibilityLabel={label}
+                      onPress={() => openDiscovery(lesson)}
+                      style={({ pressed }) => [s.quickTile, { opacity: pressed ? .7 : 1 }]}>
+                      <LinearGradient colors={standard ? [bg, "#0B1B31"] : [tokens.card, tokens.card]}
+                        style={[s.quickContent, { borderColor: standard ? tint + "55" : tokens.border }]}>
+                        <Ionicons name={icon} size={25} color={standard ? tint : tokens.accent} />
+                        <Text style={[s.quickLabel, ink]}>{label}</Text>
+                      </LinearGradient>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={s.streakRow}>
               <View style={[s.streakPill, { borderColor: tokens.border, backgroundColor: tokens.card, flex: 1 }]}>
                 {retryVisit && <Pressable accessibilityRole="button" onPress={() => recordVisit(retryVisit)}>
                   <Text style={{ color: tokens.accent }}>Retry saving streak</Text>
@@ -487,13 +482,11 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                 <Text style={[s.streakLabel, { color: ON_ACCENT }]}>Surprise me</Text>
               </Pressable>
             </View>
-            {!expanded && (
-              <ActionButton
-                tokens={tokens}
-                title="Visit my Island interest garden"
-                onPress={() => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never)}
-              />
-            )}
+            <ActionButton
+              tokens={tokens}
+              title="Visit my Island interest garden"
+              onPress={() => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never)}
+            />
 
             <TextInput
               accessibilityLabel="Search discovery topics"
@@ -586,7 +579,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
               {!!status && <Text accessibilityLiveRegion="polite" style={ink}>{status}</Text>}
             </View>
 
-            <View onLayout={place("journey")} style={[s.card, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
+            <View style={[s.card, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
               <Text accessibilityRole="header" style={[s.heading, ink]}>My learning journey</Text>
               <Text style={[s.body, ink]}>{journey.saved.length} saved discoveries · {journey.completed.length} adventures explored</Text>
               <Text style={[s.small, muted]}>A private collection of things you chose to explore, stored on this device. No streaks or rankings.</Text>
@@ -611,7 +604,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                       onPress={() => openDiscovery(item)}
                       style={[s.savedChip, { borderColor: tokens.border, backgroundColor: tokens.bg }]}
                     >
-                      <Text numberOfLines={2} style={[s.buttonText, ink]}>{item.title}</Text>
+                      <Text numberOfLines={2} style={[s.buttonText, ink]}>{displayTitle(item)}</Text>
                     </Pressable>
                   )}
                 />
@@ -621,45 +614,21 @@ function DiscoverBody({ owner }: { owner: string | null }) {
               )}
             </View>
 
-            <View onLayout={place("adventure")} style={s.block}>
+            <View style={s.block}>
               <Text accessibilityRole="header" style={[s.heading, ink]}>Choose your own learning adventure</Text>
               <Text style={[s.body, muted]}>Step into a story, make decisions, and see what your choices teach you.</Text>
-              {adventure ? (
-                <LearningAdventure
-                  key={adventure.id}
-                  owner={owner}
-                  adventure={adventure}
-                  onExit={() => setAdventure(null)}
-                  completed={journey.completed.includes(adventure.id)}
-                  saving={journeyBusy}
-                  ready={journeyReady}
-                  saveStatus={journeyStatus}
-                  onRetryLoad={() => setJourneyRetry((n) => n + 1)}
-                  onComplete={() => {
-                    const alreadyDone = journey.completed.includes(adventure.id);
-                    updateJourney((old) => markCompleted(old, adventure.id));
-                    if (!alreadyDone) {
-                      void recordPractice(owner, { kind: "adventure", topic: adventure.title, outcome: "completed", durationSeconds: 0 });
-                    }
-                  }}
-                />
-              ) : (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterRow}>
-                  {adventures.map((item) => (
-                    <AdventureCard
-                      key={item.id}
-                      adventure={item}
-                      width={Math.min(cardWidth, 360)}
-                      explored={journey.completed.includes(item.id)}
-                      tokens={tokens}
-                      onOpen={() => {
-                        setAdventure(item);
-                        scrollTo("adventure");
-                      }}
-                    />
-                  ))}
-                </ScrollView>
-              )}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterRow}>
+                {adventures.map((item) => (
+                  <AdventureCard
+                    key={item.id}
+                    adventure={item}
+                    width={Math.min(cardWidth, 360)}
+                    explored={journey.completed.includes(item.id)}
+                    tokens={tokens}
+                    onOpen={() => setAdventure(item)}
+                  />
+                ))}
+              </ScrollView>
             </View>
 
             <View style={s.block}>
@@ -689,8 +658,73 @@ function DiscoverBody({ owner }: { owner: string | null }) {
             )}
           </View>
       </ScrollView>
+      {adventure ? (
+        <StudyStage
+          title="Adventure"
+          exitLabel="Leave adventure and return to Discover"
+          onExit={() => setAdventure(null)}
+          scrollKey={scene}
+        >
+          <LearningAdventure
+            key={adventure.id}
+            owner={owner}
+            adventure={adventure}
+            onSceneChange={setScene}
+            onExit={() => setAdventure(null)}
+            completed={journey.completed.includes(adventure.id)}
+            saving={journeyBusy}
+            ready={journeyReady}
+            saveStatus={journeyStatus}
+            onRetryLoad={() => setJourneyRetry((n) => n + 1)}
+            onComplete={() => {
+              const alreadyDone = journey.completed.includes(adventure.id);
+              updateJourney((old) => markCompleted(old, adventure.id));
+              if (!alreadyDone) {
+                void recordPractice(owner, { kind: "adventure", topic: adventure.title, outcome: "completed", durationSeconds: 0 });
+              }
+            }}
+          />
+        </StudyStage>
+      ) : expanded ? (
+        <StudyStage
+          key={current.id}
+          title={current.id === "math-scale" ? "Scaling squares" : "Discover"}
+          exitLabel="Close lesson and return to Discover"
+          onExit={() => setExpanded(false)}
+          scrollKey={lessonStep}
+        >
+          <DiscoverySteps
+            key={`${current.id}-${entryStep}`}
+            discovery={current}
+            startAt={entryStep}
+            onStepChange={setLessonStep}
+            tokens={tokens}
+            showBack={current.id !== daily.id}
+            handsOn={<>
+              {current.id === "space-gravity" && <GravityLab />}
+              {current.id === "art-color" && <ColorLab />}
+              {current.id === "film-cut" && <ShotArrange />}
+              {current.id === "writing-pacing" && <PaceSlider />}
+              <DiscoveryLabs key={`lab-${current.id}`} discoveryId={current.id} />
+            </>}
+            saved={savedCurrent}
+            saveDisabled={!journeyReady || journeyBusy}
+            onToggleSave={() => updateJourney(old => setDiscoverySaved(old, current.id, !savedCurrent))}
+            onGarden={() => router.push({ pathname: "/interest-garden", params: { lesson: current.id } } as never)}
+            onAsk={() => router.push({ pathname: "/ask", params: { discovery: current.id } } as never)}
+            onBack={backToday}
+            reflection={<DiscoveryReflection discoveryId={current.id} owner={owner} onOpenJournal={openJournal} />}
+            related={relatedDiscoveries(current.id)[0] ?? null}
+            onOpenRelated={openDiscovery}
+          />
+        </StudyStage>
+      ) : null}
     </View>
   );
+}
+
+function displayTitle(item: Discovery) {
+  return item.id === "math-scale" ? "What happens when you double each side?" : item.title;
 }
 
 const DiscoveryCard = memo(function DiscoveryCard({
@@ -726,7 +760,7 @@ const DiscoveryCard = memo(function DiscoveryCard({
       <Text style={[s.eyebrow, { color: tokens.accent }]}>
         {interestLabel(discovery.interest)}{saved ? " · Saved" : ""}
       </Text>
-      <Text numberOfLines={2} style={[s.cardTitle, { color: tokens.text }]}>{discovery.title}</Text>
+      <Text numberOfLines={2} style={[s.cardTitle, { color: tokens.text }]}>{displayTitle(discovery)}</Text>
       <Text numberOfLines={2} style={[s.cardHook, { color: tokens.cardText }]}>{discovery.hook}</Text>
       <Text style={[s.small, { color: tokens.cardText }]}>
         {active ? "Currently exploring above" : "Open discovery"}
@@ -824,7 +858,7 @@ function DetourCard({
       <Text style={[s.eyebrow, { color: tokens.accent }]}>
         {interestLabel(detour.discovery.interest)} · Connected to {interestLabel(detour.connectedFrom.interest)}
       </Text>
-      <Text style={[s.cardTitle, { color: tokens.text }]}>{detour.discovery.title}</Text>
+      <Text style={[s.cardTitle, { color: tokens.text }]}>{displayTitle(detour.discovery)}</Text>
       <Text numberOfLines={3} style={[s.body, { color: tokens.cardText }]}>{detour.discovery.hook}</Text>
       <Text style={[s.small, { color: tokens.cardText }]}>Related discovery in your interests: {detour.connectedFrom.title}</Text>
       <ActionButton tokens={tokens} title="Explore this connection" onPress={() => onOpen(detour.discovery)} />
@@ -1007,8 +1041,12 @@ const s = StyleSheet.create({
   split: { gap: 12 },
   splitWide: { flexDirection: "row", alignItems: "stretch" },
   card: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 10 },
+  quickRow: { flexDirection: "row", gap: 9 },
+  quickTile: { flex: 1 },
+  quickContent: { flex: 1, gap: 9, paddingHorizontal: 6, paddingVertical: 13, alignItems: "center",
+    borderWidth: 1, borderRadius: 17 },
+  quickLabel: { textAlign: "center", fontSize: 14, fontWeight: "700" },
   featured: { borderWidth: 1.5 },
-  focus: { justifyContent: "space-between", paddingBottom: 150 },
   title: { fontSize: 28, fontWeight: "800", letterSpacing: -0.4 },
   featuredTitle: { fontSize: 22, fontWeight: "800", letterSpacing: -0.2 },
   heading: { fontSize: 18, fontWeight: "700" },

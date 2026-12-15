@@ -17,6 +17,8 @@ import {
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useImmersiveMode } from "../../../features/immersive/useImmersiveMode";
 import { useIsFocused } from "@react-navigation/native";
 import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
@@ -43,7 +45,7 @@ import { habitatComment, HABITAT_LEVEL, HABITAT_WALKS, LEGENDARY_VISITS } from "
 import { useStreak } from "../../context/StreakContext";
 import type {Interest} from "../../_lib/discoveryModel";
 import * as THREE from "three";
-import ChibiResidentBody from "../../../components/island3d/ChibiResidentBody";
+import IslandGuide from "../../../components/island3d/IslandGuide";
 import {
   DAILY_QUEST_STATION_BLOCKER,
   HOME_PAD,
@@ -147,6 +149,7 @@ type Props = {
   onSelectDecoration?: (
     placementId: string | null
   ) => void;
+  onWalkingChange?: (active: boolean) => void;
   onInteractionChange?: (
     active: boolean
   ) => void;
@@ -6314,503 +6317,12 @@ function MoonTemple() {
   );
 }
 
-function LunisResidentModel() {
-  const root =
-    useRef<THREE.Group>(
-      null
-    );
-
-  const leftEar =
-    useRef<THREE.Group>(
-      null
-    );
-
-  const rightEar =
-    useRef<THREE.Group>(
-      null
-    );
-
-  const eyes =
-    useRef<THREE.Group>(
-      null
-    );
-
-  useFrame(
-    ({ clock }, delta) => {
-      const time =
-        clock.elapsedTime;
-
-      if (root.current) {
-        const hop =
-          Math.max(
-            0,
-            Math.sin(
-              time * 1.3
-            )
-          );
-
-        root.current.position.y =
-          0.92 +
-          hop * hop * 0.075;
-
-        root.current.rotation.y =
-          0.2 +
-          Math.sin(
-            time * 0.68
-          ) *
-            0.09;
-      }
-
-      if (leftEar.current) {
-        leftEar.current.rotation.z =
-          0.16 +
-          Math.sin(
-            time * 1.0
-          ) *
-            0.08;
-      }
-
-      if (rightEar.current) {
-        rightEar.current.rotation.z =
-          -0.16 +
-          Math.sin(
-            time * 1.0 +
-              1.1
-          ) *
-            0.08;
-      }
-
-      if (eyes.current) {
-        const cycle =
-          time % 5.4;
-
-        const blink =
-          cycle > 5.16
-            ? 0.08
-            : 1;
-
-        eyes.current.scale.y =
-          damp(
-            eyes.current.scale.y,
-            blink,
-            24,
-            delta
-          );
-      }
-    }
-  );
-
-  const fur = "#211e20";
-  const furSoft = "#3a3337";
-  const innerEar = "#f3c56b";
-  const nose = "#43d7e8";
-  const smile = useMemo(() => new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.115, 1.615, 0.72),
-    new THREE.Vector3(-0.07, 1.575, 0.732),
-    new THREE.Vector3(0, 1.603, 0.737),
-    new THREE.Vector3(0.07, 1.575, 0.732),
-    new THREE.Vector3(0.115, 1.615, 0.72),
-  ]), []);
-
-  return (
-    <group
-      ref={root}
-      position={[
-        0.28,
-        0.89,
-        0.82,
-      ]}
-      rotation={[
-        0,
-        0.2,
-        0,
-      ]}
-      scale={0.28}
-    >
-      {/* Shadow */}
-      <mesh
-        position={[
-          0,
-          0.02,
-          0,
-        ]}
-        rotation={[
-          -Math.PI / 2,
-          0,
-          0,
-        ]}
-        scale={[
-          0.76,
-          0.52,
-          1,
-        ]}
-      >
-        <circleGeometry
-          args={[
-            0.68,
-            28,
-          ]}
-        />
-        <meshBasicMaterial
-          color="#020617"
-          transparent
-          opacity={0.2}
-          depthWrite={false}
-        />
-      </mesh>
-
-      {/* Feet */}
-      {[-0.28, 0.28].map(
-        (x) => (
-          <mesh
-            key={x}
-            position={[
-              x,
-              0.22,
-              0.15,
-            ]}
-            scale={[
-              0.38,
-              0.24,
-              0.54,
-            ]}
-          >
-            <sphereGeometry
-              args={[
-                1,
-                18,
-                14,
-              ]}
-            />
-            <meshStandardMaterial
-              color={furSoft}
-              roughness={0.84}
-            />
-          </mesh>
-        )
-      )}
-
-      {/* Body */}
-      <mesh
-        position={[
-          0,
-          0.84,
-          0,
-        ]}
-        scale={[
-          0.72,
-          0.8,
-          0.66,
-        ]}
-      >
-        <sphereGeometry
-          args={[
-            0.78,
-            24,
-            20,
-          ]}
-        />
-        <meshStandardMaterial
-          color={fur}
-          roughness={0.82}
-        />
-      </mesh>
-
-      {/* Soft chest patch */}
-      <mesh
-        position={[
-          0,
-          1.0,
-          0.4,
-        ]}
-        scale={[
-          0.3,
-          0.25,
-          0.13,
-        ]}
-      >
-        <sphereGeometry
-          args={[
-            1,
-            18,
-            12,
-          ]}
-        />
-        <meshStandardMaterial
-          color="#3b3538"
-          roughness={0.86}
-        />
-      </mesh>
-
-      {/* Arms */}
-      {[-1, 1].map(
-        (side) => (
-          <mesh
-            key={side}
-            position={[
-              side * 0.48,
-              0.96,
-              0.12,
-            ]}
-            rotation={[
-              0,
-              0,
-              side * -0.44,
-            ]}
-            scale={[
-              0.24,
-              0.42,
-              0.24,
-            ]}
-          >
-            <capsuleGeometry
-              args={[
-                0.36,
-                0.42,
-                8,
-                12,
-              ]}
-            />
-            <meshStandardMaterial
-              color={furSoft}
-              roughness={0.82}
-            />
-          </mesh>
-        )
-      )}
-
-      {/* Head */}
-      <mesh
-        position={[
-          0,
-          1.8,
-          0.1,
-        ]}
-        scale={[
-          0.82,
-          0.75,
-          0.75,
-        ]}
-      >
-        <sphereGeometry
-          args={[
-            0.82,
-            26,
-            22,
-          ]}
-        />
-        <meshStandardMaterial
-          color={fur}
-          roughness={0.8}
-        />
-      </mesh>
-
-      {/* Ears */}
-      <group
-        ref={leftEar}
-        position={[
-          -0.36,
-          2.49,
-          0.06,
-        ]}
-        rotation={[
-          0,
-          0,
-          0.16,
-        ]}
-      >
-        <mesh
-          scale={[
-            0.42,
-            0.9,
-            0.34,
-          ]}
-        >
-          <capsuleGeometry
-            args={[
-              0.3,
-              0.92,
-              8,
-              14,
-            ]}
-          />
-          <meshStandardMaterial
-            color={fur}
-            roughness={0.8}
-          />
-        </mesh>
-
-        <mesh
-          position={[
-            0,
-            0,
-            0.1,
-          ]}
-          scale={[
-            0.21,
-            0.64,
-            0.06,
-          ]}
-        >
-          <capsuleGeometry
-            args={[
-              0.3,
-              0.92,
-              8,
-              14,
-            ]}
-          />
-          <meshStandardMaterial
-            color={innerEar}
-            emissive="#6d4300"
-            emissiveIntensity={0.08}
-            roughness={0.66}
-          />
-        </mesh>
-      </group>
-
-      <group
-        ref={rightEar}
-        position={[
-          0.36,
-          2.49,
-          0.06,
-        ]}
-        rotation={[
-          0,
-          0,
-          -0.16,
-        ]}
-      >
-        <mesh
-          scale={[
-            0.42,
-            0.9,
-            0.34,
-          ]}
-        >
-          <capsuleGeometry
-            args={[
-              0.3,
-              0.92,
-              8,
-              14,
-            ]}
-          />
-          <meshStandardMaterial
-            color={fur}
-            roughness={0.8}
-          />
-        </mesh>
-
-        <mesh
-          position={[
-            0,
-            0,
-            0.1,
-          ]}
-          scale={[
-            0.21,
-            0.64,
-            0.06,
-          ]}
-        >
-          <capsuleGeometry
-            args={[
-              0.3,
-              0.92,
-              8,
-              14,
-            ]}
-          />
-          <meshStandardMaterial
-            color={innerEar}
-            emissive="#6d4300"
-            emissiveIntensity={0.08}
-            roughness={0.66}
-          />
-        </mesh>
-      </group>
-
-      {/* Smaller glossy eyes keep their existing blink pivot. */}
-      <group ref={eyes} position={[0, 1.86, 0.65]}>
-        {[-0.24, 0.24].map((x) => (
-          <group key={x} position={[x, 0, 0]}>
-            <mesh scale={[0.112, 0.148, 0.055]}>
-              <sphereGeometry args={[1, 16, 12]} />
-              <meshStandardMaterial color="#17141b" roughness={0.22} />
-            </mesh>
-            <mesh position={[0, -0.008, 0.047]} scale={[0.074, 0.1, 0.022]}>
-              <sphereGeometry args={[1, 14, 10]} />
-              <meshStandardMaterial color="#09080d" roughness={0.18} />
-            </mesh>
-            <mesh position={[-0.026, 0.044, 0.065]} scale={[0.017, 0.021, 0.008]}>
-              <sphereGeometry args={[1, 10, 8]} />
-              <meshBasicMaterial color="#fff8e9" />
-            </mesh>
-          </group>
-        ))}
-      </group>
-
-      {/* A softly rounded muzzle gives the closed smile a readable surface. */}
-      {[-0.07, 0.07].map((x) => (
-        <mesh key={x} position={[x, 1.62, 0.68]} scale={[0.115, 0.077, 0.055]}>
-          <sphereGeometry args={[1, 16, 12]} />
-          <meshStandardMaterial color="#51474f" roughness={0.88} />
-        </mesh>
-      ))}
-
-      {/* Lunis keeps his cyan nose, with a smaller and less emissive shape. */}
-      <mesh position={[0, 1.675, 0.728]} scale={[0.065, 0.042, 0.035]}>
-        <sphereGeometry args={[1, 16, 12]} />
-        <meshStandardMaterial
-          color={nose}
-          emissive="#0891b2"
-          emissiveIntensity={0.1}
-          roughness={0.38}
-        />
-      </mesh>
-
-      {/* Gentle closed smile instead of an open mouth and tongue. */}
-      <mesh>
-        <tubeGeometry args={[smile, 20, 0.01, 6, false]} />
-        <meshStandardMaterial color="#110f14" roughness={0.78} />
-      </mesh>
-
-      {/* Tail */}
-      <mesh
-        position={[
-          -0.5,
-          0.74,
-          -0.44,
-        ]}
-        scale={[
-          0.4,
-          0.4,
-          0.4,
-        ]}
-      >
-        <sphereGeometry
-          args={[
-            0.72,
-            18,
-            14,
-          ]}
-        />
-        <meshStandardMaterial
-          color="#3a3437"
-          roughness={0.92}
-        />
-      </mesh>
-    </group>
-  );
-}
-
-
 function StoryResidents({
   level,
+  reduceMotion,
 }: {
   level: number;
+  reduceMotion: boolean;
 }) {
   if (level < 1) {
     return null;
@@ -6818,7 +6330,7 @@ function StoryResidents({
 
   return (
     <group>
-      <LunisResidentModel />
+      <IslandGuide variant="lunis" reduceMotion={reduceMotion} />
     </group>
   );
 }
@@ -10567,21 +10079,7 @@ function FriendshipResidentVisual({
           ref={root}
           scale={0.72}
         >
-          <ChibiResidentBody variant="star_throw" />
-
-          {/* Glowing star in the throwing hand */}
-          <group
-            position={[
-              0.54,
-              1.02,
-              0.03,
-            ]}
-          >
-            <MiniStar
-              scale={0.62}
-              color="#fff3a8"
-            />
-          </group>
+          <IslandGuide reduceMotion={reduceMotion} variant="star_throw" />
 
           {/* Animated thrown star */}
           <group
@@ -10647,7 +10145,7 @@ function FriendshipResidentVisual({
           ref={root}
           scale={0.72}
         >
-          <ChibiResidentBody variant={neon ? "party_3d_2" : "party_3d"} />
+          <IslandGuide reduceMotion={reduceMotion} variant={neon ? "party_3d_2" : "party_3d"} />
 
           {/* Orbiting celebration stars */}
           <group
@@ -13699,6 +13197,7 @@ function IslandWorld({
         <React.Suspense fallback={null}>
           <StoryResidents
             level={level}
+            reduceMotion={reduceResidentMotion}
           />
         </React.Suspense>
 
@@ -13841,6 +13340,7 @@ export default function NovaIsland3DScene({
   onSelectMilestone,
   onSelectDiscovery,
   onSelectDecoration,
+  onWalkingChange,
   onInteractionChange,
 }: Props) {
   const router = useRouter();
@@ -14253,6 +13753,14 @@ export default function NovaIsland3DScene({
     setWalking(false);
     wakeWalkRef.current();
   }, [resetView]);
+
+  const safe = useSafeAreaInsets();
+  useImmersiveMode(walking, stopWalk);
+  useLayoutEffect(() => {
+    if (!walking) return;
+    onWalkingChange?.(true);
+    return () => onWalkingChange?.(false);
+  }, [walking, onWalkingChange]);
 
   const startWalk = useCallback(() => {
     if (builderEditing || visitingShore) return;
@@ -15238,7 +14746,9 @@ const selectLegendary =
 
       <View
         pointerEvents="box-none"
-        style={StyleSheet.absoluteFillObject}
+        style={[StyleSheet.absoluteFillObject, walking && {
+          top: safe.top, bottom: safe.bottom, left: safe.left, right: safe.right,
+        }]}
       >
         <View
           pointerEvents="none"
@@ -15289,7 +14799,7 @@ const selectLegendary =
           </View>
         </View>
 
-        <Pressable
+        {!walking && <Pressable
           onPress={() => {
             if (walkRef.current.mode !== "off") {
               stopWalk();
@@ -15322,7 +14832,7 @@ const selectLegendary =
           >
             Full view
           </Text>
-        </Pressable>
+        </Pressable>}
 
         {!builderEditing && !visitingShore ? (
           <Pressable
@@ -15338,6 +14848,7 @@ const selectLegendary =
             }}
             style={({ pressed }) => [
               styles.walkButton,
+              walking ? styles.overviewButton : { top: 98 },
               { opacity: pressed ? 0.7 : 1 },
             ]}
           >
@@ -15378,7 +14889,7 @@ const selectLegendary =
           pointerEvents="none"
           style={[
             styles.selectedCard,
-            walking ? { opacity: 0 } : null,
+            walking ? { display: "none" } : null,
           ]}
         >
           <View
@@ -15470,7 +14981,7 @@ const selectLegendary =
             }
           >
             {walking
-              ? "Slide up to walk · Slide sideways to turn · Overview brings the full island back"
+              ? "Slide up to walk · Slide sideways to turn"
               : visitingShore
               ? "Drag to pan · Two fingers to rotate or zoom · Tap to focus"
               : "Drag to pan · Pinch to zoom · Tap to explore"}
@@ -15557,7 +15068,6 @@ const styles =
     },
     walkButton: {
       position: "absolute",
-      top: 98,
       right: 12,
       flexDirection: "row",
       alignItems: "center",
@@ -15569,12 +15079,21 @@ const styles =
       backgroundColor: "rgba(2,6,23,0.72)",
       paddingHorizontal: 10,
     },
+    overviewButton: {
+      bottom: 24,
+      minHeight: 48,
+      paddingHorizontal: 18,
+      borderRadius: 24,
+      backgroundColor: "#0C213CEB",
+      borderColor: "#5CE5D8",
+    },
     joystickDock: {
       position: "absolute",
       left: 12,
       bottom: 16,
     },
     hintWhileWalking: {
+      bottom: 86,
       left: 142,
       right: 12,
     },

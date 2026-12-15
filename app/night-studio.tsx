@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextProps } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import { StudyStage } from "../features/immersive/StudyStage";
+import Portrait from "../features/lightingLab/Portrait";
+import { REMBRANDT, lightingPattern } from "../features/lightingLab/model";
 import { Audio } from "expo-av";
 import * as FileSystem from "expo-file-system/legacy";
 import { useRouter } from "expo-router";
@@ -28,9 +33,16 @@ import {
 import { readStudio, studioKey, updateStudio, type StudioProgress } from "../features/nightStudio/progress";
 import { verifiedWalletRequest } from "../features/commerce/verifiedWalletRequest";
 
-function Text({ style, ...props }: TextProps) {
+function useStudioPalette() {
   const { tokens } = useTheme();
-  return <NativeText {...props} style={[{ color: tokens.text }, style]} />;
+  return tokens.id === "theme:default"
+    ? { ...tokens, accent: "#4FE1D1", card: "#0E2034", border: "#284761", gold: "#FFD683" }
+    : { ...tokens, gold: tokens.isDark ? "#FFD683" : "#784A09" };
+}
+
+function Text({ style, ...props }: TextProps) {
+  const tokens = useStudioPalette();
+  return <NativeText {...props} style={[styles.body, { color: tokens.text }, style]} />;
 }
 
 export default function NightStudioScreen() {
@@ -43,11 +55,14 @@ export default function NightStudioScreen() {
 function NightStudioBody({ owner }: { owner: string | null }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { tokens } = useTheme();
+  const tokens = useStudioPalette();
   const { coins, refreshCoins } = useCoins();
   const key = studioKey(owner);
   const [save, setSave] = useState<StudioProgress | null>(null);
-  const [bench, setBench] = useState<InterestId>("draw");
+  // Keep the three in-progress activities mounted so returning to a bench
+  // restores its work, including unsent writing, until the studio closes.
+  const [opened, setOpened] = useState<string[]>([]);
+  const [current, setCurrent] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -61,7 +76,6 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     void readStudio(key).then(next => {
       if (!live) return;
       setSave(next);
-      if (next.tonight[0]) setBench(next.tonight[0]);
     }).catch(() => { if (live) setStatus("Could not read tonight. Retry to open your progress."); });
     return () => { live = false; active.current = false; };
   }, [key, attempt]);
@@ -115,7 +129,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       const next = await updateStudio(key, current => ({ ...current, paid: [...new Set([...current.paid, lesson.id])] }));
       if (active.current) {
         setSave(next);
-        setStatus(receipt.status === "duplicate" ? "Reward was already credited." : `+${LESSON_COINS} Nova Coins confirmed.`);
+        setStatus(receipt.status === "duplicate" ? "Reward was already credited." : "Reward confirmed.");
         void refreshCoins();
       }
     } catch {
@@ -130,87 +144,152 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       const next = await updateStudio(key, current => ({ ...current, tonight, served: freshNight(tonight, current.done) }));
       if (active.current) {
         setSave(next);
-        setBench(tonight[0]);
+        setOpened(previous => previous.filter(id => Object.values(next.served).includes(id)));
         setChanging(false);
       }
     } catch { if (active.current) setStatus("Could not save your benches. Try again."); }
     finally { unlock(); }
   }
 
-  const challenge = challengeById(save?.served[bench] ?? "");
+  function openLesson(id: string) {
+    if (filing.current) return;
+    setStatus("");
+    setOpened(previous => previous.includes(id) ? previous : [...previous, id]);
+    setCurrent(id);
+  }
+
+  function closeLesson() {
+    setCurrent(null);
+    setStatus("");
+  }
+
   const picking = !save || save.tonight.length !== 3 || changing;
   const ink = { color: tokens.text };
   const card = { backgroundColor: tokens.card, borderColor: tokens.border };
+  const notice = status ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.gold }}>{status}</Text> : null;
+
+  function reward(id: string) {
+    if (!owner || !save?.done.includes(id) || save.paid.includes(id)) return null;
+    const lesson = challengeById(id);
+    if (!lesson) return null;
+    return (
+      <View key={id} style={[styles.card, card]}>
+        <Text style={[styles.heading, ink]}>{lesson.title} · Reward pending</Text>
+        <Text style={ink}>Which takeaway belongs to this lesson? A verified answer earns {LESSON_COINS} Nova Coins.</Text>
+        {nightRecall(lesson).map((answer, i) =>
+          <Pressable key={i} accessibilityRole="button" disabled={busy} style={[styles.answer, { borderColor: tokens.border, backgroundColor: tokens.bg }]}
+            onPress={() => void claim(lesson, i)}>
+            <Text style={ink}>{answer}</Text>
+          </Pressable>)}
+      </View>
+    );
+  }
 
   return (
-    <ScrollView contentContainerStyle={[styles.page, { paddingTop: topSafePadding(insets.top, 18) }]} style={{ backgroundColor: tokens.bg }}>
-      <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace("/discover")} style={styles.back}>
-        <Text style={ink}>Back</Text>
-      </Pressable>
-      <Text accessibilityRole="header" style={[styles.title, ink]}>Night Studio</Text>
-      <Text style={[styles.body, ink]}>{coins} Nova Coins</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Guitar neck. Tap frets, strum chords, and train your ear."
-        testID="night-studio-guitar"
-        onPress={() => router.push("/guitar-neck")}
-        style={[styles.card, card]}
-      >
-        <Text style={[styles.kicker, { color: tokens.accent }]}>MUSIC</Text>
-        <Text style={[styles.heading, ink]}>Guitar neck</Text>
-        <Text style={ink}>Tap a fret, strum a chord, and guess major or minor by ear.</Text>
-      </Pressable>
-      {!!status && <Text accessibilityLiveRegion="polite" style={ink}>{status}</Text>}
-      {!save && !status ? <Text style={ink}>Opening tonight…</Text> : null}
-      {!save && !!status && <Pressable accessibilityRole="button" onPress={() => setAttempt(value => value + 1)}><Text style={ink}>Retry loading</Text></Pressable>}
-      {save && picking && <Picker chosen={save.tonight} done={save.done} onSave={ids => void chooseTonight(ids)} />}
-      {save && !picking && challenge ? (
-        <View style={{ gap: 12 }}>
-          <View style={styles.row}>
-            {save.tonight.map((id) => {
-              const item = INTERESTS.find((interest) => interest.id === id);
-              const on = id === bench;
+    <View style={{ flex: 1, backgroundColor: tokens.bg }}>
+      {current === null && (
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+          contentContainerStyle={[styles.page, { paddingTop: topSafePadding(insets.top, 18), paddingBottom: insets.bottom + 32 }]}
+          style={{ marginLeft: insets.left, marginRight: insets.right }}
+        >
+          <View style={styles.between}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.canGoBack() ? router.back() : router.replace("/discover")} style={styles.back}>
+              <Ionicons name="chevron-back" color={tokens.text} size={20} />
+              <Text>Back</Text>
+            </Pressable>
+            <Text style={{ color: tokens.gold, fontWeight: "700" }}>{coins} Nova Coins</Text>
+          </View>
+          <Text accessibilityRole="header" style={styles.title}>Night Studio</Text>
+          {notice}
+          {!save && !status ? <Text>Opening tonight…</Text> : null}
+          {!save && !!status && <Pressable accessibilityRole="button" style={styles.back} onPress={() => setAttempt(value => value + 1)}><Text>Retry loading</Text></Pressable>}
+          {save && !picking && <>
+            <Text style={[styles.kicker, { color: tokens.accent }]}>TONIGHT’S THREE</Text>
+            {save.tonight.map(id => {
+              const lesson = challengeById(save.served[id]);
+              if (!lesson) return null;
+              const label = INTERESTS.find(item => item.id === id)?.label ?? id;
+              const done = save.done.includes(lesson.id);
+              const position = challengesFor(id).findIndex(item => item.id === lesson.id) + 1;
               return (
-                <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected: on }} disabled={busy} onPress={() => setBench(id)} style={[styles.chip, card, on && { borderColor: tokens.accent }]}>
-                  <Text style={ink}>{item?.label ?? id}</Text>
+                <Pressable key={id} accessibilityRole="button" disabled={busy} onPress={() => openLesson(lesson.id)}
+                  style={({ pressed }) => [styles.card, styles.between, card, pressed && { borderColor: tokens.accent }]}>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={styles.heading}>{label}</Text>
+                    <Text style={{ color: tokens.cardText }}>{lesson.title}</Text>
+                  </View>
+                  <Text style={[styles.kicker, { color: done ? tokens.gold : tokens.accent }]}>{done ? "REVIEW" : position + " / 3"}</Text>
+                  <Ionicons name="chevron-forward" size={20} color={tokens.accent} />
                 </Pressable>
               );
             })}
-          </View>
-          <Text style={[styles.kicker, { color: tokens.accent }]}>
-            {(INTERESTS.find((item) => item.id === bench)?.label ?? bench).toUpperCase()} · LESSON {challengesFor(bench).findIndex((item) => item.id === challenge.id) + 1} OF 3
-          </Text>
-          <Text style={[styles.heading, ink]}>{challenge.title}</Text>
-          <Bench key={challenge.id + ":" + attempt} challenge={challenge} done={save.done.includes(challenge.id)} onSolved={() => void finish(challenge)} />
-          {save.done.includes(challenge.id) ? <Text style={[styles.body, ink]}>{challenge.lesson}</Text> : null}
-          <Pressable accessibilityRole="button" disabled={busy} onPress={() => setChanging(true)}>
-            <Text style={{ color: tokens.accent }}>Change tonight’s three</Text>
+            <Pressable accessibilityRole="button" disabled={busy} style={styles.back} onPress={() => { setStatus(""); setChanging(true); }}>
+              <Text style={{ color: tokens.accent }}>Change tonight’s three</Text>
+            </Pressable>
+          </>}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Guitar neck. Tap frets, strum chords, and train your ear."
+            testID="night-studio-guitar"
+            onPress={() => router.push("/guitar-neck")}
+          >
+            <LinearGradient
+              colors={tokens.id === "theme:default" ? ["#143956", "#0D2C39"] : tokens.gradient}
+              start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+              style={[styles.card, { borderColor: tokens.border }]}
+            >
+              <View style={styles.between}>
+                <Text style={[styles.kicker, { color: tokens.gold }]}>MUSIC</Text>
+                <Ionicons name="musical-notes" size={20} color={tokens.gold} />
+              </View>
+              <Text style={styles.heading}>Guitar neck</Text>
+              <Text>Tap a fret, strum a chord, and guess major or minor by ear.</Text>
+            </LinearGradient>
           </Pressable>
-          {save.done.includes(challenge.id) && <Pressable accessibilityRole="button" onPress={() =>
-            router.push({ pathname: "/journal", params: { studioNote: "night-studio-" + challenge.id } })}>
-            <Text style={{ color: tokens.accent }}>Open it in your journal</Text>
-          </Pressable>}
-        </View>
-      ) : null}
-      {owner && save && save.done.filter(id => !save.paid.includes(id)).map(id => {
+          {save && picking && <Picker chosen={save.tonight} done={save.done} onSave={ids => void chooseTonight(ids)} />}
+          {owner && save && save.done.map(reward)}
+        </ScrollView>
+      )}
+      {save && opened.map(id => {
         const lesson = challengeById(id);
         if (!lesson) return null;
-        return <View key={id} style={[styles.card, card]}>
-          <Text style={[styles.heading, ink]}>{lesson.title} · Reward pending</Text>
-          <Text style={ink}>Which takeaway belongs to this lesson? A verified answer earns {LESSON_COINS} Nova Coins.</Text>
-          {nightRecall(lesson).map((answer, i) =>
-            <Pressable key={i} accessibilityRole="button" disabled={busy} style={styles.chip}
-              onPress={() => void claim(lesson, i)}>
-              <Text style={ink}>{answer}</Text>
-            </Pressable>)}
-        </View>;
+        const visible = current === id;
+        const done = save.done.includes(id);
+        if (!visible && done) return null;
+        const label = INTERESTS.find(item => item.id === lesson.interest)?.label ?? lesson.interest;
+        const lessons = challengesFor(lesson.interest);
+        const position = lessons.findIndex(item => item.id === lesson.id) + 1;
+        return (
+          <StudyStage key={id} title={label} exitLabel="Close lesson" onExit={closeLesson}
+            inactive={!visible} subtitle={`Night Studio  ·  Lesson ${position} of ${lessons.length}`} step={position} total={lessons.length}>
+            <View style={{ gap: 14 }}>
+              <Text accessibilityRole="header" style={styles.title}>{lesson.title}</Text>
+              {visible && notice}
+              <Bench key={attempt} challenge={lesson} done={done} onSolved={() => void finish(lesson)} />
+              {done && <>
+                <Text>{lesson.lesson}</Text>
+                <Pressable accessibilityRole="button" style={styles.back} onPress={() =>
+                  router.push({ pathname: "/journal", params: { studioNote: "night-studio-" + lesson.id } })}>
+                  <Ionicons name="book-outline" size={20} color={tokens.accent} />
+                  <Text style={{ color: tokens.accent }}>Open it in your journal</Text>
+                </Pressable>
+                {reward(id)}
+                <Pressable accessibilityRole="button" onPress={closeLesson} style={[styles.primary, { backgroundColor: tokens.accent }]}>
+                  <Text style={styles.primaryText}>Back to Night Studio</Text>
+                </Pressable>
+              </>}
+            </View>
+          </StudyStage>
+        );
       })}
-    </ScrollView>
+    </View>
   );
 }
 
 function Picker({ chosen, done, onSave }: { chosen: InterestId[]; done: string[]; onSave: (ids: InterestId[]) => void }) {
-  const { tokens } = useTheme();
+  const tokens = useStudioPalette();
   const [pick, setPick] = useState<InterestId[]>(chosen.slice(0, 3));
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
@@ -270,6 +349,9 @@ function Dial({ challenge, onSolved }: { challenge: Extract<Challenge, { kind: "
   return (
     <View style={{ gap: 8 }}>
       <Text>{challenge.prompt}</Text>
+      {challenge.id === "photo-3" && (
+        <View style={styles.portrait}><Portrait setup={{ ...REMBRANDT, height: Math.round(value * 65) }} /></View>
+      )}
       <Text>{challenge.axis}</Text>
       <Stops value={value} onChange={setValue} />
       <Text accessibilityLiveRegion="polite">{note}</Text>
@@ -278,22 +360,48 @@ function Dial({ challenge, onSolved }: { challenge: Extract<Challenge, { kind: "
 }
 
 function Stops({ value, onChange }: { value: number; onChange: (value: number) => void }) {
-  const { tokens } = useTheme();
+  const tokens = useStudioPalette();
   const stops = [0.08, 0.22, 0.38, 0.52, 0.68, 0.84, 0.96];
   return (
-    <View style={styles.row}>
+    <View style={{ flexDirection: "row", gap: 4 }}>
       {stops.map((stop) => {
         const on = Math.abs(value - stop) < 0.07;
         return (
-          <Pressable key={stop} accessibilityRole="button" accessibilityLabel={`Set to ${Math.round(stop * 100)} percent`} accessibilityState={{ selected: on }} onPress={() => onChange(stop)} style={[styles.stop, { borderColor: tokens.border, backgroundColor: on ? tokens.accent : tokens.card }]} />
+          <Pressable key={stop} accessibilityRole="button" accessibilityLabel={`Set to ${Math.round(stop * 100)} percent`} accessibilityState={{ selected: on }} onPress={() => onChange(stop)} style={[styles.stop, { borderColor: on ? tokens.accent : tokens.border, backgroundColor: tokens.card }]}>
+            <View style={{ height: 6 + 32 * stop, width: "100%", borderRadius: 5, backgroundColor: on ? tokens.accent : tokens.border }} />
+          </Pressable>
         );
       })}
     </View>
   );
 }
 
+function Arrange({ steps, move }: { steps: string[]; move: (index: number, direction: number) => void }) {
+  const tokens = useStudioPalette();
+  return (
+    <>
+      {steps.map((step, index) => (
+        <View key={step} style={[styles.card, { borderColor: tokens.border, backgroundColor: tokens.card }]}>
+          <Text>{index + 1}. {step}</Text>
+          <View style={styles.row}>
+            {[-1, 1].map(delta => {
+              const disabled = index + delta < 0 || index + delta >= steps.length;
+              return (
+                <Pressable key={delta} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
+                  accessibilityLabel={`Move ${delta < 0 ? "up" : "down"}: ${step}`} onPress={() => move(index, delta)}
+                  style={[styles.adjust, { flex: 1, borderColor: tokens.border, backgroundColor: tokens.bg, opacity: disabled ? 0.4 : 1 }]}>
+                  <Ionicons name={delta < 0 ? "arrow-up" : "arrow-down"} size={20} color={tokens.accent} />
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ))}
+    </>
+  );
+}
+
 function Order({ challenge, onSolved }: { challenge: Extract<Challenge, { kind: "order" }>; onSolved: () => void }) {
-  const { tokens } = useTheme();
   const [steps, setSteps] = useState(() => shuffle(challenge.order, challenge.id));
   const ready = steps.every((step, index) => step === challenge.order[index]);
   useEffect(() => { if (ready) onSolved(); }, [ready, onSolved]);
@@ -307,22 +415,14 @@ function Order({ challenge, onSolved }: { challenge: Extract<Challenge, { kind: 
   return (
     <View style={{ gap: 8 }}>
       <Text>{challenge.prompt}</Text>
-      {steps.map((step, index) => (
-        <View key={step} style={[styles.card, { borderColor: tokens.border, backgroundColor: tokens.card }]}>
-          <Text>{index + 1}. {step}</Text>
-          <View style={styles.row}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Move up: ${step}`} onPress={() => move(index, -1)}><Text>Up</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Move down: ${step}`} onPress={() => move(index, 1)}><Text>Down</Text></Pressable>
-          </View>
-        </View>
-      ))}
+      <Arrange steps={steps} move={move} />
       <Text>{ready ? "That’s the order." : challenge.miss}</Text>
     </View>
   );
 }
 
 function Switches({ challenge, onSolved }: { challenge: Extract<Challenge, { kind: "switches" }>; onSolved: () => void }) {
-  const { tokens } = useTheme();
+  const tokens = useStudioPalette();
   const [on, setOn] = useState<string[]>([]);
   const ready = challenge.onIds.every((id) => on.includes(id)) && on.every((id) => challenge.onIds.includes(id));
   useEffect(() => { if (ready) onSolved(); }, [ready, onSolved]);
@@ -333,8 +433,11 @@ function Switches({ challenge, onSolved }: { challenge: Extract<Challenge, { kin
         const lit = on.includes(row.id);
         return (
           <Pressable key={row.id} accessibilityRole="switch" accessibilityState={{ checked: lit }} onPress={() => setOn((current) => lit ? current.filter((id) => id !== row.id) : [...current, row.id])} style={[styles.card, { borderColor: lit ? tokens.accent : tokens.border, backgroundColor: tokens.card }]}>
-            <Text>{row.label}</Text>
-            <Text>{lit ? row.on : row.off}</Text>
+            <View style={styles.between}>
+              <Text style={{ flex: 1, fontWeight: "700" }}>{row.label}</Text>
+              <Ionicons name={lit ? "checkmark-circle" : "ellipse-outline"} size={22} color={tokens.accent} />
+            </View>
+            <Text style={{ color: tokens.cardText }}>{lit ? row.on : row.off}</Text>
           </Pressable>
         );
       })}
@@ -354,27 +457,69 @@ function Hands({ challenge, onSolved }: { challenge: Extract<Challenge, { kind: 
   return null;
 }
 
-function Photo({ onSolved }: { onSolved: () => void }) {
-  const [side, setSide] = useState(0.5);
-  const [height, setHeight] = useState(0.22);
-  const [reflector, setReflector] = useState(false);
-  const rembrandt = (side <= 0.22 || side >= 0.84) && height >= 0.52 && height <= 0.84;
-  useEffect(() => { if (rembrandt) onSolved(); }, [rembrandt, onSolved]);
-  const shadowLeft = side >= 0.5;
+function LightControl({ label, value, decrease, increase, onChange, step, min, max }: {
+  label: string; value: number; decrease: string; increase: string; onChange: (value: number) => void;
+  step: number; min: number; max: number;
+}) {
+  const tokens = useStudioPalette();
+  const direction = min >= 0 || value === 0 ? "" : value < 0 ? " left" : " right";
+  const control = (title: string, delta: number) => {
+    const next = value + delta;
+    const disabled = next < min || next > max;
+    return (
+      <Pressable accessibilityRole="button" accessibilityLabel={title}
+        disabled={disabled} accessibilityState={{ disabled }} onPress={() => onChange(next)}
+        style={[styles.adjust, { backgroundColor: tokens.card, borderColor: tokens.border, opacity: disabled ? 0.4 : 1 }]}>
+        <Ionicons name={min < 0 ? delta < 0 ? "arrow-back" : "arrow-forward" : delta < 0 ? "remove" : "add"}
+          size={21} color={tokens.accent} />
+      </Pressable>
+    );
+  };
   return (
-    <View style={{ gap: 8 }}>
-      <View style={styles.face}>
-        <View style={[styles.shadow, { left: shadowLeft ? 0 : "48%", opacity: reflector ? 0.28 : 0.55, top: height < 0.4 ? "42%" : 0 }]} />
-        {rembrandt ? <View style={[styles.triangle, { right: shadowLeft ? 18 : undefined, left: shadowLeft ? undefined : 18 }]} /> : null}
+    <View style={styles.between}>
+      {control(decrease, -step)}
+      <View style={{ flex: 1, alignItems: "center" }}>
+        <Text style={[styles.kicker, { color: tokens.cardText }]}>{label}</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.heading}>{Math.abs(value)}°{direction}</Text>
       </View>
-      <Text>Key side</Text>
-      <Stops value={side} onChange={setSide} />
-      <Text>Key height</Text>
-      <Stops value={height} onChange={setHeight} />
-      <Pressable accessibilityRole="switch" accessibilityState={{ checked: reflector }} onPress={() => setReflector((value) => !value)}>
+      {control(increase, step)}
+    </View>
+  );
+}
+
+function Photo({ onSolved }: { onSolved: () => void }) {
+  const tokens = useStudioPalette();
+  const [angle, setAngle] = useState(0);
+  const [height, setHeight] = useState(5);
+  const [reflector, setReflector] = useState(false);
+  // Orbit the key at constant radius. Use the same shadow model and scoring
+  // range as the illustrated Lighting Lab on Discover.
+  const radius = Math.hypot(REMBRANDT.key.x, REMBRANDT.key.depth);
+  const radians = angle * Math.PI / 180;
+  const setup = { ...REMBRANDT, key: { x: radius * Math.sin(radians), depth: radius * Math.cos(radians) }, height, reflector };
+  const rembrandt = lightingPattern(setup) === "Rembrandt";
+  const hint = rembrandt ? "There it is! Look under the eye on the shadow side."
+    : Math.abs(angle) < 33 ? "Move the key light farther to one side."
+    : Math.abs(angle) > 57 ? "Move the light a little closer to center."
+    : height < 23 ? "Raise the key light above eye level."
+    : "Lower the key light a little.";
+  return (
+    <View style={{ gap: 12 }}>
+      <Text>Make a small triangle of light on the shadowed cheek.</Text>
+      <View style={styles.portrait}><Portrait setup={setup} /></View>
+      <LightControl label="KEY ANGLE" value={angle} onChange={setAngle} min={-60} max={60} step={15}
+        decrease="Move key left" increase="Move key right" />
+      <LightControl label="KEY HEIGHT" value={height} onChange={setHeight} min={5} max={65} step={10}
+        decrease="Lower key light" increase="Raise key light" />
+      <Pressable accessibilityRole="switch" accessibilityState={{ checked: reflector }} accessibilityLabel="Reflector"
+        style={styles.back} onPress={() => setReflector(value => !value)}>
+        <Ionicons name={reflector ? "checkmark-circle" : "ellipse-outline"} size={21} color={tokens.accent} />
         <Text>{reflector ? "Reflector in" : "Add a reflector"}</Text>
       </Pressable>
-      <Text>{rembrandt ? "That triangle is Rembrandt. The key is above the eyes and off to one side." : "Move the key until a small triangle of light stays on the dark cheek."}</Text>
+      <Text accessibilityLiveRegion="polite" style={{ color: tokens.gold }}>{hint}</Text>
+      {rembrandt && <Pressable accessibilityRole="button" onPress={onSolved} style={[styles.primary, { backgroundColor: tokens.accent }]}>
+        <Text style={styles.primaryText}>Finish lesson</Text>
+      </Pressable>}
     </View>
   );
 }
@@ -387,7 +532,7 @@ const NOTES = [
 ] as const;
 
 function Chord({ onSolved }: { onSolved: () => void }) {
-  const { tokens } = useTheme();
+  const tokens = useStudioPalette();
   const [lit, setLit] = useState<string[]>([]);
   const major = ["C", "E", "G"].every((id) => lit.includes(id)) && !lit.includes("Eb");
   const minor = ["C", "Eb", "G"].every((id) => lit.includes(id)) && !lit.includes("E");
@@ -408,7 +553,7 @@ function Chord({ onSolved }: { onSolved: () => void }) {
           const on = lit.includes(note.id);
           return (
             <Pressable key={note.id} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => { void playKey(note.key); setLit((current) => on ? current.filter((id) => id !== note.id) : [...current, note.id]); }} style={[styles.key, { borderColor: tokens.border, backgroundColor: on ? tokens.accent : tokens.card }]}>
-              <Text>{note.id}</Text>
+              <Text style={[styles.heading, { color: on ? "#071018" : tokens.text }]}>{note.id === "Eb" ? "E♭" : note.id}</Text>
             </Pressable>
           );
         })}
@@ -442,22 +587,14 @@ function Cut({ onSolved }: { onSolved: () => void }) {
   return (
     <View style={{ gap: 8 }}>
       <Text>Put the shots in an order. The last feeling depends on what they see first.</Text>
-      {order.map((beat, index) => (
-        <View key={beat} style={styles.card}>
-          <Text>{index + 1}. {beat}</Text>
-          <View style={styles.row}>
-            <Pressable accessibilityRole="button" onPress={() => move(index, -1)}><Text>Up</Text></Pressable>
-            <Pressable accessibilityRole="button" onPress={() => move(index, 1)}><Text>Down</Text></Pressable>
-          </View>
-        </View>
-      ))}
+      <Arrange steps={order} move={move} />
       <Text>{audience}</Text>
     </View>
   );
 }
 
 function Write({ onSolved }: { onSolved: () => void }) {
-  const { tokens } = useTheme();
+  const tokens = useStudioPalette();
   const [text, setText] = useState("");
   const [notes, setNotes] = useState<string[]>([]);
   const [help, setHelp] = useState(false);
@@ -481,6 +618,12 @@ function Paint({ onSolved }: { onSolved: () => void }) {
   return (
     <View style={{ gap: 8 }}>
       <Text>Give the light, the middle, and the shadow three different values.</Text>
+      <View style={{ flexDirection: "row", height: 96, borderRadius: 16, overflow: "hidden" }}>
+        {tones.map((tone, index) => {
+          const shade = Math.round(tone * 255);
+          return <View key={index} style={{ flex: 1, backgroundColor: `rgb(${shade},${shade},${shade})` }} />;
+        })}
+      </View>
       {["Light", "Middle", "Shadow"].map((label, index) => (
         <View key={label} style={{ gap: 4 }}>
           <Text>{label}</Text>
@@ -492,6 +635,8 @@ function Paint({ onSolved }: { onSolved: () => void }) {
 }
 
 function Books({ onSolved }: { onSolved: () => void }) {
+  const tokens = useStudioPalette();
+  const choice = [styles.card, { borderColor: tokens.border, backgroundColor: tokens.card }];
   const [cash, setCash] = useState(20);
   const [lamp, setLamp] = useState(0);
   const balanced = cash === 0 && lamp === 20;
@@ -499,20 +644,22 @@ function Books({ onSolved }: { onSolved: () => void }) {
   return (
     <View style={{ gap: 8 }}>
       <Text>Cash {cash}. Lamp {lamp}. One story has to live in both places.</Text>
-      <Pressable accessibilityRole="button" onPress={() => { setCash(0); setLamp(20); }}><Text>Buy the lamp with the cash</Text></Pressable>
-      <Pressable accessibilityRole="button" onPress={() => setLamp(20)}><Text>Just write down a lamp</Text></Pressable>
+      <Pressable accessibilityRole="button" style={choice} onPress={() => { setCash(0); setLamp(20); }}><Text>Buy the lamp with the cash</Text></Pressable>
+      <Pressable accessibilityRole="button" style={choice} onPress={() => setLamp(20)}><Text>Just write down a lamp</Text></Pressable>
       <Text>{lamp === 20 && cash === 20 ? "The lamp appeared from nowhere. The sides do not agree." : "Nothing new appears without a source."}</Text>
     </View>
   );
 }
 
 function Air({ onSolved }: { onSolved: () => void }) {
+  const tokens = useStudioPalette();
   const [open, setOpen] = useState(false);
   useEffect(() => { if (open) onSolved(); }, [open, onSolved]);
   return (
     <View style={{ gap: 8 }}>
       <Text>The supply is blowing. The far corner is still hot.</Text>
-      <Pressable accessibilityRole="switch" accessibilityState={{ checked: open }} onPress={() => setOpen(true)}>
+      <Pressable accessibilityRole="switch" accessibilityState={{ checked: open }} onPress={() => setOpen(true)}
+        style={[styles.card, { borderColor: tokens.accent, backgroundColor: tokens.card }]}>
         <Text>{open ? "Return open. The air can leave, so the cool air can cross the room." : "Open the return"}</Text>
       </Pressable>
     </View>
@@ -572,20 +719,20 @@ async function playKey(key: number) {
 
 const styles = StyleSheet.create({
   page: { padding: 18, paddingBottom: 48, gap: 12, maxWidth: 720, alignSelf: "center", width: "100%" },
-  back: { minHeight: BACK_TAP_TARGET, justifyContent: "center" },
-  title: { fontSize: 32, fontWeight: "700" },
-  heading: { fontSize: 20, fontWeight: "700" },
-  kicker: { fontSize: 12, letterSpacing: 1 },
+  back: { minHeight: BACK_TAP_TARGET, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
+  between: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  answer: { minHeight: 44, borderWidth: 1, borderRadius: 14, padding: 12 },
+  adjust: { width: 50, minHeight: 48, borderRadius: 15, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  title: { fontSize: 32, lineHeight: 38, fontWeight: "900", letterSpacing: -0.6 },
+  heading: { fontSize: 20, lineHeight: 26, fontWeight: "800" },
+  kicker: { fontSize: 12, lineHeight: 18, fontWeight: "800", letterSpacing: 1.3 },
   body: { fontSize: 16, lineHeight: 24 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { minHeight: 44, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, justifyContent: "center" },
-  card: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 6 },
+  card: { borderWidth: 1, borderRadius: 20, padding: 16, gap: 8 },
   input: { borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 16 },
   primary: { minHeight: 48, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   primaryText: { fontWeight: "700", color: "#071018" },
-  stop: { flex: 1, minHeight: 44, borderWidth: 1, borderRadius: 8 },
+  stop: { flex: 1, minHeight: 48, justifyContent: "flex-end", padding: 4, borderWidth: 1, borderRadius: 10 },
   key: { minWidth: 64, minHeight: 64, borderWidth: 1, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  face: { width: 160, height: 200, borderRadius: 80, backgroundColor: "#c9956b", alignSelf: "center", overflow: "hidden" },
-  shadow: { position: "absolute", width: "52%", height: "100%", backgroundColor: "#3a2418" },
-  triangle: { position: "absolute", top: 78, width: 18, height: 18, backgroundColor: "#e7c2a0", transform: [{ rotate: "45deg" }] },
+  portrait: { height: 220, width: "100%", backgroundColor: "#182230", borderRadius: 22, overflow: "hidden" },
 });

@@ -13,6 +13,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { batchProfileRead } from "../_lib/profileReadBatch";
 import { useUser } from "./UserContext";
+import { celebrateGuestQuest } from "../../features/learning/coinCelebration";
 import { withStorageLock } from "../../features/storage/withStorageLock";
 import { GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, withGuestCredit, writeGuestWallet } from "../_lib/guestWallet";
 
@@ -332,7 +333,10 @@ export function CoinsProvider({
               return;
             }
             await writeGuestWallet(AsyncStorage, updated);
-            if (ownerRef.current === ownerId) applyCoins(next);
+            if (ownerRef.current === ownerId) {
+              applyCoins(next);
+              celebrateGuestQuest(reason, meta, previous, next);
+            }
 
             try {
               (

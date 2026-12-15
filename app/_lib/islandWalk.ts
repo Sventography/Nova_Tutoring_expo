@@ -105,8 +105,8 @@ export const IOS_WALK_FPS = 30;
 export const ENTER_BLEND_SECONDS = 0.7;
 export const EXIT_BLEND_SECONDS = 0.85;
 
-/** Open lawn south-east of the central landmarks, facing the middle. */
-export const WALK_START: WalkPoint = { x: 2.35, z: 5.55 };
+/** Start just inside the Star Toss target, facing the guides and library. */
+export const WALK_START: WalkPoint = { x: 1.98, z: 3.17 };
 
 /**
  * Daily quest pavilion. Matches the DailyQuestStation group at local

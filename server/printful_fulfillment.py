@@ -22,6 +22,7 @@ from uuid import UUID
 
 import requests
 
+import merch_variants
 
 PRINTFUL_API_BASE = "https://api.printful.com"
 _ATTEMPTS = 3
@@ -557,6 +558,17 @@ def fulfill_paid_order(
 
     option = order_option(order)
     variant, reason = select_variant(variants, option)
+    selection = merch_variants.VARIANTS.get(order.get("sku"))
+    if variant and selection and selection.requires_mapping:
+        # An operator might replace the active mapping while the customer
+        # pays. Route mismatches to the owner instead of shipping a substitute.
+        frozen = as_mapping(order.get("metadata")).get("nova_printful_variant_id")
+        if (
+            variant.get("sku") != selection.sku
+            or type(frozen) is not int or frozen <= 0
+            or variant.get("printful_variant_id") != frozen
+        ):
+            variant, reason = None, "changed_variant"
     if variant is None:
         _mark_manual(
             order,

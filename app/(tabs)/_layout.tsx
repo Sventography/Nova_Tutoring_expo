@@ -1,4 +1,5 @@
 // app/(tabs)/_layout.tsx
+import { useIsImmersive } from "../../features/immersive/useImmersiveMode";
 import React, {
   useEffect,
   useMemo,
@@ -3030,6 +3031,7 @@ export default function TabsLayout() {
 }
 
 function InnerTabsLayout() {
+  const immersive = useIsImmersive();
   const insets = useSafeAreaInsets();
 
   /*
@@ -3142,6 +3144,7 @@ function InnerTabsLayout() {
           }
         }}
         style={{
+          display: immersive ? "none" : "flex",
           position: "absolute",
           top: 0,
           left: 0,
@@ -3172,8 +3175,7 @@ function InnerTabsLayout() {
           },
           sceneStyle: {
             backgroundColor: "#000000",
-            paddingTop:
-              headerHeight,
+            paddingTop: immersive ? 0 : headerHeight,
           },
           tabBarLabelStyle: {
             fontSize: 11,
@@ -3196,7 +3198,7 @@ function InnerTabsLayout() {
             />
           ),
         }}
-        tabBar={(props) => <ScrollableTabBar {...props} />}
+        tabBar={(props) => immersive ? null : <ScrollableTabBar {...props} />}
       >
         <Tabs.Screen
           name="discover"
@@ -3348,8 +3350,11 @@ function InnerTabsLayout() {
         {Platform.OS !== "web" ? (
           <TouchCursorOverlay ref={cursorRef} />
         ) : null}
-        <FloatingCompanionOverlay headerHeight={headerHeight} />
-        <CompanionMoments />
+        {/* The companion subscribers must still receive study activity while hidden. */}
+        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, immersive && { display: "none" }]}>
+          <FloatingCompanionOverlay headerHeight={headerHeight} />
+          <CompanionMoments />
+        </View>
       </View>
     </View>
   );

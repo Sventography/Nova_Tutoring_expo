@@ -17,3 +17,7 @@ The only historical copy of the checkout function is the staging-only script in 
 **Lowercase SKU matching (lines 109 and 144).** Line 109 lowercases the incoming SKU and removes whitespace. Line 144 looks up `merch_catalog.sku` with that lowercase value. A mixed-case live SKU will not match, and checkout will reject an item the shop already sells. Compare the live `sku` values before applying.
 
 **75% minimum cash, copied from staging.** `min_cash_cents` is 4125, 4425, and 5175, which is 75% of 5500, 5900, and 6900. That ratio comes from the staging script's 2500 basis-point reward cap. It was not measured from the live `merch_catalog` rows. If the live `min_cash_cents` or `max_reward_discount_bps` differs, keep the live figures.
+
+## Apparel colors and keychain designs
+
+The separate [variant review guide](MERCH_VARIANTS.md) covers the new inactive merchandise rows, exact fulfillment checks, and a disposable test. The proposal leaves the checkout and quote functions in place.

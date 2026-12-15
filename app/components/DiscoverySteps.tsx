@@ -14,6 +14,7 @@ import { readAskPreference } from "../_lib/askPrivacy";
 import { BACKEND_URL } from "../utils/ask";
 import DiscoveryPractice from "./DiscoveryPractice";
 import { LessonScene } from "./LessonScenes";
+import { AreaChallenge } from "../../features/immersive/AreaChallenge";
 
 const HANDS_ON = new Set([
   "tech-algorithm", "space-orbit", "film-light", "music-mood", "writing-pov", "writing-payoff",
@@ -38,6 +39,7 @@ export function DiscoverySteps({
   tokens,
   showBack,
   startAt = 0,
+  onStepChange,
   handsOn,
   saved,
   saveDisabled,
@@ -53,6 +55,7 @@ export function DiscoverySteps({
   tokens: Tokens;
   showBack: boolean;
   startAt?: number;
+  onStepChange?: (step: number) => void;
   handsOn: React.ReactNode;
   saved: boolean;
   saveDisabled: boolean;
@@ -79,15 +82,26 @@ export function DiscoverySteps({
   const ink = { color: tokens.text };
   const muted = { color: tokens.cardText };
   const names = ["Look", "Why it works", "Try it"];
+  const accent = lessonAccent(tokens);
+  const showAreaChallenge = discovery.id === "math-scale" && step === 0;
+
+  function setStepAndScroll(next: number) {
+    setStep(next);
+    onStepChange?.(next);
+  }
 
   return (
-    <View style={[styles.card, { backgroundColor: tokens.card, borderColor: tokens.accent }]}>
-      <Progress step={step} accent={tokens.accent} />
-      {!(step === 2 && handsOnLesson) && <LessonArt discovery={discovery} step={step as 0 | 1 | 2} accent={tokens.accent} />}
-      <Text style={[styles.eyebrow, { color: tokens.accent }]}>Step {step + 1} of 3 · {names[step]} · {interestLabel(discovery.interest)}</Text>
-      <Text accessibilityRole="header" style={[styles.title, ink]}>{discovery.title}</Text>
-      {step === 0 && <Text style={[styles.body, muted]}>{discovery.hook}</Text>}
-      {step === 1 && <Text style={[styles.body, muted]}>{discovery.insight}</Text>}
+    <View style={styles.lesson}>
+      <Progress step={step} accent={accent} />
+      <Text style={[styles.eyebrow, { color: accent }]}>Step {step + 1} of 3 · {names[step]} · {interestLabel(discovery.interest)}</Text>
+      {showAreaChallenge ? <AreaChallenge /> : (
+        <>
+          {!(step === 2 && handsOnLesson) && <LessonArt discovery={discovery} step={step as 0 | 1 | 2} accent={accent} />}
+          <Text accessibilityRole="header" style={[styles.title, ink]}>{discovery.title}</Text>
+          {step === 0 && <Text style={[styles.body, muted]}>{discovery.hook}</Text>}
+          {step === 1 && <Text style={[styles.body, muted]}>{discovery.insight}</Text>}
+        </>
+      )}
       {step === 2 && (
         <View style={styles.block}>
           {handsOnLesson ? handsOn : (
@@ -106,8 +120,8 @@ export function DiscoverySteps({
         </View>
       )}
       <View style={styles.row}>
-        {step > 0 && <StepButton title="Back" tokens={tokens} onPress={() => setStep((value) => Math.max(0, value - 1))} />}
-        {step < 2 && <StepButton title="Next" primary tokens={tokens} onPress={() => setStep((value) => Math.min(2, value + 1))} />}
+        {step > 0 && <StepButton title="Back" tokens={tokens} onPress={() => setStepAndScroll(step - 1)} />}
+        {step < 2 && <StepButton title="Next" primary tokens={tokens} onPress={() => setStepAndScroll(step + 1)} />}
       </View>
       <StepButton
         title={saved ? "Remove from my saved discoveries" : "Save to my discoveries"}
@@ -128,7 +142,7 @@ export function DiscoverySteps({
 
 function Progress({ step, accent }: { step: number; accent: string }) {
   return (
-    <View accessibilityLabel={`Step ${step + 1} of 3`} style={styles.progress}>
+    <View accessibilityRole="progressbar" accessibilityLabel="Lesson progress" accessibilityValue={{ min: 0, max: 3, now: step + 1 }} style={styles.progress}>
       {[0, 1, 2].map((index) => (
         <View key={index} style={[styles.progressBar, { backgroundColor: index <= step ? accent : "#24384C" }]} />
       ))}
@@ -244,6 +258,10 @@ async function requestNovaTake(
   }
 }
 
+function lessonAccent(tokens: Tokens) {
+  return tokens.id === "theme:default" ? "#65EFDA" : tokens.accent;
+}
+
 function StepButton({
   title, onPress, tokens, primary, disabled,
 }: { title: string; onPress: () => void; tokens: Tokens; primary?: boolean; disabled?: boolean }) {
@@ -254,18 +272,18 @@ function StepButton({
       disabled={disabled}
       onPress={onPress}
       style={[styles.button, {
-        backgroundColor: primary ? tokens.accent : tokens.card,
-        borderColor: primary ? tokens.accent : tokens.border,
+        backgroundColor: primary ? lessonAccent(tokens) : tokens.card,
+        borderColor: primary ? lessonAccent(tokens) : tokens.border,
         opacity: disabled ? 0.5 : 1,
       }]}
     >
-      <Text style={{ color: primary ? "#071018" : tokens.text, fontWeight: "700" }}>{title}</Text>
+      <Text style={{ color: primary ? "#071018" : tokens.text, fontWeight: "700", textAlign: "center", fontSize: 16 }}>{title}</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1.5, borderRadius: 18, padding: 16, gap: 12 },
+  lesson: { gap: 12 },
   block: { gap: 10 },
   row: { flexDirection: "row", gap: 8 },
   eyebrow: { fontSize: 12, fontWeight: "700", letterSpacing: 0.6 },

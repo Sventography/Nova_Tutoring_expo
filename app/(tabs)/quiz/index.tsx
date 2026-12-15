@@ -30,7 +30,7 @@ export default function QuizTopics() {
   const router = useRouter();
   const topics = getTopics(); // [{id,title,count}]
   const openTopic = useCallback((id: string, title: string) => {
-    router.push({ pathname: "/quiz/[topic]", params: { id, title } });
+    router.push({ pathname: "/quiz/[topic]", params: { topic: id, id, title } });
   }, [router]);
 
   return (

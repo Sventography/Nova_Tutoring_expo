@@ -15,7 +15,7 @@ from browser_export import exported_site
 auth = runpy.run_path(str(Path(__file__).with_name('test-account-switch-browser.py')))
 
 
-def check(browser, origin):
+def check(browser, origin, *, lost_response=False, lost_request=False):
     # The isolated preview document allows connections only to its Supabase host.
     # The quiz fixture is a different host, so the test browser must not enforce that policy.
     context = browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block', bypass_csp=True)
@@ -24,7 +24,8 @@ def check(browser, origin):
     session = fixture.session(user)
     balance = 100
     answered = False
-    lose_reply = True
+    lose_reply = lost_response
+    drop_request = lost_request
     calls = []
     forbidden = []
     attempt = '33333333-3333-4333-8333-333333333333'
@@ -33,7 +34,7 @@ def check(browser, origin):
     complete = {'status': 'complete', 'attempt_id': attempt, 'total': 20, 'correct_count': 20, 'island_quiz_xp': 90}
 
     def route(r):
-        nonlocal balance, answered, lose_reply
+        nonlocal balance, answered, lose_reply, drop_request
         req = r.request
         url = urlsplit(req.url)
         if req.url.startswith(origin + '/') and req.method in ('GET', 'HEAD'):
@@ -53,13 +54,22 @@ def check(browser, origin):
             if url.path.endswith('/answer'):
                 assert set(body) == {'attempt_id', 'question_id', 'choice'}, body
                 assert body == {'attempt_id': attempt, 'question_id': question, 'choice': 2}, body
-                if not answered:
+                if drop_request:
+                    # Nothing reached the server. The saved choice must be
+                    # acknowledged and celebrated once on the next attempt.
+                    drop_request = False
+                    return r.abort()
+                fresh = not answered
+                bonus = 50 if fresh and lost_request else 0
+                if fresh:
                     answered = True
-                    balance += 5
+                    balance += 5 + bonus
                 if lose_reply:
                     lose_reply = False
                     return r.abort()
-                return reply({'status': 'duplicate', 'correct': True, 'coins_awarded': 0, 'balance': balance, 'next': complete})
+                return reply({'status': 'answered' if fresh else 'duplicate', 'correct': True,
+                              'coins_awarded': 5 if fresh else 0, 'perfect_bonus': bonus,
+                              'balance': balance, 'next': complete})
             if answered:
                 return reply(complete)
             return reply({'status': 'question', 'attempt_id': attempt, 'topic_id': topic, 'question_id': question,
@@ -94,11 +104,40 @@ def check(browser, origin):
         page.goto(origin + '/quiz/abstract-algebra-intro?id=abstract-algebra-intro&title=Abstract%20Algebra')
         expect(page.get_by_text('Group definition', exact=True)).to_be_visible()
         page.get_by_text('Set with associative *, identity, inverses', exact=True).click()
+        amount = page.get_by_text('+5', exact=True)
+        if lost_request:
+            expect(page.get_by_text('Retry saved quiz', exact=True)).to_be_visible()
+            assert not answered and balance == 100
+            page.get_by_text('Retry saved quiz', exact=True).click()
+            recovered = page.get_by_text('+55', exact=True)
+            expect(recovered).to_be_visible()
+            expect(page.get_by_text('155', exact=True).last).to_be_visible()
+            page.get_by_text('Continue', exact=True).last.click()
+            expect(recovered).to_have_count(0)
+            page.reload()
+            expect(page.get_by_text('Island XP gained: +90', exact=True)).to_be_visible()
+            expect(recovered).to_have_count(0)
+            replies = [body for path, body in calls if path.endswith('/answer')]
+            assert len(replies) == 2 and replies[0] == replies[1], replies
+            assert answered and balance == 155
+            print('PASS lost request, retry first accepted +5 and +50 perfect bonus, no replay')
+            return
+        if not lost_response:
+            expect(amount).to_be_visible()
+            expect(page.get_by_text('105', exact=True).last).to_be_visible()
+            page.get_by_text('Continue', exact=True).last.click()
+            expect(amount).to_have_count(0)
+            assert balance == 105 and answered
+            assert len([p for p, _ in calls if p.endswith('/answer')]) == 1
+            print('PASS fresh verified answer +5, balance 105, dismissed once')
+            return
         expect(page.get_by_text('Retry saved quiz', exact=True)).to_be_visible()
+        expect(amount).to_have_count(0)
         assert balance == 105 and answered
         page.reload()
         expect(page.get_by_text('Quiz complete!', exact=False).first).to_be_visible()
         expect(page.get_by_text('Island XP gained: +90', exact=True)).to_be_visible()
+        expect(amount).to_have_count(0)
         assert balance == 105
         page.goto(origin + '/island')
         expect(page.get_by_text('50 / 200 XP', exact=True)).to_be_visible()
@@ -116,5 +155,7 @@ if __name__ == '__main__':
         browser = p.chromium.launch(executable_path=os.environ['QA_CHROMIUM'], args=['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'])
         try:
             check(browser, origin)
+            check(browser, origin, lost_request=True)
+            check(browser, origin, lost_response=True)
         finally:
             browser.close()

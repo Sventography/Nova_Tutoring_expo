@@ -6,9 +6,13 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const text = file => fs.readFileSync(path.join(root, file), 'utf8');
-const compile = source => ts.transpileModule(source, {
-  compilerOptions: {module:ts.ModuleKind.CommonJS, target:ts.ScriptTarget.ES2022}
+const compile = (source, jsx = false) => ts.transpileModule(source, {
+  fileName: jsx ? 'shop.tsx' : 'module.ts',
+  compilerOptions: {module:ts.ModuleKind.CommonJS, target:ts.ScriptTarget.ES2022, jsx:ts.JsxEmit.React}
 }).outputText;
+const variants = {}, sizes = {};
+vm.runInNewContext(compile(text('features/commerce/merchVariants.ts')), {exports:variants});
+vm.runInNewContext(compile(text('app/constants/sizes.ts')), {exports:sizes});
 const backend = 'https://nove-tutoring-backend.onrender.com';
 const owner = 'synthetic-a';
 const selection = {owner, sku:'plush-fixture', size:'M'};
@@ -24,6 +28,7 @@ function fixture({stage=false, origin=backend, store=new Map()}={}) {
   vm.runInNewContext(compile(text('features/privacy/eligibility.ts')), {exports: eligibility});
   const mods = {
     '../privacy/eligibility': eligibility,
+    './merchVariants': variants,
     '@react-native-async-storage/async-storage': {default:{
       getItem:async k => store.get(k) ?? null, setItem:async (k,v) => store.set(k,v), removeItem:async k => store.delete(k),
     }},
@@ -48,7 +53,7 @@ function fixture({stage=false, origin=backend, store=new Map()}={}) {
   return {calls, opened, store, responses, ...exports,
     setAuth:(s,e) => {session=s;authError=e;},
     setTrustedUser:user => {trustedUser=user;},
-    open:() => exports.openMerchCheckout(selection,address,async url => {opened.push(url);}),
+    open:(selected=selection) => exports.openMerchCheckout(selected,address,async url => {opened.push(url);}),
   };
 }
 function reply(data, status=200) {return {ok:status>=200 && status<300,json:async () => data};}
@@ -71,6 +76,35 @@ async function main() {
     assert.equal(isolated.calls[1].url, origin + '/api/merch/checkout/start');
     assert.equal(isolated.opened[0], checkout);
   }
+  const navy = {owner, sku:'hoodie_nova_navy', size:'M'};
+  const configured = {ok:true,app_checkout_enabled:true,configured:ready};
+  const approved = () => reply({...configured,variant_available:true});
+  const denied = fixture();
+  for (const flag of [false, undefined, 1, 'true']) {
+    denied.responses.push(reply({...configured,variant_available:flag}));
+    await assert.rejects(denied.checkMerchAvailability(owner, navy), /option is currently unavailable/);
+  }
+  denied.responses.push(approved(), reply({...configured, variant_available:false}));
+  await denied.checkMerchAvailability(owner, navy);
+  await assert.rejects(denied.open(navy), /option is currently unavailable/);
+  assert.equal(denied.store.size,0);
+  assert.ok(denied.calls.every(call => !call.opts.method && !call.opts.headers));
+
+  for (const code of ['MERCH_VARIANT_INVALID','MERCH_VARIANT_UNAVAILABLE']) {
+    const invalid = fixture();
+    invalid.responses.push(approved(),reply({ok:false,code},409));
+    await assert.rejects(invalid.open(navy), /option is currently unavailable/);
+    assert.equal(invalid.store.size,0);
+    assert.equal(invalid.opened.length,0);
+  }
+  for (const echo of [{sku:'hoodie_nova',size:'M'},{sku:navy.sku,size:'L'},{}]) {
+    const mismatch = fixture();
+    mismatch.responses.push(approved(),reply({ok:true,orderId:'123',stripeSessionId:'456',checkoutUrl:checkout,...echo}));
+    await assert.rejects(mismatch.open(navy), /could not be confirmed/);
+    assert.ok(mismatch.store.has(hold));
+    assert.equal(mismatch.opened.length,0);
+  }
+
   const guest = fixture();
   guest.setAuth(null, null);
   await assert.rejects(guest.checkMerchAvailability(''), /Sign in/);
@@ -144,7 +178,7 @@ async function main() {
   function fn(name) {
     let found;
     function visit(n) { if (ts.isFunctionDeclaration(n) && n.name?.text === name) found=n.getText(tree); else ts.forEachChild(n,visit); }
-    visit(tree); assert.ok(found,name); return compile('const handler = '+found)+'\nhandler';
+    visit(tree); assert.ok(found,name); return compile('const handler = '+found,true)+'\nhandler';
   }
   for (const id of [null,owner]) {
     const notices=[];
@@ -164,6 +198,102 @@ async function main() {
     await vm.runInNewContext(fn('moneyBuy'),{...env})({id:'shirt-fixture',category:'clothing'});
     assert.equal(sheet.length,0);
   }
+  // The actual Shop handler, read-only configuration request and hosted
+  // checkout payload must agree on every one of the new fulfillment rows.
+  const catalogExports = {};
+  vm.runInNewContext(compile(text('app/_lib/catalog.ts')), {exports:catalogExports});
+  const summary = vm.runInNewContext(fn('merchandiseSummary'), {
+    catalog:catalogExports.catalog, variantsFor:variants.variantsFor,
+  });
+  assert.equal(summary({sku:'pillow_lunis_16'}),'Lunis Pillow · 16 inch');
+  // Run the real card and detail selector, with inert elements in place of
+  // native views. Neither type of preview should expose a plushie purchase.
+  const plushies = {};
+  vm.runInNewContext(compile(text('app/_lib/comingLaterPlushie.ts')), {exports:plushies});
+  const sizeMap = {current:{}};
+  const spinFor = vm.runInNewContext(fn('spinFor'), {
+    ...variants, ...plushies, isPhysicalMerchItem:()=>true, isComingSoon:()=>false,
+    merchCheckoutEnabled:true, characterChoices:()=>[], sizesForShopItem:it=>sizes.getSizesFor(it.id),
+    selectedPillowLabel:()=>'', pillowSizeRows:()=>[], sizeMap,
+    sizeCtl:{get:k=>sizeMap.current[k],set:(k,v)=>{sizeMap.current[k]=v;}},
+    Haptics:{selectionAsync:async()=>{}}, tokens:{}, View:'View', Text:'Text',
+    SizeSelector:'SizeSelector', PhysicalOrderButton:'PhysicalOrderButton',
+    React:{createElement:(type,props)=>({type,props})},
+  });
+  const previews = catalogExports.catalog.filter(plushies.isComingLaterPlushie);
+  assert.equal(previews.length,7);
+  for (const product of previews) for (const detail of [true,false]) {
+    const spin = spinFor(product,detail);
+    assert.equal(spin.sku,product.id);
+    assert.equal(spin.checkout,null);
+    assert.equal(spin.sizePicker,null);
+  }
+  const template = JSON.parse(text('supabase/seeds/merch_color_variants.template.json'));
+  const choices = new Set();
+  const collect = [], notices = [];
+  const server = fixture();
+  const purchase = vm.runInNewContext(fn('moneyBuy'), {
+    STAGING_CHECKOUT_CLOSED:false,isComingLaterPlushie:()=>false,isComingSoon:()=>false,
+    isPhysicalMerchItem:()=>true, requestingMerch:{current:false},pendingMerch:null,
+    merchOwner:owner, merchOwnerRef:{current:owner}, merchCheckoutEnabled:true, sizeCtl:{get:()=>undefined},
+    sizesForShopItem:it=>sizes.getSizesFor(it.id),characterChoices:()=>[],variantsFor:variants.variantsFor,
+    checkMerchAvailability:server.checkMerchAvailability, setPendingMerch:it=>collect.push(it),
+    MERCH_CHECKOUT_UNAVAILABLE:server.MERCH_CHECKOUT_UNAVAILABLE, alertMerch:(...a)=>notices.push(a)
+  });
+  for (const id of ['hoodie_nova','tee_nova_glow','hat','beanie_nova','sweat_bottoms','keychain_nova']) {
+    const family = variants.variantsFor(id);
+    assert.equal(family[0].sku,id);
+    assert.equal(variants.isNewMerchVariant(id),false);
+    for (const option of family.slice(1)) {
+      const sku = option.sku;
+      const product = catalogExports.catalog.find(item => item.id === id);
+      spinFor(product).onSelect(sku);
+      assert.equal(spinFor(product,true).sku,sku);
+      spinFor(product,true).onSelect('unrelated_design');
+      assert.equal(spinFor(product).sku,sku);
+      assert.ok(variants.isNewMerchVariant(sku));
+      assert.equal(variants.variantsFor(sku),family);
+      for (const size of (id === 'keychain_nova' ? [undefined] : sizes.getSizesFor(id))) {
+        const row = (size ? template.variants : template.manual_keychains)
+          .find(r => r.sku===sku && r.option===size);
+        assert.ok(row,sku + '/' + size);
+        assert.equal(option.label, row.color ?? row.design);
+        choices.add(sku + '/' + size);
+        sizeMap.current[id] = size === 'One size' ? undefined : size;
+        const button = spinFor(product,true).checkout;
+        assert.equal(button.props.sku,sku);
+        assert.equal(button.props.size,size);
+        assert.equal(button.props.choiceLabel,option.label);
+        server.responses.push(approved(),approved(),reply({ok:true,orderId:'123',stripeSessionId:'456',
+          checkoutUrl:checkout,sku,size:size??null}));
+        const query = '?sku=' + encodeURIComponent(sku) + (size ? '&size=' + encodeURIComponent(size) : '');
+        await purchase({id},{size:size==='One size'?undefined:size,variant:sku});
+        assert.equal(server.calls.at(-1).url,backend+'/api/merch/config'+query);
+        const order = collect.pop();
+        assert.equal(order.sku,sku);
+        assert.equal(order.size,size);
+        assert.equal(order.owner,owner);
+        assert.equal(summary(order),[product.title, option.label, size].filter(Boolean).join(' · '));
+        await server.open(order);
+        assert.equal(server.calls.at(-2).url,backend+'/api/merch/config'+query);
+        const body = JSON.parse(server.calls.at(-1).opts.body);
+        assert.equal(body.sku,sku);
+        assert.equal(body.size,size);
+        assert.deepEqual(Object.keys(body).sort(), size ? ['shipping','size','sku'] : ['shipping','sku']);
+      }
+    }
+  }
+  assert.equal(choices.size,70);
+  assert.equal(choices.size,template.variants.length+template.manual_keychains.length);
+  assert.equal(server.opened.length,choices.size);
+  assert.equal(notices.length,0);
+  await purchase({id:'hoodie_nova'},{size:'M',variant:'keychain_logo'});
+  await purchase({id:'hoodie_nova'},{size:'M',variant:'hoodie_nova_fake'});
+  assert.equal(notices.length,2);
+  server.responses.push(approved());
+  await purchase({id:'hoodie_nova'},{size:'M',variant:navy.sku,stillSelected:()=>false});
+  assert.equal(collect.length,0);
+  console.log('PASS 70 new selections through Shop, readiness and exact-matching Stripe handoff, including mismatch rejection.');
   assert.doesNotMatch(shop,/startCoinCheckout|notifyCoinOrder|shop_return_deeplink|status:\s*"paid"/);
   for (const file of ['checkout','buyWithUSD','coinCheckout','coin-order']) {
     assert.doesNotMatch(text('app/utils/'+file+'.ts'),/\bfetch\(|Linking\.openURL/);

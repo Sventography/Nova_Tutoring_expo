@@ -84,7 +84,11 @@ assert.ok(!source("app/components/DiscoverySteps.tsx").includes("headerShown"));
 assert.ok(!source("features/lightingLab/LightingLab.tsx").includes("headerShown"));
 assert.ok(tabs.includes("useSafeAreaInsets"));
 assert.ok(tabs.includes("headerHeight"));
-assert.match(tabs, /paddingTop:\s*\n?\s*headerHeight/);
+assert.match(tabs, /paddingTop:\s*immersive\s*\?\s*0\s*:\s*headerHeight/);
+assert.ok(tabs.includes('display: immersive ? "none" : "flex"'));
+assert.ok(tabs.includes('immersive ? null : <ScrollableTabBar'));
+assert.ok(layout.includes('<ImmersiveProvider>'));
+assert.ok(discover.includes('<StudyStage'));
 
 for (const file of ["app/daily-quests.tsx", "app/events.tsx", "app/reset-password.tsx", "app/change-email.tsx", "app/change-username.tsx", "app/confirm-email.tsx"]) {
   const text = source(file);
