@@ -25,7 +25,8 @@ export function creditGuestLesson(storage: Parameters<typeof readGuestWallet>[0]
                                   active: () => boolean) {
   return withStorageLock(GUEST_META_KEY, async () => {
     const wallet = await readGuestWallet(storage);
-    if (!active() || Number(await storage.getItem("@nova/guest.reset.guard.v2")) > Date.now()) {
+    const guard = Number(await storage.getItem("@nova/guest.reset.guard.v2"));
+    if (!active() || guard > Date.now()) {
       throw Error("Wallet is changing.");
     }
     const lessons = wallet.lessons ?? [];

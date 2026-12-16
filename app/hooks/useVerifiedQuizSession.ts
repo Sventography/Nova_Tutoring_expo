@@ -2,15 +2,9 @@ import { useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import "react-native-get-random-values";
 import { URL } from "react-native-url-polyfill";
-import { createVerifiedQuiz, quizRequestError } from "../../features/quiz/verifiedQuiz";
+import { createVerifiedQuiz, newQuizRequestId, quizRequestError } from "../../features/quiz/verifiedQuiz";
 import { withStorageLock } from "../../features/storage/withStorageLock";
 import { useUser } from "../context/UserContext";
-function newId() {
-  const bytes = new Uint8Array(16); globalThis.crypto.getRandomValues(bytes);
-  bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
-  const h = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-  return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
-}
 export function useVerifiedQuizSession(owner: string | null) {
   const { session } = useUser();
   const active = useRef(true); const token = useRef(session?.access_token);
@@ -25,7 +19,7 @@ export function useVerifiedQuizSession(owner: string | null) {
         await AsyncStorage.setItem(key, value);
       }),
       removeItem: key => withStorageLock(key, () => AsyncStorage.removeItem(key)),
-    }, newId,
+    }, newId: newQuizRequestId,
     current: () => active.current && !!token.current,
     request: async (path, body) => {
       const base = new URL(process.env.EXPO_PUBLIC_BACKEND_URL || "https://nove-tutoring-backend.onrender.com");

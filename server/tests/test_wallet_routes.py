@@ -54,6 +54,33 @@ class WalletRoutesTests(unittest.TestCase):
                 self.rpc.return_value.json.return_value = {**body, "status": kind, "coins_awarded": amount, "balance": 90}
                 self.assertEqual(c.post(path, json=body).status_code, 503)
 
+    def test_preparsed_json_request_and_body_limit(self):
+        client = self.client()
+        @client.application.before_request
+        def read_json_first():
+            from flask import request
+            request.get_json(silent=True)
+        path = "/api/wallet/quiz/start"
+        self.assertEqual(client.post(path, json=START).status_code, 200)
+        self.assertEqual(client.post(path, json={**START, "request_id": "bad"}).status_code, 400)
+        self.assertEqual(client.post(path, json={**START, "topic_id": "a" * 3000}).status_code, 413)
+        self.assertEqual(self.rpc.call_count, 1)
+
+    def test_mismatched_lesson_receipt_is_rejected(self):
+        with patch.dict(os.environ, {"NOVA_LESSON_REWARDS_ENABLED": "true"}):
+            self.rpc.return_value.json.return_value = {"lesson_id":"science-ice", "status":"applied", "balance":8, "coins_awarded":5}
+            self.assertEqual(self.client().post("/api/wallet/lesson", json={"lesson_id":"science-shadow"}).status_code, 503)
+
+    def test_quiz_debt_and_reward_consistency(self):
+        partial = {"status":"answered","correct":True,"coins_awarded":2,"debt_paid":3,
+                   "perfect_bonus":0,"balance":12,"next":{**QUESTION,"step":2,"correct_count":1}}
+        self.assertEqual(quiz_public(partial), partial)
+        for patch_data in ({"debt_paid":4},{"balance":1},{"perfect_bonus":1},
+                           {"status":"duplicate","coins_awarded":0},{"coins_awarded":6,"debt_paid":0},
+                           {"perfect_bonus":49,"perfect_debt_paid":2,"next":COMPLETE,"balance":99}):
+            with self.assertRaises(ValueError):
+                quiz_public({**partial, **patch_data})
+
     def test_disabled_by_default(self):
         with patch.dict(os.environ, {"NOVA_VERIFIED_QUIZ_ENABLED":"","NOVA_VERIFIED_COIN_SHOP_ENABLED":""}):
             c=self.client()

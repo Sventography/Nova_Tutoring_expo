@@ -30,15 +30,21 @@ export function useLessonReward() {
         ? lessonReceipt(await verifiedWalletRequest(owner, "lesson", { lesson_id: lesson }), lesson)
         : await creditGuestLesson(AsyncStorage, lesson, () => current.current === null);
       if (current.current !== owner) return;
+      let synced = false;
       await refreshCoins({
         throwOnError: true,
         onVerifiedBalance(balance) {
-          if (current.current === owner && receipt.coins_awarded > 0 && balance >= receipt.balance) {
+          synced = current.current === owner && balance >= receipt.balance;
+          if (synced && receipt.coins_awarded > 0) {
             celebrateLesson(owner, lesson, receipt.coins_awarded, receipt.balance);
           }
         },
       });
       if (current.current !== owner) return;
+      if (!synced) {
+        setMessage("Lesson complete. Your wallet is still syncing. Check the reward again without earning twice.");
+        return;
+      }
       setMessage(receipt.status === "duplicate" ? "This lesson’s reward is already recorded."
         : receipt.coins_awarded ? "+" + receipt.coins_awarded + " Nova Coins · First completion"
         : "Reward recorded. Your spendable balance did not increase.");

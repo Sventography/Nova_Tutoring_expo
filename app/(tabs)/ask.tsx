@@ -15,8 +15,9 @@ import {
   ScrollView,
   Modal,
   ActivityIndicator,
+  AppState,
 } from "react-native";
-import { useRouter, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { discoveryForId } from "../_lib/discoveryModel";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
@@ -59,6 +60,7 @@ import { emitCompanionActivity, emitCompanionStudyContext } from "../_lib/compan
 import {
   beginRecording,
   discardRecording,
+  deleteRecordingFile,
   finishRecording,
   loadSpokenReplies,
   MAX_VOICE_MS,
@@ -1002,7 +1004,7 @@ async function callAskApi(
       json = {};
     }
 
-    if (!res.ok || json.error) {
+    if (!res.ok || json?.ok === false || json?.error) {
       const rawError =
         json?.error?.message ??
         json?.error ??
@@ -1121,10 +1123,7 @@ async function callAskApi(
       },
     };
   } catch (e: any) {
-    console.warn(
-      "[Ask] request exception",
-      e
-    );
+    console.warn("[Ask] request exception", e?.name || "RequestError");
 
     return {
       ok: false,
@@ -1819,7 +1818,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const activeExperience = getPersonalityOption(activePersonality);
 
   const [messages, setMessages] = useState<Msg[]>([]);
-  const [transcriptLoaded, setTranscriptLoaded] = useState(false);
+  const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1851,6 +1850,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const [transcribing, setTranscribing] = useState(false);
   const [unansweredVoice, setUnansweredVoice] = useState<{ id: string; text: string } | null>(null);
   const voiceStarting = useRef(false);
+  const voiceEpoch = useRef(0);
+  const screenActive = useRef(false);
   const followVoice = useRef(false);
   const [voiceRetryReady, setVoiceRetryReady] = useState(false);
   const spokenRepliesRef = useRef(true);
@@ -1885,19 +1886,38 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     return subscribeConnectivity(setOnline);
   }, []);
 
-  useEffect(() => {
-    return () => {
+  // A tab switch need not unmount Ask. Cancel any pending microphone
+  // start and never submit an unfinished recording from a background tab.
+  useFocusEffect(useCallback(() => {
+    screenActive.current = true;
+    const leave = () => {
+      screenActive.current = false;
+      voiceEpoch.current++;
       if (recordTimer.current) clearTimeout(recordTimer.current);
+      recordTimer.current = null;
       void discardRecording(recordingRef.current);
       recordingRef.current = null;
+      setRecording(false);
       stopSpeaking();
+      setSpeaking(false);
     };
-  }, []);
+    const sub = AppState.addEventListener("change", state => {
+      if (state === "background") leave();
+      else if (state === "active") screenActive.current = true;
+    });
+    return () => { sub.remove(); leave(); };
+  }, [accountId]));
 
   const transcriptOwner = accountId ?? "guest";
+  const transcriptLoaded = loadedOwner === transcriptOwner;
   useEffect(() => {
     let live = true;
-    setTranscriptLoaded(false);
+    currentAccount.current = accountId;
+    setLoadedOwner(null);
+    setMessages([]);
+    setInput("");
+    setError(null);
+    setErrorCode(null);
     heldVoiceRef.current = null;
     setVoiceRetryReady(false);
     setUnansweredVoice(null);
@@ -1906,10 +1926,15 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     void loadAskTranscript(transcriptOwner).then(saved => {
       if (!live) return;
       setMessages(saved?.length ? saved as Msg[] : []);
-      setTranscriptLoaded(true);
-    }).catch(() => { if (live) setTranscriptLoaded(true); });
-    return () => { live = false; };
-  }, [transcriptOwner]);
+      setLoadedOwner(transcriptOwner);
+    }).catch(() => { if (live) setLoadedOwner(transcriptOwner); });
+    return () => {
+      live = false;
+      currentAccount.current = null;
+      void deleteRecordingFile(heldVoiceRef.current?.uri);
+      heldVoiceRef.current = null;
+    };
+  }, [accountId, transcriptOwner]);
 
   useEffect(() => {
     setMemoryTier(askMemoryTier || "free");
@@ -1921,7 +1946,15 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     // Committing the first personality (often the encouraging fallback, or a
     // cached experience) and then treating the real selection as a switch left
     // the previous greeting on screen.
-    if (!transcriptLoaded || purchasesReady === false) return;
+    if (!transcriptLoaded) return;
+    if (purchasesReady === false) {
+      // Ownership gates new paid intros. Already received chat turns still
+      // need to be visible and saved if a purchase refresh stalls.
+      if (messages.some(message => message.role === "user")) {
+        void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
+      }
+      return;
+    }
     const result = reconcileExperienceThread(
       messages,
       activePersonality,
@@ -1936,9 +1969,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
   }, [messages, transcriptLoaded, purchasesReady, activePersonality, transcriptOwner, experienceGreetings]);
 
-  const visibleMessages = (!transcriptLoaded || purchasesReady === false)
+  const visibleMessages = !transcriptLoaded
     ? []
-    : reconcileExperienceThread(
+    : purchasesReady === false
+      ? (messages.some(message => message.role === "user") ? messages : [])
+      : reconcileExperienceThread(
         messages,
         activePersonality,
         appliedPersonalityRef.current,
@@ -1964,7 +1999,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   }, []);
 
   useEffect(() => {
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    return () => clearTimeout(timer);
   }, [visibleMessages]);
 
   const visibleError = error;
@@ -2029,9 +2065,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     });
 
     if (spokenRepliesRef.current && answer.trim()) {
-      setSpeaking(true);
-      try { speakAnswer(answer, () => setSpeaking(false)); }
-      catch { setSpeaking(false); }
+      if (screenActive.current && AppState.currentState !== "background") {
+        setSpeaking(true);
+        void speakAnswer(answer, () => setSpeaking(false)).catch(() => setSpeaking(false));
+      }
     }
     if (apiRes.data.ask_memory_tier != null) setMemoryTier(apiRes.data.ask_memory_tier);
     if (apiRes.data.ask_memory_limit != null) setMemoryLimit(apiRes.data.ask_memory_limit);
@@ -2152,6 +2189,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       const trimmed = input.trim();
       if (!trimmed || sendLock.current || voiceStarting.current || !transcriptLoaded || eraseState === "working") return;
       setUnansweredVoice(null);
+      void deleteRecordingFile(heldVoiceRef.current?.uri);
       heldVoiceRef.current = null;
       setVoiceRetryReady(false);
 
@@ -2321,19 +2359,27 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   };
 
   const clearHeldVoice = () => {
+    void deleteRecordingFile(heldVoiceRef.current?.uri);
     heldVoiceRef.current = null;
     setVoiceRetryReady(false);
   };
 
   const sendVoiceClip = async (clip: VoiceClip) => {
-    if (sendLock.current || voiceStarting.current || !transcriptLoaded) return;
+    if (sendLock.current || voiceStarting.current || !transcriptLoaded || !screenActive.current) return;
     voiceStarting.current = true;
+    const epoch = voiceEpoch.current;
+    heldVoiceRef.current = clip;
     try {
-      if (await blockLiveTutoring()) {
+      const blocked = await blockLiveTutoring();
+      if (accountId !== currentAccount.current) return;
+      if (blocked || epoch !== voiceEpoch.current || heldVoiceRef.current !== clip) {
+        if (heldVoiceRef.current !== clip) return;
+        if (!blocked) setError("Recording paused. Tap Retry when you’re ready to send.");
         holdVoiceClip(clip);
         return;
       }
     } catch {
+      if (accountId !== currentAccount.current || heldVoiceRef.current !== clip) return;
       holdVoiceClip(clip);
       setError("Couldn’t check permission. Your recording is still here.");
       return;
@@ -2431,11 +2477,19 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     stopRecordingTimer();
     setRecording(false);
     if (!active) return;
+    const epoch = voiceEpoch.current;
+    voiceStarting.current = true;
     let clip: VoiceClip | null = null;
     try {
       clip = await finishRecording(active);
     } catch {
       clip = null;
+    } finally {
+      voiceStarting.current = false;
+    }
+    if (epoch !== voiceEpoch.current || currentAccount.current !== accountId || !screenActive.current) {
+      void deleteRecordingFile(clip?.uri);
+      return;
     }
     if (!clip) {
       setErrorCode(null);
@@ -2453,28 +2507,37 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       await submitRecording();
       return;
     }
-    if (await blockLiveTutoring()) return;
-    if (aiLimitReached) {
-      setError("You've reached the Nova AI question limit for this period.");
-      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
-      return;
-    }
-    if (!isOnline()) {
-      setError("You're offline. Voice questions are not sent until Nova reconnects.");
-      return;
-    }
-    const access = await requestMicrophoneAccess();
-    if (access !== "granted") {
-      setErrorCode("MIC_DENIED");
-      setError(access === "denied"
-        ? "Microphone access is off. You can still type your question."
-        : "Voice recording isn't available here. You can still type your question.");
-      return;
-    }
+    const epoch = voiceEpoch.current;
+    const stillHere = () => epoch === voiceEpoch.current && screenActive.current && currentAccount.current === accountId;
+    if (!stillHere() || sendLock.current) return;
+    voiceStarting.current = true;
     try {
+      if (await blockLiveTutoring() || !stillHere()) return;
+      if (aiLimitReached) {
+        setError("You've reached the Nova AI question limit for this period.");
+        setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+        return;
+      }
+      if (!isOnline()) {
+        setError("You're offline. Voice questions are not sent until Nova reconnects.");
+        return;
+      }
+      const access = await requestMicrophoneAccess();
+      if (!stillHere()) return;
+      if (access !== "granted") {
+        setErrorCode("MIC_DENIED");
+        setError(access === "denied"
+          ? "Microphone access is off. You can still type your question."
+          : "Voice recording isn't available here. You can still type your question.");
+        return;
+      }
       stopSpeaking();
       setSpeaking(false);
       const next = await beginRecording();
+      if (!stillHere()) {
+        await discardRecording(next);
+        return;
+      }
       recordingRef.current = next;
       clearHeldVoice();
       setRecording(true);
@@ -2484,10 +2547,13 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         void submitRecordingRef.current();
       }, MAX_VOICE_MS);
     } catch {
+      if (!stillHere()) return;
       recordingRef.current = null;
       setRecording(false);
       setErrorCode("MIC_DENIED");
       setError("Voice recording isn't available here. You can still type your question.");
+    } finally {
+      voiceStarting.current = false;
     }
   };
 
@@ -3178,7 +3244,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                     borderColor:
                       "rgba(248,113,113,0.58)",
                     backgroundColor:
-                      "rgba(127,29,29,0.18)",
+                      "#451D27",
                     paddingHorizontal: 11,
                     paddingVertical: 10,
                     flexDirection: "row",

@@ -97,14 +97,20 @@ def quiz_public(value, nested=False):
             out["debt_paid"] = _integer(value["debt_paid"], 0)
         if "perfect_debt_paid" in value:
             out["perfect_debt_paid"] = _integer(value["perfect_debt_paid"], 0)
-        if status == "duplicate" and out["coins_awarded"] != 0:
+        answer = out["coins_awarded"] + out.get("debt_paid", 0)
+        perfect = out.get("perfect_bonus", 0) + out.get("perfect_debt_paid", 0)
+        if status == "duplicate" and (answer or perfect or value.get("perfect_bonus", 0)):
             raise ValueError("Replay cannot award additional coins")
+        if answer > 5 or perfect > 50 or out["coins_awarded"] + out.get("perfect_bonus", 0) > out["balance"]:
+            raise ValueError("Invalid quiz credit")
         if not out["correct"] and (
             out["coins_awarded"] or out.get("perfect_bonus", 0)
             or out.get("debt_paid", 0) or out.get("perfect_debt_paid", 0)
         ):
             raise ValueError("Incorrect answer cannot award coins")
         out["next"] = quiz_public(out["next"], nested=True)
+        if perfect and (out["next"]["status"] != "complete" or out["next"]["correct_count"] != 20):
+            raise ValueError("Bonus requires a completed perfect quiz")
     if "island_quiz_xp" in value and status in ("complete", "question"):
         out["island_quiz_xp"] = _integer(value["island_quiz_xp"], 0, 90)
     return out
@@ -169,7 +175,10 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
         except (requests.RequestException, RuntimeError, ValueError, TypeError):
             return response({"status": "unavailable"}, 503)
         try:
-            raw = request.stream.read(MAX_BODY + 1)
+            # Reuse the cached JSON bytes if an earlier Flask handler already
+            # parsed a length-bounded request. Keep chunked requests bounded too.
+            raw = (request.get_data(cache=True) if request.content_length is not None
+                   else request.stream.read(MAX_BODY + 1))
             if len(raw) > MAX_BODY:
                 return response({"status": "invalid"}, 413)
             body = json.loads(raw)
@@ -198,7 +207,10 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
             )
             if result.status_code != 200:
                 return response({"status": "unavailable"}, 503)
-            return response(sanitize(result.json()))
+            receipt = sanitize(result.json())
+            if operation == "nova_complete_discovery_lesson" and receipt["lesson_id"] != body["lesson_id"]:
+                raise ValueError("Mismatched lesson receipt")
+            return response(receipt)
         except (requests.RequestException, RuntimeError, ValueError, TypeError, KeyError):
             app.logger.warning("Verified wallet operation unavailable")
             return response({"status": "unavailable"}, 503)

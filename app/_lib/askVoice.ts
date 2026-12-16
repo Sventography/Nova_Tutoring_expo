@@ -190,11 +190,19 @@ async function primeLoudspeaker(): Promise<void> {
 
 export async function beginRecording(): Promise<Audio.Recording> {
   await releaseSpeakerPrime();
-  await enableRecordingAudio();
   const recording = new Audio.Recording();
-  await recording.prepareToRecordAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
-  await recording.startAsync();
-  return recording;
+  try {
+    await enableRecordingAudio();
+    await recording.prepareToRecordAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
+    const status = await recording.startAsync();
+    if (!status.isRecording) throw new Error("Microphone did not start");
+    return recording;
+  } catch (error) {
+    // A failed start can leave both the one native recorder and the iOS
+    // earpiece route in use. Release both before the next tap.
+    await discardRecording(recording);
+    throw error;
+  }
 }
 
 export async function finishRecording(recording: Audio.Recording): Promise<VoiceClip | null> {
@@ -203,20 +211,20 @@ export async function finishRecording(recording: Audio.Recording): Promise<Voice
   try {
     await recording.stopAndUnloadAsync();
   } catch {
-    // The recorder can already be stopped when the time limit hits.
-  }
-  try {
-    await enablePlaybackAudio();
-  } catch {
-    // Playback is requested again immediately before speech.
+    // An interrupted or too-short recording can still have a URI even when
+    // the native recorder failed to finalize the file. Do not upload it.
+    await deleteRecordingFile(recording.getURI());
+    return null;
+  } finally {
+    await enablePlaybackAudio().catch(() => {});
   }
 
   const uri = recording.getURI();
   if (!uri) return null;
 
   if (Platform.OS === "web") {
-    const response = await fetch(uri);
-    const blob = await response.blob();
+    const blob = await fetch(uri).then(response => response.blob())
+      .finally(() => deleteRecordingFile(uri));
     if (!blob.size) return null;
     const type = blob.type || "audio/webm";
     const name = type.includes("mp4") || type.includes("m4a")
@@ -245,6 +253,17 @@ export async function finishRecording(recording: Audio.Recording): Promise<Voice
   return { uri, name, type };
 }
 
+// Only called with local URIs created by this recorder. An explicitly
+// retained retry clip stays available until retried, replaced or dismissed.
+export async function deleteRecordingFile(uri?: string | null): Promise<void> {
+  if (!uri) return;
+  if (Platform.OS === "web") {
+    if (uri.startsWith("blob:")) URL.revokeObjectURL(uri);
+  } else if (uri.startsWith("file://")) {
+    await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+  }
+}
+
 export async function discardRecording(recording: Audio.Recording | null): Promise<void> {
   if (!recording) return;
   try {
@@ -257,6 +276,7 @@ export async function discardRecording(recording: Audio.Recording | null): Promi
   } catch {
     // The next playback or recording sets the route it needs.
   }
+  await deleteRecordingFile(recording.getURI());
 }
 
 export async function speakAnswer(text: string, onEnd: () => void): Promise<void> {
@@ -267,12 +287,12 @@ export async function speakAnswer(text: string, onEnd: () => void): Promise<void
   }
   const generation = ++speakGeneration;
   try {
-    Speech.stop();
+    await Speech.stop();
   } catch {
     // Nothing was playing.
   }
   try {
-    await primeLoudspeaker();
+    if (generation === speakGeneration) await primeLoudspeaker();
   } catch {
     // Speech still starts. Playback mode was requested above.
   }
@@ -304,7 +324,7 @@ export async function speakAnswer(text: string, onEnd: () => void): Promise<void
 export function stopSpeaking(): void {
   speakGeneration += 1;
   try {
-    Speech.stop();
+    void Speech.stop().catch(() => {});
   } catch {
     // Nothing is playing.
   }

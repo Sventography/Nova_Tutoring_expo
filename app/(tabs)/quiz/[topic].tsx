@@ -338,14 +338,17 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     return { question: q.prompt, choices: q.choices, answer: local?.answer ?? "", explanation: local?.explanation };
   }
 
+  const loadingVerified = useRef(false);
   async function loadVerified() {
+    if (loadingVerified.current || !active.current || !verifiedSession) return;
+    loadingVerified.current = true;
     setLoading(true); setVerifiedError(""); setRetryCached(false);
     quizLive.current = false;
     let showedCache = false;
     try {
       if (owner) {
         const saved = await readContent<Question>(contentCacheKey(owner, "quiz-question", String(id)));
-        if (active.current && saved?.value.status === "question" && saved.value.topic_id === String(id) && saved.value.prompt) {
+        if (active.current && saved?.fresh && saved.value.status === "question" && saved.value.topic_id === String(id) && saved.value.prompt) {
           const blank: QItem = { question: "", choices: [], answer: "" };
           const nextItems = Array.from({ length: saved.value.total }, () => ({ ...blank }));
           nextItems[saved.value.step - 1] = serverQuestion(saved.value);
@@ -358,6 +361,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
           showedCache = true;
         }
       }
+      if (!active.current) return;
       const { state, receipt, topic } = await verifiedSession.resume(String(id));
       if (!active.current) return;
       if (topic !== String(id)) {
@@ -402,7 +406,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
         void deleteContent(contentCacheKey(owner, "quiz-question", String(id))).catch(() => undefined);
       }
       const resumedPerfect = receipt ? verifiedPerfectAward(receipt, String(id)) : null;
-      if (resumedPerfect) setPerfectBonusAward(resumedPerfect);
+      setPerfectBonusAward(resumedPerfect);
       setLastXp(state.island_quiz_xp ?? 0);
       await Promise.all([refreshCoins(), refreshIsland()]);
     } catch (error) {
@@ -414,7 +418,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
         }
         else setVerifiedError(message);
       }
-    } finally { if (active.current) setLoading(false); }
+    } finally { loadingVerified.current = false; if (active.current) setLoading(false); }
   }
 
   // Load questions
@@ -1188,7 +1192,7 @@ if (studyXpEligibleRef.current) {
 
   if (owner && verifiedError) {
     return <QuizShell onExit={exitQuiz}><Text style={S.title}>Quiz paused</Text><Text style={{ color: "#fff", marginVertical: 16 }}>{verifiedError}</Text>
-      <Pressable accessibilityRole="button" style={[S.btn, S.solid]} onPress={() => { void loadVerified(); }}><Text style={S.btnTxt}>Retry</Text></Pressable>
+      <Pressable accessibilityRole="button" style={[S.btn, S.solid]} onPress={() => { void loadVerified(); }}><Text style={S.btnTxt}>Retry saved quiz</Text></Pressable>
       <Pressable accessibilityRole="button" style={[S.btn, S.outline]} onPress={restart}><Text style={S.btnTxt}>Start new quiz</Text></Pressable>
       <Pressable accessibilityRole="button" style={[S.btn, S.outline]} onPress={() => router.replace("/(tabs)/quiz")}><Text style={S.btnTxt}>Topics</Text></Pressable>
     </QuizShell>;
@@ -1283,6 +1287,7 @@ if (studyXpEligibleRef.current) {
                   || `+${perfectBonusAward.coinsAwarded} bonus coins for a perfect ${headerTitle} quiz today!`
                 : perfectBonusAward?.alreadyClaimed
                 ? `Today's Perfect Bonus for ${headerTitle} was already claimed. Your perfect score still counts.`
+                : owner ? "Perfect score recorded. No new bonus was confirmed for this attempt."
                 : "Checking today's Perfect Bonus…"}
             </Text>
           </View>
