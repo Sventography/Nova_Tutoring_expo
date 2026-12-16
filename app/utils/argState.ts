@@ -40,7 +40,15 @@ export const ARG_LANTERN_COPY_KEY =
 export const ARG_LANTERN_FOLDER_KEY =
   "@nova/arg/act1/lantern-folder-discovered.v1";
 
+// A choice belongs to this profile on this device. Importing evidence never opts in.
+export type QuestMode = "offered" | "following" | "paused";
+const QUEST_MODE_KEY = "@nova/arg/act1/choice.v1";
+export function setQuestMode(owner: ArgOwner, mode: Exclude<QuestMode, "offered">) {
+  return writeScoped(owner, QUEST_MODE_KEY, mode);
+}
+
 export type ArgDiscoveryState = {
+  questMode: QuestMode;
   nvDiscovered: boolean;
   whiteRabbitDiscovered: boolean;
   seventeenthStarDiscovered: boolean;
@@ -218,6 +226,7 @@ export const ARG_ACT1_FINALE_REPLY = [
   "\"If tomorrow I say I never wrote this, leave the page where I can find it.\"",
   "RETENTION REVIEW — QUIET",
   "DISCARD REASON: UNIMPORTANT",
+  "I held the two sheets up to the light. Sixteen stars stayed still. The last one slid across the sky when I moved the paper.",
   "The first answer was wrong. It was still hers.",
   "I was told to keep only the correction.",
   "I kept the page.",
@@ -286,6 +295,7 @@ export function getLibraryNotebookFollowUp(
 
 export async function getArgDiscoveryState(owner: ArgOwner = null): Promise<ArgDiscoveryState> {
   const pairs = await readScoped([
+    QUEST_MODE_KEY,
     ARG_NV_DISCOVERED_KEY,
     ARG_WHITE_RABBIT_DISCOVERED_KEY,
     ARG_SEVENTEENTH_STAR_DISCOVERED_KEY,
@@ -376,7 +386,9 @@ export async function getArgDiscoveryState(owner: ArgOwner = null): Promise<ArgD
     lanternCopyDiscovered &&
     (values.get(ARG_LANTERN_FOLDER_KEY) != null || savedAct1Complete);
 
+  const choice = values.get(QUEST_MODE_KEY);
   return {
+    questMode: choice === "following" || choice === "paused" ? choice : "offered",
     nvDiscovered,
     whiteRabbitDiscovered,
     seventeenthStarDiscovered,
@@ -590,6 +602,20 @@ export async function getArchiveFlags(owner: ArgOwner = null): Promise<ArchiveFl
   };
 }
 
+// A partial write, stale checkpoint or out-of-order flag cannot reveal later pages.
+export function verifiedArchiveFlags(state: ArgDiscoveryState, flags: ArchiveFlags): ArchiveFlags {
+  const copyUnlocked = !!state.lanternFolderDiscovered && flags.copyUnlocked;
+  const copyRead = copyUnlocked && flags.copyRead;
+  const draftRestored = copyRead && flags.draftRestored;
+  const completed = draftRestored && !!state.argAct1Complete && flags.completed;
+  return { ...flags, copyUnlocked, copyRead, draftRestored, completed };
+}
+
+export function hasClue(state: ArgDiscoveryState, flags: ArchiveFlags): boolean {
+  return !!(state.entryNoteDiscovered || flags.introduced || flags.glowDescriptionRead ||
+    flags.orbDescriptionRead || flags.starDescriptionRead || flags.pencilTraceRead || flags.lanternTraceRead);
+}
+
 export async function markArchiveFlag(flag: ArchiveFlag, owner: ArgOwner = null): Promise<void> {
   await writeScoped(owner, ARCHIVE_KEYS[flag], "1");
 }
@@ -598,6 +624,7 @@ export async function markArchiveFlag(flag: ArchiveFlag, owner: ArgOwner = null)
 export async function clearArgOwner(owner: string): Promise<void> {
   if (!owner) return;
   const keys = [
+    QUEST_MODE_KEY,
     ARG_NV_DISCOVERED_KEY,
     ARG_WHITE_RABBIT_DISCOVERED_KEY,
     ARG_SEVENTEENTH_STAR_DISCOVERED_KEY,
@@ -628,8 +655,7 @@ export async function canImportGuestDiscoveries(owner: string): Promise<boolean>
   const marker = await AsyncStorage.getItem(GUEST_IMPORT_KEY);
   if (marker && marker !== "pending/" + owner) return false;
   const [state, flags] = await Promise.all([getArgDiscoveryState(null), getArchiveFlags(null)]);
-  return !!(state.entryNoteDiscovered || flags.introduced || flags.glowDescriptionRead ||
-    flags.orbDescriptionRead || flags.starDescriptionRead || flags.pencilTraceRead || flags.lanternTraceRead);
+  return hasClue(state, flags);
 }
 
 export function importGuestDiscoveries(owner: string): Promise<boolean> {

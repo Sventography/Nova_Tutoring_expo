@@ -225,7 +225,7 @@ export const catalog: CatalogItem[] = [
     priceUSD: 39.99,
     priceCoins: dollarsToCoins(39.99),
     image: "lantern_keychain",
-    desc: "Glowing Lantern Keychain. I don't remember adding it, but it fits, so I'm leaving it in.\n\nI put it there. I needed to know if I could reach you from this side. - Nova",
+    desc: "A glowing lantern keychain for your Nova collection.",
   },
   {
     id: "stationery_set",
@@ -235,11 +235,6 @@ export const catalog: CatalogItem[] = [
     priceCoins: dollarsToCoins(48),
     image: "stationery",
     desc: "Stickers, note cards, and more—desk-ready essentials.",
-    // Lantern import note: discarded-answer annotations were retained intentionally.
-    meta: {
-      legacyArchiveRef: "LANTERN_NOTE_14",
-      retentionRule: "KEEP_WRONG_ANSWERS",
-    },
   },
   {
     id: "phone_case",
@@ -281,7 +276,7 @@ export const catalog: CatalogItem[] = [
     priceUSD: 3,
     priceCoins: dollarsToCoins(3),
     image: "glow_cursor",
-    desc: "Subtle neon glow for your pointer. Some halos endure.",
+    desc: "Subtle neon glow for your pointer.",
     meta: {
       iapProductId: "cursor_glow",
       grantId: "cursor_glow",
@@ -294,7 +289,7 @@ export const catalog: CatalogItem[] = [
     priceUSD: 3,
     priceCoins: dollarsToCoins(3),
     image: "orb_cursor",
-    desc: "Spherical glow with smooth motion. Wandering afterimages stay.",
+    desc: "Spherical glow with smooth motion.",
     meta: {
       iapProductId: "cursor_orb",
       grantId: "cursor_orb",
@@ -307,15 +302,12 @@ export const catalog: CatalogItem[] = [
     priceUSD: 3,
     priceCoins: dollarsToCoins(3),
     image: "star_trail_cursor",
-    desc: "A sparkling tail that follows each move. Hidden echoes return eventually; fragments insist recollection survives time.",
+    desc: "A sparkling tail that follows each move.",
     meta: {
       iapProductId: "cursor_star_trail",
       grantId: "cursor_star_trail",
     },
   },
-
-  // Legacy cursor order retained for NV-017 compatibility.
-  // Do not normalize this block during catalog cleanup.
 
   // Themes (IAP)
   {

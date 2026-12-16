@@ -17,14 +17,13 @@ keys.forEach((key, i) => {
   state = { ...state, [key]: true };
   const route = build(state, flags);
   assert.equal(route.found.length, i + 1);
-  assert.ok(route.nextQuestion.length > 10);
-  assert.ok(route.nextNudge);
+  assert.ok(route.found.at(-1).observation.length > 10);
   if (i !== keys.length - 1) assert.equal(route.completed, false);
 });
 state.argAct1Complete = true; // A legacy file checkpoint survives the update.
 assert.equal(build(state, flags).completed, false);
 flags.copyUnlocked = true;
-assert.match(build(state, flags).nextNudge, /Field Notes/);
+assert.equal(build(state, flags).found.at(-1).id, "folder");
 flags.copyRead = true;
 assert.equal(build(state, flags).found.at(-1).id, "field-notes");
 assert.equal(build(state, flags).found.some(item => item.id === "preserved"), false);
@@ -34,5 +33,5 @@ assert.equal(build(state, flags).completed, false);
 flags.completed = true;
 assert.equal(build(state, flags).found.at(-1).id, "session");
 assert.equal(build(state, flags).completed, true);
-assert.ok(build(base, {}).found.every(x => !x.observation.includes("QUIET")));
+assert.equal(build(base, flags).found.length, 0, "stray ending flags cannot reveal unearned evidence");
 console.log("PASS: evidence records accumulate without spoiling future discoveries.");

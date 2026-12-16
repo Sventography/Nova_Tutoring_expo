@@ -742,7 +742,7 @@ function getCanonicalArgReply(
     return [
       "Not on the island. Look among the plushies in the Shop.",
       "You don't need to buy it. A white rabbit was copied from her inventory.",
-      "If you find the rabbit, don't let go of its name right away.",
+      "Tap Read the old inventory label, or ask me to read the rabbit label.",
     ].join("\n\n");
   }
 
@@ -756,6 +756,7 @@ function getCanonicalArgReply(
  */
 async function resolveLocalArgReply(prompt: string, messages: Msg[], owner: string | null): Promise<string | null> {
   const discovery = await getArgDiscoveryState(owner);
+  if (discovery.questMode !== "following") return null;
   const normalized = normalizeArgPrompt(prompt);
   const recent = messages
     .slice(-4)
@@ -2577,6 +2578,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Save to Journal</Text>
             </Pressable>
           ) : null}
+          {!isUser && item.novaIntrusion && !item.archiveArtifact && item.id === lastMessage?.id ? (
+            <Pressable accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }}
+              onPress={() => router.push("/journal" as never)}>
+              <Text style={{ color: tokens.text, fontWeight: "700" }}>Open Journal → Clues</Text>
+            </Pressable>
+          ) : null}
           {item.archiveArtifact ? (
             <Pressable
               accessibilityRole="button"
@@ -3075,8 +3082,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 </Pressable>
                 <TextInput
                   placeholder={
-                    !privacy.granted ? "Explore a local clue" : aiLimitReached
-                      ? "Nova AI limit reached — archive clues still work"
+                    !privacy.granted ? "Local learning is available" : aiLimitReached
+                      ? "Nova AI limit reached"
                       : activeExperience.placeholder
                   }
                   placeholderTextColor={tokens.isDark ? "#678a94" : "#6b7685"}

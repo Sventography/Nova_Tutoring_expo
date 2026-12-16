@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
-import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useFonts } from "expo-font";
 import * as Print from "expo-print";
 import * as Clipboard from "expo-clipboard";
@@ -8,7 +8,8 @@ import * as Sharing from "expo-sharing";
 import { useTheme } from "../context/ThemeContext";
 import { useUser } from "../context/UserContext";
 import { supabase } from "../lib/supabase";
-import { canImportGuestDiscoveries, importGuestDiscoveries, getArchiveFlags, getArgDiscoveryState } from "../utils/argState";
+import { ClueChoice } from "../components/ClueChoice";
+import { markEntryNoteDiscovered, type QuestMode, canImportGuestDiscoveries, importGuestDiscoveries, getArchiveFlags, getArgDiscoveryState } from "../utils/argState";
 import { makeJournalNote, matchingNotes, noteHtml, noteText, recoveredHeading, recoveredNotes, type JournalNote, type JournalScope, type RecoveredNote } from "../_lib/journalModel";
 import { deleteJournalNote, resolveJournalReview, loadJournalLocal, readJournalDraft, saveJournalNote, subscribeJournal, syncJournal, writeJournalDraft, type JournalResult, type JournalReview, type JournalDraft } from "../_lib/journalStorage";
 import { JournalBodyBlocks } from "../components/JournalBodyBlocks";
@@ -27,6 +28,10 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   const [fontLoaded] = useFonts({ NoraHand: require("../../assets/fonts/ReenieBeanie.ttf") });
   const [notes, setNotes] = useState<JournalNote[]>([]);
   const [reviews, setReviews] = useState<JournalReview[]>([]);
+  const router = useRouter();
+  const [questMode, setMode] = useState<QuestMode>("offered");
+  const [cluesOpen, setCluesOpen] = useState(false);
+  const [cluesReady, setCluesReady] = useState(false);
   const [recovered, setRecovered] = useState<RecoveredNote[]>([]);
   const [draft, setDraft] = useState<JournalDraft | null>(null);
   const draftRef = useRef<JournalDraft | null>(null);
@@ -91,7 +96,12 @@ function JournalBody({ owner }: { owner: JournalScope }) {
     }).catch(() => { if (live) setStatus("Could not load your saved notes."); })
       .finally(() => { if (live) setLoading(false); });
     void Promise.all([getArgDiscoveryState(owner), getArchiveFlags(owner)]).then(([state, flags]) => {
-      if (live) setRecovered(recoveredNotes(state, flags));
+      if (live) {
+        setMode(state.questMode);
+        setRecovered(recoveredNotes(state, flags));
+        setCluesReady(true);
+        if (state.questMode === "paused") setCluesOpen(false);
+      }
     }).catch(() => { /* Leave ordinary notes usable; retry on next focus. */ });
     if (owner) void canImportGuestDiscoveries(owner).then(available => {
       if (live) setGuestImportAvailable(available);
@@ -119,7 +129,9 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         const imported = await importGuestDiscoveries(owner);
         const [state, flags] = await Promise.all([getArgDiscoveryState(owner), getArchiveFlags(owner)]);
         if (active.current) {
+          setMode(state.questMode);
           setRecovered(recoveredNotes(state, flags));
+          setCluesReady(true);
           setGuestImportAvailable(await canImportGuestDiscoveries(owner));
           setStatus(imported ? "Your retained discoveries have been copied to this account on this device. No rewards were issued." : "No guest discoveries are available to import.");
         }
@@ -285,6 +297,23 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   }
   const visible = matchingNotes(notes, query);
   const ink = "#9f2539";
+  const clueChoice = (
+    <ClueChoice inJournal owner={owner} mode={questMode} complete={recovered.some(n => n.id === "session")}
+      onChange={mode => { setMode(mode); if (mode === "paused") setCluesOpen(false); }}
+      onOpen={() => router.push("/archive" as never)} />
+  );
+  async function unfold() {
+    try {
+      await markEntryNoteDiscovered(owner);
+      const [state, flags] = await Promise.all([getArgDiscoveryState(owner), getArchiveFlags(owner)]);
+      if (!active.current) return;
+      setMode(state.questMode);
+      setRecovered(recoveredNotes(state, flags));
+      setCluesOpen(true);
+    } catch {
+      if (active.current) setStatus("Couldn’t open the page. Try again.");
+    }
+  }
   return (
     <View style={{ flex: 1, backgroundColor: tokens.card }}>
       {Platform.OS !== "web" && (draft || keyboardVisible) ? (
@@ -307,6 +336,30 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         {owner ? action("Sync", () => void refreshCloud(), saving) : null}
         {owner && guestImportAvailable ? action(importing ? "Importing…" : "Import my guest discoveries", offerGuestImport, importing) : null}
       </View>
+      {cluesReady && !onlyNote && !draft && (recovered.length ? (
+        <View style={[s.card, { borderColor: tokens.border }]}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: cluesOpen }}
+            onPress={() => setCluesOpen(open => !open)} style={s.clueToggle}>
+            <Text accessibilityRole="header" style={[s.heading, { color: tokens.isDark ? "#ffa7ae" : ink }]}>Clues</Text>
+            <Text style={{ color: tokens.text }}>{recovered.length} saved {cluesOpen ? "−" : "+"}</Text>
+          </Pressable>
+          {cluesOpen && <>
+            <Text style={{ color: tokens.text }}>{recovered.some(n => n.id === "session") ? recoveredHeading(recovered) + " · " : ""}Saved on this device</Text>
+            {questMode !== "offered" && clueChoice}
+            {recovered.slice().reverse().map((note, index) => <View key={note.id} style={s.paper}>
+              <Text accessibilityRole="header" style={{ color: ink, fontSize: 29, fontFamily: fontLoaded ? "NoraHand" : undefined }}>{note.title}</Text>
+              <Text selectable style={{ color: ink, fontSize: 27, lineHeight: 35, fontFamily: fontLoaded ? "NoraHand" : undefined }}>{note.body}</Text>
+              {index === 0 && questMode === "offered" && clueChoice}
+              {tools(note)}
+              {action("Write a note", () => change(makeJournalNote("Thoughts on " + note.title)))}
+            </View>)}
+          </>}
+        </View>
+      ) : (
+        <Pressable accessibilityRole="button" style={s.clueToggle} onPress={() => void unfold()}>
+          <Text style={{ color: tokens.isDark ? "#ffa7ae" : ink, fontSize: 16 }}>✧  Unfold a loose page</Text>
+        </Pressable>
+      ))}
       {status ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{status}</Text> : null}
       {reviews.length > 0 && <View style={[s.card, palette]}>
         <Text accessibilityRole="header" style={{ color: tokens.text, fontWeight: "700" }}>Local changes to review</Text>
@@ -377,16 +430,6 @@ function JournalBody({ owner }: { owner: JournalScope }) {
         </View>
         {tools(note)}
       </View>)}
-      {recovered.length ? <View style={s.retained}>
-        <Text accessibilityRole="header" style={[s.title, { color: tokens.isDark ? "#f4a4ad" : ink, fontFamily: fontLoaded ? "NoraHand" : undefined }]}>{recoveredHeading(recovered)}</Text>
-        {recovered.map(note => <View key={note.id} style={s.paper}>
-          <Text style={{ color: ink, fontSize: 29, fontFamily: fontLoaded ? "NoraHand" : undefined }}>{note.title}</Text>
-          <Text selectable style={{ color: ink, fontSize: 27, lineHeight: 35, fontFamily: fontLoaded ? "NoraHand" : undefined }}>{note.body}</Text>
-          <Text style={{ color: "#754e51", fontSize: 12 }}>Retained · Read-only</Text>
-          {tools(note)}
-          {action("Write a note", () => change(makeJournalNote("Thoughts on " + note.title)), !!draft)}
-        </View>)}
-      </View> : null}
     </ScrollView>
     </View>
   );
@@ -399,6 +442,6 @@ const s = StyleSheet.create({
   button: { minHeight: 44, borderWidth: 1, borderRadius: 9, justifyContent: "center", paddingHorizontal: 12, paddingVertical: 7 },
   card: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },
   input: { borderWidth: 1, borderRadius: 8, padding: 12, fontSize: 16 },
-  retained: { marginTop: 22, gap: 12 },
+  clueToggle: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between", minHeight: 44 },
   paper: { backgroundColor: "#fff5e6", borderColor: "#b66c67", borderWidth: 1, borderLeftWidth: 4, borderRadius: 6, padding: 15, gap: 12 },
 });

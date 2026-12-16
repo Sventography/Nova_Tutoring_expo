@@ -102,6 +102,7 @@ function providerHarness(account = 'owner', initial = snapshot()) {
       ISLAND_DECORATION_CATALOG_BY_ID: Object.fromEntries(catalog.map(item => [item.id, item])),
       isIslandDecorationCoinShopItem: item => !item.collectorOnly && item.shopVisible !== false,
     };
+    if (name === '../_lib/islandBridges') return {placementOffApproachLane: (x, z) => ({x, z})};
     if (name === '../_lib/islandBuilderBounds') return {clampIslandBuildPosition: (x, z) => ({x, z})};
     if (name === '../_lib/islandAutoPlacement') return {
       COLLECTOR_CASTLE_PREFERRED_GROUND: {x: 10, z: -10},

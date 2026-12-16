@@ -51,6 +51,9 @@ async function run() {
   await reply('She was here first', /Starlight Garden/);
   await reply('Where did I leave off in the Nova archive?', /Starlight Garden/);
   await reply('Read the Garden note.', /printed chart says sixteen/);
+  await reply('Nova, what were you counting?', /optional/);
+  assert.equal((await state.getArgDiscoveryState()).telescopeClueUnlocked, false);
+  await state.setQuestMode(null, "following");
   await reply('Nova, what were you counting?', /Bring a lantern close/);
   await reply('Read the telescope observation.', /STAR COUNT: 17[\s\S]+PRINTED CHART: 16[\s\S]+BY HAND/);
   await reply('Who signed the chart?', /^N\.V\./);
@@ -117,6 +120,7 @@ async function run() {
   memory.clear();
   await reply('Nora’s Last Lantern', /Starlight Garden/);
   await state.markEntryNoteDiscovered();
+  await state.setQuestMode(null, 'following');
   await reply('What was I counting?', /Bring a lantern close/);
   assert.equal(await state.markSeventeenthStarDiscovered(), true, 'Island discovery also reaches the conversation');
   await reply('Why are there 17 stars?', /^N\.V\./);
@@ -138,7 +142,7 @@ async function run() {
   assert.equal(deduction.finished, true);
   assert.match(deduction.text, /without her wrong answer[\s\S]+extra star/);
 
-  console.log('PASS: guest clue chain, original Island/Shop gates, social recovery order, Session 017 closure, replay, and tutoring isolation.');
+  console.log('PASS: guest clue chain, original Island/Shop gates, in-app recovery order, Session 017 closure, replay, and tutoring isolation.');
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

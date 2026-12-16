@@ -28,6 +28,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import ShoreAmbience from "../../features/adaptiveIsland/ShoreAmbience";
 import {useDistrictView} from "../../features/adaptiveIsland/useDistrictView";
 import {districts} from "../../features/adaptiveIsland/districts";
+import { ClueChoice } from "../components/ClueChoice";
 import { GARDEN_NOTE, NORA_NOTEBOOK, TELESCOPE } from "../_lib/archiveArtifacts";
 import LazyNovaIslandScene from "../components/island3d/LazyNovaIslandScene";
 import type { Island3DDiscovery } from "../components/island3d/NovaIsland3DScene";
@@ -64,7 +65,7 @@ import {
 } from "../_lib/commonCompanionFriendship";
 import {
   getArgDiscoveryState,
-  markEntryNoteDiscovered,
+  type QuestMode, markEntryNoteDiscovered,
   markLibraryNotebookDiscovered,
   markSeventeenthStarDiscovered,
 } from "../utils/argState";
@@ -1272,6 +1273,8 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     showArgEntryNote,
     setShowArgEntryNote,
   ] = useState(false);
+  const [questMode, setQuestChoice] = useState<QuestMode>("offered");
+  const [noteError, setNoteError] = useState(false);
   const [archiveAvailable, setArchiveAvailable] = useState(false);
   const [
     libraryNotebookUnlocked,
@@ -1287,7 +1290,8 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
       let active = true;
       void getArgDiscoveryState(owner).then((state) => {
         if (active) {
-          setLibraryNotebookUnlocked(state.libraryNotebookUnlocked);
+          setQuestChoice(state.questMode);
+          setLibraryNotebookUnlocked(state.questMode === "following" && state.libraryNotebookUnlocked);
           setArchiveAvailable(state.entryNoteDiscovered);
         }
       }).catch(() => {
@@ -2029,7 +2033,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
             <Text style={styles.nextText}>{shore.motion||shore.celebrating?"Skip animation":"Watch the district residents"}</Text>
           </Pressable>}
         </View>}
-        {archiveAvailable ? (
+        {archiveAvailable && questMode === "following" ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Review recovered notes"
@@ -2049,8 +2053,8 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           >
             <Ionicons name="document-text-outline" color="#d6a447" size={21} />
             <View style={{ flex: 1 }}>
-              <Text style={{ color: "#f2d28b", fontWeight: "900", fontSize: 12, letterSpacing: 0.8 }}>N.V. / RETAINED NOTES</Text>
-              <Text style={{ color: "#d9c5a0", fontSize: 12, marginTop: 3 }}>Pieces of the same story. Review what you've found.</Text>
+              <Text style={{ color: "#f2d28b", fontWeight: "900", fontSize: 12, letterSpacing: 0.8 }}>JOURNAL / CLUES</Text>
+              <Text style={{ color: "#d9c5a0", fontSize: 12, marginTop: 3 }}>Continue the trail or review a clue.</Text>
             </View>
             <Ionicons name="chevron-forward" color="#d6a447" size={18}/>
           </Pressable>
@@ -2107,14 +2111,18 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
               openDailyQuests
             }
             onOpenArgEntryNote={() => {
-              void markEntryNoteDiscovered(owner).then(() => setArchiveAvailable(true));
-              setShowArgEntryNote(true);
+              if (questMode === "paused") return;
+              void markEntryNoteDiscovered(owner).then(() => {
+                setArchiveAvailable(true);
+                setNoteError(false);
+                setShowArgEntryNote(true);
+              }).catch(() => { setNoteError(true); setShowArgEntryNote(true); });
             }}
             libraryNotebookUnlocked={libraryNotebookUnlocked}
             onOpenLibraryNotebook={() => {
               void markLibraryNotebookDiscovered(owner).then((unlocked) => {
                 if (unlocked) setShowLibraryNotebook(true);
-              });
+              }).catch(() => { setNoteError(true); setShowArgEntryNote(true); });
             }}
             selectedMilestoneId={
               sceneSelectedMilestoneId
@@ -2243,18 +2251,16 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
               );
 
               if (
-                seventeenthStarTelescopeIds.has(
+                questMode === "following" && seventeenthStarTelescopeIds.has(
                   placementId
                 )
               ) {
                 void markSeventeenthStarDiscovered(owner)
                   .then((unlocked) => {
                     if (unlocked) {
-                      setShowSeventeenthStarModal(
-                        true
-                      );
+                      setShowSeventeenthStarModal(true);
                     }
-                  });
+                  }).catch(() => { setNoteError(true); setShowArgEntryNote(true); });
               }
             }}
           />
@@ -3009,36 +3015,23 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           )
         }
       >
-        <Pressable
-          style={
-            styles.argNoteBackdrop
-          }
-          onPress={() =>
-            setShowArgEntryNote(
-              false
-            )
-          }
-        >
-          <View
-            pointerEvents="none"
-            style={
-              styles.argNoteCard
-            }
-          >
-            <View
-              style={
-                styles.argNoteRule
-              }
-            />
-            <Text
-              style={
-                styles.argNoteBody
-              }
-            >
-              {GARDEN_NOTE}
-            </Text>
+        <View style={styles.argNoteBackdrop}>
+          <View style={[styles.argNoteCard, { maxHeight: "85%" }]}>
+            <ScrollView>
+              <View style={styles.argNoteRule} />
+              {noteError ? <Text accessibilityRole="alert" style={styles.argNoteBody}>Couldn’t save the page. Close and try again.</Text> : <>
+                <Text style={styles.argNoteBody}>{GARDEN_NOTE}</Text>
+                <ClueChoice owner={owner} mode={questMode}
+                  onChange={mode => { setQuestChoice(mode); setShowArgEntryNote(false); }}
+                  onOpen={() => router.push("/archive" as never)} />
+              </>}
+              <Pressable accessibilityRole="button" onPress={() => setShowArgEntryNote(false)}
+                style={styles.closeClue}>
+                <Text style={styles.argNoteBody}>Close</Text>
+              </Pressable>
+            </ScrollView>
           </View>
-        </Pressable>
+        </View>
       </Modal>
 
       <Modal
@@ -3047,70 +3040,33 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
         animationType="fade"
         onRequestClose={() => setShowLibraryNotebook(false)}
       >
-        <Pressable
-          style={styles.argNoteBackdrop}
-          onPress={() => setShowLibraryNotebook(false)}
-        >
-          <View pointerEvents="none" style={styles.argNoteCard}>
-            <View style={styles.argNoteRule} />
-            <Text style={styles.argNoteBody}>
-              {NORA_NOTEBOOK}
-            </Text>
+        <View style={styles.argNoteBackdrop}>
+          <View style={[styles.argNoteCard, { maxHeight: "85%" }]}>
+            <ScrollView>
+              <View style={styles.argNoteRule} />
+              <Text style={styles.argNoteBody}>{NORA_NOTEBOOK}</Text>
+              <Pressable accessibilityRole="button" style={styles.closeClue} onPress={() => setShowLibraryNotebook(false)}>
+                <Text style={styles.argNoteBody}>Close</Text>
+              </Pressable>
+            </ScrollView>
           </View>
-        </Pressable>
+        </View>
       </Modal>
 
-      <Modal
-        visible={
-          showSeventeenthStarModal
-        }
-        transparent
-        animationType="fade"
-        onRequestClose={() =>
-          setShowSeventeenthStarModal(
-            false
-          )
-        }
-      >
-        <Pressable
-          style={
-            styles.seventeenthStarBackdrop
-          }
-          onPress={() =>
-            setShowSeventeenthStarModal(
-              false
-            )
-          }
-        >
-          <View
-            pointerEvents="none"
-            style={
-              styles.seventeenthStarCard
-            }
-          >
-            <Text
-              style={
-                styles.seventeenthStarText
-              }
-            >
-              {TELESCOPE.count}
-            </Text>
-            <Text
-              style={
-                styles.seventeenthStarExpected
-              }
-            >
-              {TELESCOPE.chart}
-            </Text>
-            <Text
-              style={
-                styles.seventeenthStarNova
-              }
-            >
-              {TELESCOPE.note}
-            </Text>
+      <Modal visible={showSeventeenthStarModal} transparent animationType="fade"
+        onRequestClose={() => setShowSeventeenthStarModal(false)}>
+        <View style={styles.seventeenthStarBackdrop}>
+          <View style={[styles.seventeenthStarCard, { maxHeight: "85%" }]}>
+            <ScrollView style={{ width: "100%" }}>
+              <Text style={styles.seventeenthStarText}>{TELESCOPE.count}</Text>
+              <Text style={styles.seventeenthStarExpected}>{TELESCOPE.chart}</Text>
+              <Text style={styles.seventeenthStarNova}>{TELESCOPE.note}</Text>
+              <Pressable accessibilityRole="button" style={styles.closeClue} onPress={() => setShowSeventeenthStarModal(false)}>
+                <Text style={styles.seventeenthStarExpected}>Close</Text>
+              </Pressable>
+            </ScrollView>
           </View>
-        </Pressable>
+        </View>
       </Modal>
 
       <NovaGuideOverlay
@@ -3609,8 +3565,9 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 8,
   },
+  closeClue: { minHeight: 48, alignItems: "center", justifyContent: "center" },
   seventeenthStarNova: {
-    color: "#dc2626",
+    color: "#fda4af",
     fontSize: 15,
     lineHeight: 22,
     fontWeight: "800",

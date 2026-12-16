@@ -639,6 +639,8 @@ async function failFinalLocalWrite() {
   assert.equal(model.recoveredHeading(await found()),'Nora’s Notes');
   const conversation=load(path.join(root,'app/_lib/archiveConversation.ts'));
   assert.equal(await conversation.resolveArchiveReply('Read the telescope observation',false,false,'b'),null);
+  assert.equal(await conversation.resolveArchiveReply('Who signed the chart?',false,false,'a'),null);
+  await args.setQuestMode('a','following');
   assert.match((await conversation.resolveArchiveReply('Who signed the chart?',false,false,'a'))?.text??'',/^N\.V\./);
   assert.equal((await args.getArgDiscoveryState('b')).nvDiscovered,false);
   await args.clearArgOwner('a');

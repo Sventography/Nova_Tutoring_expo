@@ -70,13 +70,10 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
       setTopics(nextTopics);
 
       const revealArgNote =
-        discovery.focusPracticeUnlocked;
+        discovery.questMode === "following" && discovery.focusPracticeUnlocked;
 
-      setShowArgNote(revealArgNote);
-
-      if (revealArgNote) {
-        void markFocusPracticeNoteDiscovered(owner);
-      }
+      setShowArgNote(revealArgNote && (discovery.focusPracticeNoteDiscovered ||
+        await markFocusPracticeNoteDiscovered(owner).catch(() => false)));
     } catch {
       setLoadFailed(true);
     } finally {

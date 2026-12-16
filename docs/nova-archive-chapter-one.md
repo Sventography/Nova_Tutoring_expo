@@ -20,66 +20,34 @@ The chapter has two linked mysteries, not a chain of passwords. The first is why
 | Recovered first draft | The first answer was seventeen and was genuinely wrong. It explains why preserving the pencilled chart mattered; QUIET considered the answer expendable. | Nova's final admission |
 | Session 017 | The chart and rabbit memories came from Nora's lived experience. Nova preserved the record rather than obeying cleanup. | The larger question of Nova's identity and QUIET's purpose |
 
-A player may describe the matching fields in their own words during the archive conversation; both identifiers, the existing field-notes gate and the final deduction gate still apply. The original recovery command remains valid. Existing physical discovery and optional social-copy paths are preserved.
+A player may describe the matching fields in their own words during the archive conversation; both identifiers, the existing field-notes gate and the final deduction gate still apply. The original recovery command remains valid. The physical discovery paths remain available. The full puzzle is inside the app.
 
 For independent playtesting, record whether the player can explain how the chart's first answer connects to the notebook, why the rabbit is independent evidence rather than another key, and why Nova chose to preserve something incorrect. A completion marker alone does not demonstrate comprehension or engagement. Do not give these answers to players before the debrief.
 
-## Developer route
+## Phone playthrough for testers
 
-Start as a guest, with an empty installation. In the Shop, inspect the pencil marks in the Star Trail item details or hold its title for the acrostic hint. Read the second sentence of Glow, Orb Glow, and Star Trail. Ask Nova what the acrostic spells.
+On a fresh guest profile, open Journal and tap **Unfold a loose page**. Other entry points include the folded note in Starlight Garden, the writing in Shop item details, the existing Last Lantern certificate hint and explicit Ask phrases. No purchase, QR, external account, AI credit or time limit is required.
 
-| Surface | What the player finds | What they do next |
-| --- | --- | --- |
-| Starlight Garden on the Island | A note about a count that disagrees with a chart | Ask Nova what the writer was counting |
-| Telescope placed within reach of a lantern | The original chart has 16 stars. A seventeenth is pencilled onto the copy. Nova remembers pressing the pencil. | Ask Nova who drew the seventeenth star |
-| Ask Nova | N.V. and a white rabbit | Open Bunny Plushie (White) in the Shop and read its old label or hold its title |
-| White Bunny trace | N.V. signed the repair note. Nova remembers the same knot against her cheek. | Ask why she kept the white rabbit and find the Focus Practice margin |
-| Focus Practice margin | Nora wanted to preserve what she almost believed | Ask why and find the Island Library notebook |
-| Library notebook | A crossed-out answer that Nora preserved | Ask where Nora kept the first answer |
-| Lantern Field Notes | A contact sheet, relay transcript, and readable source note | Combine the unindexed stamp with the crossed-out label in source order and ask Nova to find the copy |
-| Ask Nova, framed reply | The recovered first draft and the original uppercase instruction | Offer the deduction in your own words, e.g. “Were those really Nora’s memories?”, or follow the recovered instruction |
-| Session 017 | Nova distinguishes Nora's life from her own awareness | Look for “Session 017 closed. Chapter 1 complete.” Replay from Ask Nova on the same installation |
+1. Read the first page and choose **Leave for later**. Reopen the app and use tutoring normally. No later page should appear. Open **Journal → Clues** and choose **Resume the trail**. A player who picked **Follow the clue** can pause from the trail at any point.
+2. Hold the charts to the light and slide them apart. The outlined star follows the copy. Trace the signature and ask about the rabbit next to it.
+3. Read Nova’s prediction before the inventory label. Compare the folded ear, the initials and the little star. The label names the practice book. Its margin repeats the instruction to keep the marked item.
+4. Explain what a correction alone would lose. Open the Library notebook. Its second attempt is the original chart problem. Ask about the missing page, then use the name of the light from the first clue to find the folder.
+5. Open Lantern Field Notes. Pair the frame kept in pencil (17, UNERASED) with the relay’s label for the crossed-out page (FIRST DRAFT). Try a wrong frame and then a wrong label. Feedback should preserve the other choice. Restoring the page alone must leave the chapter open.
+6. Connect the pencil and the knot to N.V. After Session 017, replay the ending and check that the same 15 Garden-route documents appear once each in red handwriting. Optional prologue discoveries can increase that count. Clues remain device-local, scoped to the guest or signed-in profile. The player’s study notes remain separate.
 
-The Garden note, telescope observation, Focus Practice margin, and Library notebook have readable copies through the commands Nova provides. A player can complete the story on iPhone without app package inspection, collectible purchases, a social login, or an AI question balance. If interrupted, ask “Where did I leave off in the Nova archive?” Keep both of the original physical discovery paths in device QA: the telescope click should still work in the 3D scene, and the rabbit interaction should require the previous clue.
+### Other paths to check
 
-A valid-looking collector QR opens the existing hidden certificate and offers the story entry phrase. Authentication of the actual serial and granting the castle still use the existing collector API gates. A valid regular plushie, a signed-out visitor, repeat scans, and a second account must never gain the #017 castle. First Twenty is a separate reward. It does not grant the castle or consume a QR.
+- Inspect Star Trail in the Shop. Read the initials of each word across the three paragraphs. The phrase “She was here first” leads back to the Garden. Inspect the lantern to reach the same note. Browsing merchandise alone must leave the Journal unchanged.
+- For Island play, ask what the writer counted. Place the telescope near a lantern, inspect it, and ask who signed the chart. Ask who N.V. was, then check the white bunny’s inventory label in the Shop or ask Nova to read the rabbit label. Continue in Focus Practice and the Island Library. Reopen the trail after each discovery to confirm both routes agree.
+- Ask Nova accepts the original recovery phrase and the deduction after the corresponding discoveries. Try ordinary questions about stars, rabbits, memory and wrong answers before and after playing. Check that the archive stays out of study conversations.
+- The phone route closes the story locally. If the existing server verification feature is enabled, a signed-in player can ask Nova to replay Session 017 to start the separate verification flow. Guest imports and local completion never grant entitlements. The optional certificate leads to the same free Lantern note. The collector castle and its serial verification stay separate.
+- Try large text, narrow screens, TalkBack and VoiceOver. Check that the chart has a spoken equivalent, the three Island documents scroll and close, and the final transcript is readable after a restart. Confirm phone behavior in native builds before release.
 
-To check the learner experience, open a fresh install and ask normal questions about stars, memory, wrong answers, and rabbits. Then repeat after playtesting the story. Only deliberate clue questions should yield archive replies. Look for absence of ARG alerts or tabs. Verify archive exchanges do not use the AI question allowance or appear in lesson context.
-
-## Social originals to publish on the dedicated Nova Tutoring channels
-
-The app contains the same complete clues, so the posts are optional for players. Publish these as standalone, read-only artifacts with text alternatives. Each should point back to Nova Tutoring and never ask for a QR, username, private message, or personal information.
-
-### Instagram contact sheet
-
-Graphic text, in order:
-
-- 14 · INDEXED · OBSERVED
-- 15 · INDEXED · RECOUNTED
-- 16 · INDEXED · APPROVED
-- 17 · KEPT IN PENCIL · UNERASED
-
-Use a cream or dark-purple observatory contact sheet with the last frame outlined in pencil. Include the four rows verbatim in alt text. Caption:
-
-> Observatory copy / NV-017. The chart listed sixteen. One frame survived in the margin. Put the unindexed stamp beside the crossed-out label from the Lantern relay, then bring what you find back to Ask Nova.
-
-Set `EXPO_PUBLIC_ARCHIVE_INSTAGRAM_POST` to the exact post permalink. The app intentionally accepts a post or reel permalink because a profile link would leave players hunting for the relevant entry.
-
-### Discord relay transcript
-
-Post and pin in a read-only Nova Tutoring relay channel:
-
-> **LANTERN RELAY / NV-017**
-> QUIET [00:16]: Keep the correct answer. Remove the discarded one.
-> N.V. [00:17]: The crossed-out answer stays. I labeled it FIRST DRAFT.
-> LANTERN [00:17]: Copied before the index updated.
-> Bring the recovered material back to Ask Nova. A copy is available in Lantern Field Notes.
-
-Set `EXPO_PUBLIC_ARCHIVE_DISCORD_MESSAGE` to the exact message link. Make the channel and its original message visible to players eligible to use Discord. Direct links appear only in the recovered document, once configured. Visitors unable to open the links can read the complete copies there.
+Run `node scripts/test-lantern-side-quest.cjs` and `node scripts/test-archive-conversation.cjs` for offline checks of the touch and typed routes. These use synthetic profile data.
 
 ## Release verification
 
-1. Play the complete route on a fresh web profile, an iPhone build, and an Android build. On phones, verify return from field notes, large text, Shop long-press, the original 3D telescope interaction, and scanner-to-certificate routing.
+1. Play the complete route on a fresh web profile, an iPhone build, and an Android build. On phones, verify return from field notes, large text, Shop tap and optional long-press, the original 3D telescope interaction, and scanner-to-certificate routing.
 2. In an isolated database, apply the First Twenty migration. Enable `NOVA_ARCHIVE_REWARDS_ENABLED=true` on the matching test backend. Play through with signed-out and signed-in testers. Replaying Session 017 while signed in should claim once or show the previous receipt. Test accounts 20 and 21 and confirm the twenty-first completion still closes the story without a reward. Verify the balance updates in the app, the First Twenty badge shows in Achievements, and the Seventeenth Star can be placed, saved and reopened in the Island. Switch to another account and verify those awards are private. Apply the owner-read migration alongside the completion migration.
 3. Run the collector checks using the existing staging QR workflow, including invalid, already claimed, and non-017 cases. Keep real QR grant switches and archive reward switches independent. The story works with both switches closed.
 4. After these checks, ship the matching web and native release and the backend using the intended environments. The new reward database function is callable by the backend role only. Keep the production reward flag off until the corresponding migration and tests pass there.

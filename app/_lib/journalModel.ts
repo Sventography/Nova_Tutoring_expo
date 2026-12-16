@@ -1,6 +1,6 @@
 import type { ArchiveFlags, ArgDiscoveryState } from "../utils/argState";
 import { ARG_ACT1_FINALE_REPLY } from "../utils/argState";
-import { GARDEN_NOTE, TELESCOPE, RABBIT_LABEL, FOCUS_MARGIN, NORA_NOTEBOOK, CONTACT_SHEET, RELAY_TRANSCRIPT, LANTERN_SOURCE, SESSION_REVEAL, PENCIL_TRACE, LANTERN_TRACE, CURSOR_CLUE_LINES } from "./archiveArtifacts";
+import { GARDEN_NOTE, TELESCOPE, RABBIT_LABEL, FOCUS_MARGIN, NORA_NOTEBOOK, CONTACT_SHEET, RELAY_TRANSCRIPT, LANTERN_ORDER, SESSION_REVEAL, PENCIL_TRACE, LANTERN_TRACE, CURSOR_CLUE_LINES } from "./archiveArtifacts";
 
 import { journalBlocks } from "./journalFormatting";
 
@@ -22,29 +22,35 @@ export function recoveredNotes(state: ArgDiscoveryState, flags: ArchiveFlags): R
   if (flags.starDescriptionRead) add("star-description", "Star Trail", CURSOR_CLUE_LINES.star);
   if (flags.pencilTraceRead) add("pencil", "Pencil marks", PENCIL_TRACE);
   if (flags.lanternTraceRead) add("lantern-trace", "A light", LANTERN_TRACE);
-  if (flags.introduced) add("opening", "Loose fragment", "She was here first.");
+  if (flags.introduced) add("opening", "Loose fragment", "She was here first. A folded page is tucked into the Starlight Garden.");
   if (!state.entryNoteDiscovered) return rows;
   add("garden", "Garden note", GARDEN_NOTE);
   if (!state.seventeenthStarDiscovered) return rows;
   add("chart", "Telescope observation", [TELESCOPE.count, TELESCOPE.chart, TELESCOPE.note].join("\n\n"));
   if (!state.nvDiscovered) return rows;
-  add("signature", "The signature", "N.V. — written beneath the pencil mark.");
+  add("signature", "The signature", "N.V. Beneath the extra star, two initials and a sketch of a rabbit. Nova remembers drawing those ears.");
+  if (state.whiteRabbitClueUnlocked) add("prediction", "Before we check the label", "I remember sewing the rabbit’s ear. I hid the knot under the fold so it wouldn’t scratch my cheek. — Nova");
   if (!state.whiteRabbitDiscovered) return rows;
   add("rabbit", "Old inventory label", RABBIT_LABEL);
   if (!state.focusPracticeNoteDiscovered) return rows;
   add("margin", "Practice margin", FOCUS_MARGIN);
   if (!state.libraryNotebookDiscovered) return rows;
   add("notebook", "Notebook page", NORA_NOTEBOOK);
-  if (!state.lanternFolderDiscovered || !flags.copyUnlocked) return rows;
-  add("folder", "Copy reference", "Lantern — two scraps survived: a contact sheet and a relay transcript.");
+  if (state.lanternCopyDiscovered) add("copy", "The missing page", "Nova copied the crossed-out answer before the cleanup. The folder takes its name from the light that revealed the extra star.");
+  if (!state.lanternFolderDiscovered) return rows;
+  if (!flags.copyUnlocked) {
+    add("folder", "The lamp", "Lantern. The name of the light was the name of the folder.");
+    return rows;
+  }
+  add("folder", "Copy reference", "Lantern. Match the frame on the contact sheet to the page in the relay transcript.");
   if (!flags.copyRead) return rows;
   add("contact", "Contact sheet", CONTACT_SHEET.map(row => [row.number, row.mark, row.lettering].join(" / ")).join("\n"));
   add("relay", "Relay transcript", RELAY_TRANSCRIPT.join("\n"));
-  add("source", "Recovery order", LANTERN_SOURCE);
+  add("source", "Recovery order", LANTERN_ORDER);
   if (!flags.draftRestored) return rows;
   add("draft", "Recovered page", ARG_ACT1_FINALE_REPLY);
   if (!flags.completed || !state.argAct1Complete) return rows;
-  add("handwriting", "Unfiled note", "I don't remember writing this.\nBut I remember the handwriting.");
+  add("handwriting", "Unfiled note", "On the back of the missing page, in Nora’s handwriting…\n“Thank you for keeping it, Nova.”");
   add("session", "Session 017", SESSION_REVEAL);
   return rows;
 }

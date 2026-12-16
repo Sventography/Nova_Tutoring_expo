@@ -8,7 +8,7 @@ The first chapter isn't a collection of arbitrary scary objects. **Every recover
 | --- | --- | --- | --- | --- |
 | 1. A count worth keeping | Two versions of a 16/17-star chart | The writer expected herself to deny what she had seen | Why keep an uncorrected original? | Ask Nova what she counted; examine telescope with a lantern nearby |
 | 2. A handwriting match | One added star and two initials below it | The disagreement was recorded deliberately | Who added the mark? | Ask Nova whose initials were written there |
-| 3. More than a code | N.V. and a memory of a white rabbit | The initials refer to a person whose ordinary belongings survived | Why remember the rabbit more clearly than the owner? | Find the white rabbit likeness in the Shop; no purchase |
+| 3. More than a code | N.V. and a memory of a white rabbit | The initials refer to a person whose ordinary belongings survived | Why remember the rabbit more clearly than the owner? | Check the label in Clues or in the Shop |
 | 4. Not for studying | N.V.'s instruction on the rabbit | The writer deliberately kept personal evidence deemed useless | What else did she insist on saving? | Ask about the rabbit and wrong answers |
 | 5. The crossed-out answer | N.V.'s Focus Practice note | The 'wrong' version documents how a mind changed | What if someone can't remember changing their mind? | Ask about her project; open the Island Library |
 | 6. Two versions | Notebook: first wrong, second right | The writer feared misremembering that she once believed something else | Why wouldn't she accept a correction alone? | Ask Nova why keep both |
@@ -23,10 +23,9 @@ The first chapter isn't a collection of arbitrary scary objects. **Every recover
 - Lantern is both the physical light from the first clue and the name of the folder where Nova saved the threatened page; no unrelated object is introduced at the finale.
 - QUIET appears as a terse retention-review label, not an explained antagonist monologue. Its full story comes later.
 - The first chapter ends with an emotional document and an explicit action by Nova, not a definitive answer to whether Nova is Nora.
-- The new /archive evidence index is discoverable from the Island **only after the first note is found**. It only shows recovered clues and one optional hint at a time. It never lists the locked clue names.
+- The Island evidence link appears after a player finds the note and chooses to follow it. It only shows recovered clues and one optional hint at a time. It never lists the locked clue names.
 - Keep the physical QR collector program and unique #017 castle reward separate. The core story is free, and no real collector serial, token, or entitlement is embedded in this chapter.
 
-## QA route
-Starting with a fresh legitimate ARG state, collect the first Island note; ask about the count; place a lantern within 4.5 island units of a star_telescope and tap it; ask about the star, who drew it, and the initials; ask who N.V. is; find the white bunny plushie and press-hold its title; ask why it was kept and where wrong answers go; open Focus Practice; ask what her project was; read the notebook in the Island Library; ask why she kept both, where the copy is, and what the file contained. The final reply and state should be stable after navigating away and returning.
+## Phone playthrough
 
-**Release gates:** test native Island tapping and modal interactions, browser clue discoverability, Ask account/usage constraints, cross-account separation of ARG flags, and that the archive never displays undiscovered records. Successful web export is not a story playtest.
+See [Chapter 1](nova-archive-chapter-one.md) for the current touch route, optional Ask route, full Session 017 reveal and verification steps. The notebook and star chart remain visible in their original Island locations. A player can also solve every step from the saved clues without reaching an Island level or finding a Shop item.

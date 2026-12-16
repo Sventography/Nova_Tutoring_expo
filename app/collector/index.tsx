@@ -5,6 +5,9 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BACK_TAP_TARGET, topSafePadding } from "../_lib/screenChrome";
+import { ClueChoice } from "../components/ClueChoice";
+import { LANTERN_TRACE } from "../_lib/archiveArtifacts";
+import { getArgDiscoveryState, markArchiveFlag, type QuestMode } from "../utils/argState";
 import { useUser } from "../context/UserContext";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import {
@@ -190,15 +193,7 @@ export default function CollectorCertificate() {
           Some things were never meant to be forgotten. This lantern was one of them.
         </Text>
         <Text style={styles.quote}>“I kept the light on. Just in case.”</Text>
-        {validCollectorCode(code) ? (
-          <>
-            <Text style={styles.description}>If the old chart comes up again, let Nova hear “Nora’s Last Lantern.”</Text>
-            <TouchableOpacity accessibilityRole="button" style={styles.button}
-              onPress={() => router.push("/(tabs)/ask")}>
-              <Text style={styles.buttonLabel}>Open Ask Nova</Text>
-            </TouchableOpacity>
-          </>
-        ) : null}
+        {validCollectorCode(code) && <LanternNote key={userId ?? "guest"} />}
         {verified ? (
           <>
             <Text style={styles.certificate}>
@@ -332,3 +327,34 @@ const styles = StyleSheet.create({
   buttonLabel: { color: "#1b1231", fontSize: 15, fontWeight: "800", textAlign: "center" },
   footer: { color: "#86759c", fontSize: 10, letterSpacing: 2, marginTop: 48 },
 });
+
+// The same free note is in the Shop. No code, serial or claim enters story storage.
+function LanternNote() {
+  const { ready, session } = useUser();
+  const owner = session?.user?.id ?? null;
+  const router = useRouter();
+  const [mode, setMode] = useState<QuestMode | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    void getArgDiscoveryState(owner).then(async state => {
+      if (!current || state.questMode === "paused") return;
+      await markArchiveFlag("lanternTraceRead", owner);
+      if (current) setMode(state.questMode);
+    }).catch(() => { if (current) setFailed(true); });
+    return () => { current = false; };
+  }, [ready, owner]);
+  if (failed) return <Text style={styles.description}>Couldn’t save the folded note. Reopen to try again.</Text>;
+  if (!mode || mode === "paused") return null;
+  return (
+    <>
+      <Text style={styles.description}>{LANTERN_TRACE}</Text>
+      <ClueChoice owner={owner} mode={mode} onChange={setMode}
+        onOpen={() => router.push("/archive" as never)} />
+      <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => router.push("/(tabs)/ask")}>
+        <Text style={styles.buttonLabel}>Open Ask Nova</Text>
+      </TouchableOpacity>
+    </>
+  );
+}

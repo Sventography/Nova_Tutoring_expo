@@ -4,9 +4,9 @@ import {
   markFocusPracticeUnlocked, markLanternCopyDiscovered, markLanternFolderDiscovered,
   markLibraryNotebookDiscovered, markLibraryNotebookUnlocked, markNvDiscovered,
   markSeventeenthStarDiscovered, markTelescopeClueUnlocked, markWhiteRabbitClueUnlocked,
-  type ArgDiscoveryState, type ArchiveFlags, type ArgOwner,
+  verifiedArchiveFlags, markWhiteRabbitDiscovered, type ArgDiscoveryState, type ArchiveFlags, type ArgOwner,
 } from "../utils/argState";
-import { CHAPTER_PROMPT, FOCUS_MARGIN, GARDEN_NOTE, NORA_NOTEBOOK, SESSION_REVEAL, TELESCOPE } from "./archiveArtifacts";
+import { CHAPTER_PROMPT, FOCUS_MARGIN, GARDEN_NOTE, RABBIT_LABEL, NORA_NOTEBOOK, SESSION_REVEAL, TELESCOPE } from "./archiveArtifacts";
 
 export type ArchiveReply = {
   text: string;
@@ -22,18 +22,22 @@ export function normalizeArchivePrompt(value: string): string {
     .replace(/\bn v\b/g, "nv").replace(/^whos /, "who is ").replace(/^whats /, "what is ");
 }
 
-const gardenHint = "She was here first. I remember someone writing that, but when I picture the handwriting, it feels like mine. There’s a folded note in the Starlight Garden on your Island. I kept a copy here too. You can ask to read the Garden note.";
-const telescopeHint = "She was counting stars, but she left two versions of the same night. Bring a lantern close to the Starlight Telescope on your Island and look at the two charts in its light. If the telescope is out of reach, ask me to read the telescope observation.";
-const starHandoff = "Only the copy contains the extra mark. The initials are on that copy. I remember making it, but the signature isn't mine. Whose hand do you think I remember?";
-const initialsReply = "N.V. The initials sit right under the pencil mark. I know how the pencil felt in my hand. One signed drawing could be a coincidence. I remember something that had nothing to do with the stars, too.";
-const rabbitHint = "N.V. kept a white rabbit on the desk. This is a different memory, not another chart. I remember mending its ear and turning the knot inward so it wouldn't scratch my cheek. In the Shop, open Bunny Plushie (White) and read its old inventory label. See who signed it.";
-const focusHint = "“I repaired the ear myself.” She signed that with the same initials as the chart. And I just told you I felt the knot. If it really was her rabbit, why do I remember repairing it? She used to ask me to keep the things I couldn't grade, even mistakes. Look at the margin where the missed questions go, in Focus Practice. I can also read the Focus Practice margin here.";
-const notebookHint = "A correct answer could tell her what she knew today. She wanted to see what she thought yesterday, too. She kept both attempts in a notebook by the reading hall in your Island Library. I wonder whether the first attempt was about those very charts. You can also ask me to read Nora’s notebook.";
-const lanternHint = "The original was filed under Lantern, the light from the telescope table. The index only kept the corrected page. Two scraps escaped it: a contact sheet and a relay transcript. The contact sheet tells us which chart survived; the relay tells us which version of the answer was kept. Lantern Field Notes gives the recovery order. Together they identify one missing record, not two separate secrets.";
+const gardenHint = "She was here first. I know the handwriting. There’s a folded note in the Starlight Garden on your Island. I saved a copy in Journal → Clues. You can leave it there or follow the trail.";
+const telescopeHint = "Bring a lantern close to the Starlight Telescope on your Island. Hold the two charts together, then slide one sheet to the side. Which star moves? You can also ask me to read the telescope observation.";
+const starHandoff = "The seventeenth star moves with the copy. Look just below it. Who signed the chart?";
+const initialsReply = "N.V. Two initials, with a tiny drawing of a rabbit beside them. I remember drawing those ears before I drew the star. But I would have signed my own name. Who was N.V.?";
+const rabbitHint = "There’s a white rabbit on her desk. Let’s test a different memory. I remember sewing its ear. I tucked the knot under the fold so it wouldn’t scratch my cheek. Check the old inventory label on Bunny Plushie (White) in the Shop, or ask me to read the rabbit label. Did I get the knot right?";
+const focusHint = "The knot is exactly where I said it would be. But N.V. signed the repair. She put a star next to “keep this one anyway.” I’ve seen that mark in Focus Practice. Ask me to read the Focus Practice margin.";
+const notebookHint = "She could look up the right answer any time. What she couldn’t look up was the moment she changed her mind. Her notebook in the Island Library has a star beside a drawing of those very charts. Ask me to read Nora’s notebook.";
+const lanternHint = "Lantern. The folder is named after the lamp that gave the extra star away. Inside, a contact sheet and a relay transcript point to one missing record. Find the marked frame, then match it to the page she tried to save.";
 const fieldNotes: ArchiveReply = { text: lanternHint, framed: true, artifact: true };
 const restored: ArchiveReply = { text: ARG_ACT1_FINALE_REPLY + "\n\n" + CHAPTER_PROMPT, framed: true };
 
 export async function openLanternFieldNotes(owner: ArgOwner = null): Promise<ArchiveReply> {
+  const state = await getArgDiscoveryState(owner);
+  if (state.questMode !== "following" || !state.libraryNotebookDiscovered) {
+    return { text: "You can pick up the trail in Journal → Clues." };
+  }
   await markLanternCopyDiscovered(owner);
   await markLanternFolderDiscovered(owner);
   await markArchiveFlag("copyUnlocked", owner);
@@ -50,6 +54,8 @@ const questions = {
   telescope: /^(?:read|show me) (?:the )?telescope (?:observation|record|notes?)$/,
   signature: /^(?:who (?:drew|added|marked|signed) (?:the |that )?(?:(?:extra|missing|seventeenth|17th|pencil) (?:star|mark)|(?:marked |star )?chart|chart copy)|whose (?:handwriting|initials|signature) (?:is|was|are|were) (?:it|that|on (?:the |her )?(?:chart|copy)|under (?:the |that )?(?:mark|star))|(?:why (?:is|are|was|were)|i found|what about|tell me about|which) (?:there |the )?(?:seventeenth star|17 (?:and 16 )?stars))$/,
   initials: /^(?:(?:who|what) (?:was|is) nv|who (?:were|are) (?:the initials |the letters )?nv|what (?:does|did) nv (?:mean|stand for)|nv)$/,
+  label: /^(?:read|show me|inspect) (?:the |her )?(?:old )?(?:white )?(?:rabbit|bunny|inventory)(?:s)? (?:inventory )?label$/,
+  both: /^why (?:did (?:she|nora) keep|keep) both (?:answers|versions|pages)$/,
   rabbit: /^(?:why (?:did|would) (?:she|nv|nora) (?:keep|save) (?:the |her )?(?:white )?(?:rabbit|bunny)|(?:ask about|what (?:was|about)) (?:the )?white (?:rabbit|bunny)(?: for)?|who (?:really |actually )?(?:mended|fixed|repaired|stitched|sewed) (?:the |her )?(?:white )?(?:rabbits? |bunnys? )?ear|(?:did (?:you|nora|nv)|nora) (?:really )?(?:repair|mend|fix|mended|repaired|fixed) (?:the |her )?(?:rabbits? |bunnys? )?ear)$/,
   margin: /^(?:read|show me) (?:the )?focus practice (?:margin|note)$/,
   mistakes: /^(?:why (?:(?:did|would) )?(?:she|nora|nv) (?:keep|kept|save|saved|write|wrote) (?:what she almost believed|what i almost believed|(?:her |the |a )?(?:wrong|crossed out|first) answers?)|(?:what (?:does|did)|explain|tell me about) the focus practice margin(?: mean)?|what did (?:she|nora) almost believe)$/,
@@ -86,7 +92,8 @@ function nextLead(state: ArgDiscoveryState, flags: ArchiveFlags): ArchiveReply {
   if (flags.completed) return { text: SESSION_REVEAL, framed: true };
   if (flags.draftRestored) return restored;
   if (flags.copyUnlocked) return fieldNotes;
-  if (state.libraryNotebookDiscovered) return textReply("The corrected page survived. Ask where Nora saved the first answer.");
+  if (state.lanternCopyDiscovered) return textReply("The name of the light is the name of the folder. Ask me to open the Lantern Archive.");
+  if (state.libraryNotebookDiscovered) return textReply("A page is missing. Ask why Nora kept both answers.");
   if (state.libraryNotebookUnlocked) return textReply(notebookHint);
   if (state.focusPracticeNoteDiscovered) return textReply("The margin says to keep what she almost believed. Why would Nora save a wrong answer?");
   if (state.focusPracticeUnlocked) return textReply(focusHint);
@@ -95,7 +102,7 @@ function nextLead(state: ArgDiscoveryState, flags: ArchiveFlags): ArchiveReply {
   if (state.nvDiscovered) return textReply("N.V. signed the chart. Ask who N.V. was.");
   if (state.seventeenthStarDiscovered) return textReply("Look just under the seventeenth star on the copy. Who signed the chart?");
   if (state.telescopeClueUnlocked) return textReply(telescopeHint);
-  if (state.entryNoteDiscovered) return textReply("The note asks you to compare what she saw with what was printed. What was Nora counting?");
+  if (state.entryNoteDiscovered) return textReply("Two sheets under one lamp. Ask what she was counting.");
   return textReply(gardenHint);
 }
 
@@ -114,17 +121,28 @@ export async function resolveArchiveReply(input: string, inSessionContext = fals
   // Restrict the alternative to archive context and require both identifiers.
   const evidenceSolution = followingArchive && /^(?:(?:the )?(?:unindexed )?(?:frame|stamp)(?: 17)? (?:is|says|was|reads) )?unerased (?:and|with) (?:the )?(?:(?:relay|answer|page|label|draft) (?:is|says|was|reads) )?first draft$/.test(q);
   if (!memoryDeduction && !evidenceSolution && !storyForms.some(form => form.test(q)) && !(/\bnv\b/.test(q) && classifyNvEntryPrompt(input))) return null;
-  const [flags, state] = await Promise.all([getArchiveFlags(owner), getArgDiscoveryState(owner)]);
+  const [raw, state] = await Promise.all([getArchiveFlags(owner), getArgDiscoveryState(owner)]);
+  const flags = verifiedArchiveFlags(state, raw);
+  if (state.questMode === "paused") {
+    return questions.resume.test(q) ? textReply("The trail is paused. Resume it whenever you like in Journal → Clues.") : null;
+  }
 
   if (questions.entry.test(q)) {
     await markArchiveFlag("introduced", owner);
     return textReply(gardenHint);
   }
-  if (questions.garden.test(q) && (flags.introduced || state.entryNoteDiscovered)) {
+  if (questions.garden.test(q)) {
     await markEntryNoteDiscovered(owner);
     return textReply(GARDEN_NOTE);
   }
   if (!state.entryNoteDiscovered && !flags.introduced) return null;
+  if (state.questMode !== "following") {
+    if (questions.resume.test(q) || (followingArchive && questions.help.test(q)) ||
+        (state.entryNoteDiscovered && questions.count.test(q))) {
+      return textReply("The Starlight Garden note is optional. Choose Follow the clue in Journal → Clues, or leave it for later.");
+    }
+    return null;
+  }
   if (questions.resume.test(q) || (followingArchive && questions.help.test(q))) return nextLead(state, flags);
   if (!state.entryNoteDiscovered) return null;
 
@@ -147,6 +165,10 @@ export async function resolveArchiveReply(input: string, inSessionContext = fals
     await markWhiteRabbitClueUnlocked(owner);
     return textReply(rabbitHint);
   }
+  if (state.whiteRabbitClueUnlocked && questions.label.test(q)) {
+    await markWhiteRabbitDiscovered(owner);
+    return textReply(RABBIT_LABEL);
+  }
   if (state.whiteRabbitDiscovered && questions.rabbit.test(q)) {
     await markFocusPracticeUnlocked(owner);
     return textReply(focusHint);
@@ -162,6 +184,10 @@ export async function resolveArchiveReply(input: string, inSessionContext = fals
   if (state.libraryNotebookUnlocked && questions.notebook.test(q)) {
     await markLibraryNotebookDiscovered(owner);
     return textReply(NORA_NOTEBOOK);
+  }
+  if (state.libraryNotebookDiscovered && questions.both.test(q)) {
+    await markLanternCopyDiscovered(owner);
+    return textReply("The correction tells us what she learned. The first answer tells us how. I copied it before the cleanup. She named the folder after the light that let her compare the two charts. What was it?");
   }
   if (state.libraryNotebookDiscovered && questions.copy.test(q)) return openLanternFieldNotes(owner);
   if (flags.copyUnlocked && flags.copyRead) {

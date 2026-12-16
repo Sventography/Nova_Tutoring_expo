@@ -21,7 +21,9 @@ import { Linking as RNLinking } from "react-native";
 import * as Haptics from "expo-haptics";
 import { createStoreSession, getStoreKit } from "../../features/commerce/storeKit";
 
-import { RABBIT_LABEL, PENCIL_TRACE, LANTERN_TRACE } from "../_lib/archiveArtifacts";
+import { useRouter } from "expo-router";
+import { ClueChoice } from "../components/ClueChoice";
+import { RABBIT_LABEL, PENCIL_TRACE, LANTERN_TRACE, CURSOR_CLUE_LINES } from "../_lib/archiveArtifacts";
 import { useCoins } from "../context/CoinsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useCursor } from "../context/CursorContext";
@@ -77,7 +79,7 @@ import {
 import { MERCH_CHECKOUT_UNAVAILABLE, checkMerchAvailability, merchAppCheckoutEnabled, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { showToast } from "../utils/toast";
-import { getArgDiscoveryState, markWhiteRabbitDiscovered, markArchiveFlag } from "../utils/argState";
+import { getArgDiscoveryState, markWhiteRabbitDiscovered, markArchiveFlag, type ArchiveFlags, type QuestMode } from "../utils/argState";
 
 import AddressSheet, { AddressPayload } from "../components/AddressSheet";
 import { STAGING_CHECKOUT_CLOSED } from "../../features/commerce/staging";
@@ -1069,6 +1071,112 @@ function Card({
   );
 }
 
+const shopTraces: Record<string, { action: string; flags: (keyof ArchiveFlags)[]; writing: string }> = {
+  cursor_glow: {
+    action: "Read the faint writing",
+    flags: ["glowDescriptionRead"],
+    writing: CURSOR_CLUE_LINES.glow,
+  },
+  cursor_orb: {
+    action: "Read the faint writing",
+    flags: ["orbDescriptionRead"],
+    writing: CURSOR_CLUE_LINES.orb,
+  },
+  cursor_star_trail: {
+    action: "Inspect the pencil marks",
+    flags: ["glowDescriptionRead", "orbDescriptionRead", "starDescriptionRead", "pencilTraceRead"],
+    writing: [CURSOR_CLUE_LINES.glow, CURSOR_CLUE_LINES.orb, CURSOR_CLUE_LINES.star].join("\n"),
+  },
+  lantern_keychain: {
+    action: "Read the folded note",
+    flags: ["lanternTraceRead"],
+    writing: LANTERN_TRACE,
+  },
+};
+
+function ShopClueTitle({ owner, itemId, onClose, children }: {
+  owner: string | null;
+  itemId: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const { tokens } = useTheme();
+  const router = useRouter();
+  const trace = shopTraces[itemId];
+  const rabbit = itemId === "plushie_bunny_white";
+  const [mode, setMode] = useState<QuestMode | null>(null);
+  const [rabbitHintReady, setRabbitHintReady] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!trace && !rabbit) return;
+    let alive = true;
+    void getArgDiscoveryState(owner).then(state => {
+      if (!alive) return;
+      setRabbitHintReady(state.whiteRabbitClueUnlocked);
+      setMode(state.questMode);
+    }).catch(() => { /* Browsing still works if local progress is unavailable. */ });
+    return () => { alive = false; };
+  }, [owner, trace, rabbit]);
+
+  if (!mode || mode === "paused" || (!trace && !rabbit) ||
+      (rabbit && (mode !== "following" || !rabbitHintReady))) return <>{children}</>;
+
+  async function reveal() {
+    if (saving || revealed) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      if (rabbit) {
+        if (await markWhiteRabbitDiscovered(owner)) setRevealed(true);
+        else setRabbitHintReady(false);
+      } else {
+        await Promise.all(trace.flags.map(flag => markArchiveFlag(flag, owner)));
+        setRevealed(true);
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <Pressable accessible={false} disabled={saving || revealed} delayLongPress={1100} onLongPress={reveal}>
+        {children}
+      </Pressable>
+      {!revealed ? (
+        <Pressable accessibilityRole="button" disabled={saving} onPress={reveal}
+          style={{ minHeight: 44, alignSelf: "center", justifyContent: "center" }}>
+          <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>
+            {rabbit ? "Read the old inventory label" : trace.action}
+          </Text>
+        </Pressable>
+      ) : (
+        <View style={{ gap: 10, marginBottom: 12 }}>
+          <View style={{ gap: 10, borderRadius: 10, backgroundColor: "#fff6df", padding: 12 }}>
+            {itemId === "cursor_star_trail" && <Text style={{ color: "#513922", fontSize: 15 }}>{PENCIL_TRACE}</Text>}
+            {rabbit
+              ? <Text selectable style={{ color: "#7c2433", fontSize: 17, lineHeight: 25 }}>{RABBIT_LABEL}</Text>
+              : <Text selectable style={{ color: "#7c2433", fontSize: 17, lineHeight: 25 }}>{trace.writing}</Text>}
+            {(itemId === "cursor_glow" || itemId === "cursor_orb") && (
+              <Text style={{ color: "#513922", fontSize: 15 }}>
+                The writing continues under Cursors. Open Star Trail and inspect the pencil marks.
+              </Text>
+            )}
+          </View>
+          <ClueChoice owner={owner} mode={mode} onChange={setMode}
+            onOpen={() => { onClose(); router.push("/archive" as never); }} />
+        </View>
+      )}
+      {failed && <Text accessibilityRole="alert" style={{ color: tokens.text }}>Couldn’t save this clue. Tap again to retry.</Text>}
+    </>
+  );
+}
+
 function ItemDetailModal({
   owner,
   visible,
@@ -1105,33 +1213,10 @@ function ItemDetailModal({
   const galleryRef = useRef<ScrollView | null>(null);
   const galleryFrameRef = useRef(0);
   galleryFrameRef.current = galleryFrame;
-  const [showWhiteRabbitTrace, setShowWhiteRabbitTrace] = useState(false);
-  const [cursorTrace, setCursorTrace] = useState<string | null>(null);
-  const revealCursorTrace = (id: string) => {
-    setCursorTrace(id);
-    void markArchiveFlag(id === "cursor_star_trail" ? "pencilTraceRead" : "lanternTraceRead", owner).catch(() => undefined);
-  };
-  const [rabbitHintReady, setRabbitHintReady] = useState(false);
-
-  const readRabbitLabel = async () => {
-    if (await markWhiteRabbitDiscovered(owner)) setShowWhiteRabbitTrace(true);
-  };
 
   useEffect(() => {
     setShowAlt(false);
     setGalleryFrame(0);
-    setShowWhiteRabbitTrace(false);
-    setCursorTrace(null);
-    setRabbitHintReady(false);
-    if (visible && item?.id === "cursor_glow") void markArchiveFlag("glowDescriptionRead", owner).catch(() => undefined);
-    if (visible && item?.id === "cursor_orb") void markArchiveFlag("orbDescriptionRead", owner).catch(() => undefined);
-    if (visible && item?.id === "cursor_star_trail") void markArchiveFlag("starDescriptionRead", owner).catch(() => undefined);
-    if (!visible || item?.id !== "plushie_bunny_white") return;
-    let alive = true;
-    void getArgDiscoveryState(owner).then(state => {
-      if (alive) setRabbitHintReady(state.whiteRabbitClueUnlocked);
-    }).catch(() => {});
-    return () => { alive = false; };
   }, [visible, item?.id, owner, characterChoice]);
 
   useEffect(() => {
@@ -1183,7 +1268,7 @@ function ItemDetailModal({
     item.category === "companions" && isWhiteLegendId(item.id);
 
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View
         style={{
           flex: 1,
@@ -1498,19 +1583,7 @@ function ItemDetailModal({
                 </Pressable>
               )}
 
-              {/* [N.V.] some things only answer if you hold on to them. */}
-              <Pressable
-                disabled={!["plushie_bunny_white", "cursor_star_trail", "lantern_keychain"].includes(item.id)}
-                delayLongPress={1100}
-                onLongPress={() => {
-                  if (item.id === "cursor_star_trail" || item.id === "lantern_keychain") {
-                    revealCursorTrace(item.id);
-                  }
-                  if (item.id === "plushie_bunny_white") {
-                    void readRabbitLabel();
-                  }
-                }}
-              >
+              <ShopClueTitle key={item.id} owner={owner} itemId={item.id} onClose={onClose}>
                 <Text
                   style={{
                     color: isLegendaryDetail
@@ -1529,78 +1602,7 @@ function ItemDetailModal({
                 >
                   {item.title}
                 </Text>
-              </Pressable>
-
-              {rabbitHintReady &&
-              !showWhiteRabbitTrace &&
-              item.id === "plushie_bunny_white" ? (
-                <Pressable accessibilityRole="button" onPress={() => void readRabbitLabel()}
-                  style={{ minHeight: 44, alignSelf: "center", justifyContent: "center" }}>
-                  <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Read the old inventory label</Text>
-                </Pressable>
-              ) : null}
-
-              {item.id === "cursor_star_trail" && cursorTrace !== item.id ? (
-                <Pressable accessibilityRole="button" onPress={() => revealCursorTrace(item.id)}
-                  style={{ minHeight: 44, alignSelf: "center", justifyContent: "center" }}>
-                  <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Inspect the pencil marks</Text>
-                </Pressable>
-              ) : null}
-
-              {cursorTrace === item.id ? (
-                <Text selectable style={{ color: tokens.text, textAlign: "center", marginBottom: 12 }}>
-                  {item.id === "cursor_star_trail"
-                    ? PENCIL_TRACE
-                    : LANTERN_TRACE}
-                </Text>
-              ) : null}
-
-              {showWhiteRabbitTrace &&
-              item.id === "plushie_bunny_white" ? (
-                <View
-                  style={{
-                    marginBottom: 12,
-                    borderWidth: 1,
-                    borderColor: "rgba(245,158,11,0.48)",
-                    borderRadius: 10,
-                    paddingHorizontal: 11,
-                    paddingVertical: 10,
-                    backgroundColor: tokens.isDark
-                      ? "rgba(120,53,15,0.16)"
-                      : "rgba(254,243,199,0.64)",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#B45309",
-                      fontSize: 10,
-                      lineHeight: 15,
-                      fontWeight: "900",
-                      letterSpacing: 0.8,
-                      fontFamily: Platform.select({
-                        ios: "Menlo",
-                        android: "monospace",
-                        default: "monospace",
-                      }),
-                    }}
-                  >
-                    [N.V.]
-                  </Text>
-                  <Text
-                    style={{
-                      color: tokens.isDark
-                        ? "#d6a447"
-                        : "#7c5200",
-                      fontSize: 12,
-                      lineHeight: 18,
-                      fontWeight: "700",
-                      marginTop: 4,
-                    }}
-                  >
-                    {RABBIT_LABEL}
-                  </Text>
-                </View>
-              ) : null}
+              </ShopClueTitle>
 
               {item.desc ? (
                 <View style={{ marginBottom: 10 }}>
@@ -1613,9 +1615,7 @@ function ItemDetailModal({
                       opacity: locked ? 0.85 : 1,
                     }}
                   >
-                    {item.id === "lantern_keychain"
-                      ? "A glowing lantern keychain for your Nova collection."
-                      : item.desc}
+                    {item.desc}
                   </Text>
                 </View>
               ) : null}
@@ -2471,11 +2471,6 @@ function ShopCatalog() {
     [dailyDeal]
   );
   const dailyDealOwned = !!dailyDealItem && isOwnedAny(dailyDealItem.id);
-
-  const ownsLegacyCursorSet =
-    isOwnedAny("cursor_glow") &&
-    isOwnedAny("cursor_orb") &&
-    isOwnedAny("cursor_star_trail");
 
   const [need, setNeed] = useState<number>(0);
   const [showInsufficient, setShowInsufficient] = useState(false);
@@ -4422,20 +4417,6 @@ function ShopCatalog() {
 
     const locked = isComingSoon(it) && !owned;
 
-    const displayDesc =
-      ownsLegacyCursorSet &&
-      it.id === "cursor_star_trail"
-        ? `${it.desc || ""} The first trail begins before the pointer moves.`
-        : it.desc;
-
-    const detailItemForDisplay =
-      displayDesc === it.desc
-        ? it
-        : {
-            ...it,
-            desc: displayDesc,
-          };
-
     return (
       <Card
         key={it.id}
@@ -4447,8 +4428,8 @@ function ShopCatalog() {
           <Pressable
             importantForAccessibility={comingLater ? "no-hide-descendants" : "auto"}
             accessibilityElementsHidden={comingLater}
-            onPress={() => onOpenDetail?.(detailItemForDisplay)}
-            onLongPress={() => onOpenDetail?.(detailItemForDisplay)}
+            onPress={() => onOpenDetail?.(it)}
+            onLongPress={() => onOpenDetail?.(it)}
             delayLongPress={180}
             style={{
               width: "100%",
@@ -4498,7 +4479,7 @@ function ShopCatalog() {
               : "View " + it.title + " details"
           }
           accessibilityHint={comingLater ? "Opens details" : undefined}
-          onPress={() => onOpenDetail?.(detailItemForDisplay)}
+          onPress={() => onOpenDetail?.(it)}
           style={{ minHeight: 32, justifyContent: "center" }}
         >
           <Text
@@ -4514,56 +4495,21 @@ function ShopCatalog() {
           </Text>
         </Pressable>
 
-        {displayDesc ? (
-          it.id === "lantern_keychain" ? (
-            <View
-              style={{
-                marginTop: 16,
-                paddingHorizontal: 8,
-              }}
-            >
-              <Text
-                style={{
-                  color: tokensLocal.text as any,
-                  fontSize: 12,
-                  lineHeight: 16,
-                  textAlign: "center",
-                  opacity: locked ? 0.8 : 1,
-                }}
-              >
-                {String(displayDesc).split("\n\n")[0]}
-              </Text>
-              <Text
-                style={{
-                  color: "#dc2626",
-                  fontSize: 12,
-                  lineHeight: 16,
-                  fontWeight: "800",
-                  textAlign: "center",
-                  marginTop: 8,
-                  opacity: locked ? 0.8 : 1,
-                }}
-                numberOfLines={4}
-              >
-                {String(displayDesc).split("\n\n").slice(1).join("\n\n")}
-              </Text>
-            </View>
-          ) : (
-            <Text
-              style={{
-                color: tokensLocal.text as any,
-                fontSize: 12,
-                lineHeight: 16,
-                textAlign: "center",
-                marginTop: 16,
-                paddingHorizontal: 8,
-                opacity: locked ? 0.8 : 1,
-              }}
-              numberOfLines={isAskPersonality ? 4 : 3}
-            >
-              {displayDesc}
-            </Text>
-          )
+        {it.desc ? (
+          <Text
+            style={{
+              color: tokensLocal.text as any,
+              fontSize: 12,
+              lineHeight: 16,
+              textAlign: "center",
+              marginTop: 16,
+              paddingHorizontal: 8,
+              opacity: locked ? 0.8 : 1,
+            }}
+            numberOfLines={isAskPersonality ? 4 : 3}
+          >
+            {it.desc}
+          </Text>
         ) : null}
 
         {choices.length > 0 ? (
