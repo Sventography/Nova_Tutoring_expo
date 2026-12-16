@@ -107,8 +107,6 @@ export function reconcilePin(local: PinRecord | null, remote: RemotePinView): { 
     if (local?.synced) return { record: null, upload: false };
     return { record: local, upload: !!local };
   }
-  if (local && Date.parse(local.updatedAt) > Date.parse(remote.record.updatedAt)) {
-    return { record: local, upload: true };
-  }
+  // Device clocks can be ahead. A stored account PIN always takes precedence.
   return { record: { ...remote.record, synced: true }, upload: false };
 }
