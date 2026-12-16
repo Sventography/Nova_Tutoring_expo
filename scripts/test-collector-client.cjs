@@ -129,7 +129,7 @@ function certificate({enabled = true, platform = 'web', browser = true,
     };
     if (name === 'react-native-safe-area-context') return {useSafeAreaInsets: () => ({top: 0})};
     if (name === '../_lib/screenChrome') return {topSafePadding: Math.max, BACK_TAP_TARGET: 44};
-    if (name === '../components/ClueChoice' || name === '../_lib/archiveArtifacts' || name === '../utils/argState') return {};
+    if (name === '../components/PaperFold') return {};
     if (name === '../context/UserContext') return {useUser: () => account};
     if (name === '../context/IslandDecorationContext') return {useIslandDecorations: () => ({
       getInventoryCount: () => 1,

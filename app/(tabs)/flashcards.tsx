@@ -1,3 +1,4 @@
+import { PaperFold } from "../components/PaperFold";
 // app/(tabs)/flashcards.tsx
 import React, { useCallback, useMemo, useState } from "react";
 import {
@@ -72,10 +73,12 @@ const TopicChip = React.memo(function TopicChip({
 
 const CardRow = React.memo(function CardRow({
   c,
+  position,
   saved,
   onSave,
 }: {
   c: Card;
+  position: number;
   saved: boolean;
   onSave: (card: Card) => void;
 }) {
@@ -123,6 +126,9 @@ const CardRow = React.memo(function CardRow({
           />
         </Pressable>
       </View>
+      {flip && position === 2 && <PaperFold id="card" />}
+      {flip && position === 0 && <PaperFold id="kitchen" />}
+      {flip && position === 2 && <PaperFold id="after" />}
     </View>
   );
 });
@@ -381,8 +387,9 @@ export default function Flashcards() {
         <FlatList
           data={cards}
           keyExtractor={(c, idx) => `${(c as any).id ?? c.front}-${idx}`}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <CardRow
+              position={index}
               c={item}
               saved={savedCardKeys.has(makeCardKey(item as any))}
               onSave={handleSaveCard}

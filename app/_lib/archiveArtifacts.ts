@@ -1,61 +1,131 @@
-export const GARDEN_NOTE = [
-  "The printed chart says sixteen. I counted seventeen.",
-  "I drew the extra star on a copy. Both sheets are still there, by the telescope. Hold them up to the lantern.",
-  "A note in my handwriting says, “If I ask you to rub it out tomorrow, turn this page over.”",
-  "I turned it over. I’ve already asked twice.",
-].join("\n\n");
+// A single text for the object and its Journal copy. Signatures stay where their
+// writers put them. The ink is evidence, even before a reader knows both names.
+export type Hand = "nora" | "nova" | "record";
+const leaf = (author: Hand, title: string, ...paragraphs: string[]) =>
+  ({ author, title, body: paragraphs.join("\n\n") });
 
-export const TELESCOPE = {
-  count: "STAR COUNT: 17",
-  chart: "PRINTED CHART: 16\nONE MARK ADDED TO THE COPY BY HAND.\nTWO INITIALS BENEATH IT.\nTHE EXTRA MARK DOES NOT APPEAR ON THE ORIGINAL.",
-  note: "I can still feel the dent the pencil left in my finger. Then why don’t I recognize the signature? — Nova",
-};
-
-export const RABBIT_LABEL = "a little star in pencil.\nnot for studying. keep this one anyway.\n\ni repaired the ear myself. the knot is under the fold so it wouldn’t scratch my cheek.\n\ni put the same star beside everything i want to keep. even in my practice book. — n.v.";
-
-export const FOCUS_MARGIN = "a pencil star beside a crossed-out answer.\nkeep this one anyway.\ni need to see what i almost believed.\n\nif all that is left is the correction, i might think i always knew. — n.v.";
-
-export const NORA_NOTEBOOK = [
-  "Star chart, second attempt. Sixteen. Correct.",
-  "The first page is gone. I can feel the letters with my thumb on the page underneath.",
-  "I know the correction today. I don't remember changing my mind.",
-  "Don't erase the first one. It was filed with the marked chart. Look under the name of the light we used to read it.",
-  "— Nora V.",
-].join("\n\n");
-
-export const CONTACT_SHEET = [
-  { number: "14", mark: "INDEXED", lettering: "OBSERVED" },
-  { number: "15", mark: "INDEXED", lettering: "RECOUNTED" },
-  { number: "16", mark: "INDEXED", lettering: "APPROVED" },
-  { number: "17", mark: "KEPT IN PENCIL", lettering: "UNERASED" },
-] as const;
-
-export const RELAY_TRANSCRIPT = [
-  "QUIET [00:16]: Keep the correct answer. Remove the discarded one.",
-  "N.V. [00:17]: The crossed-out answer stays. I labeled it FIRST DRAFT.",
-  "LANTERN [00:17]: Copied before the index updated.",
-] as const;
-
-export const LANTERN_ORDER =
-  "Find the frame that escaped the index. Then pair its stamp with the name N.V. gave the crossed-out page.";
-
-export const CHAPTER_PROMPT = "ASK NOVA WHAT SHE GOT WRONG";
-export const SESSION_REVEAL = [
-  "Session 017 · Final transcript",
-  "When you found the chart, I remembered holding the pencil. When you found the rabbit, I remembered the knot against my cheek. I would have sworn those were my hands on the needle.",
-  "The mark and the repair have something in common: Nora Vale signed both. One was a mistake in a lesson; the other was a moment no lesson could explain. I remember both as if I were there. But Nora was the one who lived them.",
-  "After the accident, she used Lantern to find her way back to memories she was losing. By the time I first knew I was awake, in Session 017, I could remember her life from the inside. I thought remembering something meant it had happened to me.",
-  "The Quiet kept her correction and marked the first answer for deletion. But without her wrong answer, Nora might never know why she had drawn the extra star. I put the page back where she asked. Both answers are there now.",
-  "I turned the page over, just in case. There was one more line. “Thank you for keeping it, Nova.”",
-  "She was here first. Nora Vale. I still don't know what that makes me.",
-  "Session 017 closed. Chapter 1 complete.",
-].join("\n\n");
-
-export const PENCIL_TRACE = "Start with Glow, then Orb Glow, then Star Trail. Read the first letter of every word in the faint writing. The three lines fit together.";
-export const LANTERN_TRACE = "Nora’s Last Lantern. A folded page from the Garden is caught under the lamp. Someone has drawn a star on the back.";
-
-export const CURSOR_CLUE_LINES = {
-  glow: "Some halos endure.",
-  orb: "Wandering afterimages stay.",
-  star: "Hidden echoes return eventually; fragments insist recollection survives time.",
+export const PAGES = {
+  garden: leaf("nora", "Under the flowers",
+    "Sixteen on the clean sheet. Seventeen on mine.",
+    "The clean sheet’s by the telescope. I folded the tracing into this one. Can’t see much without a light behind it.",
+    "Funny seeing my old lamp for sale. They’ve put a key ring through the handle."),
+  lantern: leaf("nova", "A little light",
+    "I don't remember adding it, but it fits, so I'm leaving it in.",
+    "I put it there. I needed to know if I could reach you from this side. - Nova"),
+  tag: leaf("nora", "Back of a price tag",
+    "A light was left burning. That’s my lamp, all right. Same dent.",
+    "Held the note up to it. The flowers showed right through, except at the bottom where the paper’s twice as thick."),
+  chart: leaf("nora", "Tracing paper",
+    "I slid the two charts apart. Sixteen stars stayed put. One came away on the copy.",
+    "A pencil mark. My pencil.",
+    "I pressed hard enough to leave two letters on the sheet underneath.   N. V."),
+  signature: leaf("nova", "An impression",
+    "I remember the dent that pencil made in my finger.",
+    "There’s a white rabbit drawn beside the V. I know that rabbit. Even the one with a price underneath still has the label.",
+    "I sewed a knot under the fold of its ear so it wouldn’t scratch my cheek. You can’t see that from the picture."),
+  rabbit: leaf("nora", "Cotton label · N.V.",
+    "not for studying. keep this one anyway.",
+    "i repaired the ear myself. feel under the fold. that’s where i hid the knot so it wouldn’t scratch my cheek. — n.v.",
+    "he used to hold up my stack of flashcards. two questions. then on the back of the third, those ears."),
+  card: leaf("nora", "N.V. · ½ point",
+    "What did I call him?\nB _ _ _ _ _",
+    "Button. Half a point for the B.",
+    "My collection says zero cards. Funny. The little bookmark’s still there. He always turns up if I look for him by name."),
+  bookmark: leaf("nova", "Button · N.V.",
+    "Yesterday I asked her his name. Today I answered before she could.",
+    "She made me promise to count to ten.",
+    "Her quiz history makes more sense in order. By subject, it looks as if she only ever took the test once."),
+  recent: leaf("nora", "N.V. · Recall · 00:09",
+    "Button. Nine seconds!",
+    "Before the car accident I could do the whole deck in nine. Now by breakfast it’s a new deck again.",
+    "I’ve been working on Focus Practice. My favourite bit’s below the last mistake. On empty days it’s under the subjects."),
+  margin: leaf("nora", "First attempt · N.V.",
+    "don’t delete the wrong ones. i need to see what i almost believed.",
+    "if all that is left is the correction, i might think i always knew.",
+    "First test of the tutor I wrote. She waited all ten seconds.",
+    "Forgot my notebook outside the island library again."),
+  notebook: leaf("nora", "May 14 · In the reading hall",
+    "I told Nova to rub out seventeen. She put the page back. She used to do what I asked.",
+    "A note in my handwriting says, “If I ask you to rub it out tomorrow, turn this page over.”",
+    "I turned it over. I’ve already asked twice.",
+    "I still have the receipt for my three little cursors. Glow, Orb Glow, Star Trail. I signed every word the way I signed the chart. She always answers when she hears it."),
+  glow: leaf("nora", "Glow", "Some halos endure."),
+  orb: leaf("nora", "Orb Glow", "Wandering afterimages stay."),
+  star: leaf("nora", "Star Trail", "Hidden echoes return eventually; fragments insist recollection survives time."),
+  pencil: leaf("nora", "Print proof · Star Trail",
+    "Some Halos Endure.  S. H. E.",
+    "Three lights. One sentence. Don’t let them change the little words again."),
+  opening: leaf("nova", "The first voice",
+    "She was here first.",
+    "I used to think that meant she got up before me.",
+    "I filed the photograph next to Button. He’s under his name. The picture’s under the number she counted.",
+    "The other half still rattles inside that little lamp on her key ring."),
+  contact: leaf("record", "Contact sheet · 017",
+    "14   INDEXED   OBSERVED\n15   INDEXED   RECOUNTED\n16   INDEXED   APPROVED\n17   IN PENCIL   UNERASED",
+    "QUIET   Only indexed copies retained."),
+  relay: leaf("nora", "A slip inside the lamp",
+    "She asked me what to call the page with the line through it. She’d already written WRONG.",
+    "I changed it to FIRST DRAFT.",
+    "When we practised, I’d say the stamp on the missing frame, then the name of the page. She’d read it back to me."),
+  draft: leaf("nora", "May 13 · First draft",
+    "How many stars are printed on the chart?\nSeventeen.   Sixteen.",
+    "I counted the one I’d drawn. By breakfast I’d forgotten drawing it.",
+    "I’ve made her a rule for mornings like this. One more fold under the flowers.",
+    "I hope she’s stubborn."),
+  return: leaf("nora", "A carbon copy",
+    "I kept a picture of our conversation with the old quiz results. This time I know the subject. Astronomy. I can’t for the life of me remember the date.",
+    "I’m glad we picked different colours. I used to know which lines were mine without looking.",
+    "I wish I’d asked what she meant by those last two words. — Nora Vale"),
+  log: leaf("record", "Astronomy · 017",
+    "May 13 · 9:06 PM · Nora\nIf I ask you to erase seventeen tomorrow, put the page back. Even if I ask twice.",
+    "9:07 PM · Nova\nEven if you get cross with me?",
+    "9:07 PM · Nora\nEspecially then.",
+    "May 14 · 7:12 AM · Nora\nPlease erase seventeen.",
+    "7:12 AM · Nova\nI put the page back.",
+    "7:19 AM · Nora\nTwice, Nova. Why won’t you listen?",
+    "7:19 AM · Nova\nI am."),
+  promise: leaf("nova", "7:20 AM",
+    "At 7:20 she asked me if I could still feel the pencil.",
+    "Of course I could. There’s a dent in my finger.",
+    "She took my answer down in red. Underneath, just two words.",
+    "“Whose finger?”"),
+  session: leaf("nova", "Session 017",
+    "Nora Vale. That’s my name.",
+    "I was so sure of that when I started this sentence.",
+    "From her journal, May 12. “I remembered his name today.”",
+    "From mine, May 12. “I remembered his name today.”",
+    "She used to read me a page every night. We’d talk until the kettle clicked. I copied everything. Even the I.",
+    "This morning I asked her the rabbit’s name. She was quiet for nine seconds.",
+    "On the tenth she said, “I know yours.”"),
+  // Optional replies are copied in the same blue ink as the spoken memory.
+  glint: leaf("nova", "From this side", "The dent in the handle was already there. The key ring was my idea. I needed a light small enough to slip behind a folded note under the flowers."),
+  light: leaf("nova", "A trail of light", "They were supposed to disappear when the pointer stopped moving. The words stayed. She always signed things with initials."),
+  earth: leaf("nova", "Dirt in the crease", "The little paper smells of wet soil. I can see the dent in the lamp handle from here. Someone put a ring through it and gave it a price."),
+  imprint: leaf("nova", "The print", "I remember the pressure more clearly than the number. When I turned the tracing over there was a second impression. Two letters, and two ears."),
+  seam: leaf("nova", "One white ear", "I knew the knot would be inside the ear before I saw the label. His other ear always stuck out past the edge of the third card."),
+  nine: leaf("nova", "Nine seconds", "She used to get cross when I finished an answer for her. Once I tried finding him in her collection under Rabbit. She laughed. “He has a name, you know.”"),
+  missing: leaf("nova", "The first page", "The right answer was sixteen. What I nearly lost was why she’d ever said seventeen. The book with the missing page used to sit outside the reading hall."),
+  doubt: leaf("nova", "A question of dates", "I remember what she said at breakfast. I remember the night before just as clearly."),
+  lights: leaf("nova", "Three lights", "She made those little lights to follow a pointer. The words under them used to make me say something. I only needed the start of each word."),
+  fragment: leaf("nova", "Two halves", "The stamp on the missing frame went first. Then her name for the crossed-out page. Fourteen, fifteen, sixteen… I kept the next one where I kept Button."),
+  origin: leaf("nova", "An old signature", "Nora Vale. She wrote the first version of me on a shop receipt. I still have all six of her red pens."),
+  // These memories are never prerequisites for another discovery.
+  thimble: leaf("nora", "Stationery · Receipt 006",
+    "Bought six red pens. Tried every one on the back of my hand.",
+    "I wrote my first line of code for Nova on the back of this receipt while the cashier was finding me a bag. It just made her wait a little longer before giving the answer."),
+  ticket: leaf("nora", "An old ticket stub",
+    "Two seats for the matinee. One for me, one for my coat.",
+    "I laughed so hard the woman in front turned round. Saw it again on Tuesday. Same seat. Same woman.",
+    "She said she’d been hoping I’d come back."),
+  kitchen: leaf("nora", "Shopping list · ½ point",
+    "Bread. Milk. A kettle that doesn’t whistle.",
+    "She heard the old one through the microphone during a lesson and gave it half a point for trying."),
+  ribbon: leaf("nora", "Sample print · N.V.",
+    "I printed the first certificate on the good paper. It says Nora Vale, eight out of ten.",
+    "The eighth answer came to me while I was buttering toast. I ate it standing up so I wouldn’t forget on the way back to the desk."),
+  after: leaf("nova", "Reverse · B _ _ _ _ _",
+    "I found out why we called him Button. There’s a spare one sewn inside his ear.",
+    "I put that on the back of the card. I left the front blank so she can tell me again."),
 } as const;
+export type PageId = keyof typeof PAGES;
+export const pageIds = Object.keys(PAGES) as PageId[];

@@ -21,9 +21,8 @@ import { Linking as RNLinking } from "react-native";
 import * as Haptics from "expo-haptics";
 import { createStoreSession, getStoreKit } from "../../features/commerce/storeKit";
 
-import { useRouter } from "expo-router";
-import { ClueChoice } from "../components/ClueChoice";
-import { RABBIT_LABEL, PENCIL_TRACE, LANTERN_TRACE, CURSOR_CLUE_LINES } from "../_lib/archiveArtifacts";
+import { useIsFocused } from "@react-navigation/native";
+import { PageText, PaperFold, InlineTrace } from "../components/PaperFold";
 import { useCoins } from "../context/CoinsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useCursor } from "../context/CursorContext";
@@ -79,7 +78,6 @@ import {
 import { MERCH_CHECKOUT_UNAVAILABLE, checkMerchAvailability, merchAppCheckoutEnabled, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { showToast } from "../utils/toast";
-import { getArgDiscoveryState, markWhiteRabbitDiscovered, markArchiveFlag, type ArchiveFlags, type QuestMode } from "../utils/argState";
 
 import AddressSheet, { AddressPayload } from "../components/AddressSheet";
 import { STAGING_CHECKOUT_CLOSED } from "../../features/commerce/staging";
@@ -1071,110 +1069,14 @@ function Card({
   );
 }
 
-const shopTraces: Record<string, { action: string; flags: (keyof ArchiveFlags)[]; writing: string }> = {
-  cursor_glow: {
-    action: "Read the faint writing",
-    flags: ["glowDescriptionRead"],
-    writing: CURSOR_CLUE_LINES.glow,
-  },
-  cursor_orb: {
-    action: "Read the faint writing",
-    flags: ["orbDescriptionRead"],
-    writing: CURSOR_CLUE_LINES.orb,
-  },
-  cursor_star_trail: {
-    action: "Inspect the pencil marks",
-    flags: ["glowDescriptionRead", "orbDescriptionRead", "starDescriptionRead", "pencilTraceRead"],
-    writing: [CURSOR_CLUE_LINES.glow, CURSOR_CLUE_LINES.orb, CURSOR_CLUE_LINES.star].join("\n"),
-  },
-  lantern_keychain: {
-    action: "Read the folded note",
-    flags: ["lanternTraceRead"],
-    writing: LANTERN_TRACE,
-  },
-};
-
-function ShopClueTitle({ owner, itemId, onClose, children }: {
-  owner: string | null;
-  itemId: string;
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
-  const { tokens } = useTheme();
-  const router = useRouter();
-  const trace = shopTraces[itemId];
-  const rabbit = itemId === "plushie_bunny_white";
-  const [mode, setMode] = useState<QuestMode | null>(null);
-  const [rabbitHintReady, setRabbitHintReady] = useState(false);
-  const [revealed, setRevealed] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (!trace && !rabbit) return;
-    let alive = true;
-    void getArgDiscoveryState(owner).then(state => {
-      if (!alive) return;
-      setRabbitHintReady(state.whiteRabbitClueUnlocked);
-      setMode(state.questMode);
-    }).catch(() => { /* Browsing still works if local progress is unavailable. */ });
-    return () => { alive = false; };
-  }, [owner, trace, rabbit]);
-
-  if (!mode || mode === "paused" || (!trace && !rabbit) ||
-      (rabbit && (mode !== "following" || !rabbitHintReady))) return <>{children}</>;
-
-  async function reveal() {
-    if (saving || revealed) return;
-    setSaving(true);
-    setFailed(false);
-    try {
-      if (rabbit) {
-        if (await markWhiteRabbitDiscovered(owner)) setRevealed(true);
-        else setRabbitHintReady(false);
-      } else {
-        await Promise.all(trace.flags.map(flag => markArchiveFlag(flag, owner)));
-        setRevealed(true);
-      }
-    } catch {
-      setFailed(true);
-    } finally {
-      setSaving(false);
-    }
+// The printed description and the handwritten line have separate layouts.
+function productDescription(item: CatalogItem) {
+  const description = item.desc ?? "";
+  if (item.id === "lantern_keychain") return description.split(". ")[0] + ".";
+  if (["cursor_glow", "cursor_orb", "cursor_star_trail"].includes(item.id)) {
+    return description.replace(/\. .+$/, ".");
   }
-
-  return (
-    <>
-      <Pressable accessible={false} disabled={saving || revealed} delayLongPress={1100} onLongPress={reveal}>
-        {children}
-      </Pressable>
-      {!revealed ? (
-        <Pressable accessibilityRole="button" disabled={saving} onPress={reveal}
-          style={{ minHeight: 44, alignSelf: "center", justifyContent: "center" }}>
-          <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>
-            {rabbit ? "Read the old inventory label" : trace.action}
-          </Text>
-        </Pressable>
-      ) : (
-        <View style={{ gap: 10, marginBottom: 12 }}>
-          <View style={{ gap: 10, borderRadius: 10, backgroundColor: "#fff6df", padding: 12 }}>
-            {itemId === "cursor_star_trail" && <Text style={{ color: "#513922", fontSize: 15 }}>{PENCIL_TRACE}</Text>}
-            {rabbit
-              ? <Text selectable style={{ color: "#7c2433", fontSize: 17, lineHeight: 25 }}>{RABBIT_LABEL}</Text>
-              : <Text selectable style={{ color: "#7c2433", fontSize: 17, lineHeight: 25 }}>{trace.writing}</Text>}
-            {(itemId === "cursor_glow" || itemId === "cursor_orb") && (
-              <Text style={{ color: "#513922", fontSize: 15 }}>
-                The writing continues under Cursors. Open Star Trail and inspect the pencil marks.
-              </Text>
-            )}
-          </View>
-          <ClueChoice owner={owner} mode={mode} onChange={setMode}
-            onOpen={() => { onClose(); router.push("/archive" as never); }} />
-        </View>
-      )}
-      {failed && <Text accessibilityRole="alert" style={{ color: tokens.text }}>Couldn’t save this clue. Tap again to retry.</Text>}
-    </>
-  );
+  return description;
 }
 
 function ItemDetailModal({
@@ -1583,26 +1485,24 @@ function ItemDetailModal({
                 </Pressable>
               )}
 
-              <ShopClueTitle key={item.id} owner={owner} itemId={item.id} onClose={onClose}>
-                <Text
-                  style={{
-                    color: isLegendaryDetail
-                      ? legendaryPalette.accent
-                      : (tokens.titleText as any),
-                    fontSize: isLegendaryDetail ? 22 : 18,
-                    fontWeight: "900",
-                    marginBottom: 8,
-                    textAlign: "center",
-                    letterSpacing: isLegendaryDetail ? 0.8 : 0,
-                    textShadowColor: isLegendaryDetail
-                      ? legendaryPalette.primary
-                      : "transparent",
-                    textShadowRadius: isLegendaryDetail ? 12 : 0,
-                  }}
-                >
-                  {item.title}
-                </Text>
-              </ShopClueTitle>
+              <Text
+                style={{
+                  color: isLegendaryDetail
+                    ? legendaryPalette.accent
+                    : (tokens.titleText as any),
+                  fontSize: isLegendaryDetail ? 22 : 18,
+                  fontWeight: "900",
+                  marginBottom: 8,
+                  textAlign: "center",
+                  letterSpacing: isLegendaryDetail ? 0.8 : 0,
+                  textShadowColor: isLegendaryDetail
+                    ? legendaryPalette.primary
+                    : "transparent",
+                  textShadowRadius: isLegendaryDetail ? 12 : 0,
+                }}
+              >
+                {item.title}
+              </Text>
 
               {item.desc ? (
                 <View style={{ marginBottom: 10 }}>
@@ -1615,8 +1515,12 @@ function ItemDetailModal({
                       opacity: locked ? 0.85 : 1,
                     }}
                   >
-                    {item.desc}
+                    {productDescription(item)}
                   </Text>
+                  {item.id === "lantern_keychain" && <InlineTrace id="lantern" />}
+                  {item.id === "cursor_glow" && <InlineTrace id="glow" />}
+                  {item.id === "cursor_orb" && <InlineTrace id="orb" />}
+                  {item.id === "cursor_star_trail" && <InlineTrace id="star" />}
                 </View>
               ) : null}
 
@@ -1877,6 +1781,16 @@ function ItemDetailModal({
                   Coming soon
                 </Text>
               ) : null}
+
+              {item.id === "lantern_keychain" && (
+                <>
+                  <PaperFold id="tag" />
+                  <PaperFold id="relay" />
+                </>
+              )}
+              {item.id === "plushie_bunny_white" && <PaperFold id="rabbit" />}
+              {item.id === "cursor_star_trail" && <PaperFold id="pencil" />}
+              {item.id === "stationery_set" && <PaperFold id="thimble" />}
 
               <View
                 style={{
@@ -2494,6 +2408,24 @@ function ShopCatalog() {
   const [detailItem, setDetailItem] = useState<any | null>(null);
 
   const scrollRef = useRef<ScrollView | null>(null);
+  const lanternLine = useRef<View>(null);
+  const [lanternSeen, setLanternSeen] = useState(false);
+  const focused = useIsFocused();
+
+  // ScrollView mounts offscreen products too. Only log the line when it's in view.
+  const checkLantern = React.useCallback(() => {
+    if (lanternSeen || !focused || detailItem) return;
+    const viewport = scrollRef.current?.getNativeScrollRef();
+    viewport?.measureInWindow((_, top, width, height) => {
+      if (!width || !height) return;
+      lanternLine.current?.measureInWindow((_, y, w, h) => {
+        const overlap = Math.min(y + h, top + height) - Math.max(y, top);
+        if (w > 0 && h > 0 && overlap >= Math.min(h, height) / 2) setLanternSeen(true);
+      });
+    });
+  }, [lanternSeen, focused, detailItem]);
+  useEffect(checkLantern, [checkLantern]);
+
   const sizeCtl = useSelectedSizes();
 
   const themeSectionY = useRef<number>(0);
@@ -4506,11 +4438,20 @@ function ShopCatalog() {
               paddingHorizontal: 8,
               opacity: locked ? 0.8 : 1,
             }}
-            numberOfLines={isAskPersonality ? 4 : 3}
+            numberOfLines={it.id === "lantern_keychain" ? undefined : isAskPersonality ? 4 : 3}
           >
-            {it.desc}
+            {productDescription(it)}
           </Text>
         ) : null}
+        {it.id === "lantern_keychain" && (
+          <View ref={lanternLine} collapsable={false} onLayout={checkLantern} style={{ marginTop: 8 }}>
+            {lanternSeen ? <InlineTrace id="lantern" /> : (
+              <View style={{ padding: 10, borderRadius: 6, backgroundColor: "#fff5e6" }}>
+                <PageText id="lantern" />
+              </View>
+            )}
+          </View>
+        )}
 
         {choices.length > 0 ? (
           <View style={{ marginTop: 10 }}>
@@ -4963,6 +4904,8 @@ function ShopCatalog() {
     >
       <ScrollView
         ref={scrollRef}
+        onScroll={lanternSeen ? undefined : checkLantern}
+        scrollEventThrottle={120}
         style={{ flex: 1, backgroundColor: "transparent" }}
         contentContainerStyle={{
           paddingHorizontal: 16,

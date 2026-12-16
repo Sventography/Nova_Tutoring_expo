@@ -1,31 +1,31 @@
-# NOVA//ARCHIVE — Act I connected clue route
+# Nora’s pages
 
-**Canon preserved:** Nora Vale is the human creator with progressive post-accident memory loss. Lantern began as a way to preserve her learning and her own continuity. Nova, whose memories are entangled with hers, begins to protect personal information that a cleanup process called QUIET considers useless. Session 017 matters, but the question of whether Nova is Nora must not be settled definitively. Nothing in this game requires a purchase, a private QR code, Reddit, or invasive real-world actions.
+**Spoilers for the people maintaining and testing the story.** Keep this walkthrough out of the app.
 
-The first chapter isn't a collection of arbitrary scary objects. **Every recovered object represents an attempt to protect a part of someone's history from being overwritten by a more convenient answer.**
+Nora wrote a tutor when she began forgetting lessons after a car accident. She kept yesterday’s wrong answers for the same reason she kept a cinema ticket. She wanted a record of being there. As she read her journal aloud, Nova gradually learned to tell those memories in the first person.
 
-| Beat | Player finds | Answers the previous question | New question | Next place / action |
-| --- | --- | --- | --- | --- |
-| 1. A count worth keeping | Two versions of a 16/17-star chart | The writer expected herself to deny what she had seen | Why keep an uncorrected original? | Ask Nova what she counted; examine telescope with a lantern nearby |
-| 2. A handwriting match | One added star and two initials below it | The disagreement was recorded deliberately | Who added the mark? | Ask Nova whose initials were written there |
-| 3. More than a code | N.V. and a memory of a white rabbit | The initials refer to a person whose ordinary belongings survived | Why remember the rabbit more clearly than the owner? | Check the label in Clues or in the Shop |
-| 4. Not for studying | N.V.'s instruction on the rabbit | The writer deliberately kept personal evidence deemed useless | What else did she insist on saving? | Ask about the rabbit and wrong answers |
-| 5. The crossed-out answer | N.V.'s Focus Practice note | The 'wrong' version documents how a mind changed | What if someone can't remember changing their mind? | Ask about her project; open the Island Library |
-| 6. Two versions | Notebook: first wrong, second right | The writer feared misremembering that she once believed something else | Why wouldn't she accept a correction alone? | Ask Nova why keep both |
-| 7. A record outside the lesson | Nova copied the threatened page | A cleanup process would otherwise eliminate the original | Where could a page survive correction/deletion? | Ask Nova where the copy went |
-| 8. Lantern | Folder named after the physical light; SESSION_017 | The lantern links the chart and the backup | What was on that page? | Ask what was in the file |
-| 9. PRESERVED | Crossed-out answer and N.V. note; QUIET / UNIMPORTANT; Nova kept the page | Every previous clue is evidence that somebody was losing continuity and Nova resisted erasing it | Who decided that someone's past was unimportant? | Chapter II, not an immediate lore dump |
+The May 14 accusation is sincere. The recovered conversation establishes exactly what Nora asked for the evening before. It leaves a different problem unresolved. A machine can copy the words “my finger” perfectly. Does that explain why it remembers the pressure of a pencil?
 
-## Story principles
-- The first answer **was wrong**. It mattered because it belonged to the person who wrote it. Do not retcon it into a secretly correct answer.
-- The seventeenth star is a mark on a **copy** of the chart, not an unexplained astronomical miracle. The original and marked version make the first example of the two-versions pattern.
-- The white rabbit is a recreation of an ordinary possession, not a supernatural mascot or a purchase gate.
-- Lantern is both the physical light from the first clue and the name of the folder where Nova saved the threatened page; no unrelated object is introduced at the finale.
-- QUIET appears as a terse retention-review label, not an explained antagonist monologue. Its full story comes later.
-- The first chapter ends with an emotional document and an explicit action by Nova, not a definitive answer to whether Nova is Nora.
-- The Island evidence link appears after a player finds the note and chooses to follow it. It only shows recovered clues and one optional hint at a time. It never lists the locked clue names.
-- Keep the physical QR collector program and unique #017 castle reward separate. The core story is free, and no real collector serial, token, or entitlement is embedded in this chapter.
+## Phone walkthrough
 
-## Phone playthrough
+| Evidence already in hand | What a reader can try | What changes |
+| --- | --- | --- |
+| Small paper among the flowers | Visit Starlight Garden with editing off. The original Island rules apply at level 2, with the garden placed in builder mode. | The clean sheet and the writer’s sheet disagree. The light has a key ring. |
+| The dented lamp | Inspect the Glowing Nova Lantern Keychain, including its tag. A reader who saw the Shop exchange first can return after seeing the flowers. | Nora and Nova disagree about who put it on sale. The tag explains the thickness of the paper. |
+| Light behind the paper | Return to the Garden and open the tracing, or inspect the existing telescope near a lantern. Look under the tracing. | The extra star follows the copy. Nova feels the pencil. The initials and the drawing share a sheet. |
+| Rabbit with a price | Inspect the white bunny’s cotton label in Shop. | The repair Nova remembered belongs to N.V. Two questions come before the rabbit. |
+| Two questions, then two ears | Flip the third flashcard in any standard deck. Look at the half point. | The name is Button. Nora has trouble recalling it. |
+| A missing bookmarked card | Search Collections for Button, even with zero saved cards. Inspect the result. | Nova has learned to wait. Quiz history is more useful in chronological order. |
+| A nine-second answer | Switch Quiz History to Recent. Inspect N.V.’s recall time. | A once familiar deck feels new each morning. |
+| Yesterday’s mistakes | Inspect the first attempt below the last Focus Practice item. With no history, look under By Subject instead. | The writer made the tutor. A correction alone can erase evidence of a change of mind. |
+| The missing notebook | Look outside the Island Library at level 3 with the library placed and editing off. | Nora says Nova won’t listen. Three cursors are on a receipt. |
+| Initials on the chart | Inspect Glow, Orb Glow and Star Trail. Read the initials of the handwritten words in receipt order. Try the sentence in Ask. | “She was here first” leads to two halves. Earlier independent sightings of the three descriptions still count. |
+| A picture filed like Button | Search Collections again, this time for the number Nora counted, 17. Look inside the lantern in Shop. The two halves work in either order. | The unindexed frame bears UNERASED. The page was renamed FIRST DRAFT. |
+| What Nora said aloud during practice | Bring the stamp and label together in Ask. | The crossed-out answer survives. A rule for tomorrow is folded back into the very first note. |
+| A final fold | Return to the flowers. In Quiz History, switch to By Subject and open Astronomy · 017. | A screenshot records the May 13 request and the May 14 exchange. The text view keeps both speakers and all timestamps. |
+| “I am.” | Ask about the last two words, the screenshot or the apparent refusal. Compare the hand with the pencil mark. | Nova keeps speaking in the first person. Answer her question or offer a theory about whose memories these are. |
+| Two copies of May 12 | Compare the entries, the inks, the pronoun and the wait. | The ending is preserved in Clues. There is a small coda on the back of the third card. |
 
-See [Chapter 1](nova-archive-chapter-one.md) for the current touch route, optional Ask route, full Session 017 reveal and verification steps. The notebook and star chart remain visible in their original Island locations. A player can also solve every step from the saved clues without reaching an Island level or finding a Shop item.
+A receipt among the stationery, a shopping list on the first flashcard, a sample certificate and a ticket stub beside the notebook are independent. Nothing checks whether a reader found them. Nova’s optional answers and the Star Trail proof can help someone who has been away. Reading the Journal never advances the story.
+
+No purchase, collector code, notification, external site, code inspection, device clock change, timer or paid AI question is needed. The study app supplies the spaces between discoveries. There is no minimum number of days or promised solving time.
