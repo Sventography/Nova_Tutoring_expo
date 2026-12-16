@@ -1,11 +1,11 @@
 // app/components/FxOverlay.tsx
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
+import { useDecorativeMotion } from "../../features/immersive/useDecorativeMotion";
 import {
   View,
   StyleSheet,
   Animated,
-  AppState,
   Easing,
   useWindowDimensions,
   Platform,
@@ -101,17 +101,7 @@ export default function FxOverlay() {
   const { enabled } = useFx();
   const pathname = usePathname();
   const dims = useWindowDimensions();
-  const [foreground, setForeground] = useState(() => {
-    const state = AppState.currentState;
-    return state !== "background" && state !== "inactive";
-  });
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      setForeground(state !== "background" && state !== "inactive");
-    });
-    return () => subscription.remove();
-  }, []);
+  const { paused, reduced } = useDecorativeMotion();
 
   const themeCtx = useThemeSafe
     ? (() => {
@@ -357,7 +347,7 @@ export default function FxOverlay() {
    * It is intentionally independent from the equipped shop theme and from
    * the normal in-app FX toggle.
    */
-  if (!foreground) {
+  if (paused || reduced) {
     return null;
   }
 

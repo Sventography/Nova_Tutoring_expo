@@ -1,4 +1,4 @@
-export type CrashKind = "fatal" | "js" | "render" | "rejection";
+export type CrashKind = "fatal" | "js" | "render" | "rejection" | "memory";
 
 export type CrashRecord = {
   at: string;
@@ -51,28 +51,89 @@ export function appendCrash(prior: unknown, record: CrashRecord, max = MAX_RECOR
   return [record, ...list].slice(0, max);
 }
 
-let writing = false;
+const incidentNames = {
+  js: "JavaScript", fatal: "Fatal JavaScript", rejection: "Promise rejection",
+  render: "Screen render", memory: "iOS memory warning",
+};
+
+// Never put a learner's error message or raw stack on a shared screen.
+// Older builds used this same storage key, so filter on read as well as write.
+function category(message: string): string {
+  if (/maximum update depth|too many re-renders|render loop/i.test(message)) return "Render loop";
+  if (/webgl|glview|context lost|graphics/i.test(message)) return "Graphics";
+  if (/out of memory|allocation failed|memory pressure/i.test(message)) return "Memory pressure";
+  if (/call stack|recursion/i.test(message)) return "Recursion";
+  if (/microphone|recording|audio/i.test(message)) return "Audio";
+  if (/timeout|timed out|network/i.test(message)) return "Network";
+  if (/cannot read|is not a function|type error/i.test(message)) return "Type error";
+  return "Unclassified";
+}
+
+function safeRecord(record: CrashRecord): CrashRecord | null {
+  if (!isRecord(record) || !Object.prototype.hasOwnProperty.call(incidentNames, record.kind) ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(record.at) ||
+      !Number.isFinite(Date.parse(record.at))) return null;
+  // Keep only bundle line/column pairs. A URL, query string, file path,
+  // function name or device identifier cannot pass through this format.
+  const positions = record.stack.slice(0, 1200).match(/(?:main\.jsbundle|index\.bundle|bundle):\d{1,8}:\d{1,9}\b/g);
+  const stack = (positions ?? []).slice(0, 3).map(p => p.replace(/^[^:]+/, "bundle")).join(" ");
+  return { kind: record.kind, at: record.at, message: category(record.message.slice(0, 300)), stack };
+}
+
+function parseLog(raw: string | null): CrashRecord[] {
+  try {
+    const rows = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(rows)) return [];
+    return rows.slice(0, MAX_RECORDS).map(safeRecord).filter((r): r is CrashRecord => !!r);
+  } catch { return []; }
+}
+
+export async function deviceDiagnostics(store: Store) {
+  try {
+    const records = parseLog(await store.getItem(CRASH_LOG_KEY));
+    if (!records.length) return "No recent app errors or memory warnings were recorded on this device. A sudden iOS shutdown may leave no app record.";
+    return records.slice(0, 4).map(r =>
+      r.at.slice(0, 16).replace("T", " ") + " UTC · " + incidentNames[r.kind] +
+      (r.kind === "memory" ? "" : " · " + r.message) + (r.stack ? "\n" + r.stack : "")
+    ).join("\n\n") + "\n\nA memory warning alone does not mean the app crashed. Nothing was sent.";
+  } catch { return "Device diagnostics could not be read."; }
+}
+
+let writes = Promise.resolve();
+let pending = 0;
 let installed = false;
 
 export async function recordCrash(error: unknown, kind: CrashKind, store: Store, at = new Date().toISOString()) {
-  if (writing) return;
-  writing = true;
+  if (pending >= MAX_RECORDS) return;
   try {
-    const raw = await store.getItem(CRASH_LOG_KEY);
-    let prior: unknown = [];
-    try { prior = raw ? JSON.parse(raw) : []; } catch { prior = []; }
-    await store.setItem(CRASH_LOG_KEY, JSON.stringify(appendCrash(prior, crashRecord(error, kind, at))));
-  } catch {
-    // The recorder must not become a second crash.
-  } finally {
-    writing = false;
-  }
+    const record = safeRecord(crashRecord(error, kind, at));
+    if (!record) return;
+    pending++;
+    // Preserve exceptions that arrive while an earlier warning is being saved.
+    writes = writes.then(async () => {
+      const prior = parseLog(await store.getItem(CRASH_LOG_KEY));
+      await store.setItem(CRASH_LOG_KEY, JSON.stringify(appendCrash(prior, record)));
+    }).catch(() => {}).finally(() => { pending--; });
+    await writes;
+  } catch { /* Reporting must never turn into a second error. */ }
 }
 
 export function installCrashReporting(store?: Store) {
   if (installed) return;
   installed = true;
   const storage: Store = store ?? require("@react-native-async-storage/async-storage").default;
+  try {
+    const { AppState, Platform } = require("react-native");
+    if (Platform.OS === "ios") {
+      let lastWarning = -Infinity;
+      AppState.addEventListener("memoryWarning", () => {
+        const now = Date.now();
+        if (now - lastWarning < 60_000) return;
+        lastWarning = now;
+        void recordCrash("Memory pressure", "memory", storage);
+      });
+    }
+  } catch { /* No native hooks in the test runner. */ }
   const utils = (globalThis as { ErrorUtils?: { getGlobalHandler?: () => (error: unknown, fatal?: boolean) => void; setGlobalHandler?: (handler: (error: unknown, fatal?: boolean) => void) => void } }).ErrorUtils;
   if (utils?.getGlobalHandler && utils?.setGlobalHandler) {
     const previous = utils.getGlobalHandler();

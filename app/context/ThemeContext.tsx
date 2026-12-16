@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -516,6 +517,8 @@ export function ThemeProvider({
       ? purchaseContext.purchasesReady
       : true;
 
+  // An older storage read must not undo a selection during a purchases refresh.
+  const selectionRevision = useRef(0);
   const [themeId, setThemeId] =
     useState<ProviderThemeId>(
       DEFAULT_THEME
@@ -572,6 +575,7 @@ export function ThemeProvider({
     }
 
     let alive = true;
+    const revision = selectionRevision.current;
 
     void (async () => {
       try {
@@ -591,7 +595,7 @@ export function ThemeProvider({
         const next =
           ensureOwned(canonical);
 
-        if (!alive) return;
+        if (!alive || revision !== selectionRevision.current) return;
 
         /*
          * Do not rewrite storage during hydration.
@@ -608,7 +612,7 @@ export function ThemeProvider({
           error
         );
 
-        if (alive) {
+        if (alive && revision === selectionRevision.current) {
           setThemeId(DEFAULT_THEME);
         }
       }
@@ -635,6 +639,7 @@ export function ThemeProvider({
           canonId(id)
         );
 
+      selectionRevision.current += 1;
       setThemeId(safe);
 
       const key =

@@ -95,7 +95,7 @@ function Settings({owner, lesson}: {owner:string|null; lesson?:string}) {
           {districts[id].lessons.map(lesson=>button(DISCOVERIES.find(d=>d.id===lesson)!.title,()=>router.push({pathname:"/discover",params:{districtLesson:lesson}} as never)))}
           {districts[id].adventure && button("Enter "+districts[id].name+" adventure",()=>router.push({pathname:"/discover",params:{districtAdventure:districts[id].adventure}} as never))}
           {id==="music" && button(sound?"Close sound bench":"Open sound bench",()=>setSound(v=>!v))}
-          {id==="music" && sound && <HarmonyPlayback notes={[0,4,7]}/>}
+          {id==="music" && sound && <HarmonyPlayback />}
         </View>)}
         {selected.some(id=>["music","art","space"].includes(id)) && <SceneBoundary color={tokens.text}><Garden interests={selected} level={level}/></SceneBoundary>}
       </>}

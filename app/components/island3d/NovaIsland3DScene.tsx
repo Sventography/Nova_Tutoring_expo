@@ -9,7 +9,6 @@ import React, {
   useState,
 } from "react";
 import {
-  AppState,
   PanResponder,
   Platform,
   Pressable,
@@ -28,6 +27,7 @@ import {
   useFrame,
   useThree,
 } from "../../../components/islandFiber";
+import { useIslandCanvasLifecycle } from "../../../features/adaptiveIsland/useIslandCanvasLifecycle";
 import ShoreClearance from "../../../features/adaptiveIsland/ShoreClearance";
 import DistrictShore from "../../../features/adaptiveIsland/DistrictShore";
 import {districts,DISTRICT_SHORE_X,stageAt,stageNames} from "../../../features/adaptiveIsland/districts";
@@ -13175,12 +13175,6 @@ function IslandWorld({
           }
         />
 
-        <LearningEnergyBurst
-          triggerToken={
-            learningPulseToken
-          }
-        />
-
         <LegendarySatelliteIslands
           friendshipPoints={friendshipPoints}
           reduceMotion={reduceResidentMotion}
@@ -13374,41 +13368,7 @@ export default function NovaIsland3DScene({
   } = useIslandKeepsakes();
 
   const focused = useIsFocused();
-  const [foreground, setForeground] = useState(() => AppState.currentState === "active");
-  const sceneActive = focused && foreground;
-  const [glMounted, setGlMounted] = useState(focused);
-  const [glStopping, setGlStopping] = useState(false);
-  const glCancelled = useRef(!focused);
-  // The blur render sets this before effects, so a frame already queued
-  // skips endFrameEXP instead of touching a view that is about to go away.
-  glCancelled.current = !focused || glStopping || !glMounted;
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", state => setForeground(state === "active"));
-    setForeground(AppState.currentState === "active");
-    return () => subscription?.remove();
-  }, []);
-
-  useEffect(() => {
-    if (focused) {
-      if (glStopping) {
-        setGlStopping(false);
-        return;
-      }
-      if (glMounted) return;
-      const timer = setTimeout(() => setGlMounted(true), 250);
-      return () => clearTimeout(timer);
-    }
-    if (!glMounted) return;
-    if (!glStopping) {
-      setGlStopping(true);
-      return;
-    }
-    const timer = setTimeout(() => {
-      setGlMounted(false);
-      setGlStopping(false);
-    }, 48);
-    return () => clearTimeout(timer);
-  }, [focused, glMounted, glStopping]);
+  const { glMounted, sceneActive } = useIslandCanvasLifecycle(focused);
 
   const [now, setNow] =
     useState(
@@ -13827,7 +13787,7 @@ export default function NovaIsland3DScene({
     clearWalkStick(control);
     control.moving = false;
     resetWalkKnobRef.current();
-    control.activity = control.mode === "off" ? "ambient" : "idle";
+    control.activity = "idle";
   }, [sceneActive]);
 
   const wasAtShore=useRef(false);
@@ -14083,13 +14043,18 @@ const selectLegendary =
   );
 
   useEffect(() => {
-    if (focused) return;
+    if (sceneActive) return;
     if (builderMoveFrameRef.current !== null) {
       cancelAnimationFrame(builderMoveFrameRef.current);
       builderMoveFrameRef.current = null;
     }
     pendingBuilderMoveRef.current = null;
-  }, [focused]);
+    builderDragRef.current = null;
+    twoFingerGestureRef.current = null;
+    clearDecorationDrag();
+    clearKeepsakeDrag();
+    setInteractionActive(false);
+  }, [sceneActive, clearDecorationDrag, clearKeepsakeDrag, setInteractionActive]);
 
   const startBuilderDrag =
     useCallback(
@@ -14592,28 +14557,13 @@ const selectLegendary =
       />
 
       {/*
-        * Drop the GL view when this screen is covered or the tab is left.
-        * Pausing the frame loop is not enough: the context stays allocated
-        * and phones run out of GPU memory. Stop frames first, then remove
-        * the view, and wait before creating another one.
-        * Backgrounding keeps the view so returning does not rebuild the island.
+        * Pause frames before releasing an obscured or backgrounded GL view.
+        * The native Canvas owns a separate cancellation guard per mount.
         */}
       {glMounted ? (
       <Canvas
-        releasing={!focused || glStopping}
-        onCreated={(state) => {
-          const renderer = state.gl as {
-            getContext?: () => { endFrameEXP?: () => void };
-          };
-          const context = renderer.getContext?.();
-          const endFrame = context?.endFrameEXP;
-          if (!context || typeof endFrame !== "function") return;
-          context.endFrameEXP = () => {
-            if (glCancelled.current) return;
-            endFrame.call(context);
-          };
-        }}
-        frameloop={sceneActive && !glStopping ? "demand" : "never"}
+        releasing={!sceneActive}
+        frameloop={sceneActive ? "demand" : "never"}
         onPointerMissed={() => {
           if (builderEditing) {
             selectMilestone(
@@ -14645,7 +14595,7 @@ const selectLegendary =
           ],
         }}
       >
-        {sceneActive && !glStopping && (
+        {sceneActive && (
           <IslandFrameDriver
             controlRef={walkRef}
             samplesRef={frameSamplesRef}

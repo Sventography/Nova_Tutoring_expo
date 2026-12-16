@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef } from "react";
+import { useDecorativeMotion } from "../../features/immersive/useDecorativeMotion";
 import {
-  AccessibilityInfo,
   Image,
-  Platform,
   StyleSheet,
   View,
   type ImageSourcePropType,
@@ -38,40 +37,6 @@ type CompanionPresenceProps = {
 
 const SWEEP_EASING = Easing.inOut(Easing.cubic);
 
-function usePrefersReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    if (Platform.OS === "web" && typeof matchMedia === "function") {
-      const query = matchMedia("(prefers-reduced-motion: reduce)");
-      const apply = () => setReduced(query.matches);
-      apply();
-      query.addEventListener?.("change", apply);
-      return () => {
-        live = false;
-        query.removeEventListener?.("change", apply);
-      };
-    }
-
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((value) => {
-        if (live) setReduced(!!value);
-      })
-      .catch(() => {});
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceMotionChanged",
-      (value) => setReduced(!!value)
-    );
-    return () => {
-      live = false;
-      subscription.remove();
-    };
-  }, []);
-
-  return reduced;
-}
-
 /**
  * The floating companion's body: the full illustration, a ground shadow,
  * a slow breath, and a small reaction. Legendary companions add a still
@@ -86,7 +51,9 @@ export default function CompanionPresence({
   motion = "idle",
   motionToken = 0,
 }: CompanionPresenceProps) {
-  const reduced = usePrefersReducedMotion();
+  const { paused, reduced: prefersStill } = useDecorativeMotion();
+  const reduced = paused || prefersStill;
+  const lastCue = useRef(0);
   const art = stageArtForCompanion(companionId);
   const source = art?.source ?? image ?? null;
   const legendaryLook =
@@ -169,14 +136,21 @@ export default function CompanionPresence({
       false
     );
     return () => cancelAnimation(sweep);
-  }, [isLegendary, motionToken, reduced, sweep]);
+  }, [companionId, isLegendary, reduced, sweep]);
 
   useEffect(() => {
-    if (!motionToken) return;
     cancelAnimation(hop);
     cancelAnimation(lean);
     cancelAnimation(expression);
 
+    const fresh = !!motionToken && motionToken !== lastCue.current;
+    lastCue.current = motionToken;
+    if (paused || !fresh) {
+      expression.value = 0;
+      hop.value = 0;
+      lean.value = 0;
+      return;
+    }
     const showExpression = motion !== "idle";
     expression.value = showExpression
       ? withSequence(
@@ -223,7 +197,7 @@ export default function CompanionPresence({
       cancelAnimation(lean);
       cancelAnimation(expression);
     };
-  }, [expression, hop, lean, motion, motionToken, reduced]);
+  }, [companionId, expression, hop, lean, motion, motionToken, paused, reduced]);
 
   useEffect(() => {
     return () => {
