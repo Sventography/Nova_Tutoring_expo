@@ -1,12 +1,14 @@
+import { MountainLayers } from "./DiscoveryCompare";
 import RobotWorkshop from "../../features/adaptiveIsland/RobotWorkshop";
 import React,{useState} from "react";
-import {Pressable,StyleSheet,Text,View} from "react-native";
+import {Image,Pressable,StyleSheet,Text,View} from "react-native";
 import Svg,{Rect,Polygon,Line,Circle,Path} from "react-native-svg";
 import {useTheme} from "../context/ThemeContext";
 import HarmonyPlayback from "./HarmonyPlayback";
 import OrbitLab from "./OrbitLab";
+import { PortraitExample } from "../../features/lightingLab/PortraitExamples";
 import LightingLab from "../../features/lightingLab/LightingLab";
-import {SCALE_FACTORS,DEPTH_LEVELS,squareScale,mountainPalette,EDIT_CONTEXTS,editContext,COIN_BATCHES,simulateCoins,PIXEL_RESOLUTIONS,PIXEL_SHAPES,PIXEL_COLORS,pixelMask,KEY_NOTES,CHORD_ROOTS,triad,noteFrequency,STORY_SHOTS,shotReading,moveShot,VIEWPOINTS,viewpoint,SETUPS,storyPayoff} from "../_lib/discoveryLabs";
+import {SCALE_FACTORS,DEPTH_LEVELS,squareScale,EDIT_CONTEXTS,editContext,COIN_BATCHES,simulateCoins,PIXEL_RESOLUTIONS,PIXEL_SHAPES,PIXEL_COLORS,pixelMask,STORY_SHOTS,shotReading,moveShot,VIEWPOINTS,viewpoint,SETUPS,storyPayoff} from "../_lib/discoveryLabs";
 
 function Choices({values,selected,onChange,labels}:{values:readonly number[];selected:number;onChange:(n:number)=>void;labels:readonly string[]}){
  const {tokens}=useTheme();
@@ -35,17 +37,11 @@ function ScaleLab(){
 function PerspectiveLab(){
  const {tokens}=useTheme();
  const [level,setLevel]=useState(0);
- const palette=mountainPalette(level);
  return <View style={s.panel}>
-   <Text style={[s.title,{color:tokens.text}]}>Paint distance with color</Text>
-   <Text style={{color:tokens.text}}>Change the atmospheric haze without changing the shapes. Observe how the mountain layers appear to separate.</Text>
+   <Text style={[s.title,{color:tokens.text}]}>Create Depth Using Color</Text>
+   <Text style={{color:tokens.text}}>Start with None, then tap Strong. Watch the far ridge fade toward the color of the sky.</Text>
    <Choices values={DEPTH_LEVELS} selected={level} onChange={setLevel} labels={["None","Light","Moderate","Strong"]}/>
-   <Svg width="100%" height={160} viewBox="0 0 320 160" accessibilityLabel={"Illustrative landscape, haze level "+level+" of 3"}>
-     <Rect x={0} y={0} width={320} height={160} rx={8} fill="#d5e3ec"/>
-     <Polygon points="0,105 60,36 87,63 148,18 218,81 261,41 320,93 320,160 0,160" fill={palette.far}/>
-     <Polygon points="0,120 58,79 104,112 176,57 250,106 290,70 320,105 320,160 0,160" fill={palette.middle}/>
-     <Polygon points="0,142 47,111 100,137 163,101 231,141 280,103 320,134 320,160 0,160" fill={palette.near}/>
-   </Svg>
+   <MountainLayers level={level}/>
    <Text accessibilityLiveRegion="polite" style={{color:tokens.text}}>{level===0?"All layers have strong color.":"Farther layers become lighter and closer to the sky color."} Shapes and positions remain unchanged.</Text>
    <Text style={{color:tokens.text}}>This is an artistic approximation. Real atmospheric perspective also depends on lighting, distance and weather.</Text>
  </View>;
@@ -57,12 +53,9 @@ function EditingLab(){
  return <View style={s.panel}>
    <Text style={[s.title,{color:tokens.text}]}>Change the story with a cut</Text>
    <Text style={{color:tokens.text}}>Keep the first shot unchanged. Choose the next shot and imagine what the person might be thinking.</Text>
-   <Svg width="100%" height={145} viewBox="0 0 320 145" accessibilityLabel={"Neutral face followed by "+context.label}>
-     <Rect x={3} y={5} width={151} height={135} rx={8} fill="#dbe3ed"/>
-     <Circle cx={78} cy={57} r={32} fill="#c7926b"/>
-     <Circle cx={67} cy={53} r={3} fill="#29313b"/><Circle cx={89} cy={53} r={3} fill="#29313b"/>
-     <Line x1={69} y1={70} x2={87} y2={70} stroke="#29313b" strokeWidth={2}/>
-     <Path d="M25 140 Q25 93 78 93 Q131 93 131 140" fill="#52677e"/>
+   <View style={{flexDirection:"row",alignItems:"center",gap:8}}>
+     <Image source={require("../../features/lightingLab/stills/08.jpg")} style={{flex:1,aspectRatio:1,borderRadius:8}} accessibilityLabel="Unchanged portrait"/>
+     <Svg width="48%" height={145} viewBox="163 0 157 145" accessibilityLabel={context.label}>
      <Rect x={166} y={5} width={151} height={135} rx={8} fill="#dce5d8"/>
      {context.symbol==="gift"?<>
        <Rect x={202} y={50} width={79} height={67} fill="#ad455d" rx={3}/>
@@ -79,7 +72,8 @@ function EditingLab(){
        <Polygon points="211,26 257,42 257,122 211,134" fill="#a47c54"/>
        <Circle cx={249} cy={84} r={3} fill="#f4cb71"/>
      </>}
-   </Svg>
+     </Svg>
+   </View>
    <Choices values={[0,1,2]} selected={index} onChange={setIndex} labels={EDIT_CONTEXTS.map(item=>item.label)}/>
    <Text accessibilityLiveRegion="polite" style={[s.title,{color:tokens.text}]}>{context.interpretation}</Text>
    <Text style={{color:tokens.text}}>{context.explanation}</Text>
@@ -138,19 +132,10 @@ function PixelLab(){
 }
 function HarmonyLab(){
  const {tokens}=useTheme();
- const [root,setRoot]=useState(0);
- const [minor,setMinor]=useState(0);
- const notes=triad(root,minor===1);
  return <View style={s.panel}>
    <Text style={[s.title,{color:tokens.text}]}>Build a chord</Text>
-   <Text style={{color:tokens.text}}>Choose the root and change the middle note by one semitone. Play the highlighted keys or listen to the full major or minor chord.</Text>
-   <Choices values={CHORD_ROOTS} selected={root} onChange={setRoot} labels={["C","D","F"]}/>
-   <Choices values={[0,1]} selected={minor} onChange={setMinor} labels={["Major","Minor"]}/>
-   <Text accessibilityLiveRegion="polite" style={[s.title,{color:tokens.text}]}>{KEY_NOTES[root].slice(0,-1)} {minor?"minor":"major"}: {notes.map(n=>KEY_NOTES[n]).join(" · ")}</Text>
-   <Text style={{color:tokens.text}}>Root to third: {minor?3:4} semitones · Root to fifth: 7 semitones.</Text>
-   <Text style={{color:tokens.text}}>Frequencies (A4 = 440 Hz): {notes.map(n=>noteFrequency(n).toFixed(1)+" Hz").join(" · ")}</Text>
-   <Text style={{color:tokens.text}}>Major and minor harmony can suggest different moods, but tempo, context and culture matter too.</Text>
-   <HarmonyPlayback notes={notes}/>
+   <HarmonyPlayback/>
+   <Text style={{color:tokens.text}}>The third is three semitones above the root in a minor chord and four in a major chord. The fifth is seven semitones above the root in both. Tempo and context also shape what you feel.</Text>
  </View>;
 }
 
@@ -211,6 +196,7 @@ export default function DiscoveryLabs({discoveryId}:{discoveryId:string}){
  if(discoveryId==="tech-algorithm")return <RobotWorkshop/>;
  if(discoveryId==="space-orbit")return <OrbitLab/>;
  if(discoveryId==="film-light")return <LightingLab/>;
+ if(discoveryId==="film-lens"||discoveryId==="art-value")return <PortraitExample topic={discoveryId} interactive/>;
  if(discoveryId==="music-mood")return <HarmonyLab/>;
  if(discoveryId==="writing-pov")return <ViewpointLab/>;
  if(discoveryId==="writing-payoff")return <PayoffLab/>;

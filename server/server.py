@@ -3624,6 +3624,8 @@ def discovery_feedback():
     isinstance(body.get("care_score_seen"), bool) or not isinstance(body.get("care_score_seen"), (int, float))
   ):
     return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  if not draft.strip():
+    return jsonify(ok=False, error="Add a response or continue the lesson."), 400
   draft = draft[:4000]
   activity = activity[:2000]
   lesson_id = lesson_id[:80]
@@ -3659,16 +3661,15 @@ def discovery_feedback():
     ), 429
 
   request_id = reservation.get("request_id")
-  goal = activity.strip() or "the lesson the learner is working on"
-  system = (
-    ASK_PERSONALITY_SYSTEM_PROMPTS["encouraging"]
-    + "\n\n"
-    + DISCOVERY_FEEDBACK_RULE
-    + f"\n\nLesson goal: {goal}"
-  )
+  system = ASK_PERSONALITY_SYSTEM_PROMPTS["encouraging"] + "\n\n" + DISCOVERY_FEEDBACK_RULE
+  if lesson_id == "science-shadow":
+    system += (
+      "\nWith a fixed point light and wall, the shadow grows when the object "
+      "moves toward the light and shrinks when it moves toward the wall."
+    )
   messages = [
     {"role": "system", "content": system},
-    {"role": "user", "content": draft},
+    {"role": "user", "content": json.dumps({"activity": activity, "answer": draft}, ensure_ascii=False)},
   ]
 
   def complete(prompt):
@@ -3699,7 +3700,10 @@ def discovery_feedback():
 
   notes = None
   if not answer:
-    notes = writing_feedback(draft, activity)
+    if request_id:
+      _release_reserved_ask(False, request_id, "discovery_local_fallback")
+      request_id = None
+    notes = writing_feedback(draft, activity, lesson_id=lesson_id)
     answer = f"{notes['praise']} {notes['suggestion']}"
   feedback = answer
 
@@ -3783,7 +3787,7 @@ def ask_transcribe():
   try:
     if user_id:
       _require_current_ai_permission(user_id)
-    question, _transcription_cost = transcribe_question_audio(openai_client, voice_audio)
+    question, _transcription_cost = transcribe_question_audio(openai_client, voice_audio, timeout=30.0)
   except _AiPermissionChanged:
     return ask_privacy.denied(403, "AI_CONSENT_REQUIRED")
   except Exception as error:
@@ -3791,8 +3795,9 @@ def ask_transcribe():
       "[ask] transcription failed:",
       {
         "type": type(error).__name__,
-        "message": _provider_error_message(error),
+        "status": getattr(error, "status_code", None),
       },
+      flush=True,
     )
     return jsonify(
       ok=False,

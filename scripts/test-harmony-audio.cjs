@@ -68,3 +68,55 @@ assert.equal(guitarWaves.size,6);
 assert.notEqual(waveBase64(guitarWave(64)),waveBase64(harmonyWave([4])));
 for(const invalid of [42,69,NaN,-1])assert.throws(()=>guitarWave(invalid));
 console.log('Six standard-tuned guitar strings passed pitch and waveform checks');
+
+const {TUNINGS, guitarVoicing, pluckWave, WHITE_KEYS, BLACK_KEYS, keyAt, strumAcross} = mod.exports;
+assert.deepEqual(TUNINGS, {
+  Standard: [40,45,50,55,59,64], 'Drop D': [38,45,50,55,59,64], 'D standard': [38,43,48,53,57,62],
+});
+const played = new Set();
+for (const [name, tuning] of Object.entries(TUNINGS)) {
+  const open = guitarVoicing(name, null);
+  assert.deepEqual(open.map(s => s.midi), tuning);
+  for (const midi of tuning) played.add(midi);
+  for (const root of [0,2,5]) {
+    const voicings = [4,3].map(third => {
+      const chord = [root, root + third, root + 7];
+      const strings = guitarVoicing(name, chord);
+      const audible = strings.filter(s => s.midi !== null);
+      assert.deepEqual(new Set(audible.map(s => s.midi % 12)), new Set(chord.map(n => n % 12)));
+      strings.forEach((s, index) => {
+        if (s.midi === null) return assert.equal(s.fret, -1);
+        assert.equal(s.midi, tuning[index] + s.fret);
+        assert.ok(s.fret >= 0 && s.fret <= 12);
+        played.add(s.midi);
+      });
+      return audible.map(s => s.midi);
+    });
+    // One audible third moves down one fret. No other changes in bass or voicing.
+    assert.deepEqual(voicings[0].map((m,i) => m - voicings[1][i]).filter(Boolean), [1]);
+  }
+}
+function assertPitch(bytes, midi) {
+  const pcm = new DataView(bytes.buffer);
+  let count = 0;
+  for(let i=44+TONE_SAMPLE_RATE*0.1*2;i<44+TONE_SAMPLE_RATE*0.6*2;i+=2){
+    if(pcm.getInt16(i-2,true)<=0 && pcm.getInt16(i,true)>0)count++;
+  }
+  assert.ok(Math.abs(count * 2 - midiFrequency(midi)) < 2.1, 'MIDI ' + midi);
+}
+for (const midi of played) assertPitch(pluckWave(midi), midi);
+for (let key=0;key<13;key++) assertPitch(harmonyWave([key]), key + 60);
+for (const invalid of [37, 77, 52.2, NaN]) assert.throws(() => pluckWave(invalid));
+for (const invalid of [[0,5,7], [1,5,8], [0,4]]) assert.throws(() => guitarVoicing("Standard", invalid));
+assert.deepEqual(strumAcross(undefined, 0), [0]);
+assert.deepEqual(strumAcross(0, 5), [1,2,3,4,5]);
+assert.deepEqual(strumAcross(3, 0), [2,1,0]);
+assert.deepEqual(strumAcross(3, 3), []);
+WHITE_KEYS.forEach((key, i) => assert.equal(keyAt((i + 0.5) / 8, 0.9), key));
+BLACK_KEYS.forEach(({ key, between }) => {
+  assert.equal(keyAt(between / 8, 0.3), key);
+  assert.equal(keyAt(between / 8, 0.8), WHITE_KEYS[between]);
+});
+assert.equal(keyAt(-0.1, 0.4), null);
+assert.equal(keyAt(0.1, 1.1), null);
+console.log('Guitar voicings, all three tunings, all pitches, key positions and strums passed');

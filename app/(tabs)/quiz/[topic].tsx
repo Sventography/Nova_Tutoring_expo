@@ -18,7 +18,7 @@ import { BACK_TAP_TARGET, topSafePadding } from "../../_lib/screenChrome";
 import { useImmersiveMode } from "../../../features/immersive/useImmersiveMode";
 
 import { useVerifiedQuizSession } from "../../hooks/useVerifiedQuizSession";
-import { createQuizSummary } from "../../../features/learning/coinCelebration";
+import { celebrateExtra, createQuizSummary } from "../../../features/learning/coinCelebration";
 import type { Question } from "../../../features/quiz/verifiedQuiz";
 import { withStorageLock } from "../../../features/storage/withStorageLock";
 import { awardGuestCertificate } from "../../../features/quiz/guestQuizRewards";
@@ -1123,18 +1123,16 @@ if (studyXpEligibleRef.current) {
             setLegendaryNotice("Astral Nova's 500-coin bonus was already claimed for this topic.");
             return;
           }
-          await refreshCoins();
+          await refreshCoins({ onVerifiedBalance(balance) {
+            if (active.current) celebrateExtra(null, "certificate", astralTopicBonusStorageKey,
+              certificateReward.totalCoins, balance);
+          } });
+          if (!active.current) return;
           setLegendaryNotice(
             certificateReward.aetherwyrmBonus > 0
               ? `Astral Nova awakened · +${certificateReward.totalCoins} coins with Aetherwyrm`
               : `Astral Nova awakened · +${certificateReward.totalCoins} bonus coins`
           );
-
-          try {
-            showToast(
-              `Astral Nova activated • +${astralCertificateBonus} certificate coins`
-            );
-          } catch {}
         } catch (error) {
           astralBonusGivenRef.current =
             false;

@@ -1,7 +1,7 @@
 import { URL } from "react-native-url-polyfill";
 import { supabase } from "../../app/lib/supabase";
 
-export async function verifiedWalletRequest(owner: string, operation: "purchase" | "offer" | "night-studio", body: object) {
+export async function verifiedWalletRequest(owner: string, operation: "purchase" | "offer" | "night-studio" | "lesson", body: object) {
   const { data, error } = await supabase.auth.getSession();
   const session = data.session;
   if (error || session?.user.id !== owner || session.user.is_anonymous || !session.access_token) {

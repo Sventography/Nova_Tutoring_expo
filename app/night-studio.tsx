@@ -31,6 +31,8 @@ import {
 } from "./_lib/nightCatalog";
 
 import { readStudio, studioKey, updateStudio, type StudioProgress } from "../features/nightStudio/progress";
+import { celebrateExtra } from "../features/learning/coinCelebration";
+import { readRewardBalance } from "../features/learning/readRewardBalance";
 import { verifiedWalletRequest } from "../features/commerce/verifiedWalletRequest";
 
 function useStudioPalette() {
@@ -116,6 +118,8 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     try {
       await syncJournal(owner);
       if (!active.current) return;
+      const before = await readRewardBalance(owner);
+      if (!active.current) return;
       const receipt = await verifiedWalletRequest(owner, "night-studio", { lesson_id: lesson.id, choice });
       if (!active.current) return;
       if (receipt.status === "incorrect") {
@@ -130,7 +134,15 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       if (active.current) {
         setSave(next);
         setStatus(receipt.status === "duplicate" ? "Reward was already credited." : "Reward confirmed.");
-        void refreshCoins();
+        void refreshCoins({ onVerifiedBalance(balance) {
+          if (!active.current || receipt.status !== "applied" || balance !== receipt.balance) return;
+          // Legacy replies omit the net amount. Confirm the full eight-coin increase first.
+          const amount = receipt.net_coins === undefined && before !== null && balance === before + 8
+            ? 8 : receipt.net_coins;
+          if (Number.isSafeInteger(amount) && amount > 0 && amount <= 8) {
+            celebrateExtra(owner, "studio", lesson.id, amount, balance);
+          }
+        } });
       }
     } catch {
       if (active.current) setStatus("Your note is saved. Retry to confirm the reward.");

@@ -66,14 +66,17 @@ export function archiveReceiptText(receipt: ArchiveReward): string {
         receipt.question + "\n\nReply with Archive: followed by a few words. You can return to studying at any time; replay Session 017 to resume.";
     case "wait": return "The record needs a little time before another attempt. Try replaying Session 017 in about " + Math.max(1, Math.ceil((receipt.retry_after ?? 900)/60)) + " minutes.";
     case "awarded": {
-      const coins = Number.isInteger(receipt.coins) ? receipt.coins! : 25000;
+      if (!Number.isSafeInteger(receipt.coins) || receipt.coins! < 0) {
+        return "First Twenty · Your reward is recorded. Check the balance in your wallet.";
+      }
+      const coins = receipt.coins!;
       const debtPaid = Number.isInteger(receipt.debt_paid) ? receipt.debt_paid! : 0;
       const debtNote = coinCreditNote(coins, debtPaid);
       return debtNote
         ? `First Twenty · ${debtNote} The First Twenty badge and the Seventeenth Star were added to your account.`
         : `First Twenty · ${coins.toLocaleString()} Nova Coins, the First Twenty badge, and the Seventeenth Star were added to your account.`;
     }
-    case "already_awarded": return "First Twenty · Your 25,000 Nova Coins, First Twenty badge, and Seventeenth Star are already recorded.";
+    case "already_awarded": return "First Twenty · Your reward, First Twenty badge, and Seventeenth Star are already recorded.";
     case "completed": return "Your archive completion is recorded. All twenty reward places have been claimed.";
     case "closed": return "Session 017 is closed. Reward claims are currently closed.";
     default: return "Your reveal is saved. Replay Session 017 to resume checking your account receipt.";

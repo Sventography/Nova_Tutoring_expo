@@ -38,7 +38,8 @@ import { withStorageLock } from "../../features/storage/withStorageLock";
 import { StudyStage } from "../../features/immersive/StudyStage";
 import LearningAdventure from "../components/LearningAdventure";
 import DiscoveryLabs from "../components/DiscoveryLabs";
-import { DiscoverySteps, LessonArt, PaceSlider, ShotArrange, discoveryHasHandsOn } from "../components/DiscoverySteps";
+import DiscoveryTour from "../components/DiscoveryTour";
+import { DiscoverySteps, LessonArt, PaceSlider, ShotArrange } from "../components/DiscoverySteps";
 import { browseDiscoveries } from "../_lib/discoveryBrowse";
 import { districts } from "../../features/adaptiveIsland/districts";
 import { ADVENTURES, orderedAdventures, type Adventure } from "../_lib/adventureModel";
@@ -155,7 +156,8 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const [day, setDay] = useState(localDay);
   const [chosen, setChosen] = useState<Discovery | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [entryStep, setEntryStep] = useState(0);
+  const [completedLessons, setCompletedLessons] = useState<string[]>([]);
+  const [completionFailure, setCompletionFailure] = useState<string | null>(null);
   const [adventure, setAdventure] = useState<Adventure | null>(null);
   const [journey, setJourney] = useState<Journey>(emptyJourney);
   const [journeyReady, setJourneyReady] = useState(false);
@@ -181,7 +183,6 @@ function DiscoverBody({ owner }: { owner: string | null }) {
       setChosen(match);
       if (match) {
         setAdventure(null);
-        setEntryStep(0);
         setLessonStep(0);
         setExpanded(true);
       }
@@ -368,11 +369,30 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     }
   }, [catalogIds, recordVisit, districtLesson]);
 
+  const lessonPrefix = personalKey + "/lesson/";
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getAllKeys().then(keys => {
+      if (!active) return;
+      const ids = keys.filter(k => k.startsWith(lessonPrefix))
+        .map(k => k.slice(lessonPrefix.length)).filter(id => catalogIds.has(id));
+      setCompletedLessons(old => [...new Set([...old, ...ids])]);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [lessonPrefix, catalogIds]);
+
+  const finishLesson = (id: string) => {
+    if (!catalogIds.has(id)) return;
+    setCompletionFailure(null);
+    // A completion marker is local learning history, never proof of a wallet credit.
+    void AsyncStorage.setItem(lessonPrefix + id, "done")
+      .then(() => setCompletedLessons(old => old.includes(id) ? old : [...old, id]))
+      .catch(() => setCompletionFailure(id));
+  };
+
   const openDiscovery = useCallback((discovery: Discovery) => {
-    const first = discovery.id !== "math-scale" && discoveryHasHandsOn(discovery.id) ? 2 : 0;
     setChosen(discovery);
-    setEntryStep(first);
-    setLessonStep(first);
+    setLessonStep(0);
     setExpanded(true);
     recordVisit(discovery.id);
   }, [recordVisit]);
@@ -415,15 +435,11 @@ function DiscoverBody({ owner }: { owner: string | null }) {
         keyboardShouldPersistTaps="handled"
       >
           <View style={s.header}>
+            <DiscoveryTour storageKey={personalKey + "/tour.v1"} />
             {fromShore === "1" && (
               <ActionButton title="Return to my district view" tokens={tokens} onPress={() => router.navigate("/island" as never)} />
             )}
             <View style={[s.card, s.featured, { backgroundColor: tokens.card, borderColor: tokens.accent }]}>
-              <View accessibilityLabel="Step 1 of 3" style={s.progress}>
-                <View style={[s.progressBar, { backgroundColor: tokens.accent }]} />
-                <View style={[s.progressBar, { backgroundColor: tokens.border }]} />
-                <View style={[s.progressBar, { backgroundColor: tokens.border }]} />
-              </View>
               <LessonArt discovery={current} step={0} accent={tokens.accent} />
               <Text style={[s.eyebrow, { color: tokens.accent }]}>
                 {chosen ? "EXPLORE" : "TODAY’S DISCOVERY"} · {interestLabel(current.interest)}
@@ -434,14 +450,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                 primary
                 tokens={tokens}
                 title="Start this lesson"
-                onPress={() => {
-                  const first = current.id === "math-scale" ? 0 : 1;
-                  setChosen(current);
-                  setEntryStep(first);
-                  setLessonStep(first);
-                  setExpanded(true);
-                  recordVisit(current.id);
-                }}
+                onPress={() => openDiscovery(current)}
               />
             </View>
 
@@ -581,7 +590,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
 
             <View style={[s.card, { backgroundColor: tokens.card, borderColor: tokens.border }]}>
               <Text accessibilityRole="header" style={[s.heading, ink]}>My learning journey</Text>
-              <Text style={[s.body, ink]}>{journey.saved.length} saved discoveries · {journey.completed.length} adventures explored</Text>
+              <Text style={[s.body, ink]}>{journey.saved.length} saved discoveries · {completedLessons.length} lessons completed · {journey.completed.length} adventures explored</Text>
               <Text style={[s.small, muted]}>A private collection of things you chose to explore, stored on this device. No streaks or rankings.</Text>
               {!!journeyStatus && <Text accessibilityLiveRegion="polite" style={ink}>{journeyStatus}</Text>}
               {!journeyReady && !!journeyStatus && (
@@ -694,9 +703,12 @@ function DiscoverBody({ owner }: { owner: string | null }) {
           scrollKey={lessonStep}
         >
           <DiscoverySteps
-            key={`${current.id}-${entryStep}`}
+            key={current.id}
             discovery={current}
-            startAt={entryStep}
+            completed={completedLessons.includes(current.id)}
+            completionError={completionFailure === current.id ? "Couldn’t save progress on this device. Try saving again." : ""}
+            onComplete={() => finishLesson(current.id)}
+            onClose={() => setExpanded(false)}
             onStepChange={setLessonStep}
             tokens={tokens}
             showBack={current.id !== daily.id}

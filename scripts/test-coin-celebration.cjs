@@ -46,6 +46,13 @@ const { subscribeCoinRewards, createQuizSummary, celebrateQuest, celebrateGuestQ
   await quiz.finish("A", () => true);
   await createQuizSummary("resumed").finish("A", () => true);
   assert.deepEqual(shown.map(item => item.amount), [12, 40, 33]);
+  api.celebrateExtra("A", "studio", "one", 3, 75);
+  api.celebrateExtra("A", "studio", "one", 3, 75);
+  api.celebrateExtra("B", "archive", "one", 3, 75);
+  api.celebrateExtra("A", "archive", "one", 0, 75);
+  api.celebrateExtra("A", "archive", "one", 80, 75);
+  api.celebrateExtra("A", "archive", "one", 75, 75);
+  assert.deepEqual(shown.slice(3).map(item => item.amount), [3, 75]);
   off();
 
   const guests = [];
@@ -76,9 +83,12 @@ const { subscribeCoinRewards, createQuizSummary, celebrateQuest, celebrateGuestQ
   cancelled.guest(0, Promise.resolve({ awarded: true, coinsAwarded: 10 }));
   await cancelled.finish(null, () => false);
   assert.deepEqual(guests, [20, 45, 55]);
+  api.celebrateExtra(null, "event", "season-one", 10, 120);
+  api.celebrateExtra(null, "event", "season-one", 10, 120);
+  api.celebrateExtra(null, "certificate", "art", 500, 620);
   stop();
   celebrateGuestQuest("daily_quest", { ...meta, dateKey: "2026-12-16" }, 10, 30);
-  assert.deepEqual(guests, [20, 45, 55], "No delivery to unmounted host");
+  assert.deepEqual(guests, [20, 45, 55, 10, 500], "No delivery to unmounted host");
 
   assert.deepEqual([-1, 0, .5, 1, 2].map(p => displayedBalance(115, 30, p)), [85, 85, 100, 115, 115]);
   console.log("PASS coin celebrations: net receipts, owner isolation, deduplication, quiz timing and final balance");

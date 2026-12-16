@@ -78,6 +78,22 @@ class DiscoveryFeedbackTests(unittest.TestCase):
             flagged=True, categories=categories, category_scores=scores,
         )])
 
+    def test_blank_draft_never_spends_a_question(self):
+        response = self.post("  ")
+        self.assertEqual(response.status_code, 400)
+        api.reserve_ai_question.assert_not_called()
+
+    def test_short_science_and_unavailable_tutor(self):
+        def unavailable(**kwargs):
+            raise TimeoutError()
+        self.chat.tutor = unavailable
+        with patch.object(api, "_release_reserved_ask") as release:
+            response = self.post("bigger", "Move the object toward the lamp", lesson_id="science-shadow")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("larger on the fixed wall", response.json["feedback"])
+            release.assert_called_once()
+            api.finalize_ai_question.assert_not_called()
+
     def test_a_rude_draft_is_not_screened(self):
         draft = "fuck shit bitch " * 20
         response = self.post(draft)
@@ -97,7 +113,10 @@ class DiscoveryFeedbackTests(unittest.TestCase):
             return completion(pending.pop(0))
 
         self.chat.tutor = tutor
-        response = self.post(draft, activity="Describe a quiet road.")
+        with patch.object(api, "_release_reserved_ask") as release:
+            response = self.post(draft, activity="Describe a quiet road.")
+            release.assert_called_once()
+            api.finalize_ai_question.assert_not_called()
         self.assertEqual(response.status_code, 200, response.json)
         self.assertTrue(response.json["ok"])
         self.assertNotIn("lantern stayed lit", response.json["answer"])

@@ -128,6 +128,9 @@ def night_public(value):
         _integer(out["balance"])
         if out["lesson_id"] not in NIGHT_RECALL:
             raise ValueError("Unknown lesson receipt")
+        if "net_coins" in value:
+            limit = min(out["balance"], 8) if out["status"] == "applied" else 0
+            out["net_coins"] = _integer(value["net_coins"], 0, limit)
     return out
 
 
@@ -171,11 +174,18 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
                 return response({"status": "invalid"}, 413)
             body = json.loads(raw)
             if not isinstance(body, dict) or not required_keys <= body.keys() or not body.keys() <= allowed_keys:
+                if operation == "nova_begin_verified_quiz":
+                    app.logger.warning("Quiz start rejected: request fields")
                 return response({"status": "invalid"}, 400)
             arguments = params(body)
         except IncorrectRecall:
             return response({"status": "incorrect"})
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError) as error:
+            if operation == "nova_begin_verified_quiz":
+                reason = "JSON" if isinstance(error, json.JSONDecodeError) else (
+                    "topic" if str(error) == "Invalid topic" else "request ID"
+                )
+                app.logger.warning("Quiz start rejected: %s", reason)
             return response({"status": "invalid"}, 400)
         try:
             headers = headers_for_service({"Content-Type": "application/json"})
@@ -213,6 +223,27 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
         if not isinstance(item, str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", item):
             raise ValueError("Invalid item")
         return {"p_item_id": item, "p_max_coins": _integer(body["max_coins"], 1, 2147483647)}
+
+    @app.post("/api/wallet/lesson")
+    def verified_lesson():
+        def arguments(body):
+            lesson = body["lesson_id"]
+            if not isinstance(lesson, str) or not re.fullmatch(r"[a-z0-9-]{1,80}", lesson):
+                raise ValueError("Invalid lesson")
+            return {"p_lesson_id": lesson}
+
+        def receipt(value):
+            fields = ("lesson_id", "balance", "coins_awarded")
+            result = _public_fields(value, {"applied": fields, "duplicate": fields})
+            arguments(result)
+            _integer(result["balance"])
+            limit = min(5, result["balance"]) if result["status"] == "applied" else 0
+            _integer(result["coins_awarded"], 0, limit)
+            return result
+
+        keys = {"lesson_id"}
+        return run("NOVA_LESSON_REWARDS_ENABLED", keys, keys, "nova_complete_discovery_lesson",
+                   arguments, receipt)
 
     @app.post("/api/wallet/quiz/start")
     def verified_quiz_start():

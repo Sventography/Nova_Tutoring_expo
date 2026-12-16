@@ -95,6 +95,20 @@ export function celebrateLesson(owner: Owner, lessonId: string, amount: number, 
   celebrate(owner, { id: "lesson/" + lessonId, amount, balance, label: "Lesson complete" });
 }
 
+const extraLabels = {
+  certificate: "Certificate bonus",
+  event: "Event reward",
+  archive: "First Twenty",
+  studio: "Night Studio",
+};
+
+export function celebrateExtra(
+  owner: Owner, kind: keyof typeof extraLabels, key: string, amount: number, balance: number,
+) {
+  if (!key || !positive(balance) || balance < amount) return;
+  celebrate(owner, { id: kind + "/" + key, amount, balance, label: extraLabels[kind] });
+}
+
 type RiddleReceipt = {
   newlySubmitted: boolean; dayKey: string; submittedSlot: number; isCorrect: boolean;
   answerCoins: number; perfectBonusCoins: number; totalCoinsAwarded: number;

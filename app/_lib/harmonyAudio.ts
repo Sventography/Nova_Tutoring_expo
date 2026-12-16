@@ -55,3 +55,64 @@ export function waveBase64(bytes: Uint8Array): string {
  }
  return result;
 }
+
+// Strings run from bass to treble. Use movable barre shapes so a major/minor
+// comparison changes just the third, without changing the rest of the voicing.
+export const TUNINGS = {
+  Standard: GUITAR_STRINGS.map(s => s.midi),
+  "Drop D": [38, 45, 50, 55, 59, 64],
+  "D standard": [38, 43, 48, 53, 57, 62],
+} as const;
+export type GuitarTuning = keyof typeof TUNINGS;
+export type GuitarString = { fret: number; midi: number | null };
+const majorShape: Record<number, readonly number[]> = {
+  0: [-1, 3, 5, 5, 5, 3], // C
+  2: [-1, 5, 7, 7, 7, 5], // D
+  5: [1, 3, 3, 2, 1, 1],  // F
+};
+
+export function guitarVoicing(tuning: GuitarTuning, chord: readonly number[] | null): GuitarString[] {
+  if (!chord) return TUNINGS[tuning].map(midi => ({ fret: 0, midi }));
+  const [root, third, fifth] = chord;
+  const shape = majorShape[root];
+  if (!shape || chord.length !== 3 || ![3, 4].includes(third - root) || fifth - root !== 7) {
+    throw new Error("Unsupported guitar triad");
+  }
+  return shape.map((fret, index) => {
+    if (fret < 0) return { fret: -1, midi: null };
+    const pitch = GUITAR_STRINGS[index].midi + fret;
+    const midi = pitch % 12 === root + 4 ? pitch + (third - root - 4) : pitch;
+    // Preserve the requested chord after retuning by moving the finger.
+    return { midi, fret: midi - TUNINGS[tuning][index] };
+  });
+}
+
+export function pluckWave(midi: number): Uint8Array {
+  if (!Number.isInteger(midi) || midi < 38 || midi > 76) throw new Error("Invalid guitar pitch");
+  return teachingWave([midi], "guitar");
+}
+
+export const WHITE_KEYS = [0, 2, 4, 5, 7, 9, 11, 12] as const;
+export const BLACK_KEYS = [
+  { key: 1, between: 1 }, { key: 3, between: 2 }, { key: 6, between: 4 },
+  { key: 8, between: 5 }, { key: 10, between: 6 },
+] as const;
+export const BLACK_WIDTH = 0.08;
+export const BLACK_HEIGHT = 0.57;
+
+/** Normalized coordinates. Black keys cover only the top part of adjacent whites. */
+export function keyAt(x: number, y: number): number | null {
+  if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return null;
+  if (y < BLACK_HEIGHT) {
+    const black = BLACK_KEYS.find(k => Math.abs(x - k.between / WHITE_KEYS.length) < BLACK_WIDTH / 2);
+    if (black) return black.key;
+  }
+  return WHITE_KEYS[Math.floor(x * WHITE_KEYS.length)];
+}
+
+/** Include strings skipped by a fast swipe and avoid retriggering on tiny moves. */
+export function strumAcross(from: number | undefined, to: number): number[] {
+  if (from == null) return [to];
+  const direction = Math.sign(to - from);
+  return Array.from({ length: Math.abs(to - from) }, (_, i) => from + direction * (i + 1));
+}

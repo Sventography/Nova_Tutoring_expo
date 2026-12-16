@@ -22,7 +22,8 @@ import { discoveryForId } from "../_lib/discoveryModel";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import { useCoins } from "../context/CoinsContext";
 import { isLegacyArchiveQuestion, openLanternFieldNotes, resolveArchiveReply, type ArchiveReply } from "../_lib/archiveConversation";
-import { completeArchive, archiveReceiptText } from "../_lib/archiveReward";
+import { celebrateExtra } from "../../features/learning/coinCelebration";
+import { completeArchive, archiveReceiptText, type ArchiveReward } from "../_lib/archiveReward";
 import { CHAPTER_PROMPT } from "../_lib/archiveArtifacts";
 import { makeJournalNote } from "../_lib/journalModel";
 import { commitJournalNote } from "../_lib/journalStorage";
@@ -1858,6 +1859,17 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const accountId = isAiGuest ? null : session?.user?.id ?? null;
   const accountToken = accountId ? session?.access_token ?? null : null;
   currentAccount.current = accountId;
+
+  const syncArchiveReward = useCallback((who: string, receipt: ArchiveReward) => {
+    if (currentAccount.current !== who) return;
+    if (receipt.status !== "awarded" && receipt.status !== "already_awarded") return;
+    void refreshCoins({ onVerifiedBalance(balance) {
+      if (currentAccount.current === who && receipt.status === "awarded" && receipt.coins) {
+        celebrateExtra(who, "archive", "first-twenty", receipt.coins, balance);
+      }
+    } });
+    void refreshArchiveOwnership();
+  }, [refreshCoins, refreshArchiveOwnership]);
   const appliedPersonalityRef = useRef<PersonalityKey | null>(null);
   const experienceGreetings = useMemo(
     () => Object.fromEntries(PERSONALITY_OPTIONS.map((option) => [option.key, option.greeting])),
@@ -2186,9 +2198,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
             text: archiveReceiptText(receipt),
           }]);
           setInput("");
-          if (receipt.status === "awarded" || receipt.status === "already_awarded") {
-            void refreshCoins(); void refreshArchiveOwnership();
-          }
+          syncArchiveReward(accountId, receipt);
           return;
         }
         // A discovered lore question always resolves from the local story
@@ -2230,10 +2240,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 setMessages((m) => m.map((message) => message.id === answer.id
                   ? { ...message, archiveReceipt: { accountId, text: receiptText } }
                   : message));
-                if (receipt.status === "awarded" || receipt.status === "already_awarded") {
-                  void refreshCoins();
-                  void refreshArchiveOwnership();
-                }
+                syncArchiveReward(accountId, receipt);
               }
             } else {
               setMessages((m) => m.map((message) => message.id === answer.id
@@ -2281,8 +2288,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       archiveOwner,
       inArchiveEnding,
       lastMessage,
-      refreshCoins,
-      refreshArchiveOwnership,
+      syncArchiveReward,
       visibleMessages,
         onServerQuizAchievementsEligible,
       askAchievementsServerBacked,
