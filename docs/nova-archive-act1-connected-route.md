@@ -6,6 +6,18 @@ Nora wrote a tutor when she began forgetting lessons after a car accident. She k
 
 The May 14 accusation is sincere. The recovered conversation establishes exactly what Nora asked for the evening before. It leaves a different problem unresolved. A machine can copy the words “my finger” perfectly. Does that explain why it remembers the pressure of a pencil?
 
+## The dates in red
+
+Nora spaces reviews a day, two days, then four days apart. Each interval starts on discovery of its own source. A reader following every lead as it opens can reach the end a week after the cotton label. Opening a paper again never restarts its date. Returning late is fine. There is no streak, notification, premium status or quiz requirement.
+
+| Source | Where the dated slip appears | First day it opens |
+| --- | --- | --- |
+| Cotton label inside the white rabbit | Answer side of flashcard three | Next local date |
+| Nova’s answer to the three cursor lines | Collections, under the original count | Two local dates later |
+| Carbon copy in the flowers | Astronomy in Quiz History, By Subject | Four local dates later |
+
+Before the review day the only mark is the handwritten date. At local midnight or on returning to the screen it becomes the ordinary paper, search result or history entry. The review date comes from the source’s existing local discovery timestamp. No extra sign-in is needed. A guest import preserves that time. Already discovered pages stay open, including those from a previous version.
+
 ## Phone walkthrough
 
 | Evidence already in hand | What a reader can try | What changes |
@@ -15,17 +27,25 @@ The May 14 accusation is sincere. The recovered conversation establishes exactly
 | Light behind the paper | Return to the Garden and open the tracing, or inspect the existing telescope near a lantern. Look under the tracing. | The extra star follows the copy. Nova feels the pencil. The initials and the drawing share a sheet. |
 | Rabbit with a price | Inspect the white bunny’s cotton label in Shop. | The repair Nova remembered belongs to N.V. Two questions come before the rabbit. |
 | Two questions, then two ears | Flip the third flashcard in any standard deck. Look at the half point. | The name is Button. Nora has trouble recalling it. |
-| A missing bookmarked card | Search Collections for Button, even with zero saved cards. Inspect the result. | Nova has learned to wait. Quiz history is more useful in chronological order. |
-| A nine-second answer | Switch Quiz History to Recent. Inspect N.V.’s recall time. | A once familiar deck feels new each morning. |
+| A missing bookmarked card | Search Collections for Button, even with zero saved cards. Inspect the result. | Nova calls the full ten seconds QUIET. Her first correction about whose lips made the B is easy to miss. Quiz History is more useful in chronological order. |
+| A nine-second answer | Switch Quiz History to Recent. Inspect N.V.’s recall time. | A once familiar deck feels new each morning. “Unresolved mistakes” is a heading in Focus Practice. |
 | Yesterday’s mistakes | Inspect the first attempt below the last Focus Practice item. With no history, look under By Subject instead. | The writer made the tutor. A correction alone can erase evidence of a change of mind. |
-| The missing notebook | Look outside the Island Library at level 3 with the library placed and editing off. | Nora says Nova won’t listen. Three cursors are on a receipt. |
+| The missing notebook | Find the open book over the Island Library doors at level 3 with the library placed and editing off. Look beside the steps. | Nora says Nova won’t listen. Three cursors are on a receipt. |
 | Initials on the chart | Inspect Glow, Orb Glow and Star Trail. Read the initials of the handwritten words in receipt order. Try the sentence in Ask. | “She was here first” leads to two halves. Earlier independent sightings of the three descriptions still count. |
-| A picture filed like Button | Search Collections again, this time for the number Nora counted, 17. Look inside the lantern in Shop. The two halves work in either order. | The unindexed frame bears UNERASED. The page was renamed FIRST DRAFT. |
+| A contact sheet filed like Button | Search Collections again, this time for the number Nora counted, 17. Look inside the lantern in Shop. The two halves work in either order. | The pencilled frame bears UNERASED. The sheet also distinguishes a voice at nine seconds from the full ten. The page was renamed FIRST DRAFT. |
 | What Nora said aloud during practice | Bring the stamp and label together in Ask. | The crossed-out answer survives. A rule for tomorrow is folded back into the very first note. |
-| A final fold | Return to the flowers. In Quiz History, switch to By Subject and open Astronomy · 017. | A screenshot records the May 13 request and the May 14 exchange. The text view keeps both speakers and all timestamps. |
+| A final fold | Return to the flowers. In Quiz History, switch to By Subject and open Astronomy · 017. Choose 17 stars and 00:10, the first answer and all of QUIET. | Only that fictional attempt has an attachment. Other combinations have no effect on real quiz data. The photo shows the May 13 request and the May 14 exchange. The text view keeps both speakers and all timestamps. |
 | “I am.” | Ask about the last two words, the screenshot or the apparent refusal. Compare the hand with the pencil mark. | Nova keeps speaking in the first person. Answer her question or offer a theory about whose memories these are. |
 | Two copies of May 12 | Compare the entries, the inks, the pronoun and the wait. | The ending is preserved in Clues. There is a small coda on the back of the third card. |
 
 A receipt among the stationery, a shopping list on the first flashcard, a sample certificate and a ticket stub beside the notebook are independent. Nothing checks whether a reader found them. Nova’s optional answers and the Star Trail proof can help someone who has been away. Reading the Journal never advances the story.
 
-No purchase, collector code, notification, external site, code inspection, device clock change, timer or paid AI question is needed. The study app supplies the spaces between discoveries. There is no minimum number of days or promised solving time.
+## Returning to an earlier conversation
+
+There are still 22 core entries, 11 optional replies and six optional pieces of paper. All can be found after the related evidence is available, including these two early answers.
+
+- After any cursor, ask “What happened when the pointer stopped?” to recover *A trail of light*. Asking about the three lights after the notebook still gets the later answer.
+- After the notebook, ask “What did Nora ask at breakfast?” for *A question of dates*. “Why did you put the page back?” prioritizes the 7:20 reply just after the photograph. Repeat it if the earlier memory was missed.
+- Asking about QUIET after finding Button recalls *Nine seconds*. After the acrostic, it recalls *Two halves*. The ordinary vocabulary question “What does quiet mean?” stays in tutoring.
+
+No purchase, collector code, external site, code inspection, device clock change or paid AI question is needed. The final distinction is between who made the choice and who can remember making it.

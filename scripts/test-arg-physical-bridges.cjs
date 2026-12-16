@@ -138,6 +138,40 @@ async function foldedPage() {
   assert.equal(paper(), undefined);
   cleanup();
   assert.equal(render(), null);
+
+  // Expand Nora's archived attempts on the actual History fold. Looking at
+  // alternative attempts must leave the Journal and original marks alone.
+  const lead = ["tag","chart","signature","rabbit","card","bookmark","recent","margin","notebook",
+    "glow","star","orb","opening","contact","relay","draft","return"];
+  for (const id of lead) await app.state.saveLeaf(id, owner);
+  app.reviewDay(4);
+  cleanup = undefined;
+  slots.length = 0;
+  const log = ui.PaperFold({id:"log"});
+  function history() { position = 0; return log.type(log.props); }
+  const header = () => elements(history()).find(el => el.type === "Pressable");
+  assert.equal(history(), null);
+  await tick();
+  header().props.onPress();
+  const attempts = elements(history()).find(el => typeof el.type === "function");
+  assert.ok(attempts);
+  const rows = attempts.type(attempts.props).children.flat();
+  const actions = rows.filter(el => el.type === "Pressable");
+  assert.equal(actions.length, 4);
+  const before = await app.notes(owner);
+  const target = actions.find(el => el.props.accessibilityLabel === "17 stars, 10 seconds of quiet");
+  assert.ok(target);
+  for (const el of actions) {
+    if (el === target) continue;
+    el.props.onPress();
+    await tick();
+    assert.deepEqual(await app.notes(owner), before);
+  }
+  target.props.onPress();
+  await tick();
+  assert.deepEqual(await app.notes(owner), [...before, {id:"log", ...PAGES.log}]);
+  assert.ok(elements(history()).some(el => el.type === ui.PageText && el.props.id === "log"));
+  cleanup();
 }
 
 surfaces();

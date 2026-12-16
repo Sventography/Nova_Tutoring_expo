@@ -1,6 +1,42 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { fixture } = require("./arg-fixture.cjs");
+async function missedAnswers() {
+  const app = fixture();
+  const { PAGES } = app.artifacts;
+  const who = "returning reader";
+  const cursor = "What does the cursor clue mean?";
+  const page = "Why did you put the page back?";
+  const pointer = "What happened when the pointer stopped?";
+  const breakfast = "What did Nora ask at breakfast?";
+  await app.archive.findPage("garden", null);
+  for (const question of [pointer, breakfast]) assert.equal(await app.reply(question), null);
+  // Simulate an existing Journal with everything except the two missed replies.
+  for (const id of app.artifacts.pageIds) {
+    if (id !== "light" && id !== "doubt") await app.state.saveLeaf(id, who);
+  }
+  const reader = fixture(app.store, app.now());
+  reader.reviewDay(1);
+  const ask = async (q, id) => {
+    const result = await reader.reply(q, who);
+    assert.equal(result?.text, PAGES[id].body, q);
+    assert.equal(result.finished, false, q);
+  };
+  const before = await reader.notes(who);
+  assert.ok(before.some(n => n.id === "session"));
+  await ask("What do the three lights mean?", "lights");
+  await ask("What did you mean by ‘I am’?", "promise");
+  assert.deepEqual(await reader.notes(who), before);
+  await ask(cursor, "light");
+  await ask(page, "doubt");
+  await ask(cursor, "lights");
+  await ask(page, "promise");
+  await ask(pointer, "light");
+  await ask(breakfast, "doubt");
+  assert.deepEqual((await fixture(app.store, reader.now()).notes(who)).map(n => n.id),
+    [...before.map(n => n.id), "light", "doubt"]);
+  assert.deepEqual((await reader.notes()).map(n => n.id), ["garden"]);
+}
 async function run() {
   const app = fixture();
   const { reply, notes, artifacts: { PAGES }, archive } = app;
@@ -25,6 +61,7 @@ async function run() {
     "What are the clues in this reading comprehension question?", "Why did Nora disobey Torvald in A Doll’s House?",
     "What is half a point?", "How do I sew a knot?", "Who are you?", "What is memory?",
     "Nora has seven apples and gives away three. How many are left?", "Can you define a context clue?",
+    "What happened when the pointer stopped in this program?", "What did Nora ask at breakfast in chapter 3?",
   ];
   const study = async () => {
     const before = await notes();
@@ -48,6 +85,7 @@ async function run() {
   await expect("imprint", "Who signed the chart?", "What does N.V. stand for?", "What is the seventeenth star?");
   await open("signature", "rabbit");
   await expect("seam", "What's up with the white rabbit?", "Who is Button?");
+  app.reviewDay(1);
   await open("card", "bookmark", "recent");
   await expect("nine", "Nine seconds?", "What was the third card?");
   await open("margin", "notebook");
@@ -55,6 +93,7 @@ async function run() {
   await expect("doubt", "Why didn't you listen to Nora?", "Why did you put the page back?", "Did Nova disobey Nora?");
   await expect("lights", "What do the three lights mean?");
   await study();
+  await missedAnswers();
   console.log("PASS: direct questions use earned memories, and ordinary lessons stay in tutoring.");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -90,13 +90,17 @@ const supabase = {
   }
 };
 const cache = new Map();
+let reviewOffset = 0;
+class Clock extends Date {
+  static now() { return Date.now() + reviewOffset; }
+}
 function load(filename) {
   if(cache.has(filename))return cache.get(filename);
   const m = {};
   const source=fs.readFileSync(filename,'utf8');
   const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
   assert.equal(compiled.diagnostics.length,0,filename);
-  new Function('exports','require',compiled.outputText)(m,name=>{
+  new Function('Date','exports','require',compiled.outputText)(Clock,m,name=>{
     if(name==='react-native-get-random-values') return {};
     if(name==='@react-native-async-storage/async-storage')return {default:storage};
     if(name==='../lib/supabase')return {supabase};
@@ -639,6 +643,8 @@ async function failFinalLocalWrite() {
     storage.setItem=write;
   }
   const open=async id=>{
+    // Move forward past each fictional review date, without changing the system clock.
+    reviewOffset += ({card:1, contact:2, log:4}[id] ?? 0) * 86400000;
     assert.equal(await paper.findPage(id,null),true,id);
     const copies=(await found()).filter(n=>n.id===id);
     assert.deepEqual(copies,[{id,...PAGES[id]}],id+' is saved automatically and exactly once');

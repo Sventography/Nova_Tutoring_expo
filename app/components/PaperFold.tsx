@@ -1,9 +1,9 @@
 import React, { useCallback, useRef, useState } from "react";
-import { Image, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, Image, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useUser } from "../context/UserContext";
 import { PAGES, type PageId } from "../_lib/archiveArtifacts";
-import { canFind, findPage, onPaperChanged, readPages } from "../_lib/hiddenArchive";
+import { findPage, onPaperChanged, paperStatus, type PaperStatus } from "../_lib/hiddenArchive";
 import { ArchiveInk } from "./ArchiveInk";
 
 type Props = { id: PageId };
@@ -92,49 +92,117 @@ const marks: Partial<Record<PageId, "result" | "history" | "label" | "reverse">>
   bookmark: "result", contact: "result", recent: "history", margin: "history", log: "history",
 };
 
+// These four entries belong to the old sheet only. The original count
+// and the full pause, taken together, identify the attached photograph.
+const attempts = [
+  { answer: 16, seconds: 9 }, { answer: 17, seconds: 10 },
+  { answer: 17, seconds: 9 }, { answer: 16, seconds: 10 },
+];
+
+function AstronomyAttempts({ onPhoto }: { onPhoto: () => void }) {
+  const [empty, setEmpty] = useState<number | null>(null);
+  return (
+    <View style={s.sheet}>
+      <Text style={s.sheetTitle}>N.V.   ·   Answer history</Text>
+      {attempts.map(({ answer, seconds }, index) => (
+        <Pressable key={index} accessibilityRole="button"
+          accessibilityLabel={answer + " stars, " + seconds + " seconds of quiet"}
+          style={s.attempt}
+          onPress={() => {
+            if (answer === 17 && seconds === 10) { setEmpty(null); onPhoto(); }
+            else setEmpty(index);
+          }}>
+          <Text style={s.attemptText}>{answer} stars</Text>
+          <Text style={s.attemptText}>00:{seconds === 9 ? "09" : "10"}   ›</Text>
+          {empty === index && <Text accessibilityLiveRegion="polite" style={s.noPhoto}>No attachment</Text>}
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 function Fold({ id, owner }: Props & { owner: string | null }) {
-  const [visible, setVisible] = useState(false);
+  const [status, setStatus] = useState<PaperStatus>("hidden");
   const [open, setOpen] = useState(false);
+  const [showSheet, setShowSheet] = useState(false);
   const [error, setError] = useState(false);
   const active = useRef(false);
   useFocusEffect(useCallback(() => {
     active.current = true;
     let version = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let foreground: ReturnType<typeof AppState.addEventListener> | undefined;
     function check() {
       const request = ++version;
-      void readPages(owner).then(found => {
-        if (request === version) setVisible(canFind(id, found));
+      void paperStatus(id, owner).then(next => {
+        if (request !== version) return;
+        clearTimeout(timer);
+        foreground?.remove();
+        setStatus(next);
+        if (typeof next === "object") {
+          // Only a visible dated slip needs a wake-up. Recheck on return
+          // from the background too, since phone timers can be suspended.
+          timer = setTimeout(check, Math.max(1, next.due - Date.now()));
+          foreground = AppState.addEventListener("change", state => { if (state === "active") check(); });
+        }
       }).catch(() => {});
     }
     check();
     const stop = onPaperChanged(changed => { if (changed === owner) check(); });
-    return () => { active.current = false; version++; stop(); setOpen(false); setVisible(false); setError(false); };
+    return () => {
+      active.current = false;
+      version++;
+      stop();
+      clearTimeout(timer);
+      foreground?.remove();
+      setOpen(false);
+      setShowSheet(false);
+      setStatus("hidden");
+      setError(false);
+    };
   }, [id, owner]));
-  if (!visible) return null;
+  if (status === "hidden") return null;
+  if (typeof status === "object") {
+    const date = new Date(status.due).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return (
+      <View style={s.slip}>
+        <ArchiveInk author="nora" style={s.review}>{id === "log" ? "Astronomy" : "N.V."} · review {date}</ArchiveInk>
+      </View>
+    );
+  }
   const mark = marks[id];
   const title = PAGES[id].title;
-  async function toggle() {
+  function toggle() {
     if (open) { setOpen(false); return; }
+    if (id === "log" && status !== "found") {
+      setShowSheet(current => !current);
+      setError(false);
+      return;
+    }
+    void unfold();
+  }
+  async function unfold() {
     if (mark === "result") Keyboard.dismiss();
     try {
       const saved = await findPage(id, owner);
-      if (active.current) { setError(false); setOpen(saved); }
+      if (active.current) { setError(false); setOpen(saved); setShowSheet(false); }
     } catch { if (active.current) setError(true); }
   }
   return (
     <View style={s.wrap}>
       <Pressable accessibilityRole="button"
         accessibilityLabel={mark ? title : open ? "Fold paper" : "Folded paper"}
-        accessibilityState={{ expanded: open }}
-        style={[s.target, mark ? s[mark] : s.fold, open && s.unfolded]} onPress={() => void toggle()}>
+        accessibilityState={{ expanded: open || showSheet }}
+        style={[s.target, mark ? s[mark] : s.fold, open && s.unfolded]} onPress={toggle}>
         {mark ? (
           <>
             <Text style={[s.labelText, mark === "history" && !open && s.historyText]}>{title}</Text>
-            <Text style={[s.chevron, mark === "history" && !open && s.historyText]}>{open ? "−" : mark === "history" ? "+" : "›"}</Text>
+            <Text style={[s.chevron, mark === "history" && !open && s.historyText]}>{open || showSheet ? "−" : mark === "history" ? "+" : "›"}</Text>
           </>
         ) : open ? <Text style={s.close}>⌃</Text> :
           <View style={s.corner}><View style={s.crease} /><View style={s.line} /></View>}
       </Pressable>
+      {showSheet && <AstronomyAttempts onPhoto={() => void unfold()} />}
       {error && <Text accessibilityRole="alert" style={s.error}>Couldn’t save this page. Tap to retry.</Text>}
       {open && <View style={s.paper}>
         <PageText id={id} />
@@ -145,6 +213,13 @@ function Fold({ id, owner }: Props & { owner: string | null }) {
 }
 
 const s = StyleSheet.create({
+  sheet: { paddingHorizontal: 14, paddingVertical: 6, backgroundColor: "#142039", borderRadius: 10 },
+  sheetTitle: { color: "#cbd5e1", fontWeight: "600", fontSize: 14, paddingVertical: 8 },
+  attempt: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, borderTopWidth: 1, borderColor: "#30445e", paddingVertical: 8 },
+  attemptText: { fontSize: 15, color: "#e2e8f0", fontVariant: ["tabular-nums"] },
+  noPhoto: { fontSize: 14, color: "#b0c2da", width: "100%" },
+  slip: { alignSelf: "flex-end", backgroundColor: "#fff5e6", paddingHorizontal: 10, paddingVertical: 2, marginVertical: 4, borderRadius: 3, maxWidth: "100%" },
+  review: { fontSize: 23, lineHeight: 29 },
   photo: { width: "100%", maxWidth: 400, alignSelf: "center", aspectRatio: 340 / 731, borderRadius: 6 },
   caption: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   photoLink: { color: "#374585", textDecorationLine: "underline" },

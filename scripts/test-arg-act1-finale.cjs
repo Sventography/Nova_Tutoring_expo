@@ -31,6 +31,10 @@ async function run() {
   for (const [index, id] of path.entries()) {
     for (const future of path.slice(index + 1)) await blocked(future);
     await blocked("opening");
+    if (id === "card") {
+      await blocked(id);
+      app.reviewDay(1);
+    }
     await read(id);
   }
 
@@ -53,6 +57,8 @@ async function run() {
   await read("relay");
   await app.reply(stamp + " " + label, owner);
   await blocked("draft");
+  await blocked("contact");
+  app.reviewDay(2);
   await read("contact");
   await app.reply(label + " " + stamp, owner);
   assert.equal((await app.archive.readPages(owner)).has("draft"), false);
@@ -63,10 +69,12 @@ async function run() {
   await blocked("session");
   await read("return");
   await blocked("promise");
+  await blocked("log");
+  app.reviewDay(4);
   await read("log");
   await blocked("session");
   assert.match(PAGES.log.body, /May 13[\s\S]*erase seventeen[\s\S]*May 14[\s\S]*put the page back/i);
-  app = fixture(app.store);
+  app = fixture(app.store, app.now());
   await ask("Why did you put the page back?", "promise");
   assert.equal(await app.reply("Replay Session 017", owner), null);
   await ask("Whose finger?", "promise");
@@ -75,7 +83,7 @@ async function run() {
 
   const earned = await app.notes(owner);
   assert.equal(earned.some(n => n.id === "after"), false, "an optional memory is still hidden");
-  app = fixture(app.store);
+  app = fixture(app.store, app.now());
   await ask("Replay Session 017", "session");
   assert.deepEqual(await app.notes(owner), earned);
   assert.equal(await app.reply("Replay Session 017", "other"), null);

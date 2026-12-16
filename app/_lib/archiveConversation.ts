@@ -24,6 +24,16 @@ const identity = /^(?:whose (?:finger|hand|life|memories|memory)(?: (?:was|is|ar
 const shortAnswer = /^(?:(?:it(?:s| was| is)|that(?:s| was| is)|i think(?: it was| its)?) )?(?:nora(?: vale)?s?|nv|hers?|yours?|nova(?:s)?)(?: (?:finger|hand|memory|memories))?$/;
 const phrase = /^(?:(?:the (?:words|cursors|message|acrostic) (?:say|says|spell|spells) )?she was here first|shewasherefirst)$/;
 const pair = /^(?:(?:find|open|recover|restore|read) (?:the )?)?unerased (?:and )?first draft$/;
+// A specific detail always recalls the original exchange, even after its
+// interpretation has changed. Keep these prompts narrow for ordinary lessons.
+const pointer = /^what (?:happened|stayed) when the pointer stopped(?: moving)?$/;
+const breakfast = /^what did nora (?:ask(?: you)?|say(?: to you)?) at breakfast$/;
+// A vocabulary question about “quiet” stays with the tutor. A reader can
+// quote the printed label in capitals or identify where they saw it.
+function asksAboutQuiet(input: string, q: string) {
+  if (!/\bQUIET\b/.test(input) && !/\b(?:quiet clue|contact sheet|session 0?17|buttons card|noras notes)\b/.test(q)) return false;
+  return /^(?:(?:what is|whats|what does|explain) )?(?:the )?quiet(?: clue)?(?: mean)?(?: (?:on|in) (?:the )?(?:contact sheet|session 0?17|buttons card|noras notes))?$/.test(q);
+}
 
 // A question can recall only something the reader has physically uncovered.
 // The same lines appear in indigo in Ask and in the saved copy.
@@ -31,7 +41,7 @@ const echoes: [RegExp, PageId[]][] = [
   [/\b(?:lantern|lamp|keychain|price tag|from this side)\b/, ["glint", "earth"]],
   [/\b(?:garden|flowers|island|folded|paper under)\b/, ["earth"]],
   [/\b(?:cursor|cursors|three lights|star trail|orb glow|acrostic|halos|afterimages|hidden echoes)\b/, ["lights", "light"]],
-  [/\b(?:contact sheet|frame|stamp|draft|relay|quiet|unerased)\b/, ["fragment"]],
+  [/\b(?:contact sheet|frame|stamp|draft|relay|unerased)\b/, ["fragment"]],
   [/\b(?:rabbit|bunny|button|knot|ear)\b/, ["seam", "imprint"]],
   [/\b(?:star|stars|chart|pencil|tracing|seventeen)\b/, ["imprint"]],
   [/\b(?:nine seconds|card|flashcard|bookmark|first try)\b/, ["nine"]],
@@ -44,6 +54,8 @@ export async function resolveArchiveReply(input: string, owner: ArgOwner = null,
   if (input.length > 280) return null;
   const q = normalize(input);
   const replay = /^(?:read|replay) session 0?17$/.test(q);
+  const earlier = pointer.test(q) ? "light" : breakfast.test(q) ? "doubt" : undefined;
+  const quiet = asksAboutQuiet(input, q);
   const answer = (answering && shortAnswer.test(q)) ||
     /^(?:it was |its |that was )?(?:nora(?: vale)?s|nvs) (?:finger|hand)$/.test(q);
   const subject = q.replace(introduction, "").replace(/^(?:this|the|that|a|my|your) /, "");
@@ -54,13 +66,19 @@ export async function resolveArchiveReply(input: string, owner: ArgOwner = null,
   const aboutIdentity = identity.test(q);
   const brief = (object.test(subject) && !/^(?:what is|whats|explain) (?:a |an )?(?:button|card|knot|star chart|cursor|lantern|tracing paper|contact sheet)$/.test(q)) ||
     /^(?:who signed the chart|why are there (?:17|seventeen) stars|who (?:really )?repaired the rabbits ear|what was (?:i|she) counting)$/.test(q) || /^who (?:made|created|wrote) (?:you|nova)$/.test(q);
-  if (!specific && !brief && !aboutRefusal && !aboutIdentity && !answer && !replay && !phrase.test(q) && !pair.test(q)) return null;
+  if (!quiet && !earlier && !specific && !brief && !aboutRefusal && !aboutIdentity && !answer && !replay && !phrase.test(q) && !pair.test(q)) return null;
   const found = await readPages(owner);
   if (!found.size) return null;
 
   const available = (ids: PageId[]) => ids.find(key => canFind(key, found));
   let id: PageId | undefined;
-  if (replay) {
+  if (quiet) {
+    if (found.has("opening")) id = "fragment";
+    else if (found.has("bookmark")) id = "nine";
+    else return null;
+  } else if (earlier) {
+    id = earlier;
+  } else if (replay) {
     if (found.has("session")) id = "session";
   } else if (pair.test(q)) {
     if (canFind("draft", found)) id = "draft";
@@ -72,10 +90,14 @@ export async function resolveArchiveReply(input: string, owner: ArgOwner = null,
   } else if ((aboutIdentity || answer) && found.has("log")) {
     id = found.has("promise") && (answer || !q.startsWith("whose ")) ? "session" : "promise";
   } else if (aboutRefusal && found.has("notebook")) {
-    id = found.has("log") ? "promise" : "doubt";
+    // Preserve the first answer after the photo. Revisiting the page itself
+    // can recover the missed exchange without displacing questions about “I am”.
+    const missedDates = found.has("promise") && !found.has("doubt") && /^why did (?:you|nova) put the page back$/.test(q);
+    id = found.has("log") && !missedDates ? "promise" : "doubt";
   } else if (brief || specific) {
     const match = echoes.find(([pattern]) => pattern.test(q));
     if (match) id = available(match[1]);
+    if (id === "lights" && /\bcursors?\b/.test(q) && !found.has("light") && canFind("light", found)) id = "light";
   }
   if (!id && !replay && (direct || brief || /^(?:who (?:is|was) |what happened to )?(?:nv|nora(?: vale)?)$/.test(q))) {
     id = available(fallback);

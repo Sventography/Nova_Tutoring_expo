@@ -109,6 +109,54 @@ async function guestImport() {
   assert.deepEqual(await ids(app, bob), []);
 }
 
+async function spacedReviews() {
+  // Include both DST changes and a year boundary. The requested return is
+  // a date in the user's calendar, even when a day isn't 24 hours.
+  for (const start of [new Date(2026, 2, 7, 23, 59), new Date(2026, 9, 31, 23, 59), new Date(2026, 11, 29, 23, 59)]) {
+    let app = fixture(new Map(), +start);
+    const read = async (...ids) => {
+      for (const id of ids) assert.ok(await app.archive.findPage(id, null), id);
+    };
+    const later = async (id, days) => {
+      const expected = new Date(app.now());
+      expected.setDate(expected.getDate() + days);
+      expected.setHours(0, 0, 0, 0);
+      const before = new Map(app.store);
+      for (const instant of [app.now(), +expected - 1]) {
+        const early = fixture(app.store, instant);
+        assert.deepEqual(await early.archive.paperStatus(id, null), { due: +expected });
+        assert.equal(await early.archive.paperStatus(id, alice), "hidden");
+        assert.equal(await early.archive.findPage(id, null), false);
+        assert.deepEqual(app.store, before);
+      }
+      app = fixture(app.store, +expected);
+      assert.equal(await app.archive.paperStatus(id, null), "ready");
+      await read(id);
+      assert.equal(await fixture(app.store, +start).archive.paperStatus(id, null), "found");
+    };
+    await read("garden", "lantern", "tag", "chart", "signature", "rabbit");
+    await later("card", 1);
+    await read("bookmark", "recent", "margin", "notebook", "orb", "star", "glow");
+    assert.ok(await app.reply("She was here first."));
+    await read("relay");
+    await later("contact", 2);
+    assert.ok(await app.reply("UNERASED FIRST DRAFT"));
+    await read("return");
+    // Importing halfway through the final review retains the guest date.
+    const due = await app.archive.paperStatus("log", null);
+    const midway = fixture(new Map(app.store), app.now());
+    midway.reviewDay(2);
+    assert.ok(await midway.state.importGuestDiscoveries(alice));
+    assert.deepEqual(await midway.archive.paperStatus("log", alice), due);
+    midway.reviewDay(30);
+    assert.ok(await midway.archive.findPage("log", alice), "no expiry or streak");
+    await later("log", 4);
+    assert.ok(await app.reply("What did you mean by I am?"));
+    assert.equal((await app.reply("Nora's finger")).finished, true);
+    assert.equal((await app.notes()).length, 22);
+  }
+}
+
 async function run() {
   const { archive, artifacts } = fixture();
   const all = artifacts.pageIds;
@@ -134,6 +182,7 @@ async function run() {
   await concurrentSaves();
   await legacy();
   await guestImport();
-  console.log("PASS: earned pages survive concurrency, restart, write failure, migration, account isolation and explicit guest import.");
+  await spacedReviews();
+  console.log("PASS: spaced reviews, calendar boundaries, concurrency, restart, write failure, migration, account isolation and explicit guest import.");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -6,7 +6,15 @@ const root = path.resolve(__dirname, "..");
 const source = file => fs.readFileSync(path.resolve(root, file), "utf8");
 
 // A fresh module graph simulates a relaunch. Only the supplied device storage persists.
-function fixture(store = new Map()) {
+function fixture(store = new Map(), now = Date.now()) {
+  // An independent local calendar per reader, including overnight returns.
+  class Clock extends Date {
+    static now() { return now; }
+  }
+  const reviewDay = days => {
+    const local = new Date(now);
+    now = local.setDate(local.getDate() + days);
+  };
   const storage = {
     async getItem(key) { return store.get(key) ?? null; },
     async setItem(key, value) { store.set(key, value); },
@@ -28,7 +36,7 @@ function fixture(store = new Map()) {
       if (!name.startsWith(".")) throw Error("Unexpected dependency: " + name);
       return load(path.resolve(path.dirname(filename), name));
     }
-    new Function("exports", "require", outputText)(exports, resolve);
+    new Function("exports", "require", "Date", outputText)(exports, resolve, Clock);
     return exports;
   }
   const state = load("app/utils/argState.ts");
@@ -39,7 +47,7 @@ function fixture(store = new Map()) {
   async function notes(owner = null) {
     return recoveredNotes(await state.getArgDiscoveryState(owner), await state.getArchiveFlags(owner));
   }
-  return { load, store, storage, state, archive, artifacts, notes, reply };
+  return { reviewDay, now: Clock.now, load, store, storage, state, archive, artifacts, notes, reply };
 }
 
 module.exports = { fixture, source };

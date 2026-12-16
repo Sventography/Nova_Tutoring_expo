@@ -356,13 +356,23 @@ function validPageTime(raw: string | null | undefined) {
   return !!raw && /^[1-9][0-9]*$/.test(raw) && Number.isSafeInteger(Number(raw));
 }
 
-export type ArchiveFlags = { pages?: PageId[] } & Record<Exclude<ArchiveFlag, OptionalTraceFlag>, boolean> & Partial<Record<OptionalTraceFlag, boolean>>;
+export type ArchiveFlags = {
+  pages?: PageId[];
+  foundAt?: Partial<Record<PageId, number>>;
+} & Record<Exclude<ArchiveFlag, OptionalTraceFlag>, boolean> & Partial<Record<OptionalTraceFlag, boolean>>;
 
 export async function getArchiveFlags(owner: ArgOwner = null): Promise<ArchiveFlags> {
   const pairs = new Map(await readScoped([...Object.values(ARCHIVE_KEYS), ...pageIds.map(leafKey)], owner));
+  const foundAt: Partial<Record<PageId, number>> = {};
+  const pages = pageIds.filter(id => {
+    const time = pairs.get(leafKey(id));
+    if (!validPageTime(time)) return false;
+    foundAt[id] = Number(time);
+    return true;
+  });
   return {
-    pages: pageIds.filter(id => validPageTime(pairs.get(leafKey(id))))
-      .sort((a, b) => Number(pairs.get(leafKey(a))) - Number(pairs.get(leafKey(b)))),
+    foundAt,
+    pages: pages.sort((a, b) => foundAt[a]! - foundAt[b]!),
     glowDescriptionRead: pairs.get(ARCHIVE_KEYS.glowDescriptionRead) === "1",
     orbDescriptionRead: pairs.get(ARCHIVE_KEYS.orbDescriptionRead) === "1",
     starDescriptionRead: pairs.get(ARCHIVE_KEYS.starDescriptionRead) === "1",
@@ -481,8 +491,9 @@ export function importGuestDiscoveries(owner: string): Promise<boolean> {
       found(ARG_ACT1_COMPLETE_KEY, completed, now), flag("completed", completed),
     ];
     const papers = (f.pages ?? []).filter(id => earned.has(id));
-    for (const [index, id] of papers.entries()) {
-      entries.push([leafKey(id), String(Number(now) + index)]);
+    for (const id of papers) {
+      // Moving a guest's notebook must not restart a spaced review.
+      entries.push([leafKey(id), String(f.foundAt![id])]);
     }
     const existing = new Map(await readScoped(entries.map(([key]) => key), owner));
     for (const [key, value] of entries) {
