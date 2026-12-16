@@ -2,7 +2,7 @@ import React, { useCallback, useRef, useState } from "react";
 import { AppState, Image, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useUser } from "../context/UserContext";
-import { PAGES, type PageId } from "../_lib/archiveArtifacts";
+import { PAGES, receipt, type PageId } from "../_lib/archiveArtifacts";
 import { findPage, onPaperChanged, paperStatus, type PaperStatus } from "../_lib/hiddenArchive";
 import { ArchiveInk } from "./ArchiveInk";
 
@@ -18,8 +18,10 @@ export function PageText({ id }: Props) {
       </View>
     );
   }
-  if (id === "lantern") {
-    const [note, answer] = PAGES.lantern.body.split("\n\n");
+  if (id === "lantern" || id === "thimble") {
+    const [note, answer] = id === "thimble"
+      ? [receipt.nora, receipt.nova]
+      : PAGES.lantern.body.split("\n\n");
     return (
       <View style={{ gap: 8 }}>
         <ArchiveInk author="nora">{note}</ArchiveInk>

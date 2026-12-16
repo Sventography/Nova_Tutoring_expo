@@ -27,7 +27,7 @@ Before the review day the only mark is the handwritten date. At local midnight o
 | Light behind the paper | Return to the Garden and open the tracing, or inspect the existing telescope near a lantern. Look under the tracing. | The extra star follows the copy. Nova feels the pencil. The initials and the drawing share a sheet. |
 | Rabbit with a price | Inspect the white bunny’s cotton label in Shop. | The repair Nova remembered belongs to N.V. Two questions come before the rabbit. |
 | Two questions, then two ears | Flip the third flashcard in any standard deck. Look at the half point. | The name is Button. Nora has trouble recalling it. |
-| A missing bookmarked card | Search Collections for Button, even with zero saved cards. Inspect the result. | Nova calls the full ten seconds QUIET. Her first correction about whose lips made the B is easy to miss. Quiz History is more useful in chronological order. |
+| A missing bookmarked card | Search Collections for Button, even with zero saved cards. Inspect the result. | Nova feels a word against Nora’s palm. The ten boxes give QUIET its length. Quiz History is more useful in chronological order. |
 | A nine-second answer | Switch Quiz History to Recent. Inspect N.V.’s recall time. | A once familiar deck feels new each morning. “Unresolved mistakes” is a heading in Focus Practice. |
 | Yesterday’s mistakes | Inspect the first attempt below the last Focus Practice item. With no history, look under By Subject instead. | The writer made the tutor. A correction alone can erase evidence of a change of mind. |
 | The missing notebook | Find the open book over the Island Library doors at level 3 with the library placed and editing off. Look beside the steps. | Nora says Nova won’t listen. Three cursors are on a receipt. |
@@ -38,7 +38,7 @@ Before the review day the only mark is the handwritten date. At local midnight o
 | “I am.” | Ask about the last two words, the screenshot or the apparent refusal. Compare the hand with the pencil mark. | Nova keeps speaking in the first person. Answer her question or offer a theory about whose memories these are. |
 | Two copies of May 12 | Compare the entries, the inks, the pronoun and the wait. | The ending is preserved in Clues. There is a small coda on the back of the third card. |
 
-A receipt among the stationery, a shopping list on the first flashcard, a sample certificate and a ticket stub beside the notebook are independent. Nothing checks whether a reader found them. Nova’s optional answers and the Star Trail proof can help someone who has been away. Reading the Journal never advances the story.
+The receipt among the stationery, the shopping list on the first flashcard, the sample certificate and the ticket stub beside the notebook are optional. Compare who puts the kettle on in the shopping list and in Nova’s reply to the cursor sentence. Both remember the click. Reading the Journal never advances the story.
 
 ## Returning to an earlier conversation
 
@@ -47,5 +47,6 @@ There are still 22 core entries, 11 optional replies and six optional pieces of 
 - After any cursor, ask “What happened when the pointer stopped?” to recover *A trail of light*. Asking about the three lights after the notebook still gets the later answer.
 - After the notebook, ask “What did Nora ask at breakfast?” for *A question of dates*. “Why did you put the page back?” prioritizes the 7:20 reply just after the photograph. Repeat it if the earlier memory was missed.
 - Asking about QUIET after finding Button recalls *Nine seconds*. After the acrostic, it recalls *Two halves*. The ordinary vocabulary question “What does quiet mean?” stays in tutoring.
+- After opening *Stationery · Receipt 006*, ask “Why the ten seconds?” to hear Nova’s recollection in indigo. It stays on the same Journal page as Nora’s red note about the pens.
 
 No purchase, collector code, external site, code inspection, device clock change or paid AI question is needed. The final distinction is between who made the choice and who can remember making it.

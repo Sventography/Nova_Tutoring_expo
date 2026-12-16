@@ -62,6 +62,7 @@ async function run() {
     "What is half a point?", "How do I sew a knot?", "Who are you?", "What is memory?",
     "Nora has seven apples and gives away three. How many are left?", "Can you define a context clue?",
     "What happened when the pointer stopped in this program?", "What did Nora ask at breakfast in chapter 3?",
+    "Why ten seconds in a minute?", "Why do you count to ten in boxing?", "How far does light travel in 10 seconds?",
   ];
   const study = async () => {
     const before = await notes();
@@ -85,6 +86,18 @@ async function run() {
   await expect("imprint", "Who signed the chart?", "What does N.V. stand for?", "What is the seventeenth star?");
   await open("signature", "rabbit");
   await expect("seam", "What's up with the white rabbit?", "Who is Button?");
+  assert.equal(await reply("Why the ten seconds?"), null, "an unopened receipt cannot answer");
+  await open("thimble");
+  const reader = fixture(app.store, app.now());
+  const before = await reader.notes();
+  for (const q of ["Why the ten seconds?", "Nova, why 10 seconds?", "Why did Nora make you wait ten seconds?"]) {
+    const answer = await reader.reply(q);
+    assert.equal(answer?.text, app.artifacts.receipt.nova);
+    assert.match(answer.text, /After the accident[\s\S]*Give me the whole ten\.[\s\S]*I still do\.$/);
+    assert.equal(answer.finished, false);
+    assert.equal(await reader.reply(q, "other"), null);
+  }
+  assert.deepEqual(await reader.notes(), before, "the reply is already recorded on the receipt");
   app.reviewDay(1);
   await open("card", "bookmark", "recent");
   await expect("nine", "Nine seconds?", "What was the third card?");

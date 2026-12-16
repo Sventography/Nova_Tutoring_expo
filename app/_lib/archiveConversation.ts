@@ -1,5 +1,5 @@
 import type { ArgOwner } from "../utils/argState";
-import { PAGES, type PageId } from "./archiveArtifacts";
+import { PAGES, receipt, type PageId } from "./archiveArtifacts";
 import { canFind, findPage, readPages } from "./hiddenArchive";
 
 export type ArchiveReply = { text: string; finished?: boolean };
@@ -28,6 +28,7 @@ const pair = /^(?:(?:find|open|recover|restore|read) (?:the )?)?unerased (?:and 
 // interpretation has changed. Keep these prompts narrow for ordinary lessons.
 const pointer = /^what (?:happened|stayed) when the pointer stopped(?: moving)?$/;
 const breakfast = /^what did nora (?:ask(?: you)?|say(?: to you)?) at breakfast$/;
+const aboutPause = /^why (?:(?:the |(?:did|do) you wait |did (?:nora|she) make you wait )?(?:ten|10) seconds|(?:did|do) you count to (?:ten|10))$/;
 // A vocabulary question about “quiet” stays with the tutor. A reader can
 // quote the printed label in capitals or identify where they saw it.
 function asksAboutQuiet(input: string, q: string) {
@@ -53,6 +54,11 @@ const fallback: PageId[] = ["promise", "fragment", "doubt", "missing", "nine", "
 export async function resolveArchiveReply(input: string, owner: ArgOwner = null, answering = false): Promise<ArchiveReply | null> {
   if (input.length > 280) return null;
   const q = normalize(input);
+  // A quotation from a saved receipt must never discover it for the reader.
+  if (aboutPause.test(q)) {
+    const pages = await readPages(owner);
+    return pages.has("thimble") ? { text: receipt.nova, finished: false } : null;
+  }
   const replay = /^(?:read|replay) session 0?17$/.test(q);
   const earlier = pointer.test(q) ? "light" : breakfast.test(q) ? "doubt" : undefined;
   const quiet = asksAboutQuiet(input, q);

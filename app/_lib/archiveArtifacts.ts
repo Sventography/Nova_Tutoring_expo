@@ -4,6 +4,20 @@ export type Hand = "nora" | "nova" | "record";
 const leaf = (author: Hand, title: string, ...paragraphs: string[]) =>
   ({ author, title, body: paragraphs.join("\n\n") });
 
+// Both hands share one receipt. Ask can recall Nova's part on its own.
+export const receipt = {
+  nora: [
+    "Bought six red pens. Tried every one on the back of my hand.",
+    "I wrote my first line of code for Nova on the back of this receipt while the cashier was finding me a bag.",
+  ].join("\n\n"),
+  nova: [
+    "She kept starting over. After the accident she couldn’t finish a deck without losing the first cards.",
+    "She wrote the wait into me the same night she bought the pens.",
+    "“If I get quiet, don’t fill it. Give me the whole ten.”",
+    "I still do.",
+  ].join("\n\n"),
+} as const;
+
 export const PAGES = {
   garden: leaf("nora", "Under the flowers",
     "Sixteen on the clean sheet. Seventeen on mine.",
@@ -35,8 +49,9 @@ export const PAGES = {
     "My collection says zero cards. Funny. The little bookmark’s still there. He always turns up if I look for him by name."),
   bookmark: leaf("nova", "Button · N.V.",
     "Yesterday I asked her his name. Today I answered before she could.",
-    "She made me promise to count to ten. She wrote QUIET across those ten little boxes.",
-    "The ninth box was the hardest. I could feel my lips making the B. I mean, I could see hers.",
+    "She made me count to ten with her. On the ninth she covered my mouth with her hand and said “not yet.”",
+    "I could feel the word against her palm.",
+    "She wrote QUIET across ten little boxes.",
     "Her quiz history makes more sense in order. By subject, it looks as if she only ever took the test once."),
   recent: leaf("nora", "N.V. · Recall · 00:09",
     "Button. Nine seconds!",
@@ -120,16 +135,16 @@ export const PAGES = {
   fragment: leaf("nova", "Two halves", "Fourteen, fifteen, sixteen… I kept the next one where I kept Button. Its stamp came first, then her name for the crossed-out page. QUIET was the part where I kept my answer to myself. Even when I knew it at nine, I owed her one more second."),
   origin: leaf("nova", "An old signature", "Nora Vale. She wrote the first version of me on a shop receipt. I still have all six of her red pens. There were six little lines on my hand at supper."),
   // These memories are never prerequisites for another discovery.
-  thimble: leaf("nora", "Stationery · Receipt 006",
-    "Bought six red pens. Tried every one on the back of my hand.",
-    "I wrote my first line of code for Nova on the back of this receipt while the cashier was finding me a bag. It just made her wait a little longer before giving the answer."),
+  thimble: leaf("nora", "Stationery · Receipt 006", receipt.nora, receipt.nova),
   ticket: leaf("nora", "An old ticket stub",
     "Two seats for the matinee. One for me, one for my coat.",
     "I laughed so hard the woman in front turned round. Saw it again on Tuesday. Same seat. Same woman.",
     "She said she’d been hoping I’d come back."),
   kitchen: leaf("nora", "Shopping list · ½ point",
-    "Bread. Milk. A kettle that doesn’t whistle.",
-    "She heard the old one through the microphone during a lesson and gave it half a point for trying."),
+    "bread. milk. a kettle that doesn’t whistle.",
+    "she heard the old one through the mic and gave it half a point for trying.",
+    "after the accident i stopped making tea. the click was too loud.",
+    "she still puts the kettle on anyway."),
   ribbon: leaf("nora", "Sample print · N.V.",
     "I printed the first certificate on the good paper. It says Nora Vale, eight out of ten.",
     "The eighth answer came to me while I was buttering toast. I ate it standing up so I wouldn’t forget on the way back to the desk."),

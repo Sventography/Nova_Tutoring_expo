@@ -18,7 +18,7 @@ function load(filename) {
   return exports;
 }
 const m=load(path.join(root,'app/_lib/journalModel.ts'));
-const { PAGES, pageIds } = load(path.join(root,'app/_lib/archiveArtifacts.ts'));
+const { PAGES, pageIds, receipt } = load(path.join(root,'app/_lib/archiveArtifacts.ts'));
 const recovered = (pages, state = {}, flags = {}) => m.recoveredNotes(state, { ...flags, pages });
 const ids = rows => rows.map(n => n.id);
 assert.deepEqual(recovered([]), []);
@@ -71,7 +71,7 @@ const {ArchiveInk} = component('ArchiveInk', {
   }},
 });
 const {PageText} = component('PaperFold', {
-  '../_lib/archiveArtifacts':{PAGES}, './ArchiveInk':{ArchiveInk},
+  '../_lib/archiveArtifacts':{PAGES,receipt}, './ArchiveInk':{ArchiveInk},
 });
 function inkFor(id) {
   const page = PageText({id});
@@ -95,6 +95,15 @@ assert.equal(new Set([nora.color, nova.color, record.color]).size, 3);
 const exchange = PageText({id:'lantern'}).props.children;
 assert.deepEqual(exchange.map(line => line.props.author), ['nora','nova']);
 assert.equal(exchange.map(line => line.props.children).join('\n\n'), PAGES.lantern.body);
+const pens = PageText({id:'thimble'}).props.children;
+assert.deepEqual(pens.map(line => line.props.author), ['nora','nova']);
+assert.equal(pens.map(line => line.props.children).join('\n\n'), PAGES.thimble.body);
+assert.equal(pens[1].props.children, receipt.nova);
+assert.equal(all.length, 39);
+assert.equal(inkFor('bookmark').color, nova.color);
+assert.equal(inkFor('kitchen').fontFamily, nora.fontFamily);
+assert.match(PAGES.bookmark.body, /against her palm[\s\S]*QUIET[\s\S]*quiz history/);
+assert.match(PAGES.kitchen.body, /half a point[\s\S]*after the accident[\s\S]*she still puts the kettle on anyway\./);
 const draft = PageText({id:'draft'}).props.children;
 assert.deepEqual(draft.map(line => line.props.author), ['nova','nora']);
 assert.equal(draft[1].props.children[1].props.style.textDecorationLine, 'line-through');
