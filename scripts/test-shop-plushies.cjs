@@ -20,7 +20,7 @@ const helperExports = {};
 vm.runInNewContext(helperJs, { exports: helperExports, module: { exports: helperExports } });
 const { isComingLaterPlushie, COMING_SOON_PLUSHIE_LABEL } = helperExports;
 
-assert.equal(COMING_SOON_PLUSHIE_LABEL, "Coming Soon!!");
+assert.equal(COMING_SOON_PLUSHIE_LABEL, "Coming soon");
 assert.equal(isComingLaterPlushie({ id: "plushie_star", category: "plushies" }), true);
 assert.equal(isComingLaterPlushie({ id: "plushie_bunny_white" }), true);
 assert.equal(isComingLaterPlushie({ id: "nova_plushie_devil" }), true);
@@ -99,15 +99,27 @@ const env = {
 };
 
 async function main() {
-  const plushie = { id: "plushie_bunny_white", category: "plushies", priceCoins: 60000, priceUSD: 60 };
-  await vm.runInNewContext(fn("buyWithCoins"), { ...env })(plushie);
-  await vm.runInNewContext(fn("moneyBuy"), { ...env })(plushie);
+  const catalogSource = fs.readFileSync(path.join(root, "app/_lib/catalog.ts"), "utf8");
+  const catalogExports = {};
+  vm.runInNewContext(ts.transpileModule(catalogSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: catalogExports });
+  const plushies = catalogExports.catalog.filter(item => item.category === "plushies");
+  assert.ok(plushies.some(item => item.id === "plushie_bunny_white"), "white bunny remains visible");
+  const redeem = vm.runInNewContext(fn("buyWithCoins"), { ...env });
+  const checkout = vm.runInNewContext(fn("moneyBuy"), { ...env });
+  for (const plushie of plushies) {
+    assert.ok(isComingLaterPlushie(plushie), plushie.id);
+    for (const buy of [redeem, checkout]) {
+      const before = notices.length;
+      await buy(plushie);
+      assert.equal(notices.length, before + 1, plushie.id);
+      assert.equal(notices.at(-1)[0], COMING_SOON_PLUSHIE_LABEL, plushie.id);
+      assert.match(String(notices.at(-1)[1]), /not for sale/, plushie.id);
+    }
+  }
   assert.equal(walletCalls, 0);
   assert.equal(checkoutCalls, 0);
-  assert.equal(notices.length, 2);
-  assert.equal(notices[0][0], "Coming Soon!!");
-  assert.equal(notices[1][0], "Coming Soon!!");
-  assert.match(String(notices[0][1]), /not for sale/);
 
   const themeNotices = [];
   let themeWallet = 0;
@@ -125,7 +137,7 @@ async function main() {
   })({ id: "theme_starry", category: "theme", priceCoins: 6000 });
   assert.equal(themeWallet, 1);
   assert.equal(themeNotices.length, 0);
-  console.log("PASS: plushies sort last, show Coming Soon!!, and cannot be redeemed");
+  console.log(`PASS: ${plushies.length} plushies sort last, show Coming soon, and cannot be purchased or redeemed`);
 }
 
 main().catch((error) => {

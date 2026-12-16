@@ -9,7 +9,73 @@ const text = name => fs.readFileSync(path.join(__dirname, name), "utf8");
 const template = JSON.parse(text("../seeds/merch_color_variants.template.json"));
 const variants = text("20261215150000_merch_color_and_keychain_variants.sql");
 const checkout = text("20261213203000_merch_pillow_checkout_prices.sql");
+const reconcile = text("20261216110000_merch_catalog_reconciliation.sql");
 const mapping = text("../migrations/20261209220000_merch_printful_fulfillment.sql");
+
+// Pin the reviewed size order and IDs independently of the worksheet. Null
+// families had NO exact match. Do not substitute heathers, reds or other blues.
+const sizes = ["S", "M", "L", "XL", "2XL", "3XL"];
+const catalog = {
+  71: ["tee_nova_glow", ["XS", ...sizes], {
+    Navy: [9546, 4111, 4112, 4113, 4114, 4115, 12874],
+    Maroon: [9545, 4106, 4107, 4108, 4109, 4110, 15792], "Sport Grey": null,
+  }],
+  146: ["hoodie_nova", sizes, {
+    Navy: [5594, 5595, 5596, 5597, 5598, 5599],
+    Maroon: [5586, 5587, 5588, 5589, 5590, 5591],
+    "Sport Grey": [5610, 5611, 5612, 5613, 5614, 5615],
+  }],
+  206: ["hat", ["One size"], {Navy: [7857], Maroon: null}],
+  266: ["beanie_nova", ["One size"], {Navy: [8940], Maroon: null}],
+  1398: ["sweat_bottoms", sizes, {Navy: null, Maroon: null}],
+};
+
+// Optional argument is a local folder of original product-<id>.json responses.
+// Even when checking raw provenance, this test never contacts a provider.
+function checkCatalog(directory) {
+  assert.equal(template.catalog_checked, "2026-12-16");
+  assert.deepEqual(Object.keys(template.catalog_sources), Object.keys(catalog));
+  let exact = 0, missing = 0;
+  for (const [id, [base, options, colors]] of Object.entries(catalog)) {
+    const source = template.catalog_sources[id];
+    assert.equal(source.url, "https://api.printful.com/products/" + id);
+    assert.match(source.response_sha256, /^[a-f0-9]{64}$/);
+    let response;
+    if (directory) {
+      const bytes = fs.readFileSync(path.join(directory, "product-" + id + ".json"));
+      assert.equal(require("node:crypto").createHash("sha256").update(bytes).digest("hex"), source.response_sha256);
+      const body = JSON.parse(bytes);
+      assert.equal(body.code, 200);
+      response = body.result;
+      assert.equal(response.product.id, Number(id));
+      assert.equal(response.product.title, source.title);
+      assert.equal(response.product.variant_count, source.variant_count);
+      assert.equal(response.variants.length, source.variant_count);
+      assert.ok(response.variants.every(v => v.product_id === Number(id)));
+    }
+    for (const [color, ids] of Object.entries(colors)) {
+      const sku = base + "_" + color.toLowerCase().replaceAll(" ", "_");
+      for (const [index, option] of options.entries()) {
+        const row = template.variants.find(r => r.sku === sku && r.option === option);
+        assert.ok(row, sku + "/" + option);
+        assert.equal(row.printful_catalog_product_id, Number(id));
+        assert.equal(row.color, color);
+        assert.equal(row.printful_variant_id, ids ? ids[index] : null);
+        assert.equal(row.printful_variant_status, ids ? "catalog_only" : "no_exact_match");
+        assert.equal(row.active, false);
+        assert.deepEqual(row.printful_files, []);
+        if (response) {
+          const matches = response.variants.filter(v => v.color === color && v.size === option);
+          assert.deepEqual(matches.map(v => v.id), ids ? [row.printful_variant_id] : []);
+        }
+        if (ids) exact++;
+        else missing++;
+      }
+    }
+  }
+  assert.equal(exact, 34);
+  assert.equal(missing, 21);
+}
 
 // Minimal synthetic tables exercising the repository's pending checkout RPC.
 // Give each fixture price an unusual reward floor to detect policy changes.
@@ -27,8 +93,9 @@ select sku, sku, case when sized then 'clothing' else 'tangibles' end,
   cents, 'usd', true, true, 3, 1750, cents - 107, sized, '{"old_key": 1}', now()
 from (values ('tee_nova_glow',8000,true), ('hoodie_nova',12000,true),
    ('hat',6000,true), ('beanie_nova',4500,true), ('sweat_bottoms',7000,true),
-   ('keychain_nova',3000,false), ('lantern_keychain',3999,false),
-   ('phone_case',4000,true)) b(sku,cents,sized);
+   ('keychain_nova',3000,false),
+   ('phone_case',4000,false), ('stationery_set',4800,false),
+   ('pajamas',9000,true), ('pajama_bottoms',5000,true)) b(sku,cents,sized);
 create table public.merch_orders (
   id uuid primary key, user_id uuid, sku text, title_snapshot text, category_snapshot text,
   unit_price_cents int, quantity int, merchandise_subtotal_cents int, reward_points_reserved bigint,
@@ -69,7 +136,45 @@ async function verify(db) {
 
   await db.exec(fixture);
   await db.exec(mapping);
-  await db.exec(checkout);
+  // Use the old RPC as an isolated reference only. Never exercise the
+  // obsolete bulk activation, pricing overwrite or category-wide update.
+  await db.exec(checkout.slice(checkout.indexOf("create or replace function public.nova_create_merch_checkout_order"),
+                              checkout.lastIndexOf("commit;")));
+  const legacy = ["plushie_bunny_book", "plushie_bunny_classic", "plushie_bunny_white",
+                  "plushie_devil", "plushie_nova_pajamas", "plushie_purple", "plushie_star"];
+  const total = async sql => (await rows("select count(*)::int as n from public.merch_catalog where " + sql))[0].n;
+  await rows(`insert into public.merch_catalog(sku,category,active,metadata)
+              select sku,'plushies',true,'{}'::jsonb from unnest($1::text[]) as x(sku)`, [[...legacy,"plushie_other","unrelated"]]);
+  await assert.rejects(db.exec(reconcile), /reward policy/);
+  await db.exec("rollback");
+  await db.exec(`
+    update public.merch_catalog set reward_points_per_cent=2,max_reward_discount_bps=2500,min_cash_cents=2250
+    where sku='keychain_nova';
+    insert into public.merch_catalog(sku,category,unit_price_cents,active)
+    values ('  LANTERN_KEYCHAIN ','tangibles',1,false);
+  `);
+  await assert.rejects(db.exec(reconcile), /existing catalog row/);
+  await db.exec("rollback");
+  assert.equal(await total("category='plushies' and active"),9);
+  assert.equal(await total("sku like 'pillow%'"),0);
+  await db.exec("delete from public.merch_catalog where sku='  LANTERN_KEYCHAIN '");
+  await db.exec(reconcile);
+  assert.deepEqual((await rows("select sku from public.merch_catalog where category='plushies' and not active order by sku"))
+    .map(x=>x.sku), legacy.sort());
+  assert.equal(await total("category='plushies' and active"),2);
+  assert.equal(await total("sku like 'pillow%' and not active and min_cash_cents=unit_price_cents*3/4"),6);
+  assert.equal(await total("sku='lantern_keychain' and not active and min_cash_cents=3000 and metadata->'nova_manual_ready'='false'::jsonb"),1);
+  await assert.rejects(buy("lantern_keychain",null), /inactive merchandise/i);
+  await assert.rejects(buy("pillow_nova_16",null), /inactive merchandise/i);
+  await db.exec(`
+    update public.merch_catalog set active=true,metadata=metadata || '{"test":1}'
+    where sku like 'pillow%' or sku='lantern_keychain';
+    delete from public.merch_catalog where sku in ('plushie_other','unrelated');
+  `);
+  const retained = await rows("select * from public.merch_catalog order by sku");
+  await db.exec(reconcile);
+  assert.deepEqual(await rows("select * from public.merch_catalog order by sku"),retained);
+  await db.exec("update public.merch_catalog set reward_points_per_cent=3,max_reward_discount_bps=1750,min_cash_cents=2893 where sku='keychain_nova'");
   const before = await rows("select * from public.merch_catalog order by sku");
   await db.exec(variants);
   assert.deepEqual(await rows("select * from public.merch_catalog where not metadata ? 'nova_variant_base' order by sku"), before);
@@ -87,11 +192,7 @@ async function verify(db) {
   assert.deepEqual(template.manual_keychains.map(v => [v.sku, v.design]).sort(),
     specs.filter(v => v.design).map(v => [v.sku, v.design]).sort());
   assert.ok(template.manual_keychains.every(v => !v.active && !v.nova_manual_ready));
-  for (const row of template.variants) {
-    assert.equal(row.active, false);
-    assert.equal(row.printful_variant_id, null);
-    assert.deepEqual(row.printful_files, []);
-  }
+  checkCatalog(process.argv[2]);
 
   for (const role of ["anon", "authenticated"]) {
     await db.exec("set role " + role);
@@ -193,7 +294,7 @@ async function verify(db) {
   await db.exec(variants);
   assert.equal(await ready("keychain_lunis",null),true);
   assert.equal(await ready("hat_maroon","One size"),false);
-  console.log("PASS SQL and Python SKU parity, 55 apparel + 3 manual options, legacy goods, 6 pillows, aliases, grants, inactive/missing/mismatched mappings, rerun");
+  console.log("PASS 34 catalog references, 21 no-match rows, seven targeted plushie deactivations, six inactive pillows, inactive manual lantern, rollback, SQL and Python SKU parity, 55 apparel + 3 manual options, legacy goods, 6 pillows, aliases, grants, inactive/missing/mismatched mappings, rerun");
 }
 
 (async () => {

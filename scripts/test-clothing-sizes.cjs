@@ -13,9 +13,16 @@ const compile = (source) => ts.transpileModule(source, {
 
 const sizes = {};
 vm.runInNewContext(compile(text("app/constants/sizes.ts")), { exports: sizes });
+const catalog = {};
+vm.runInNewContext(compile(text("app/_lib/catalog.ts")), { exports: catalog });
+const itemFor = (sku) => {
+  const item = catalog.catalog.find((row) => row.id === sku);
+  assert.ok(item, "missing catalog product " + sku);
+  return item;
+};
 const clothing = [
-  ["tee_nova_glow", ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"]],
-  ["hoodie_nova", ["S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"]],
+  ["tee_nova_glow", ["XS", "S", "M", "L", "XL", "2XL", "3XL"]],
+  ["hoodie_nova", ["S", "M", "L", "XL", "2XL", "3XL"]],
   ["beanie_nova", ["One size"]],
   ["pajamas", ["XS", "S", "M", "L", "XL", "2XL"]],
   ["pajama_bottoms", ["XS", "S", "M", "L", "XL", "2XL"]],
@@ -47,6 +54,7 @@ function fn(name) {
 
 const notices = [];
 const sheet = [];
+const availability = [];
 let enabled = true;
 const env = {
   STAGING_CHECKOUT_CLOSED: false,
@@ -64,31 +72,46 @@ const env = {
   sizesForShopItem: (item) => sizes.getSizesFor(item.id),
   characterChoices: () => [],
   characterSku: (item) => item.id,
-  checkMerchAvailability: async () => {},
+  checkMerchAvailability: async (owner, selection) => availability.push({ owner, selection }),
   setPendingMerch: (item) => sheet.push(item),
   alertMerch: (...args) => notices.push(args),
   Alert: { alert: (...args) => notices.push(args) },
 };
 async function main() {
-const buy = vm.runInNewContext(fn("moneyBuy"), env);
-await buy({ id: "hoodie_nova", category: "clothing" });
-assert.equal(sheet.length, 0);
-assert.equal(notices.at(-1)[0], "Choose a size");
-await buy({ id: "hoodie_nova", category: "clothing" }, { size: "M" });
-assert.equal(JSON.stringify(sheet[0]), JSON.stringify({ sku: "hoodie_nova", size: "M", owner: "synthetic" }));
-await buy({ id: "keychain_nova", category: "tangibles" });
-assert.equal(sheet[1].sku, "keychain_nova");
-assert.equal(sheet[1].size, undefined);
+  const buy = vm.runInNewContext(fn("moneyBuy"), env);
+  const hoodie = itemFor("hoodie_nova");
+  for (const item of [hoodie, itemFor("tee_nova_glow")]) {
+    for (const size of [undefined, "4XL", "5XL"]) {
+      const before = notices.length;
+      await buy(item, { size });
+      assert.equal(notices.length, before + 1);
+      assert.equal(notices.at(-1)[0], "Choose a size");
+    }
+  }
+  await buy({ ...hoodie, priceUSD: undefined }, { size: "M" });
+  assert.equal(notices.at(-1)[1], "Price unavailable.");
+  assert.equal(availability.length, 0, "invalid sizes or prices must not reach availability");
+  assert.equal(sheet.length, 0);
+  await buy(hoodie, { size: "M" });
+  assert.deepEqual({ ...sheet[0] }, {
+    sku: "hoodie_nova", size: "M", owner: "synthetic", catalogCents: 12000,
+  });
+  await buy(itemFor("keychain_nova"));
+  assert.deepEqual({ ...sheet[1] }, {
+    sku: "keychain_nova", size: undefined, owner: "synthetic", catalogCents: 3000,
+  });
+  assert.deepEqual(availability, sheet.map(selection => ({ owner: "synthetic", selection })));
 
-env.merchCheckoutEnabled = false;
-const before = notices.length;
-await buy({ id: "hoodie_nova", category: "clothing" }, { size: "M" });
-assert.equal(sheet.length, 2);
-assert.equal(notices.length, before);
-assert.match(shop, /merchCheckoutEnabled !== true/);
-assert.match(shop, /Coming soon/);
-assert.equal(enabled, true);
+  env.merchCheckoutEnabled = false;
+  const before = notices.length;
+  await buy(hoodie, { size: "M" });
+  assert.equal(sheet.length, 2);
+  assert.equal(availability.length, 2);
+  assert.equal(notices.length, before);
+  assert.match(shop, /merchCheckoutEnabled !== true/);
+  assert.match(shop, /Coming soon/);
+  assert.equal(enabled, true);
 
-console.log("PASS: clothing sizes are keyed by SKU and checkout waits for a pick");
+  console.log("PASS: clothing sizes are keyed by SKU and checkout waits for a valid size and price");
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

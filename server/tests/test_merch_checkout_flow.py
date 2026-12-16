@@ -10,11 +10,13 @@ import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 
 import stripe
 from flask import Flask
 
 import printful_fulfillment
+import merch_readiness
 from merch_variants import VARIANTS
 from merch_checkout import (
     _CONFIG,
@@ -33,9 +35,15 @@ class MerchCheckoutFlowTests(unittest.TestCase):
     def setUp(self):
         stack = self.enterContext(ExitStack())
         stack.enter_context(patch.dict(_CONFIG))
-        self.order = {"id": ORDER, "user_id": OWNER, "status": "pending_payment",
+        self.order = {"id": ORDER, "user_id": OWNER, "status": "pending_payment", "quantity": 1,
                       "shipping_amount_cents": 695, "merchandise_cash_due_cents": 850,
                       "currency": "usd", "payment_reference": "cs_test_fixture"}
+        self.manual_ready = True
+        self.routes = {"enabled": True, "api_key_present": True, "webhook_secret_present": True}
+        stack.enter_context(patch("printful_fulfillment.configuration_status", return_value=self.routes))
+        stack.enter_context(patch("printful_fulfillment.fulfillment_enabled", return_value=False))
+        self.options = list(merch_readiness.options())
+        self.prices = {opt.sku: opt.cents for opt in self.options}
         self.finalizations = 0
         self.sdk = Mock()
         self.sdk.Webhook.construct_event = stripe.Webhook.construct_event
@@ -67,10 +75,19 @@ class MerchCheckoutFlowTests(unittest.TestCase):
             self.assertEqual(params["active"], "eq.true")
             self.assertEqual(params["currency"], "eq.usd")
             sku = params["sku"][3:]
-            price = getattr(self, "unit_cents", 12000)
-            return self.response([{"sku": sku, "unit_price_cents": price}] if price else [])
+            price = getattr(self, "unit_cents", self.prices[sku])
+            item = next(opt for opt in self.options if opt.sku == sku)
+            return self.response([{"sku": sku, "unit_price_cents": price, "currency": "usd", "active": True,
+                                   "requires_size": item.category == "clothing", "category": item.category,
+                                   "reward_eligible": True,"reward_points_per_cent": 2,
+                                   "max_reward_discount_bps": 2500,"min_cash_cents": item.min_cash,
+                                   "metadata": {"nova_manual_ready": self.manual_ready}}] if price else [])
         if url == "https://db.example.invalid/rest/v1/merch_printful_variants":
-            return self.response(self.mappings)
+            sku = kwargs["params"]["sku"][3:]
+            choices = [{"sku": sku, "option": opt.size or "", "active": True,
+                        "printful_variant_id": merch_readiness.checked_blanks().get((sku,opt.size), self.options.index(opt) + 9000000),
+                        "printful_files": [{"id": 100}]} for opt in self.options if opt.sku == sku]
+            return self.response(getattr(self, "mappings", choices))
         self.assertTrue(url.startswith("https://db.example.invalid/rest/v1/merch_orders"))
         return self.response([self.order.copy()])
 
@@ -86,14 +103,25 @@ class MerchCheckoutFlowTests(unittest.TestCase):
             return self.response(None)
         if name == "nova_create_merch_checkout_order":
             self.created = payload
-            if payload.get("p_sku") == "fixture-plush":
-                self.assertEqual(payload["p_user_id"], OWNER)
-            return self.response({"order_id": ORDER, "merchandise_cash_due_cents": 850, "currency": "usd", "title": "Phone Case"})
+            self.assertEqual(payload["p_user_id"], OWNER)
+            sku = payload["p_sku"]
+            price = self.prices[sku]
+            self.order.update(sku=sku, status="reserved", size=payload["p_size"], unit_price_cents=price, reward_discount_cents=0,
+                              reward_points_reserved=0, merchandise_subtotal_cents=price, merchandise_cash_due_cents=price,
+                              metadata=dict(payload["p_metadata"]))
+            self.order.update(getattr(self, "drift_fields", {}))
+            return self.response({"order_id": ORDER, "sku": sku, "merchandise_cash_due_cents": price,
+                                  "currency": "usd", "title": sku, "merchandise_subtotal_cents": price,
+                                  "reward_discount_cents": 0, "reward_points_reserved": 0})
+        if name == "nova_cancel_merch_checkout_order":
+            self.cancelled = payload["p_order_id"]
+            return self.response(True)
         if name == "nova_mark_merch_order_payment_pending":
+            self.order["status"] = "pending_payment"
             self.assertEqual(payload["p_payment_reference"], "cs_test_fixture")
             return self.response(True)
         if name == "nova_finalize_merch_payment":
-            self.assertEqual(payload["p_paid_amount_cents"], 1620)
+            self.assertEqual(payload["p_paid_amount_cents"], self.order["merchandise_cash_due_cents"] + 695 + 75)
             self.assertEqual(payload["p_payment_reference"], "cs_test_fixture")
             first = self.order["status"] != "paid"
             self.finalizations += int(first)
@@ -106,7 +134,7 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         raise AssertionError("Unexpected external operation " + url)
 
     def start(self):
-        return self.client.post("/api/merch/checkout/start", json={"sku": "fixture-plush", "shipping": {
+        return self.client.post("/api/merch/checkout/start", json={"sku": "lantern_keychain", "shipping": {
             "name": "Fixture", "address1": "1 Example St", "city": "Example", "state": "SC",
             "postalCode": "29405", "country": "US"}})
 
@@ -122,6 +150,10 @@ class MerchCheckoutFlowTests(unittest.TestCase):
                      "shipping_details": {"name": "Fixture", "address": {
                          "line1": "1 Example St", "city": "Example", "state": "SC",
                          "postal_code": "29405", "country": "US"}}}}}
+        if self.sdk.checkout.Session.create.called:
+            amount = self.order["merchandise_cash_due_cents"]
+            event["data"]["object"].update(metadata=dict(self.sdk.checkout.Session.create.call_args.kwargs["metadata"]),
+                                          amount_subtotal=amount, amount_total=amount+695+75)
         event.update(changes)
         return event
 
@@ -140,7 +172,7 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         self.assertEqual(start.status_code, 200, start.json)
         self.assertEqual(start.json["orderId"], ORDER)
         args = self.sdk.checkout.Session.create.call_args.kwargs
-        self.assertEqual(args["line_items"][0]["price_data"]["unit_amount"], 850)
+        self.assertEqual(args["line_items"][0]["price_data"]["unit_amount"], 3999)
         self.assertEqual(self.webhook(self.event()).status_code, 200)
         self.assertEqual(self.order["status"], "paid")
         self.assertEqual(self.webhook(self.event()).status_code, 200)
@@ -207,7 +239,6 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         self.created = None
         self.checked = []
         self.sent = {}
-        self.enterContext(patch("printful_fulfillment.fulfillment_enabled", return_value=False))
         self.post.side_effect = self.variant_rpc
 
     def variant_rpc(self, url, **kwargs):
@@ -221,16 +252,22 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         if name == "nova_create_merch_checkout_order":
             self.created = payload
             sku = payload["p_sku"]
+            if sku not in VARIANTS:
+                return self.rpc(url, **kwargs)
             choice = VARIANTS[sku]
             # Synthetic server prices with 200 reward points applied.
             price = {"hoodie_nova": 12000, "tee_nova_glow": 8000, "sweat_bottoms": 7000,
                      "beanie_nova": 4500, "hat": 6000, "keychain_nova": 3000}[choice.base]
             metadata = dict(payload["p_metadata"])
             if choice.requires_mapping and choice.sizes:
-                metadata["nova_printful_variant_id"] = 77  # disposable fixture only
+                opt = next(o for o in self.options if o.sku == sku and o.size == payload["p_size"])
+                metadata["nova_printful_variant_id"] = merch_readiness.checked_blanks().get(
+                    (opt.sku, opt.size), self.options.index(opt) + 9000000)
             self.order.update(
-                sku=sku, size=payload["p_size"], metadata=metadata, status="pending_payment",
+                sku=sku, size=payload["p_size"], metadata=metadata, status="reserved",
                 merchandise_cash_due_cents=price - 100, title_snapshot=choice.title,
+                unit_price_cents=price, merchandise_subtotal_cents=price, reward_discount_cents=100,
+                reward_points_reserved=200,
             )
             if getattr(self, "drift", False):
                 metadata["nova_size"] = "XL"
@@ -327,7 +364,7 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         self.assertFalse(preview("unlisted")["variant_available"])
         self.assertFalse(preview("phone_case", "unsupported")["variant_available"])
         self.unit_cents = 4000
-        mapping = {"sku": "phone_case", "option": "iPhone 16", "active": True, "printful_variant_id": 77,
+        mapping = {"sku": "phone_case", "option": "iPhone 16", "active": True, "printful_variant_id": 20306,
                    "printful_files": [{"id": 100}]}
         for rows in ([], [mapping, mapping], [{**mapping, "active": False}], [{**mapping, "printful_files": []}],
                      [{**mapping, "printful_files": [{"url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/case.png"}]}]):
@@ -401,6 +438,112 @@ class MerchCheckoutFlowTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     verify_payment_selection(snapshot, {**fields, "nova_size": "S"})
 
+    def test_preflight_and_direct_checkout_share_closed_paths(self):
+        for sku in ("keychain_nova", "lantern_keychain"):
+            self.manual_ready = False
+            self.assertFalse(self.client.get("/api/merch/config", query_string={"sku":sku}).json["variant_available"])
+            self.assertEqual(self.start_variant(sku).json["code"], "MERCH_VARIANT_UNAVAILABLE")
+        self.manual_ready = True
+        for sku in ("plushie_bunny_book", "plushie_bunny_classic", "plushie_bunny_white", "plushie_devil",
+                    "plushie_nova_pajamas", "plushie_purple", "plushie_star", "PLUSHIE_ Star"):
+            self.assertEqual(self.start_variant(sku).json["code"], "MERCH_NOT_PURCHASABLE")
+        for key in self.routes:
+            self.routes[key] = False
+            self.assertEqual(self.start_variant("phone_case", "iPhone 16").json["code"], "MERCH_VARIANT_UNAVAILABLE")
+            self.routes[key] = True
+        self.mappings = []
+        self.assertEqual(self.start_variant("tee_nova_glow", "S").json["code"], "MERCH_VARIANT_UNAVAILABLE")
+        for bad in (None, 1, "4000", 4001):
+            self.unit_cents = bad
+            self.assertEqual(self.start_variant("phone_case", "iPhone 16").json["code"], "MERCH_VARIANT_UNAVAILABLE")
+        for sku, size in (("unknown",None), ("pajamas","4XL"), ("pillow_nova","L"),
+                          ("stationery_set","S"), (" PHONE_CASE ", "unsupported"), ("phone_case", ["M"])):
+            self.assertEqual(self.start_variant(sku,size).status_code,400)
+        self.sdk.checkout.Session.create.assert_not_called()
+        self.post.assert_not_called()
+
+    def test_all_141_exact_app_selections_and_aliases(self):
+        self.setup_variants()
+        self.assertEqual(len(self.options),141)
+        seen = set()
+        for opt in self.options:
+            with self.subTest(sku=opt.sku,size=opt.size):
+                expected = (opt.sku,opt.size)
+                self.assertNotIn(expected,seen)
+                seen.add(expected)
+                preview = self.client.get("/api/merch/config",query_string={"sku":opt.sku,"size":opt.size})
+                self.assertEqual(preview.json["unit_price_cents"],opt.cents)
+                receipt = self.start_variant(opt.sku,opt.size)
+                self.assertEqual(receipt.status_code,200,receipt.json)
+                self.assertEqual(receipt.json["merchandiseSubtotalCents"],opt.cents)
+                self.assertEqual((receipt.json["sku"],receipt.json["size"]),expected)
+        for legacy in ("pillow_nova","pillow_lunis"):
+            self.assertEqual(self.start_variant(legacy).json["sku"],legacy+"_16")
+        self.assertEqual(self.start_variant(" PiLLoW_ LuNIs_22 ").json["sku"],"pillow_lunis_22")
+
+    def test_bad_snapshot_and_unbound_sessions_never_hand_off(self):
+        for fields in ({"currency": "eur"}, {"user_id": ORDER}, {"size": "M"}, {"sku": "keychain_nova"},
+                       {"unit_price_cents": 1}, {"reward_discount_cents": 1}, {"reward_points_reserved": 1},
+                       {"merchandise_subtotal_cents": 1}, {"shipping_amount_cents": 1}, {"metadata": {}}):
+            self.drift_fields = fields
+            self.assertEqual(self.start().json["code"],"INVALID_SERVER_QUOTE")
+            self.assertEqual(self.cancelled, ORDER)
+            self.order.update(currency="usd",user_id=OWNER,shipping_amount_cents=695)
+        self.sdk.checkout.Session.create.assert_not_called()
+        self.drift_fields = {"payment_reference":"cs_wrong"}
+        self.assertEqual(self.start().json["code"],"ORDER_BIND_FAILED")
+        self.sdk.checkout.Session.expire.assert_called_once_with("cs_test_fixture")
+
+    def test_paid_callback_must_match_bound_session_and_product_before_shipping(self):
+        self.assertEqual(self.start_variant("pillow_nova_10").status_code,200)
+        for field,value in (("id","different"),("currency","eur"),("nova_sku","pillow_lunis_10"),("nova_size","M")):
+            event = self.event()
+            session = event["data"]["object"]
+            (session["metadata"] if field.startswith("nova_") else session)[field] = value
+            self.assertEqual(self.webhook(event).status_code,500)
+        self.update.assert_not_called()
+        self.assertEqual(self.finalizations,0)
+
+    def test_cancel_landing_requires_token_and_confirmed_session_expiry(self):
+        self.assertEqual(self.start().status_code, 200)
+        target = urlsplit(self.sdk.checkout.Session.create.call_args.kwargs["cancel_url"])
+        expire = self.sdk.checkout.Session.expire
+        self.client.get(target.path, query_string={"order_id": ORDER, "token": "wrong"})
+        expire.assert_not_called()
+        expired = {"id": "cs_test_fixture", "metadata": {"nova_merch_order_id": ORDER},
+                   "payment_status": "unpaid", "status": "expired"}
+        for changed in ({"id": "other"}, {"metadata": {}}, {"payment_status": "paid"}, {"status": "open"}):
+            expire.return_value = {**expired, **changed}
+            response = self.client.get(target.path + "?" + target.query)
+            self.assertNotIn(b"Rewards were released", response.data)
+            self.assertFalse(hasattr(self, "cancelled"))
+        expire.return_value = expired
+        response = self.client.get(target.path + "?" + target.query)
+        self.assertIn(b"Rewards were released", response.data)
+        self.assertEqual(self.cancelled, ORDER)
+
+    def test_cancel_api_never_releases_on_provider_timeout_or_paid_order(self):
+        self.assertEqual(self.start().status_code, 200)
+        expire = self.sdk.checkout.Session.expire
+        expire.side_effect = RuntimeError("simulated timeout")
+        for status in ("pending_payment", "paid", "fulfilled"):
+            self.order["status"] = status
+            reply = self.client.post("/api/merch/checkout/cancel", json={"orderId": ORDER})
+            self.assertFalse(reply.json["cancelled"])
+        expire.assert_called_once_with("cs_test_fixture")
+        self.assertFalse(hasattr(self, "cancelled"))
+
+    def test_changed_artwork_keeps_a_paid_order_for_manual_review(self):
+        self.assertEqual(self.start_variant("pillow_nova_10").status_code,200)
+        self.assertEqual(self.webhook(self.event()).status_code,200)
+        client = Mock()
+        result = printful_fulfillment.fulfill_paid_order(
+            self.order, variants=[{"sku":"pillow_nova_10","option":"","active":True,
+                                   "printful_variant_id":19122,"printful_files":[{"id":101}]}],
+            client=client, confirm=False, update_order=Mock(), notify_owner=Mock())
+        self.assertEqual(result, {"manual":True,"reason":"changed_variant"})
+        client.create_order.assert_not_called()
+
     def test_frozen_color_and_size_go_to_the_matching_printful_draft(self):
         self.setup_variants()
         self.assertEqual(self.start_variant("hoodie_nova_navy", "M").status_code, 200)
@@ -410,14 +553,14 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         printful_fulfillment.fulfill_paid_order(
             self.order, variants=[
                 {"sku": "hoodie_nova_navy", "option": size, "printful_variant_id": vendor_id,
-                 "active": True, "printful_files": [{"url": "https://cdn.example.invalid/nova.png"}]}
-                for size, vendor_id in (("S", 76), ("M", 77), ("L", 78))
+                 "active": True, "printful_files": [{"id": 100}]}
+                for size, vendor_id in (("S", 5594), ("M", 5595), ("L", 5596))
             ],
             client=client, confirm=False, update_order=Mock(), notify_owner=Mock(),
         )
         client.create_order.assert_called_once()
         self.assertEqual(client.create_order.call_args.kwargs, {"confirm": False})
-        self.assertEqual(client.create_order.call_args.args[0]["items"][0]["variant_id"], 77)
+        self.assertEqual(client.create_order.call_args.args[0]["items"][0]["variant_id"], 5595)
 
     def test_changed_printful_mapping_requires_manual_review(self):
         for sku, vendor_id in (("hoodie_nova_navy", 78), ("hoodie_nova_maroon", 77)):

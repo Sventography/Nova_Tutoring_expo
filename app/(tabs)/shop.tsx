@@ -76,7 +76,9 @@ import {
 } from "../_lib/comingLaterPlushie";
 
 import { MerchSpin } from "../../components/merch/MerchSpin";
-import { hasMerchSpin, isNewMerchVariant, variantsFor } from "../../features/commerce/merchVariants";
+import { CatalogPhoto } from "../../components/merch/CatalogPhoto";
+import { catalogImage, hasIllustratedGallery } from "../../components/merch/productGallery";
+import { hasMerchSpin, variantsFor } from "../../features/commerce/merchVariants";
 import { MERCH_CHECKOUT_UNAVAILABLE, checkMerchAvailability, merchAppCheckoutEnabled, merchVariantAvailable, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { showToast } from "../utils/toast";
@@ -1081,27 +1083,19 @@ type SpinSelection = {
   checkout: React.ReactNode;
 };
 
-function ProductMedia({ spin, compact, children }: {
+function ProductMedia({ spin, compact, children, onOpen }: {
   spin?: SpinSelection;
   compact?: boolean;
   children: React.ReactNode;
+  onOpen?: () => void;
 }) {
   if (!spin) return <>{children}</>;
-  // Some legacy photos use a different logo or the old front-leg print.
-  // Never pair a new color with the Black image or show superseded artwork.
-  const hasPhoto = !isNewMerchVariant(spin.sku) &&
-    !["sweat_bottoms", "phone_case", "tee_nova_glow"].includes(spin.sku);
-  const framed = ["stationery_set", "hat", "beanie_nova"].includes(spin.sku);
-  return (
-    <MerchSpin
-      sku={spin.sku}
-      compact={compact}
-      photo={hasPhoto ? (
-        <View style={{ backgroundColor: "#f1f5f9", padding: framed ? 12 : 0 }}>{children}</View>
-      ) : undefined}
-      onSelect={spin.onSelect}
-    />
-  );
+  const photo = catalogImage(spin.sku)
+    ? <CatalogPhoto key={spin.sku} sku={spin.sku} compact={compact} onOpen={onOpen} />
+    : hasIllustratedGallery(spin.sku)
+      ? <View style={{ backgroundColor: "#f1f5f9" }}>{children}</View>
+      : undefined;
+  return <MerchSpin sku={spin.sku} compact={compact} photo={photo} onSelect={spin.onSelect} />;
 }
 
 function merchDescription(item: CatalogItem) {
@@ -1267,7 +1261,8 @@ function ItemDetailModal({
 
   const comingLater = isComingLaterPlushie(item);
   const choices = characterChoices(item);
-  const activeCharacter = characterChoice || choices[0] || null;
+  const activeCharacter = characterChoice && choices.includes(characterChoice)
+    ? characterChoice : choices[0] || null;
   const frames = galleryFrames(item, activeCharacter);
   const pillowSizes = pillowSizeRows(item);
   const activePillowSize = pillowSizes.length
@@ -1442,12 +1437,16 @@ function ItemDetailModal({
                       key={`${item.id}-${activeCharacter}`}
                       horizontal
                       pagingEnabled
+                      onContentSizeChange={() => galleryRef.current?.scrollTo({
+                        x: galleryFrameRef.current * galleryWidth, animated: false,
+                      })}
                       nestedScrollEnabled
                       showsHorizontalScrollIndicator={false}
                       onMomentumScrollEnd={(event) => {
                         const width = event.nativeEvent.layoutMeasurement.width;
                         if (width > 0) {
-                          setGalleryFrame(Math.round(event.nativeEvent.contentOffset.x / width));
+                          const index = Math.round(event.nativeEvent.contentOffset.x / width);
+                          setGalleryFrame(Math.max(0, Math.min(index, frames.length - 1)));
                         }
                       }}
                     >
@@ -1457,7 +1456,7 @@ function ItemDetailModal({
                           source={frame}
                           accessibilityLabel={
                             index === 0
-                              ? `${activeCharacter} pillow product photo`
+                              ? `${activeCharacter} pillow illustration`
                               : `${activeCharacter} pillow on a bed`
                           }
                           style={{
@@ -1510,7 +1509,8 @@ function ItemDetailModal({
                   style={{
                     flexDirection: "row",
                     justifyContent: "center",
-                    marginBottom: 12,
+                    marginBottom: 8,
+                    flexWrap: "wrap",
                     gap: 6,
                   }}
                 >
@@ -1521,7 +1521,7 @@ function ItemDetailModal({
                       accessibilityState={{ selected: index === galleryFrame, disabled: false }}
                       accessibilityLabel={
                         index === 0
-                          ? `${activeCharacter} pillow product photo`
+                          ? `${activeCharacter} pillow illustration`
                           : `${activeCharacter} pillow on a bed`
                       }
                       onPress={() => {
@@ -1530,14 +1530,20 @@ function ItemDetailModal({
                           galleryRef.current?.scrollTo({ x: index * galleryWidth, animated: true });
                         }
                       }}
-                      hitSlop={19}
                       style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: 4,
-                        backgroundColor: index === galleryFrame ? "#14b8a6" : "rgba(148,163,184,0.7)",
+                        minHeight: 44,
+                        minWidth: 76,
+                        paddingHorizontal: 10,
+                        justifyContent: "center",
+                        borderRadius: 10,
+                        backgroundColor: index === galleryFrame ? "#10213b" : "#dce7ef",
                       }}
-                    />
+                    >
+                      <Text style={{
+                        fontSize: 14, fontWeight: "700", textAlign: "center",
+                        color: index === galleryFrame ? "#55ece2" : "#10213b",
+                      }}>{index === 0 ? "Pillow" : "On a bed"}</Text>
+                    </Pressable>
                   ))}
                 </View>
               ) : null}
@@ -1545,7 +1551,7 @@ function ItemDetailModal({
               {frames.length > 1 ? (
                 <Text
                   style={{
-                    color: tokens.text as any,
+                    color: spin ? "#10213b" : tokens.text as any,
                     fontSize: 11,
                     textAlign: "center",
                     marginBottom: 12,
@@ -1567,9 +1573,9 @@ function ItemDetailModal({
                     paddingVertical: 6,
                     borderRadius: 999,
                     borderWidth: 1,
-                    borderColor: tokens.border as any,
+                    borderColor: spin ? "#627187" : tokens.border as any,
                     opacity: locked ? 0.5 : 1,
-                    backgroundColor: pressed
+                    backgroundColor: spin ? "#e2ebf2" : pressed
                       ? tokens.isDark
                         ? "rgba(148,163,184,0.3)"
                         : "rgba(148,163,184,0.2)"
@@ -1580,7 +1586,7 @@ function ItemDetailModal({
                 >
                   <Text
                     style={{
-                      color: tokens.text as any,
+                      color: spin ? "#10213b" : tokens.text as any,
                       fontSize: 12,
                       fontWeight: "800",
                     }}
@@ -4499,7 +4505,9 @@ function ShopCatalog() {
         duration: 220,
         useNativeDriver: false,
       }),
-    ]).start(() => setStripActiveId(null));
+    ]).start(({ finished }) => {
+      if (finished) setStripActiveId(previous => previous === id ? null : previous);
+    });
   }
 
   // Card and expanded view share the same state. Color/design and clothing
@@ -4681,7 +4689,7 @@ function ShopCatalog() {
         muted={comingLater}
       >
         {spin && detailsButton}
-        <ProductMedia compact spin={spin}>
+        <ProductMedia compact spin={spin} onOpen={() => onOpenDetail?.(detailItemForDisplay)}>
         {src ? (
           <Pressable
             importantForAccessibility={comingLater ? "no-hide-descendants" : "auto"}
