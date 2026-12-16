@@ -13,6 +13,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { supabase } from "../lib/supabase";
 import { ACHIEVEMENT_LIST } from "../constants/achievements";
+import { readRewardBalance } from "../../features/learning/readRewardBalance";
+import { celebrateMilestone } from "../../features/learning/coinCelebration";
 import { useCoins } from "./CoinsContext";
 import { useUser } from "./UserContext";
 import { useLegendaryCompanions } from "../hooks/useLegendaryCompanions";
@@ -245,6 +247,8 @@ export function AchievementsProvider({
     calculateCoinReward,
   } = useLegendaryCompanions();
 
+  const activeOwner = useRef(supabaseUserId);
+  activeOwner.current = supabaseUserId;
   const [unlocked, setUnlocked] = useState<UnlockedMap>({});
   const unlockedRef = useRef<UnlockedMap>({});
   const quizCountRef = useRef<number>(0);
@@ -444,13 +448,15 @@ export function AchievementsProvider({
             }
           }
 
-          let awardedDuringRetry = false;
+          const recovered: Array<{ id: string; amount: number }> = [];
+          const beforeRetry = pendingClaimsRef.current.size ? await readRewardBalance(uid) : null;
 
           for (
             const pendingId of Array.from(
               pendingClaimsRef.current
             )
           ) {
+            if (cancelled || activeOwner.current !== uid) return;
             const { data, error } =
               await supabase.rpc(
                 "nova_claim_achievement",
@@ -484,7 +490,7 @@ export function AchievementsProvider({
                 row.actual_coins
               ) > 0
             ) {
-              awardedDuringRetry = true;
+              recovered.push({ id: pendingId, amount: safeRemoteNumber(row.actual_coins) });
             }
           }
 
@@ -552,9 +558,17 @@ export function AchievementsProvider({
             );
           }
 
-          if (awardedDuringRetry) {
+          if (recovered.length && !cancelled) {
             try {
-              await refreshCoinsRef.current();
+              await refreshCoinsRef.current({ onVerifiedBalance(balance) {
+                if (cancelled || beforeRetry === null ||
+                    beforeRetry + recovered.reduce((sum, item) => sum + item.amount, 0) !== balance) return;
+                let subtotal = beforeRetry;
+                for (const item of recovered) {
+                  subtotal += item.amount;
+                  celebrateMilestone(uid, "achievement", item.id, item.amount, subtotal);
+                }
+              } });
             } catch (e) {
               console.warn(
                 "[Achievements] coin refresh after pending claims failed",
@@ -780,8 +794,6 @@ export function AchievementsProvider({
           !opts?.silent &&
           shouldCelebrate
         ) {
-          const hasCoins =
-            coinsAwarded > 0;
           const label = ach.title;
 
           try {
@@ -801,11 +813,8 @@ export function AchievementsProvider({
           }
 
           try {
-            const bannerMessage =
-              hasCoins
-                ? `${label} — +${coinsAwarded.toLocaleString()} coins`
-                : label ||
-                  "Achievement unlocked!";
+            // Keep the title here. The wallet displays the confirmed amount.
+            const bannerMessage = label || "Achievement unlocked!";
 
             console.log(
               "[Achievements] emit celebrate:",
@@ -878,6 +887,8 @@ export function AchievementsProvider({
            * coin balance update, and duplicate protection.
            */
           if (supabaseUserId) {
+            const before = await readRewardBalance(supabaseUserId);
+            if (activeOwner.current !== supabaseUserId) return;
             const { data, error } =
               await supabase.rpc(
                 "nova_claim_achievement",
@@ -886,6 +897,7 @@ export function AchievementsProvider({
                     achievementId,
                 }
               );
+            if (activeOwner.current !== supabaseUserId) return;
 
             if (error) {
               console.warn(
@@ -945,7 +957,12 @@ export function AchievementsProvider({
               coinsAwarded > 0
             ) {
               try {
-                await refreshCoinsRef.current();
+                await refreshCoinsRef.current({ onVerifiedBalance(balance) {
+                  if (!opts?.silent && before !== null && before + coinsAwarded === balance &&
+                      activeOwner.current === supabaseUserId) {
+                    celebrateMilestone(supabaseUserId, "achievement", achievementId, coinsAwarded, balance);
+                  }
+                } });
               } catch (e) {
                 console.warn(
                   "[Achievements] refreshCoins after server claim failed",

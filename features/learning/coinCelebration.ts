@@ -2,7 +2,7 @@ import type { QuestReply } from "../../app/_lib/dailyQuestClient";
 import type { AnswerReceipt } from "../quiz/verifiedQuiz";
 
 type Owner = string | null;
-export type CoinReward = { id: string; label: string; amount: number };
+export type CoinReward = { id: string; label: string; amount: number; balance?: number; shower?: boolean };
 type Listener = (reward: CoinReward) => void;
 const positive = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0;
 
@@ -31,7 +31,7 @@ function quest(owner: Owner, id: string, date: string, amount: number, balance: 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !positive(balance) || balance < amount) return;
   if (id !== "bonus" && !quests.has(id)) return;
   celebrate(owner, {
-    id: ["quest", date, id].join("/"), amount,
+    id: ["quest", date, id].join("/"), amount, balance,
     label: id === "bonus" ? "Daily bonus" : "Daily quest complete",
   });
 }
@@ -88,4 +88,48 @@ export function createQuizSummary(attempt: string) {
 // The wallet already includes this award. Only the rendered number interpolates.
 export function displayedBalance(balance: number, amount: number, progress: number) {
   return balance - amount + Math.round(amount * Math.max(0, Math.min(progress, 1)));
+}
+
+export function celebrateLesson(owner: Owner, lessonId: string, amount: number, balance: number) {
+  if (!lessonId || !positive(balance) || balance < amount) return;
+  celebrate(owner, { id: "lesson/" + lessonId, amount, balance, label: "Lesson complete" });
+}
+
+type RiddleReceipt = {
+  newlySubmitted: boolean; dayKey: string; submittedSlot: number; isCorrect: boolean;
+  answerCoins: number; perfectBonusCoins: number; totalCoinsAwarded: number;
+  slot0Correct: boolean; slot1Correct: boolean; answeredCount: number;
+  balance: number | null;
+};
+
+export function celebrateRiddle(owner: Owner, receipt: RiddleReceipt) {
+  const { dayKey, submittedSlot, answerCoins, perfectBonusCoins, totalCoinsAwarded, balance } = receipt;
+  if (!receipt.newlySubmitted || !receipt.isCorrect || !dayKey ||
+      (submittedSlot !== 0 && submittedSlot !== 1) ||
+      !(submittedSlot === 0 ? receipt.slot0Correct : receipt.slot1Correct) ||
+      !positive(balance) || !positive(answerCoins) || !positive(totalCoinsAwarded) ||
+      answerCoins + perfectBonusCoins !== totalCoinsAwarded || totalCoinsAwarded > balance) return;
+  if (perfectBonusCoins !== 0 &&
+      (!positive(perfectBonusCoins) || receipt.answeredCount !== 2 ||
+       !receipt.slot0Correct || !receipt.slot1Correct)) return;
+  // One wallet transaction, two distinct visual transfers. The first must
+  // finish at the intermediate balance even though the wallet is already final.
+  celebrate(owner, {
+    id: `riddle/${dayKey}/${submittedSlot}`, label: "Correct answer", amount: answerCoins,
+    balance: balance - perfectBonusCoins,
+  });
+  if (perfectBonusCoins) celebrate(owner, {
+    id: `riddle/${dayKey}/perfect`, label: "Both riddles correct! Here’s your bonus.",
+    amount: perfectBonusCoins, balance, shower: true,
+  });
+}
+
+export function celebrateMilestone(
+  owner: Owner, kind: "streak" | "achievement", key: string, amount: number, balance: number,
+) {
+  if (!key || !positive(balance) || balance < amount) return;
+  celebrate(owner, {
+    id: kind + "/" + key, amount, balance,
+    label: kind === "streak" ? "Daily streak" : "Achievement unlocked",
+  });
 }

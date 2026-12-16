@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { DeviceEventEmitter, Pressable, StyleSheet, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { usePathname } from "expo-router";
@@ -15,6 +15,8 @@ import {
 } from "../_lib/companionActivity";
 import { bondActionFor, shortenAnswer } from "../_lib/companionBond";
 import { buildDailyCheckIn, riddlesRemainingFromCount } from "../_lib/companionDailyCheckIn";
+import { normalizeCommonCompanionId } from "../_lib/commonCompanionFriendship";
+import { RIDDLE_PROGRESS, riddleCountKey } from "../../features/learning/riddles";
 import { claimCompanionHint, spendCompanionHint } from "../_lib/companionServer";
 
 function localDay() {
@@ -31,11 +33,28 @@ export default function CompanionMoments() {
   const quests = useDailyQuests();
   const { ownedLegendaryIds } = useLegendaryCompanions();
   const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!note || note.startsWith("Pinned:")) return;
+    const timer = setTimeout(() => setNote(null), 5500);
+    return () => clearTimeout(timer);
+  }, [note]);
+  const progress = useRef<{ owner: string | null; day: string; count: number } | null>(null);
+  useEffect(() => {
+    setNote(null);
+    progress.current = null;
+    const sub = DeviceEventEmitter.addListener(RIDDLE_PROGRESS, next => {
+      if (next?.owner !== (supabaseUserId ?? null) || next.day !== localDay()) return;
+      progress.current = next;
+      setNote(line => line?.startsWith("Still open today") || line?.includes("still open today.") ? null : line);
+    });
+    return () => sub.remove();
+  }, [supabaseUserId]);
   const [practice, setPractice] = useState<PracticeQuestion | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const signedIn = !!supabaseUserId && session?.user?.id === supabaseUserId && session.user.is_anonymous !== true;
   const level = getFriendshipLevel(activeCompanionId);
+  const canUseHints = signedIn && level >= 5 && !!normalizeCommonCompanionId(activeCompanionId);
   const action = bondActionFor(activeCompanionId, level);
 
   useEffect(() => {
@@ -45,8 +64,11 @@ export default function CompanionMoments() {
     (async () => {
       const seenKey = `@nova/companion.dailyCheckIn.v1/${owner}/${day}`;
       const seen = await AsyncStorage.getItem(seenKey);
-      const riddleCount = Number(await AsyncStorage.getItem(`riddles:${day}:count`) || 0);
+      const raw = await AsyncStorage.getItem(riddleCountKey(supabaseUserId ?? null, day));
       const expedition = await AsyncStorage.getItem(`@nova/study-expedition:completed:v1:${owner}:${day}`);
+      const live = progress.current;
+      const count = live?.day === day && live.owner === (supabaseUserId ?? null) ? live.count : raw;
+      const riddleCount = Number(count || 0);
       const questsRemaining = (quests.quests || []).filter((quest) => !quest.complete).length;
       const line = buildDailyCheckIn({
         friendshipLevel: level,
@@ -55,17 +77,17 @@ export default function CompanionMoments() {
         expeditionOpen: !expedition,
         hintTokens: 0,
       });
-      if (!cancelled && line && !seen) {
+      if (!cancelled && line && !seen && (!supabaseUserId || count != null)) {
         setNote(line);
         await AsyncStorage.setItem(seenKey, "1");
       }
-      if (signedIn && level >= 5) {
+      if (!cancelled && canUseHints) {
         const claim = await claimCompanionHint(supabaseUserId as string, "best_friend").catch(() => null);
         if (!cancelled && claim?.status === "granted") setNote((current) => current || "One hint is ready. It will not reveal an answer.");
       }
     })().catch(() => {});
     return () => { cancelled = true; };
-  }, [level, signedIn, supabaseUserId, quests.quests]);
+  }, [level, canUseHints, activeCompanionId, supabaseUserId, quests.quests]);
 
   useEffect(() => {
     const study = DeviceEventEmitter.addListener(COMPANION_ACTIVITY_EVENT, (payload: CompanionActivityDetail) => {
@@ -105,20 +127,26 @@ export default function CompanionMoments() {
   useEffect(() => {
     if (!pathname.includes("/relax") || action?.id !== "riddle_reminder" && action?.id !== "breath") return;
     const day = localDay();
-    void AsyncStorage.getItem(`riddles:${day}:count`).then((raw) => {
-      const remaining = riddlesRemainingFromCount(Number(raw || 0));
+    let cancelled = false;
+    void AsyncStorage.getItem(riddleCountKey(supabaseUserId ?? null, day)).then((raw) => {
+      if (cancelled) return;
+      const live = progress.current;
+      const count = live?.day === day && live.owner === (supabaseUserId ?? null) ? live.count : raw;
+      if (action?.id === "riddle_reminder" && supabaseUserId && count == null) return;
+      const remaining = riddlesRemainingFromCount(Number(count || 0));
       if (action?.id === "riddle_reminder" && remaining > 0) setNote(`${remaining === 1 ? "One riddle is" : "Two riddles are"} still open today.`);
       if (action?.id === "breath") setNote("One breath. Then the next thing can wait.");
     }).catch(() => {});
-  }, [pathname, action]);
+    return () => { cancelled = true; };
+  }, [pathname, action, supabaseUserId]);
 
   async function useHint(kind: "riddle" | "quest" | "quiz") {
-    if (!signedIn || !supabaseUserId || level < 5) return;
+    if (!canUseHints || !supabaseUserId) return;
     const result = await spendCompanionHint(supabaseUserId, kind).catch(() => null);
     setNote(result?.hint || "A hint isn't available right now.");
   }
 
-  if (!note && !practice && !pinned) return null;
+  if (!note && !practice && !(pinned && pathname.includes("/flashcards"))) return null;
 
   return (
     <View pointerEvents="box-none" style={styles.wrap}>
@@ -136,7 +164,7 @@ export default function CompanionMoments() {
             {choice ? <Text style={styles.text}>{choice === practice.answer ? "That's the one. No coins for a practice question." : "Not this time. The quiz answer stays yours to find."}</Text> : null}
           </View>
         ) : null}
-        {signedIn && level >= 5 ? (
+        {canUseHints ? (
           <View style={styles.row}>
             <Pressable accessibilityRole="button" onPress={() => void useHint("riddle")} style={styles.choice}><Text style={styles.text}>Riddle hint</Text></Pressable>
             <Pressable accessibilityRole="button" onPress={() => void useHint("quest")} style={styles.choice}><Text style={styles.text}>Quest hint</Text></Pressable>

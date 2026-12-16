@@ -15,6 +15,8 @@ import { useUser } from "./UserContext";
 import { supabase } from "../lib/supabase";
 import { useLegendaryCompanions } from "../hooks/useLegendaryCompanions";
 import { AchieveEmitter, ACHIEVEMENT_EVENT } from "./AchievementsContext";
+import { readRewardBalance } from "../../features/learning/readRewardBalance";
+import { celebrateMilestone } from "../../features/learning/coinCelebration";
 import { useCoins } from "./CoinsContext";
 import { dailyStreakBaseCoins } from "../_lib/economy";
 
@@ -334,6 +336,8 @@ async function syncStreakToSupabase(
 
 export function StreakProvider({ children }: { children: ReactNode }) {
   const { supabaseUserId } = useUser() as any;
+  const activeOwner = useRef(supabaseUserId);
+  activeOwner.current = supabaseUserId;
   const {
     hasAxolotlOracle:
       hasAxolotl,
@@ -492,6 +496,8 @@ export function StreakProvider({ children }: { children: ReactNode }) {
 
       if (supabaseUserId) {
         const eventKey = `streak:${nowId}`;
+        const before = await readRewardBalance(supabaseUserId);
+        if (activeOwner.current !== supabaseUserId) throw Error("Streak owner changed.");
 
         const { data, error } = await supabase.rpc(
           "nova_mark_daily_streak",
@@ -553,7 +559,14 @@ export function StreakProvider({ children }: { children: ReactNode }) {
         const debtPaid = safeNonNegativeInt(row.debt_paid);
 
         if (coinsAwarded > 0 || debtPaid > 0) {
-          await refreshCoins();
+          await refreshCoins({ onVerifiedBalance(balance) {
+            // Only the debt-aware RPC reports net coins. Old servers may
+            // return the gross streak amount even when no credit landed.
+            if (row.awarded === true && row.reason !== "duplicate" &&
+                (row.debt_paid != null || (before !== null && before + coinsAwarded === balance))) {
+              celebrateMilestone(supabaseUserId, "streak", nextMeta.lastDate ?? nowId, coinsAwarded, balance);
+            }
+          } });
         }
 
         const streakDays = safeNonNegativeInt(
@@ -730,6 +743,7 @@ export function StreakProvider({ children }: { children: ReactNode }) {
             reward.totalCoins,
             "daily_streak_reward",
             {
+              dateKey: nowId,
               streakDays: nextCount,
               baseCoins: reward.baseCoins,
               specialistBonus: reward.specialistBonus,

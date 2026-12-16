@@ -13,9 +13,14 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { batchProfileRead } from "../_lib/profileReadBatch";
 import { useUser } from "./UserContext";
-import { celebrateGuestQuest } from "../../features/learning/coinCelebration";
+import { celebrateGuestQuest, celebrateMilestone } from "../../features/learning/coinCelebration";
 import { withStorageLock } from "../../features/storage/withStorageLock";
 import { GUEST_COINS_KEY, GUEST_META_KEY, readGuestWallet, withGuestCredit, writeGuestWallet } from "../_lib/guestWallet";
+
+type RefreshOptions = {
+  throwOnError?: boolean;
+  onVerifiedBalance?: (balance: number) => void;
+};
 
 type CoinsContextValue = {
   coins: number;
@@ -38,7 +43,7 @@ type CoinsContextValue = {
     meta?: Record<string, any>
   ) => Promise<void>;
 
-  refreshCoins: (options?: { throwOnError?: boolean }) => Promise<void>;
+  refreshCoins: (options?: RefreshOptions) => Promise<void>;
   resetGuestCoins: () => Promise<void>;
 };
 
@@ -164,7 +169,7 @@ export function CoinsProvider({
       });
     };
 
-  const refreshCoins = async (options?: { throwOnError?: boolean }) => {
+  const refreshCoins = async (options?: RefreshOptions) => {
     if (!userReady) return;
     const ownerId = supabaseUserId ?? null;
     if (ownerRef.current !== ownerId) return;
@@ -175,7 +180,12 @@ export function CoinsProvider({
       await mutationQueueRef.current;
       if (!current()) return;
       const value = await loadCoinsForOwner(ownerId);
-      if (current()) { applyCoins(value); setReady(true); }
+      if (current()) {
+        applyCoins(value);
+        setReady(true);
+        // Presentation must never invalidate a successful wallet refresh.
+        try { options?.onVerifiedBalance?.(value); } catch {}
+      }
     } catch (error) {
       if (current()) { applyCoins(0); setReady(false); }
       console.warn("[CoinsContext] refresh error:", error);
@@ -336,6 +346,13 @@ export function CoinsProvider({
             if (ownerRef.current === ownerId) {
               applyCoins(next);
               celebrateGuestQuest(reason, meta, previous, next);
+              if (meta?.awardedCoins === delta && delta > 0) {
+                if ((reason === "achievement" || reason === "streak_achievement") && meta?.achievementId) {
+                  celebrateMilestone(null, "achievement", meta.achievementId, delta, next);
+                } else if (reason === "daily_streak_reward" && meta?.dateKey) {
+                  celebrateMilestone(null, "streak", meta.dateKey, delta, next);
+                }
+              }
             }
 
             try {

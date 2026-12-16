@@ -6,7 +6,7 @@ type Storage = {
 export const GUEST_COINS_KEY = "@nova/coins:guest:v4";
 export const GUEST_META_KEY = GUEST_COINS_KEY + ":meta:v2";
 // Preserve the opaque receipt from earlier wallets during unrelated coin transactions.
-type Wallet = { value: number; discovery: unknown; quiz?: string; certificates?: string[]; achievements?: string[] };
+type Wallet = { value: number; discovery: unknown; quiz?: string; certificates?: string[]; lessons?: string[]; riddles?: string; achievements?: string[] };
 
 export async function readGuestWallet(storage: Storage): Promise<Wallet> {
   const [balance, meta] = await Promise.all([storage.getItem(GUEST_COINS_KEY), storage.getItem(GUEST_META_KEY)]);
@@ -17,6 +17,8 @@ export async function readGuestWallet(storage: Storage): Promise<Wallet> {
       if (!Number.isSafeInteger(record.value)) throw Error("Invalid guest wallet.");
       return { value: record.value, discovery: record.discovery ?? null,
         ...(typeof record.quiz === "string" && { quiz: record.quiz }),
+        ...(Array.isArray(record.lessons) && { lessons: record.lessons }),
+        ...(typeof record.riddles === "string" && { riddles: record.riddles }),
         ...(Array.isArray(record.certificates) && { certificates: record.certificates }),
         ...(Array.isArray(record.achievements) && { achievements: record.achievements }) };
     }

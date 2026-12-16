@@ -62,6 +62,77 @@ function SmallCoin({ size }: { size: number }) {
   );
 }
 
+// Project a cylindrical rim as the face turns around its vertical axis.
+// Each slice shares the same spin and follows its own projected depth.
+// The native driver can render the turn without a second GL context.
+const TurningCoin = memo(function TurningCoin({ size, progress }: { size: number; progress: Animated.Value }) {
+  const frames = Array.from({ length: 25 }, (_, i) => i);
+  const inputRange = frames.map(i => .46 * i / 24);
+  const angles = frames.map(i => 2 * Math.PI * (1 - i / 24) ** 2);
+  const depth = angles.map(angle => Math.abs(Math.sin(angle)) * size * .038);
+  const turn = progress.interpolate({
+    inputRange, outputRange: angles.map(angle => `${angle}rad`), extrapolate: "clamp",
+  });
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <Animated.View style={{
+        position: "absolute", left: size * .462, width: size * .076, top: size * .13, height: size * .74,
+        backgroundColor: "#d8851c", borderRadius: size * .016,
+        transform: [{ scaleX: progress.interpolate({
+          inputRange, outputRange: angles.map(a => Math.abs(Math.sin(a))), extrapolate: "clamp",
+        }) }],
+      }} />
+      {[-1, -.75, -.5, -.25, 0, .25, .5, .75, 1].map((z, i) => (
+        <Animated.View key={i} style={[StyleSheet.absoluteFill, {
+          transform: [
+            { translateX: progress.interpolate({ inputRange, outputRange: depth.map(d => d * z), extrapolate: "clamp" }) },
+            { rotateY: turn },
+          ],
+        }]}>
+          {z === 1 ? <Medallion size={size} /> : (
+            <View style={{
+              position: "absolute", top: size * .13, left: size * .13,
+              width: size * .74, height: size * .74, borderRadius: size * .37,
+              backgroundColor: i % 2 ? "#eda62c" : "#ae5a09",
+            }} />
+          )}
+        </Animated.View>
+      ))}
+    </View>
+  );
+});
+
+const BonusShower = memo(function BonusShower({ progress, width, height }: { progress: Animated.Value; width: number; height: number }) {
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill} accessibilityElementsHidden>
+      {Array.from({ length: 18 }, (_, i) => {
+        const start = .24 * ((i * 7) % 18) / 18;
+        const duration = .56 + .13 * (i % 3) / 2;
+        const reach = height * (.54 + (i % 5) * .11);
+        const size = 20 + 6 * (i % 4);
+        const phases = Array.from({ length: 13 }, (_, step) => step / 12);
+        const inputRange = phases.map(t => start + t * duration);
+        const x = width * ((i % 2 ? 1 : -1) * (.17 + .04 * Math.floor(i / 2)));
+        const y = phases.map(t => -4 * reach * t * (1 - t));
+        const curve = (outputRange: number[]) => progress.interpolate({ inputRange, outputRange, extrapolate: "clamp" });
+        return (
+          <Animated.View key={i} style={{
+            position: "absolute", left: width / 2 - size / 2, bottom: -size,
+            opacity: curve(phases.map(t => t < .65 ? 1 : Math.max(0, (1 - t) / .35))),
+            transform: [
+              { perspective: 240 }, { translateX: curve(phases.map(t => x * (.48 + t))) },
+              { translateY: curve(y) },
+              { rotateY: progress.interpolate({
+                inputRange, outputRange: phases.map(t => `${t * (i % 2 ? 720 : -540)}deg`), extrapolate: "clamp",
+              }) },
+            ],
+          }}><SmallCoin size={size} /></Animated.View>
+        );
+      })}
+    </View>
+  );
+});
+
 type Props = {
   reward: CoinReward; balance: number; reducedMotion: boolean; onDismiss: () => void;
 };
@@ -86,15 +157,16 @@ export function CoinCelebrationView({ reward, balance, reducedMotion, onDismiss 
       return;
     }
     progress.setValue(0);
+    setTransfer(0);
     const id = progress.addListener(({ value }) => {
       setTransfer(Math.max(0, Math.min(1, (value - .47) / .43)));
     });
     const animation = Animated.timing(progress, {
-      toValue: 1, duration: 1850, easing: Easing.linear, useNativeDriver: Platform.OS !== "web",
+      toValue: 1, duration: reward.shower ? 2850 : 2200, easing: Easing.linear, useNativeDriver: Platform.OS !== "web",
     });
     animation.start(({ finished }) => { if (finished) setTransfer(1); });
     return () => { progress.removeListener(id); animation.stop(); };
-  }, [progress, amount, reducedMotion]);
+  }, [progress, amount, reducedMotion, reward.shower]);
 
   const curve = (inputRange: number[], outputRange: number[]) =>
     progress.interpolate({ inputRange, outputRange, extrapolate: "clamp" });
@@ -102,6 +174,7 @@ export function CoinCelebrationView({ reward, balance, reducedMotion, onDismiss 
   const total = displayedBalance(balance, amount, reducedMotion ? 1 : transfer);
   return (
     <LinearGradient colors={["#061126", "#0b2550", "#101538", "#050b20"]} style={styles.screen}>
+      {reward.shower && !reducedMotion && <BonusShower progress={progress} height={height} width={width} />}
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.content, {
@@ -111,7 +184,7 @@ export function CoinCelebrationView({ reward, balance, reducedMotion, onDismiss 
       >
         <View accessible accessibilityLabel={reward.label + ". " + amount.toLocaleString() + " " + unit + " earned. Balance " + balance.toLocaleString()}
           style={styles.summary}>
-          <Text style={styles.label} maxFontSizeMultiplier={1.6}>{reward.label}</Text>
+          <Text style={[styles.label, reward.shower && styles.bonusLabel]} maxFontSizeMultiplier={1.6}>{reward.label}</Text>
           <View style={[styles.stage, wide && styles.wide]}>
             <View style={{ height: size, width: size }}>
               <Svg width={size * 1.65} height={size * 1.65} style={{ position: "absolute", left: -size * .325, top: -size * .325 }}>
@@ -128,7 +201,7 @@ export function CoinCelebrationView({ reward, balance, reducedMotion, onDismiss 
                 { scale: curve([0, .17, .27, 1], [.4, 1.09, 1, 1]) },
                 { rotate: progress.interpolate({ inputRange: [0, .23, .35, 1], outputRange: ["-22deg", "4deg", "0deg", "0deg"] }) },
               ] }]}>
-                <Medallion size={size} />
+                {reducedMotion ? <Medallion size={size} /> : <TurningCoin size={size} progress={progress} />}
               </Animated.View>
               <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ scale: curve([0, .28, .53, 1], [.3, 1.18, 1, 1]) }] }]}>
                 <Svg width={size} height={size} viewBox="0 0 240 240">
@@ -180,9 +253,11 @@ function RewardHost({ owner }: { owner: string | null }) {
   const { coins, ready, loading } = useCoins();
   const [queue, setQueue] = useState<CoinReward[]>([]);
   const [reduced, setReduced] = useState(true);
-  const [visibleId, setVisibleId] = useState<string | null>(null);
   const reward = queue[0];
-  const dismiss = () => setQueue(rest => rest.slice(1));
+  const dismiss = React.useCallback(() => {
+    // A timer and a tap landing together must not skip the next bonus.
+    setQueue(rest => reward && rest[0]?.id === reward.id ? rest.slice(1) : rest);
+  }, [reward]);
 
   useEffect(() => {
     let live = true;
@@ -197,18 +272,24 @@ function RewardHost({ owner }: { owner: string | null }) {
 
   // Wait for acknowledgement by the visible wallet, discarding a failed
   // refresh instead of replaying a claim after a later unrelated sync.
-  const valid = ready && Number.isSafeInteger(coins) && reward && coins >= reward.amount;
+  const balance = reward?.balance ?? coins;
+  const valid = !!reward && ready && Number.isSafeInteger(coins) &&
+    Number.isSafeInteger(balance) && coins >= balance && balance >= reward.amount;
   useEffect(() => {
-    if (loading) return;
-    if (reward && !valid) setQueue([]);
-    setVisibleId(valid ? reward.id : null);
-  }, [reward, loading, valid]);
-  if (!valid || visibleId !== reward.id) return null;
+    if (!reward) return;
+    if (!valid && !loading) dismiss();
+  }, [reward, valid, dismiss, loading]);
+  useEffect(() => {
+    if (!valid) return;
+    const timer = setTimeout(dismiss, reward.shower ? 5400 : 4100);
+    return () => clearTimeout(timer);
+  }, [reward, valid, dismiss]);
+  if (!valid) return null;
 
   return (
     <Modal animationType="none" statusBarTranslucent navigationBarTranslucent
       supportedOrientations={["portrait", "landscape"]} onRequestClose={dismiss}>
-      <CoinCelebrationView key={reward.id} reward={reward} balance={coins}
+      <CoinCelebrationView key={reward.id} reward={reward} balance={balance}
         reducedMotion={reduced} onDismiss={dismiss} />
     </Modal>
   );
@@ -227,6 +308,7 @@ const styles = StyleSheet.create({
   wide: { flexDirection: "row", justifyContent: "center", gap: 20 },
   stats: { alignItems: "center", flexShrink: 1, maxWidth: "100%" },
   label: { color: "#73f4e7", fontSize: 14, fontWeight: "800", letterSpacing: 2.6, textTransform: "uppercase", textAlign: "center" },
+  bonusLabel: { backgroundColor: "#091c39", borderRadius: 16, overflow: "hidden", paddingVertical: 10, paddingHorizontal: 16, letterSpacing: 1.8 },
   amount: { color: "#ffdf70", fontWeight: "900", letterSpacing: -2.5, textAlign: "center" },
   unit: { color: "#fff", fontSize: 28, fontWeight: "800" },
   balance: { flexDirection: "row", alignItems: "center", gap: 9, borderRadius: 36, paddingHorizontal: 22,
