@@ -103,7 +103,7 @@ export const BOND_ACTIONS: Record<CommonCompanionId, BondAction> = {
 };
 
 export function bondActionFor(companionId: string | null | undefined, level: number): BondAction | null {
-  const action = (BOND_ACTIONS as Record<string, BondAction>)[String(companionId || "")];
+  const action = (BOND_ACTIONS as Record<string, BondAction>)[String(companionId || "").replace(/-/g, "_")];
   if (!action || level < action.level) return null;
   return action;
 }

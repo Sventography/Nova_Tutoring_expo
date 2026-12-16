@@ -3,6 +3,7 @@
 import React, { useMemo, useRef } from "react";
 import { useFrame } from "../../../components/islandFiber";
 import * as THREE from "three";
+import { getFriendshipLevelFromPoints } from "../../_lib/commonCompanionFriendship";
 
 export type Vec3 = [number, number, number];
 
@@ -25,6 +26,8 @@ export type LegendaryIslandInfo = {
 
 type Props = {
   ownedCompanionIds?: string[];
+  friendshipPoints?: Record<string, number>;
+  reduceMotion?: boolean;
   selectedLegendaryId?: LegendaryIslandId | null;
   /** False dims Axolotl's pool after the server shield is spent. */
   shieldArmed?: boolean;
@@ -134,6 +137,35 @@ function normalizeToken(value: unknown): string {
 
 function ownsToken(tokens: string[], token: string): boolean {
   return tokens.some((value) => value.includes(token));
+}
+
+export function satelliteLevel(id: LegendaryIslandId, points: Record<string, number>) {
+  const key = "companion:" + id.replace(/[A-Z]/g, letter => "_" + letter.toLowerCase());
+  return getFriendshipLevelFromPoints(points[key] || 0);
+}
+
+function FriendshipLights({ info, level, still }: {
+  info: LegendaryIslandInfo;
+  level: number;
+  still: boolean;
+}) {
+  const orbit = useRef<THREE.Group>(null);
+  useFrame((_, delta) => {
+    if (orbit.current && !still) orbit.current.rotation.y += delta * (0.15 + 0.03 * level);
+  });
+  return (
+    <group ref={orbit} position={info.position}>
+      {Array.from({ length: level }, (_, index) => {
+        const angle = Math.PI * 2 * index / level;
+        return (
+          <mesh key={index} position={[1.26 * Math.cos(angle), 0.72, 1.26 * Math.sin(angle)]} scale={[1, 1.65, 1]}>
+            <octahedronGeometry args={[0.085, 0]} />
+            <meshBasicMaterial color={info.accent} />
+          </mesh>
+        );
+      })}
+    </group>
+  );
 }
 
 function ClickableLegendary({
@@ -832,6 +864,8 @@ function AetherwyrmSatellite() {
 
 export default function LegendarySatelliteIslands({
   ownedCompanionIds = [],
+  friendshipPoints = {},
+  reduceMotion = false,
   selectedLegendaryId = null,
   shieldArmed,
   onSelectLegendary,
@@ -884,6 +918,7 @@ export default function LegendarySatelliteIslands({
         }
       >
         {visual}
+        <FriendshipLights info={shown} level={satelliteLevel(id, friendshipPoints)} still={reduceMotion} />
       </ClickableLegendary>
     );
   };

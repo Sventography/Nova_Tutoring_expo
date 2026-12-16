@@ -42,6 +42,7 @@ import {
 } from "../../_lib/islandBridges";
 import { ISLAND_BASE_NAME } from "../../_lib/shoreClearance";
 import { habitatComment, HABITAT_LEVEL, HABITAT_WALKS, LEGENDARY_VISITS } from "../../_lib/habitatVisit";
+import { useCompanion } from "../../context/CompanionContext";
 import { useStreak } from "../../context/StreakContext";
 import type {Interest} from "../../_lib/discoveryModel";
 import * as THREE from "three";
@@ -86,6 +87,7 @@ import {
 } from "../../_lib/islandDecorationCatalog";
 
 import LegendarySatelliteIslands, {
+  satelliteLevel,
   getLegendaryIslandInfo,
   type LegendaryIslandId,
   type LegendaryIslandInfo,
@@ -12846,6 +12848,7 @@ function IslandWorld({
   selectedDecorationPlacementId,
   discoveries,
   legendaryCompanionIds,
+  friendshipPoints,
   shieldCharges = null,
   builderPlacements,
   onBuilderDragStart,
@@ -12884,6 +12887,7 @@ function IslandWorld({
   selectedDecorationPlacementId: string | null;
   discoveries: Island3DDiscovery[];
   legendaryCompanionIds: string[];
+  friendshipPoints: Record<string, number>;
   shieldCharges?: number | null;
   builderPlacements?: IslandPlacement[];
   onBuilderDragStart: (
@@ -13178,6 +13182,8 @@ function IslandWorld({
         />
 
         <LegendarySatelliteIslands
+          friendshipPoints={friendshipPoints}
+          reduceMotion={reduceResidentMotion}
           ownedCompanionIds={
             legendaryCompanionIds
           }
@@ -13345,6 +13351,7 @@ export default function NovaIsland3DScene({
 }: Props) {
   const router = useRouter();
   const { shieldCharges } = useStreak();
+  const { friendshipPoints } = useCompanion();
   const {
     isEditing: builderEditing,
     movePlacement,
@@ -14480,7 +14487,7 @@ const selectLegendary =
 
   const selectedLore =
     selectedLegendary
-      ? selectedLegendary.description
+      ? `${selectedLegendary.description} Friendship level ${satelliteLevel(selectedLegendary.id, friendshipPoints)} of 6.`
       : selectedDecoration
       ? selectedDecoration.description
       : selectedDiscovery
@@ -14707,6 +14714,7 @@ const selectLegendary =
           legendaryCompanionIds={
             legendaryCompanionIds
           }
+          friendshipPoints={friendshipPoints}
           shieldCharges={shieldCharges}
           builderPlacements={
             builderPlacements
