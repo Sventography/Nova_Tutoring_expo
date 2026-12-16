@@ -27,13 +27,15 @@ const fixture = async (t, file, segments = ["(tabs)"]) => {
       FlatList: ({ data, ListHeaderComponent, renderItem }) => React.createElement("list", null,
         ListHeaderComponent, data.map((item, index) =>
           React.cloneElement(renderItem({ item, index }), { key: index }))),
+      AppState: { currentState: "active", addEventListener: () => ({ remove: noOp }) },
+      DeviceEventEmitter: { emit: noOp },
       Keyboard: { dismiss: noOp }, Platform: { OS: "android" },
       Alert: { alert: (title, text, options) => { warning = { title, text, options }; } },
       BackHandler: { addEventListener: (_, fn) => { back = fn; return { remove: () => { back = null; } }; } },
     },
     "@react-navigation/native": { useIsFocused: () => true },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) },
-    "@react-native-async-storage/async-storage": { getItem: async () => null },
+    "@react-native-async-storage/async-storage": { getItem: async () => null, setItem: async () => {} },
     "@expo/vector-icons": { Ionicons: "icon" },
     "expo-linear-gradient": { LinearGradient: "gradient" },
     "expo-haptics": { selectionAsync: async () => {}, impactAsync: async () => {}, ImpactFeedbackStyle: {} },
@@ -72,6 +74,8 @@ const fixture = async (t, file, segments = ["(tabs)"]) => {
     new Function("exports", "require", outputText)(out, id => deps[id] ?? deps[path.basename(id)] ?? {});
     return out;
   }
+  deps.guestWallet = load("app/_lib/guestWallet.ts");
+  deps.riddles = load("features/learning/riddles.ts");
   deps.screenChrome = load("app/_lib/screenChrome.ts");
   deps.useImmersiveMode = load("features/immersive/useImmersiveMode.tsx");
   deps.StudyStage = load("features/immersive/StudyStage.tsx");

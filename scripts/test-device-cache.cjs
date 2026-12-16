@@ -27,6 +27,7 @@ function load(filename, extraRequire) {
   const exports = {};
   new Function('exports', 'require', compiled.outputText)(exports, name => {
     if (name === '@react-native-async-storage/async-storage') return { default: storage };
+    if (name.startsWith('./') && name.endsWith('.json')) return { default: JSON.parse(fs.readFileSync(path.resolve(path.dirname(filename), name), 'utf8')) };
     if (name.startsWith('./')) return load(path.join(path.dirname(filename), name + '.ts'), extraRequire);
     if (extraRequire) return extraRequire(name, filename);
     throw Error('Unexpected import ' + name + ' from ' + filename);

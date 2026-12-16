@@ -20,11 +20,13 @@ function loadTs(relativePath) {
   vm.runInNewContext(code, {
     exports: exported,
     module,
+    process: {env: {}},
     URL,
     URLSearchParams,
     decodeURIComponent,
     encodeURIComponent,
     require(name) {
+      if (name === '../../shared/username_filter_words.json') return {default: require(path.join(root, 'shared/username_filter_words.json'))};
       if (name === '../_lib/profileIdentity') return loadTs('app/_lib/profileIdentity.ts');
       throw new Error('Unexpected import ' + name);
     },
@@ -142,6 +144,7 @@ async function providerCases(identity) {
       if (name === 'react/jsx-runtime') return {jsx: (_type, props) => props};
       if (name === 'react-native') return {AppState: {addEventListener: () => ({remove() {}})}, Platform: {OS: 'web'}};
       if (name === '@react-native-async-storage/async-storage') return {default: disk};
+      if (name === '../_lib/usernameFilter') return loadTs('app/_lib/usernameFilter.ts');
       if (name === '../lib/supabase') return {supabase: db};
       if (name === '../_lib/profileIdentity') return identity;
       if (name === '../../features/storage/withStorageLock') return {

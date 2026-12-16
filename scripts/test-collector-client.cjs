@@ -18,6 +18,8 @@ function compile(relative) {
 }
 const clientOutput = compile('app/_lib/collectorClient.ts');
 const certificateOutput = compile('app/collector/index.tsx');
+const screenChrome = {};
+vm.runInNewContext(compile('app/_lib/screenChrome.ts'), {exports: screenChrome});
 const BACKEND = 'https://nove-tutoring-backend.onrender.com';
 const CODE = 'COLLECTOR_TEST_ONLY_'.padEnd(43, 'x');
 const REWARD = 'noras_last_lantern_017';
@@ -134,6 +136,10 @@ function certificate({enabled = true, platform = 'web', browser = true,
         const request = deferred(); calls.sync.push(request); return request.promise;
       },
     })};
+    if (name === 'react-native-safe-area-context') return {
+      useSafeAreaInsets: () => ({top: platform === 'ios' ? 47 : 0, bottom: 0, left: 0, right: 0}),
+    };
+    if (name === '../_lib/screenChrome') return screenChrome;
     if (name === '../_lib/collectorClient') return mockedApi;
     throw Error('Unexpected certificate import: ' + name);
   }};
@@ -324,7 +330,7 @@ function button(tree, label) {
   assert.doesNotMatch(text(await changedLink.settle()), /belongs to your account/);
 
   const native = certificate({platform: 'ios', browser: false, params: {code: CODE}});
-  native.render();
+  assert.equal(native.render().props.contentContainerStyle.at(-1).paddingTop, 59);
   assert.equal(native.calls.verify.length, 1);
   native.setParams({});
   native.calls.verify[0].resolve(authentic('yours'));
