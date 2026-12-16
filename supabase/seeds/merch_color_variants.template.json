@@ -76,24 +76,6 @@
       "active": false
     },
     {
-      "sku": "hoodie_nova_navy",
-      "option": "4XL",
-      "color": "Navy",
-      "printful_catalog_product_id": 146,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
-      "sku": "hoodie_nova_navy",
-      "option": "5XL",
-      "color": "Navy",
-      "printful_catalog_product_id": 146,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
       "sku": "hoodie_nova_maroon",
       "option": "S",
       "color": "Maroon",
@@ -148,24 +130,6 @@
       "active": false
     },
     {
-      "sku": "hoodie_nova_maroon",
-      "option": "4XL",
-      "color": "Maroon",
-      "printful_catalog_product_id": 146,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
-      "sku": "hoodie_nova_maroon",
-      "option": "5XL",
-      "color": "Maroon",
-      "printful_catalog_product_id": 146,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
       "sku": "hoodie_nova_sport_grey",
       "option": "S",
       "color": "Sport Grey",
@@ -213,24 +177,6 @@
     {
       "sku": "hoodie_nova_sport_grey",
       "option": "3XL",
-      "color": "Sport Grey",
-      "printful_catalog_product_id": 146,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
-      "sku": "hoodie_nova_sport_grey",
-      "option": "4XL",
-      "color": "Sport Grey",
-      "printful_catalog_product_id": 146,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
-      "sku": "hoodie_nova_sport_grey",
-      "option": "5XL",
       "color": "Sport Grey",
       "printful_catalog_product_id": 146,
       "printful_variant_id": null,
@@ -301,24 +247,6 @@
       "active": false
     },
     {
-      "sku": "tee_nova_glow_navy",
-      "option": "4XL",
-      "color": "Navy",
-      "printful_catalog_product_id": 71,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
-      "sku": "tee_nova_glow_navy",
-      "option": "5XL",
-      "color": "Navy",
-      "printful_catalog_product_id": 71,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
       "sku": "tee_nova_glow_maroon",
       "option": "XS",
       "color": "Maroon",
@@ -382,24 +310,6 @@
       "active": false
     },
     {
-      "sku": "tee_nova_glow_maroon",
-      "option": "4XL",
-      "color": "Maroon",
-      "printful_catalog_product_id": 71,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
-      "sku": "tee_nova_glow_maroon",
-      "option": "5XL",
-      "color": "Maroon",
-      "printful_catalog_product_id": 71,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
       "sku": "tee_nova_glow_sport_grey",
       "option": "XS",
       "color": "Sport Grey",
@@ -456,24 +366,6 @@
     {
       "sku": "tee_nova_glow_sport_grey",
       "option": "3XL",
-      "color": "Sport Grey",
-      "printful_catalog_product_id": 71,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
-      "sku": "tee_nova_glow_sport_grey",
-      "option": "4XL",
-      "color": "Sport Grey",
-      "printful_catalog_product_id": 71,
-      "printful_variant_id": null,
-      "printful_files": [],
-      "active": false
-    },
-    {
-      "sku": "tee_nova_glow_sport_grey",
-      "option": "5XL",
       "color": "Sport Grey",
       "printful_catalog_product_id": 71,
       "printful_variant_id": null,

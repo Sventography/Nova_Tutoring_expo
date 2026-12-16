@@ -7,7 +7,7 @@ vendor IDs or option labels are accepted from the shopper.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -37,13 +37,13 @@ class Variant:
 
 
 # Match app/constants/sizes.ts. The order RPC owns the price and rewards.
-_HOODIE = ("S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL")
+_HOODIE = ("S", "M", "L", "XL", "2XL", "3XL")
 _APPAREL = {
     "hoodie_nova": ("Nova Hoodie", _HOODIE),
     "tee_nova_glow": ("Nova Glow Tee", ("XS", *_HOODIE)),
     "beanie_nova": ("Nova Beanie", ("One size",)),
     "hat": ("Hat", ("One size",)),
-    "sweat_bottoms": ("Sweat Bottoms", _HOODIE[:6]),
+    "sweat_bottoms": ("Sweatpants", _HOODIE),
 }
 _KEYCHAINS = {
     "keychain_nova": "Original",
@@ -105,6 +105,10 @@ def verify_payment_selection(order: dict, metadata: dict) -> None:
     ):
         return
     size = order.get("size")
+    # A pending order may predate the 3XL cap. Validate its original size
+    # against both snapshots, without opening that size for new checkout.
+    if variant and variant.base in ("hoodie_nova", "tee_nova_glow") and size in ("4XL", "5XL"):
+        variant = replace(variant, sizes=(*variant.sizes, size))
     if not variant or not matches_order(variant, size, order) or not all(
         metadata.get(key) == value for key, value in variant.fields(size).items()
     ):

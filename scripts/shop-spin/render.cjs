@@ -42,11 +42,12 @@ async function main() {
     for (const job of jobs) {
       if (input.length && !input.includes(job.sku)) continue;
       const start = Date.now();
-      const {poster,atlas} = await page.evaluate(job=>window.build(job),job);
+      const {poster,atlas,back} = await page.evaluate(job=>window.build(job),job);
       const save = (p,s) => fs.writeFileSync(p,Buffer.from(s.split(',')[1],'base64'));
       if (quick) save(path.join(require('os').tmpdir(),job.sku+'-quick.jpg'),atlas);
       else {
         save(path.join(out,job.sku+'.jpg'),poster);
+        if (back) save(path.join(out, job.sku+'-back.jpg'), back);
         save(path.join(out,job.sku+'-spin.jpg'),atlas);
       }
       console.log(job.sku,Date.now()-start,'ms');

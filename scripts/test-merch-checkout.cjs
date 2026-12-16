@@ -78,7 +78,25 @@ async function main() {
   }
   const navy = {owner, sku:'hoodie_nova_navy', size:'M'};
   const configured = {ok:true,app_checkout_enabled:true,configured:ready};
-  const approved = () => reply({...configured,variant_available:true});
+  const approved = cents => reply({...configured,variant_available:true,unit_price_cents:cents});
+  const priced = (sku,size,cents) => reply({ok:true,orderId:'123',stripeSessionId:'456',checkoutUrl:checkout,
+    sku,size:size??null,currency:'usd',merchandiseSubtotalCents:cents,
+    rewardDiscountCents:100,merchandiseCashDueCents:cents-100});
+  const preview = fixture();
+  assert.equal(await preview.merchVariantAvailable({sku:'plushie_star'}),false);
+  await assert.rejects(preview.open({owner,sku:'plushie_star'}),/unavailable/);
+  assert.equal(preview.calls.length,0);
+  preview.responses.push(approved(5500),approved(5900),reply({...configured,configured:{...ready,notifications:false}}));
+  assert.equal(await preview.merchVariantAvailable({sku:'pillow_nova_10',catalogCents:5500}),true);
+  assert.equal(await preview.merchVariantAvailable({sku:'pillow_nova_10',catalogCents:5500}),false);
+  assert.equal(await preview.merchAppCheckoutEnabled(),false);
+  const priceCheck = fixture();
+  priceCheck.responses.push(approved(3998), approved(3999), priced('lantern_keychain',null,4999));
+  const lantern = {owner,sku:'lantern_keychain',catalogCents:3999};
+  await assert.rejects(priceCheck.checkMerchAvailability(owner,lantern),/price could not be verified/);
+  await assert.rejects(priceCheck.open(lantern),/could not be confirmed/);
+  assert.equal(priceCheck.opened.length,0);
+  assert.ok(priceCheck.store.has(hold));
   const denied = fixture();
   for (const flag of [false, undefined, 1, 'true']) {
     denied.responses.push(reply({...configured,variant_available:flag}));
@@ -232,11 +250,14 @@ async function main() {
   const choices = new Set();
   const collect = [], notices = [];
   const server = fixture();
+  const phone = {};
+  vm.runInNewContext(compile(text('app/constants/phoneModels.ts')), {exports:phone});
   const purchase = vm.runInNewContext(fn('moneyBuy'), {
     STAGING_CHECKOUT_CLOSED:false,isComingLaterPlushie:()=>false,isComingSoon:()=>false,
     isPhysicalMerchItem:()=>true, requestingMerch:{current:false},pendingMerch:null,
     merchOwner:owner, merchOwnerRef:{current:owner}, merchCheckoutEnabled:true, sizeCtl:{get:()=>undefined},
-    sizesForShopItem:it=>sizes.getSizesFor(it.id),characterChoices:()=>[],variantsFor:variants.variantsFor,
+    sizesForShopItem:it=>sizes.getSizesFor(it.id), characterChoices:vm.runInNewContext(fn('characterChoices')),
+    characterSku:vm.runInNewContext(fn('characterSku')), isPhoneModel:phone.isPhoneModel,variantsFor:variants.variantsFor,
     checkMerchAvailability:server.checkMerchAvailability, setPendingMerch:it=>collect.push(it),
     MERCH_CHECKOUT_UNAVAILABLE:server.MERCH_CHECKOUT_UNAVAILABLE, alertMerch:(...a)=>notices.push(a)
   });
@@ -264,10 +285,11 @@ async function main() {
         assert.equal(button.props.sku,sku);
         assert.equal(button.props.size,size);
         assert.equal(button.props.choiceLabel,option.label);
-        server.responses.push(approved(),approved(),reply({ok:true,orderId:'123',stripeSessionId:'456',
-          checkoutUrl:checkout,sku,size:size??null}));
+        const cents = Math.round(product.priceUSD * 100);
+        assert.equal(button.props.price,product.priceUSD);
+        server.responses.push(approved(cents),approved(cents),priced(sku,size,cents));
         const query = '?sku=' + encodeURIComponent(sku) + (size ? '&size=' + encodeURIComponent(size) : '');
-        await purchase({id},{size:size==='One size'?undefined:size,variant:sku});
+        await purchase(product,{size:size==='One size'?undefined:size,variant:sku});
         assert.equal(server.calls.at(-1).url,backend+'/api/merch/config'+query);
         const order = collect.pop();
         assert.equal(order.sku,sku);
@@ -283,17 +305,60 @@ async function main() {
       }
     }
   }
-  assert.equal(choices.size,70);
+  assert.equal(choices.size,58);
   assert.equal(choices.size,template.variants.length+template.manual_keychains.length);
   assert.equal(server.opened.length,choices.size);
   assert.equal(notices.length,0);
   await purchase({id:'hoodie_nova'},{size:'M',variant:'keychain_logo'});
   await purchase({id:'hoodie_nova'},{size:'M',variant:'hoodie_nova_fake'});
   assert.equal(notices.length,2);
-  server.responses.push(approved());
-  await purchase({id:'hoodie_nova'},{size:'M',variant:navy.sku,stillSelected:()=>false});
+  server.responses.push(approved(12000));
+  await purchase({id:'hoodie_nova',priceUSD:120},{size:'M',variant:navy.sku,stillSelected:()=>false});
   assert.equal(collect.length,0);
-  console.log('PASS 70 new selections through Shop, readiness and exact-matching Stripe handoff, including mismatch rejection.');
+  console.log('PASS 58 new selections through Shop, readiness and exact-matching Stripe handoff, including mismatch rejection.');
+  const original = JSON.parse(text('supabase/seeds/merch_printful_variants.template.json'));
+  const phones = phone.PHONE_MODELS.flatMap(group=>Array.from(group.models));
+  assert.deepEqual(Array.from(phones).sort(), original.variants.filter(r=>r.sku==='phone_case').map(r=>r.option).sort());
+  const expectedPrices = {tee_nova_glow:8000, hoodie_nova:12000, beanie_nova:4500, pajamas:9000,
+    pajama_bottoms:5000,sweat_bottoms:7000,hat:6000,keychain_nova:3000,lantern_keychain:3999,
+    stationery_set:4800,phone_case:4000};
+  let baseline = 0;
+  async function verify(product, meta, sku, size, cents) {
+    server.responses.push(approved(cents),approved(cents),priced(sku,size,cents));
+    await purchase(product,meta);
+    const offer = collect.pop();
+    assert.equal(offer.catalogCents,cents);
+    assert.equal(offer.sku,sku);
+    assert.equal(offer.size,size);
+    await server.open(offer);
+    const body=JSON.parse(server.calls.at(-1).opts.body);
+    assert.equal(body.sku,sku);
+    assert.equal(body.size,size);
+    assert.ok(!('catalogCents' in body));
+    baseline++;
+  }
+  for (const product of catalogExports.catalog.filter(p=>['tangibles','clothing'].includes(p.category))) {
+    const sku=product.id;
+    if (sku==='pillow_character') {
+      for (const character of ['Nova','Lunis']) for (const inches of [10,16,22]) {
+        await verify(product,{character,size:inches+' inch'},'pillow_'+character.toLowerCase()+'_'+inches,
+          undefined,{10:5500,16:5900,22:6900}[inches]);
+      }
+      continue;
+    }
+    const cents=expectedPrices[sku];
+    assert.equal(Math.round(product.priceUSD*100),cents);
+    const options=sku==='phone_case'?phones:sizes.getSizesFor(sku);
+    if (['tee_nova_glow','hoodie_nova'].includes(sku)) assert.equal(options.at(-1),'3XL');
+    for (const size of options.length?options:[undefined]) {
+      if (!sku.includes('keychain')) {
+        assert.ok(original.variants.some(row=>row.sku===sku && row.option===(size||'')),sku+'/'+size);
+      }
+      await verify(product,{size},sku,size,cents);
+    }
+  }
+  assert.equal(server.opened.length,baseline+choices.size);
+  console.log('PASS',baseline,'base selections including',phones.length,'phones and 6 sized pillows. Verified local prices and exact SKUs.');
   assert.doesNotMatch(shop,/startCoinCheckout|notifyCoinOrder|shop_return_deeplink|status:\s*"paid"/);
   for (const file of ['checkout','buyWithUSD','coinCheckout','coin-order']) {
     assert.doesNotMatch(text('app/utils/'+file+'.ts'),/\bfetch\(|Linking\.openURL/);

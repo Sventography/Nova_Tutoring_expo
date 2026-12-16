@@ -248,7 +248,9 @@ function pants(T, sku, color, kit) {
   const set = sku === "pajamas";
   const fabric = S.printed(set || jogger ? kit.print : kit.logo, 900, 1800, (c, mark) => {
     if (jogger) {
-      c.drawImage(mark, 533, 219, 264, 264);
+      // Center the print over the outside seam, below the pocket opening.
+      // The side UV spans both leg panels. Compensate for the curved leg.
+      c.drawImage(mark, 338, 548, 224, 204);
       return;
     }
     for (let i = 0; i < 5; ++i) for (let j = -1; j < 10; ++j) {
@@ -284,16 +286,25 @@ function pants(T, sku, color, kit) {
           * mix(sin(a), cos(a / 2), join);
         return [sign * x, y, face * z, (1 - .35 * bell(x, .053)) * (1 + fold * 3)];
       }
-      const mat = jogger && (sign < 0 || face < 0) ? S.fabric : fabric;
+      const mat = jogger && sign < 0 ? S.fabric : fabric;
       // Map the all-over print around each leg, including the side seams.
       S.panel(mat, 40, 61, cut, (u, _, x, y) => [
-        jogger ? .5 + x / 1.51 : (sign * face > 0 ? u * .5 : 1 - u * .5),
+        jogger ? .5 - face * (1 - u) * .5 : (sign * face > 0 ? u * .5 : 1 - u * .5),
         y / 3.02,
       ]);
-      S.stitch(S.welt, .006, v => cut(1, v), 42);
+      // Keep the outer seam below the print, so it cannot cut through the comet.
+      const sideSeam = u => {
+        if (!jogger || sign < 0) {
+          S.stitch(S.welt, .006, v => cut(u, v), 42);
+          return;
+        }
+        S.stitch(S.welt, .006, v => cut(u, v * .593), 25);
+        S.stitch(S.welt, .006, v => cut(u, .703 + .297 * v), 13);
+      };
+      sideSeam(1);
       S.stitch(S.topstitch, .004, u => cut(u, .016));
       if (jogger) {
-        S.stitch(S.welt, .006, v => cut(.975, v));
+        sideSeam(.975);
         if (face === 1) {
           S.stitch(S.welt, .008, v => cut(.542 + .365 * v, .927 - .141 * v));
         }

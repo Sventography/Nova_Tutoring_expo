@@ -191,7 +191,7 @@ export const catalog: CatalogItem[] = [
   },
   {
     id: "sweat_bottoms",
-    title: "Sweat Bottoms",
+    title: "Sweatpants",
     category: "clothing",
     priceUSD: 70,
     priceCoins: dollarsToCoins(70),

@@ -1086,15 +1086,19 @@ function ProductMedia({ spin, compact, children }: {
   compact?: boolean;
   children: React.ReactNode;
 }) {
-  const { tokens } = useTheme();
   if (!spin) return <>{children}</>;
+  // Some legacy photos use a different logo or the old front-leg print.
+  // Never pair a new color with the Black image or show superseded artwork.
+  const hasPhoto = !isNewMerchVariant(spin.sku) &&
+    !["sweat_bottoms", "phone_case", "tee_nova_glow"].includes(spin.sku);
+  const framed = ["stationery_set", "hat", "beanie_nova"].includes(spin.sku);
   return (
     <MerchSpin
       sku={spin.sku}
       compact={compact}
-      photo={isNewMerchVariant(spin.sku) ? undefined : (
-        <View style={{ backgroundColor: tokens.isDark ? "#0F172A" : "#F1F5F9" }}>{children}</View>
-      )}
+      photo={hasPhoto ? (
+        <View style={{ backgroundColor: "#f1f5f9", padding: framed ? 12 : 0 }}>{children}</View>
+      ) : undefined}
       onSelect={spin.onSelect}
     />
   );
@@ -1119,41 +1123,48 @@ function merchandiseSummary({ sku, size }: MerchSelection) {
 
 // Keyed by option and size. A late reply about one selection can never
 // temporarily enable another while the shopper is switching swatches.
-function PhysicalOrderButton({ title, sku, choiceLabel, size, needsSize, price, onPress }: {
+function PhysicalOrderButton({ title, sku, choiceLabel, size, needsSize, price, pillowInches, onPress }: {
   title: string;
   sku: string;
   choiceLabel?: string;
   size?: string;
   needsSize: boolean;
-  price: number;
+  price?: number;
+  pillowInches?: number;
   onPress: () => void;
 }) {
   const { tokens } = useTheme();
-  const check = isNewMerchVariant(sku);
-  const [available, setAvailable] = useState<boolean | null>(check ? null : true);
+  const [available, setAvailable] = useState<boolean | null>(null);
   useEffect(() => {
-    if (!check || (needsSize && !size)) return;
+    if ((needsSize && !size) || !price || !Number.isFinite(price) || price <= 0) return;
     let current = true;
     const timer = setTimeout(() => {
-      void merchVariantAvailable({ sku, size }).then(ready => {
+      void merchVariantAvailable({
+        sku: pillowInches ? sku + "_" + pillowInches : sku,
+        size: pillowInches ? undefined : size,
+        catalogCents: Math.round(price * 100),
+      }).then(ready => {
         if (current) setAvailable(ready);
       });
     }, 150);
     return () => { current = false; clearTimeout(timer); };
-  }, [check, sku, size, needsSize]);
+  }, [sku, size, needsSize, price, pillowInches]);
 
-  if (check && !available) {
+  if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
+    return <Text style={{ color: tokens.text, textAlign: "center" }}>Price unavailable</Text>;
+  }
+  const priceText = "$" + price.toFixed(Number.isInteger(price) ? 0 : 2);
+  if ((needsSize && !size) || !available) {
     return (
       <Text accessibilityLiveRegion="polite" style={{
         color: tokens.text, fontSize: 14, fontWeight: "700", paddingVertical: 12, textAlign: "center",
       }}>
-        {needsSize && !size ? "Choose a size to check availability"
+        {priceText} · {needsSize && !size ? (sku === "phone_case" ? "Choose a phone model" : "Choose a size")
           : available === null ? "Checking availability…" : "This option is currently unavailable"}
       </Text>
     );
   }
 
-  const priceText = "$" + price.toFixed(Number.isInteger(price) ? 0 : 2);
   const detail = [choiceLabel, size].filter(Boolean).join(" · ");
   return (
     <Pressable
@@ -1273,8 +1284,8 @@ function ItemDetailModal({
     ? null
     : item.priceCoins ?? item.coinPrice ?? null;
   const pillowPrice = pillowSizes.find((row) => row.label === activePillowSize)?.priceUSD;
-  const physicalCashHidden = isPhysicalMerchItem(item) && !checkoutReady;
-  const priceUSD = physicalCashHidden || spin
+  const physicalCheckoutClosed = isPhysicalMerchItem(item) && !checkoutReady;
+  const priceUSD = comingLater || (spin && !physicalCheckoutClosed)
     ? null
     : item.category === "companions"
       ? getCompanionUsdPrice(item)
@@ -1408,15 +1419,15 @@ function ItemDetailModal({
                   }}
                   style={{
                     width: "100%",
-                    height: frames.length > 1 ? 228 : 240,
+                    height: frames.length > 1 ? 228 : spin ? 276 : 240,
                     borderRadius: 14,
                     overflow: "hidden",
-                    borderWidth: isLegendaryDetail ? 2 : 1,
+                    borderWidth: isLegendaryDetail ? 2 : spin ? 0 : 1,
                     borderColor: isLegendaryDetail
                       ? legendaryPalette.primary
                       : (tokens.border as any),
-                    marginBottom: frames.length > 1 ? 8 : 12,
-                    backgroundColor: isLegendaryDetail
+                    marginBottom: frames.length > 1 ? 8 : spin ? 0 : 12,
+                    backgroundColor: spin ? "#f1f5f9" : isLegendaryDetail
                       ? legendaryPalette.dark
                       : isWhiteLegendDetail
                       ? "#000"
@@ -1983,7 +1994,7 @@ function ItemDetailModal({
                 </View>
               ) : null}
 
-              {physicalCashHidden && !comingLater ? (
+              {physicalCheckoutClosed && !comingLater ? (
                 <Text
                   accessibilityRole="text"
                   style={{
@@ -1994,7 +2005,7 @@ function ItemDetailModal({
                     marginBottom: 12,
                   }}
                 >
-                  Coming soon
+                  Checkout unavailable
                 </Text>
               ) : null}
 
@@ -4217,12 +4228,14 @@ function ShopCatalog() {
       if (requestingMerch.current || pendingMerch) return;
       requestingMerch.current = true;
       try {
-        await checkMerchAvailability(merchOwner);
-        if (merchOwner !== merchOwnerRef.current || meta?.stillSelected?.() === false) return;
         const base = characterSku(it, choice);
         const row = pillowSizes.find((size: any) => size.label === sizeLabel);
-        const sku = row?.inches ? `${base}_${row.inches}` : base;
-        setPendingMerch({ sku, owner: merchOwner });
+        if (!row?.inches || !Number.isFinite(row.priceUSD)) throw new Error("Pillow price unavailable.");
+        const sku = `${base}_${row.inches}`;
+        const selection = { sku, owner: merchOwner, catalogCents: Math.round(row.priceUSD * 100) };
+        await checkMerchAvailability(merchOwner, selection);
+        if (merchOwner !== merchOwnerRef.current || meta?.stillSelected?.() === false) return;
+        setPendingMerch(selection);
       } catch (error) {
         if (merchOwner !== merchOwnerRef.current) return;
         const message = error instanceof Error ? error.message : "";
@@ -4258,15 +4271,12 @@ function ShopCatalog() {
     if (requestingMerch.current || pendingMerch) return;
     requestingMerch.current = true;
     try {
-      await checkMerchAvailability(merchOwner, { sku, size: pickedSize || undefined });
+      if (!Number.isFinite(it.priceUSD)) throw new Error("Price unavailable.");
+      const selection = { sku, size: pickedSize || undefined, owner: merchOwner,
+        catalogCents: Math.round(it.priceUSD * 100) };
+      await checkMerchAvailability(merchOwner, selection);
       if (merchOwner !== merchOwnerRef.current || meta?.stillSelected?.() === false) return;
-      const choices = characterChoices(it);
-      if (choices.length) {
-        const choice = meta?.size || sizeCtl.get(it.id) || choices[0];
-        setPendingMerch({ sku: characterSku(it, choice), owner: merchOwner });
-        return;
-      }
-      setPendingMerch({ sku, size: pickedSize || undefined, owner: merchOwner });
+      setPendingMerch(selection);
     } catch (error) {
       if (merchOwner !== merchOwnerRef.current) return;
       const message = error instanceof Error ? error.message : "";
@@ -4512,20 +4522,22 @@ function ShopCatalog() {
     const picked = sizeCtl.get(it.id);
     const size = sizes.includes(picked) ? picked : sizes.length === 1 ? sizes[0] : undefined;
     const pillowSize = selectedPillowLabel(it, sizeCtl.get(pillowKey));
-    const pillowPrice = pillowSizeRows(it).find(row => row.label === pillowSize)?.priceUSD;
+    const pillowOption = pillowSizeRows(it).find(row => row.label === pillowSize);
+    const price = pillowSize ? pillowOption?.priceUSD : it.priceUSD;
     const productSize = it.id === "phone_case" ? picked : pillowSize || size;
     const stillSelected = () =>
       [variantKey, it.id, pillowKey].every(key => sizeMap.current[key] === sizeCtl.get(key));
 
     const checkout = merchCheckoutEnabled === true && !isComingSoon(it) && (
       <PhysicalOrderButton
-        key={sku + "/" + productSize}
+        key={sku + "/" + productSize + "/" + price}
         sku={sku}
         title={it.title}
         choiceLabel={choice?.label ?? character}
         size={productSize}
-        price={pillowPrice ?? it.priceUSD ?? 0}
-        needsSize={sizes.length > 0}
+        price={price}
+        pillowInches={pillowOption?.inches}
+        needsSize={sizes.length > 0 || it.id === "phone_case"}
         onPress={() => {
           if (detail) setDetailItem(null);
           void moneyBuy(it, { variant: choice?.sku, character, size: productSize, stillSelected });
@@ -4586,6 +4598,7 @@ function ShopCatalog() {
       ? selectedPillowLabel(it, sizeCtl.get(it.id + ":pillowSize"))
       : "";
     const pillowPrice = pillowSizes.find((row) => row.label === pillowSize)?.priceUSD;
+    const listedPrice = pillowSize ? pillowPrice : it.priceUSD;
     const src = choice
       ? characterArt(it, choice)
       : it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
@@ -4663,7 +4676,7 @@ function ShopCatalog() {
       <Card
         key={it.id}
         color={color}
-        comingSoon={locked || (checkoutClosed && !spin)}
+        comingSoon={locked}
         wide={!!spin && shopWidth < 740}
         muted={comingLater}
       >
@@ -4681,10 +4694,10 @@ function ShopCatalog() {
               height: spin ? 226 : 110,
               borderRadius: 10,
               overflow: "hidden",
-              borderWidth: 1,
+              borderWidth: spin ? 0 : 1,
               borderColor: comingLater ? "rgba(148,163,184,0.55)" : color,
-              marginBottom: 8,
-              backgroundColor: tokensLocal.isDark
+              marginBottom: spin ? 0 : 8,
+              backgroundColor: spin ? "#f1f5f9" : tokensLocal.isDark
                 ? "rgba(255,255,255,0.02)"
                 : "rgba(255,255,255,0.55)",
             }}
@@ -5108,11 +5121,15 @@ function ShopCatalog() {
               borderRadius: 10,
               borderWidth: 1,
               borderColor: "rgba(148,163,184,0.55)",
-              backgroundColor: "rgba(15,23,42,0.55)",
+              backgroundColor: "#20324b",
             }}
           >
-            <Text style={{ color: "#f8fafc", fontWeight: "900" }}>
-              {comingLater ? COMING_SOON_PLUSHIE_LABEL : "Coming soon"}
+            <Text style={{ color: "#f8fafc", fontWeight: "900", textAlign: "center" }}>
+              {comingLater ? COMING_SOON_PLUSHIE_LABEL : [
+                typeof listedPrice === "number" && Number.isFinite(listedPrice) && listedPrice > 0
+                  ? "$" + listedPrice.toFixed(2) : "Price unavailable",
+                "Checkout unavailable",
+              ].join(" · ")}
             </Text>
           </View>
         ) : spin ? spin.checkout : isPhysicalMerchItem(it) ? (
@@ -5406,18 +5423,16 @@ function ShopCatalog() {
                   style={({ pressed }) => ({
                     paddingHorizontal: 11,
                     paddingVertical: 6,
+                    minHeight: 44,
+                    justifyContent: "center",
                     borderRadius: 999,
-                    borderWidth: 1,
-                    borderColor: "#FCA5A5",
-                    backgroundColor: pressed
-                      ? "rgba(239,68,68,0.22)"
-                      : "rgba(239,68,68,0.10)",
+                    backgroundColor: pressed ? "#62172b" : "#912337",
                   })}
                 >
                   <Text
                     style={{
-                      color: "#FCA5A5",
-                      fontSize: 10,
+                      color: "#ffffff",
+                      fontSize: 12,
                       fontWeight: "900",
                     }}
                   >
@@ -5427,8 +5442,8 @@ function ShopCatalog() {
               ) : (
                 <Text
                   style={{
-                    color: tokens.cardText as any,
-                    fontSize: 10,
+                    color: tokens.text as any,
+                    fontSize: 11,
                     fontWeight: "800",
                   }}
                 >
@@ -5551,8 +5566,8 @@ function ShopCatalog() {
                     {abilityShort && (
                       <Text
                         style={{
-                          color: "#FDE68A",
-                          fontSize: 9,
+                          color: tokens.isDark ? "#FDE68A" : "#663d08",
+                          fontSize: 11,
                           fontWeight: "700",
                           marginTop: 2,
                           maxWidth: 90,
@@ -5565,8 +5580,8 @@ function ShopCatalog() {
 
                     <Text
                       style={{
-                        color: isActive ? "#FACC15" : "#9FEFFF",
-                        fontSize: 10,
+                        color: tokens.isDark ? (isActive ? "#FACC15" : "#9FEFFF") : (isActive ? "#65370a" : "#0b426b"),
+                        fontSize: 11,
                         fontWeight: "800",
                         marginTop: 2,
                         textAlign: "center",
@@ -5609,8 +5624,8 @@ function ShopCatalog() {
               </Text>
               <Text
                 style={{
-                  color: "#FDE68A",
-                  fontSize: 10,
+                  color: tokens.isDark ? "#FDE68A" : "#663d08",
+                  fontSize: 11,
                   fontWeight: "900",
                   letterSpacing: 0.7,
                 }}
@@ -5754,7 +5769,7 @@ function ShopCatalog() {
 
                       <Text
                         style={{
-                          color: palette.accent,
+                          color: tokens.text,
                           fontSize: 11,
                           fontWeight: "900",
                           marginTop: 6,
@@ -5770,10 +5785,10 @@ function ShopCatalog() {
                       {abilityShort ? (
                         <Text
                           style={{
-                            color: palette.secondary,
-                            fontSize: 9,
+                            color: tokens.isDark ? "#e2e8f0" : "#43366f",
+                            fontSize: 11,
                             fontWeight: "800",
-                            lineHeight: 12,
+                            lineHeight: 15,
                             marginTop: 3,
                             maxWidth: 100,
                             textAlign: "center",
@@ -5786,10 +5801,8 @@ function ShopCatalog() {
 
                       <Text
                         style={{
-                          color: isActive
-                            ? "#FACC15"
-                            : "#C4B5FD",
-                          fontSize: 9,
+                          color: tokens.isDark ? (isActive ? "#FACC15" : "#C4B5FD") : (isActive ? "#65370a" : "#43366f"),
+                          fontSize: 11,
                           fontWeight: "900",
                           marginTop: 3,
                           textAlign: "center",

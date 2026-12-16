@@ -62,6 +62,15 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         return Mock(status_code=200, text=json.dumps(data), **{"json.return_value": data})
 
     def read(self, url, **kwargs):
+        if url == "https://db.example.invalid/rest/v1/merch_catalog":
+            params = kwargs["params"]
+            self.assertEqual(params["active"], "eq.true")
+            self.assertEqual(params["currency"], "eq.usd")
+            sku = params["sku"][3:]
+            price = getattr(self, "unit_cents", 12000)
+            return self.response([{"sku": sku, "unit_price_cents": price}] if price else [])
+        if url == "https://db.example.invalid/rest/v1/merch_printful_variants":
+            return self.response(self.mappings)
         self.assertTrue(url.startswith("https://db.example.invalid/rest/v1/merch_orders"))
         return self.response([self.order.copy()])
 
@@ -265,7 +274,7 @@ class MerchCheckoutFlowTests(unittest.TestCase):
                            / "merch_color_variants.template.json").read_text())
         options = [(row["sku"], row["option"], row["color"]) for row in seed["variants"]]
         options += [(row["sku"], None, row["design"]) for row in seed["manual_keychains"]]
-        self.assertEqual(len(options), 70)
+        self.assertEqual(len(options), 58)
         self.assertEqual(set(options), {
             (choice.sku, size, choice.label) for choice in VARIANTS.values() if choice.requires_mapping
             for size in choice.sizes or (None,)
@@ -303,8 +312,41 @@ class MerchCheckoutFlowTests(unittest.TestCase):
                     self.assertIn(("Color: " if size else "Design: ") + label, lines)
                     if size:
                         self.assertIn(f"Size: {size}", lines)
-        self.assertEqual(len(titles), 96)
+        self.assertEqual(len(titles), 80)
         self.assertEqual(self.finalizations, len(titles))
+
+    def test_catalog_preview_checks_the_exact_selection_before_address_collection(self):
+        def preview(sku, size=None):
+            return self.client.get("/api/merch/config", query_string={"sku": sku, "size": size}).json
+
+        self.unit_cents = None
+        self.assertFalse(preview("lantern_keychain")["variant_available"])
+        self.unit_cents = 3999
+        self.assertEqual(preview("lantern_keychain")["unit_price_cents"], 3999)
+        self.assertFalse(preview("plushie_star")["variant_available"])
+        self.assertFalse(preview("unlisted")["variant_available"])
+        self.assertFalse(preview("phone_case", "unsupported")["variant_available"])
+        self.unit_cents = 4000
+        mapping = {"sku": "phone_case", "option": "iPhone 16", "active": True, "printful_variant_id": 77,
+                   "printful_files": [{"id": 100}]}
+        for rows in ([], [mapping, mapping], [{**mapping, "active": False}], [{**mapping, "printful_files": []}],
+                     [{**mapping, "printful_files": [{"url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/case.png"}]}]):
+            self.mappings = rows
+            self.assertFalse(preview("phone_case", "iPhone 16")["variant_available"])
+        self.mappings = [mapping]
+        self.assertEqual(preview("phone_case", "iPhone 16")["unit_price_cents"], 4000)
+        self.assertFalse(preview("phone_case", "iPhone 16 Pro")["variant_available"])
+        for character in ("nova", "lunis"):
+            for inches, cents, blank in ((10, 5500, 19122), (16, 5900, 19123), (22, 6900, 19124)):
+                sku = f"pillow_{character}_{inches}"
+                self.mappings = [{**mapping, "sku": sku, "option": "", "printful_variant_id": blank}]
+                self.unit_cents = cents
+                self.assertEqual(preview(sku)["unit_price_cents"], cents)
+                self.unit_cents += 1
+                self.assertFalse(preview(sku)["variant_available"])
+        self.verify.assert_not_called()
+        self.post.assert_not_called()
+        self.sdk.checkout.Session.create.assert_not_called()
 
     def test_checkout_rechecks_readiness_and_fails_closed_without_reserving(self):
         self.setup_variants()
@@ -323,6 +365,8 @@ class MerchCheckoutFlowTests(unittest.TestCase):
     def test_unsupported_or_conflicting_variant_cannot_reserve_an_order(self):
         self.setup_variants()
         for sku, size in (("hoodie_nova_navy", "XS"), ("hat_navy", "L"),
+                          ("hoodie_nova", "4XL"), ("hoodie_nova_navy", "5XL"),
+                          ("tee_nova_glow", "5XL"), ("tee_nova_glow_sport_grey", "4XL"),
                           ("sweat_bottoms_maroon", "4XL"), ("beanie_nova_navy", None),
                           ("hat_sport_grey", "One size"), ("keychain_logo", "L"), ("keychain_alien", None)):
             self.assertEqual(self.start_variant(sku, size).json["code"], "MERCH_VARIANT_INVALID")
@@ -346,6 +390,16 @@ class MerchCheckoutFlowTests(unittest.TestCase):
         self.update.assert_not_called()
         self.assertEqual(self.finalizations, 0)
         self.assertFalse(self.sent)
+
+    def test_payment_for_prior_size_requires_an_exact_match(self):
+        from merch_variants import verify_payment_selection
+        for sku in ("hoodie_nova", "tee_nova_glow_sport_grey"):
+            for size in ("4XL", "5XL"):
+                fields = {"nova_sku": sku, "nova_size": size, "nova_color": VARIANTS[sku].label}
+                snapshot = {"sku": sku, "size": size, "metadata": {**fields, "nova_printful_variant_id": 77}}
+                verify_payment_selection(snapshot, fields)
+                with self.assertRaises(RuntimeError):
+                    verify_payment_selection(snapshot, {**fields, "nova_size": "S"})
 
     def test_frozen_color_and_size_go_to_the_matching_printful_draft(self):
         self.setup_variants()

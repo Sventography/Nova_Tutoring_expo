@@ -222,30 +222,21 @@ export function accessories(T, sku, color, kit) {
     for (const side of [0, 1]) strand(t => bill(side, t), .021, piping);
     for (let i = 0; i < 6; i++) strand(t => bill(t, .94 - .068 * i, .02), .0029, thread, 72);
   }
-  function legacyPrint(rocket) {
-    // The two older products have their own marks in case.png and stationery.png.
+  function stationeryPrint() {
+    // Keep the existing stationery artwork.
     return texture(c => {
       c.strokeStyle = c.fillStyle = "#00DFDF";
-      c.lineWidth = rocket ? 18 : 11;
+      c.lineWidth = 11;
       c.lineJoin = "round";
       c.lineCap = "round";
       c.beginPath();
       c.arc(256, 187, 142, -.55, 1.66 * PI);
       c.stroke();
       c.beginPath();
-      if (rocket) {
-        c.moveTo(111, 332);
-        for (const [x, y] of [[207, 204], [180, 179], [406, 34], [258, 262], [231, 234], [111, 332]]) c.lineTo(x, y);
-        c.fill();
-        c.globalCompositeOperation = "destination-out";
-        c.beginPath(); c.moveTo(214, 188); c.lineTo(365, 75); c.lineTo(248, 226); c.closePath(); c.fill();
-        c.globalCompositeOperation = "source-over";
-      } else {
-        c.moveTo(149, 274);
-        for (const [x, y] of [[220, 207], [173, 176], [235, 163], [250, 106],
-          [279, 157], [418, 82], [303, 195], [318, 251], [259, 223], [149, 274]]) c.lineTo(x, y);
-        c.stroke();
-      }
+      c.moveTo(149, 274);
+      for (const [x, y] of [[220, 207], [173, 176], [235, 163], [250, 106],
+        [279, 157], [418, 82], [303, 195], [318, 251], [259, 223], [149, 274]]) c.lineTo(x, y);
+      c.stroke();
       c.textAlign = "center";
       c.font = "900 135px Arial, sans-serif";
       c.fillText("NOVA", 256, 469, 460);
@@ -263,7 +254,7 @@ export function accessories(T, sku, color, kit) {
     plate(1.388, 2.766, .137, .258, .025, rim, 0, 0, -.032, [[0, 0, 1.30, 2.678, .21]]);
     plate(1.362, 2.742, .015, .243, .023, graphite, 0, 0, -.113, [[0, 0, 1.268, 2.648, .203]]);
     plate(.659, .661, .027, .166, .015, rim, hole[0], hole[1], .122, [[0, 0, .582, .584, .135]]);
-    printFace(legacyPrint(true), .99, 0, -.068, .113);
+    printFace(kit.print, .99, 0, -.068, .113);
     for (const [side, y, length] of [[-1, .301, .326], [1, .592, .204], [1, .31, .204]]) {
       plate(.032, length, .063, .016, .009, graphite, side * .718, y, -.019);
     }
@@ -276,7 +267,7 @@ export function accessories(T, sku, color, kit) {
   function stationery() {
     const leather = material(0x1a1a1f, .7), wire = material(0x2a292b, .26, .45);
     const paper = material(0xfff8e7), edges = material(0xd7c9b1);
-    const notebookMark = legacyPrint(false);
+    const notebookMark = stationeryPrint();
     function pad(x, y, z, w, h, r) {
       for (const sign of [-1, 1]) plate(w, h, .019, r, .006, leather, x, y, z + sign * .055);
       plate(w - .035, h - .035, .08, r, .005, paper, x, y, z);

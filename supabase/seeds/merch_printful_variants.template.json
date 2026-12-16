@@ -113,34 +113,6 @@
       "active": false
     },
     {
-      "sku": "tee_nova_glow",
-      "option": "4XL",
-      "printful_catalog_product_id": 71,
-      "printful_variant_id": 5310,
-      "printful_variant_status": "verified",
-      "printful_files": [
-        {
-          "type": "default",
-          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
-        }
-      ],
-      "active": false
-    },
-    {
-      "sku": "tee_nova_glow",
-      "option": "5XL",
-      "printful_catalog_product_id": 71,
-      "printful_variant_id": 12871,
-      "printful_variant_status": "verified",
-      "printful_files": [
-        {
-          "type": "default",
-          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/tee_nova_glow.png"
-        }
-      ],
-      "active": false
-    },
-    {
       "sku": "hoodie_nova",
       "option": "S",
       "printful_catalog_product_id": 146,
@@ -215,34 +187,6 @@
       "option": "3XL",
       "printful_catalog_product_id": 146,
       "printful_variant_id": 5535,
-      "printful_variant_status": "verified",
-      "printful_files": [
-        {
-          "type": "default",
-          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
-        }
-      ],
-      "active": false
-    },
-    {
-      "sku": "hoodie_nova",
-      "option": "4XL",
-      "printful_catalog_product_id": 146,
-      "printful_variant_id": 5536,
-      "printful_variant_status": "verified",
-      "printful_files": [
-        {
-          "type": "default",
-          "url": "https://REPLACE_WITH_PUBLIC_DESIGN_FILE/hoodie_nova.png"
-        }
-      ],
-      "active": false
-    },
-    {
-      "sku": "hoodie_nova",
-      "option": "5XL",
-      "printful_catalog_product_id": 146,
-      "printful_variant_id": 5537,
       "printful_variant_status": "verified",
       "printful_files": [
         {

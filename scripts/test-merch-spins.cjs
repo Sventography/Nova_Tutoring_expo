@@ -71,7 +71,10 @@ for (const sku of expected) {
   const {poster, atlas} = spins[sku];
   assert.equal(path.basename(poster),sku+".jpg");
   assert.equal(path.basename(atlas),sku+"-spin.jpg");
+  if (sku.startsWith("tee_nova_glow")) {
+    check(path.join(root,"assets/merch360",sku+"-back.jpg"),480);
+  }
   check(poster,480);
   check(atlas,1920);
 }
-console.log("PASS",physical.length,"physical cards,",Object.keys(spins).length,"360 views, 4 front/back pairs,",bytes,"bytes.");
+console.log("PASS",physical.length,"physical cards,",Object.keys(spins).length,"rotation sheets, 4 hoodie photo pairs and 4 tee illustration pairs,",bytes,"bytes.");

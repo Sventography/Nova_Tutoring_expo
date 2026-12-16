@@ -1170,6 +1170,61 @@ def register_merch_checkout_routes(
             print("[merch] variant readiness failed:", type(error).__name__)
             return False
 
+    def _preview_price(sku: str, size: str | None) -> int | None:
+        """Read the exact offered row. No wallet, order, Stripe or provider writes."""
+        variant, size = merch_variants.selection(sku, size)
+        pillow = merch_catalog.catalog_quote(sku)
+        if pillow:
+            if size is not None or pillow["sku"] != sku:
+                return None
+        elif variant:
+            if not _variant_available(variant, size):
+                return None
+        elif sku == PHONE_CASE_SKU:
+            if not is_phone_model(size):
+                return None
+        elif sku in ("pajamas", "pajama_bottoms"):
+            if size not in ("XS", "S", "M", "L", "XL", "2XL"):
+                return None
+        elif sku not in ("lantern_keychain", "stationery_set") or size is not None:
+            return None
+
+        rows = _rest_get("merch_catalog", {
+            "sku": f"eq.{sku}", "active": "eq.true", "currency": "eq.usd",
+            "select": "sku,unit_price_cents", "limit": 2,
+        })
+        if len(rows) != 1 or rows[0].get("sku") != sku:
+            return None
+        cents = rows[0].get("unit_price_cents")
+        if type(cents) is not int or cents <= 0 or (pillow and cents != pillow["price_cents"]):
+            return None
+        # Manual inventory for the additional keychains is already checked
+        # by the variant RPC. Keep manual products out of the Printful map.
+        if sku == "lantern_keychain" or (variant and variant.base == "keychain_nova"):
+            return cents
+        if variant and variant.requires_mapping:
+            # New color mappings and print files are checked by the same RPC.
+            return cents
+        mapping, _ = printful_fulfillment.select_variant(_get_printful_variants(sku), size or "")
+        if not mapping or mapping.get("sku") != sku or mapping.get("active") is not True:
+            return None
+        line = printful_fulfillment.build_line_item({"sku": sku}, mapping)
+        if pillow and line["variant_id"] != pillow["printful_variant_id"]:
+            return None
+        if line.get("product_template_id", 1) <= 0:
+            return None
+        for file in line.get("files", []):
+            url = file.get("url", "").lower()
+            if "replace_with" in url or "placeholder" in url or file.get("id", 1) <= 0:
+                return None
+            if url:
+                location = urlsplit(url)
+                if not location.hostname or location.hostname.endswith(".invalid") or location.hostname in (
+                    "example.com", "example.org", "example.net",
+                ):
+                    return None
+        return cents
+
     @app.get("/api/merch/config")
     def merch_config():
         configured = merch_checkout_configuration_status()
@@ -1178,13 +1233,10 @@ def register_merch_checkout_routes(
             sku = merch_catalog.normalize_sku(request.args.get("sku"))
             size = (request.args.get("size") or "").strip() or None
             try:
-                variant, size = merch_variants.selection(sku, size)
-                extra["variant_available"] = bool(
-                    variant and checkout_enabled and all(configured.values())
-                    and _variant_available(variant, size)
-                )
-            except ValueError:
-                extra["variant_available"] = False
+                cents = _preview_price(sku, size) if checkout_enabled and all(configured.values()) else None
+                extra.update(variant_available=cents is not None, unit_price_cents=cents)
+            except (ValueError, merch_catalog.MerchNotPurchasable, RuntimeError, requests.RequestException):
+                extra.update(variant_available=False, unit_price_cents=None)
         response = jsonify(
             ok=True,
             configured=configured,

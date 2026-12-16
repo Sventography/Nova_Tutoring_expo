@@ -8,6 +8,7 @@ type HoodieProps = {
   sku: string;
   photos: Readonly<{ front: number; back: number }>;
   color?: string;
+  product?: string;
   compact?: boolean;
 };
 
@@ -18,7 +19,7 @@ const webDrag = Platform.OS === "web" && ({
 } as unknown as ViewStyle);
 
 // The parent keys this viewer by SKU, so a new color always opens on its own front.
-export function HoodieViews({ sku, photos, color, compact }: HoodieProps) {
+export function HoodieViews({ sku, photos, color, compact, product = "Nova hoodie" }: HoodieProps) {
   const [side, setSide] = useState(0);
   const [width, setWidth] = useState(0);
   const [reduced, setReduced] = useState(true);
@@ -72,13 +73,13 @@ export function HoodieViews({ sku, photos, color, compact }: HoodieProps) {
   }), [position, width]);
 
   return (
-    <View style={styles.stage} testID={"hoodie-" + sku}>
+    <View style={styles.stage} testID={(sku.startsWith("tee_") ? "tee-" : "hoodie-") + sku}>
       <View
         style={[styles.window, { height: compact ? 226 : 300 }, webDrag]}
         onLayout={event => setWidth(event.nativeEvent.layout.width)}
         {...drag.panHandlers}
         accessible accessibilityRole="image"
-        accessibilityLabel={[color, "Nova hoodie", sides[side]].filter(Boolean).join(" · ")}
+        accessibilityLabel={[color, product, sides[side]].filter(Boolean).join(" · ")}
         accessibilityHint="Swipe sideways or use the Front and Back buttons to change the view"
       >
         <Animated.View pointerEvents="none" style={[styles.strip, { transform: [{ translateX }] }]}>

@@ -17,9 +17,9 @@ set search_path = pg_catalog, pg_temp
 as $$
   with garments(base, name, cents, options) as (
     values
-      ('hoodie_nova', 'Nova Hoodie', 12000, array['S','M','L','XL','2XL','3XL','4XL','5XL']),
-      ('tee_nova_glow', 'Nova Glow Tee', 8000, array['XS','S','M','L','XL','2XL','3XL','4XL','5XL']),
-      ('sweat_bottoms', 'Sweat Bottoms', 7000, array['S','M','L','XL','2XL','3XL']),
+      ('hoodie_nova', 'Nova Hoodie', 12000, array['S','M','L','XL','2XL','3XL']),
+      ('tee_nova_glow', 'Nova Glow Tee', 8000, array['XS','S','M','L','XL','2XL','3XL']),
+      ('sweat_bottoms', 'Sweatpants', 7000, array['S','M','L','XL','2XL','3XL']),
       ('hat', 'Hat', 6000, array['One size']),
       ('beanie_nova', 'Nova Beanie', 4500, array['One size'])
   )

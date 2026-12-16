@@ -17,7 +17,8 @@ const UNCERTAIN = "The payment handoff could not be confirmed. Check your receip
 const RETRY_DELAY_MS = 40 * 60 * 1000;
 const starting = new Set<string>();
 
-export type MerchSelection = { owner: string; sku: string; size?: string };
+// Local comparison only. Never submit a price field to the order endpoint.
+export type MerchSelection = { owner: string; sku: string; size?: string; catalogCents?: number };
 type Shipping = {
   name: string; address1: string; address2?: string; city?: string; state?: string; zip?: string;
 };
@@ -66,6 +67,12 @@ async function readMerch(path: string, request: RequestInit = {}) {
   }
 }
 
+function serverReady(config: any): boolean {
+  return config?.ok === true && config.app_checkout_enabled === true &&
+    ["registered", "checkout_enabled", "stripe", "supabase", "webhook_secret", "notifications"]
+      .every(flag => config.configured?.[flag] === true);
+}
+
 export async function merchAppCheckoutEnabled(): Promise<boolean | null> {
   try {
     checkoutBase();
@@ -75,37 +82,39 @@ export async function merchAppCheckoutEnabled(): Promise<boolean | null> {
   try {
     const { ok, value } = await readMerch("/api/merch/config");
     if (!ok || value?.ok !== true || typeof value.app_checkout_enabled !== "boolean") return null;
-    return value.app_checkout_enabled;
+    return serverReady(value);
   } catch {
     return null;
   }
 }
 
-type MerchOption = Pick<MerchSelection, "sku" | "size">;
+type MerchOption = Omit<MerchSelection, "owner">;
 
-// Legacy selections continue to use the global check. New designs need their
-// own readiness response even if the server has enabled the original item.
+// Check the exact SKU and option before collecting an address. The local
+// catalog price is only a comparison against the server's published price.
 async function checkMerchConfig(option?: MerchOption) {
-  const variant = option && isNewMerchVariant(option.sku) ? option : null;
+  const variant = option ?? null;
+  if (variant?.catalogCents !== undefined &&
+      (!Number.isSafeInteger(variant.catalogCents) || variant.catalogCents <= 0)) throw new Error(VARIANT_CLOSED);
   const query = variant
     ? "?sku=" + encodeURIComponent(variant.sku) + (variant.size ? "&size=" + encodeURIComponent(variant.size) : "")
     : "";
   const { ok, value: config } = await readMerch("/api/merch/config" + query).catch(() => {
     throw new Error(variant ? VARIANT_CLOSED : CLOSED);
   });
-  const ready = config?.configured;
-  if (!ok || config?.ok !== true || config.app_checkout_enabled !== true ||
-    !["registered", "checkout_enabled", "stripe", "supabase", "webhook_secret", "notifications"]
-      .every(flag => ready?.[flag] === true)) {
+  if (!ok || !serverReady(config)) {
     throw new Error(variant ? VARIANT_CLOSED : CLOSED);
   }
   if (variant && config.variant_available !== true) throw new Error(VARIANT_CLOSED);
+  if (variant?.catalogCents !== undefined && config.unit_price_cents !== variant.catalogCents) {
+    throw new Error("The current price could not be verified. Refresh the Shop before ordering.");
+  }
 }
 
 /** Read-only preview. Does not collect an address or create an order. */
 export async function merchVariantAvailable(option: MerchOption): Promise<boolean> {
   try {
-    if (!isNewMerchVariant(option.sku)) return false;
+    if (!option.sku || option.sku.startsWith("plushie_")) return false;
     await checkMerchConfig(option);
     return true;
   } catch {
@@ -126,7 +135,7 @@ export async function openMerchCheckout(
 ) {
   checkoutBase();
   const { owner, sku, size } = selection;
-  if (!owner || !sku || starting.has(owner)) throw new Error(CLOSED);
+  if (!owner || !sku || sku.startsWith("plushie_") || starting.has(owner)) throw new Error(CLOSED);
   starting.add(owner);
   try {
     await checkHold(owner);
@@ -144,7 +153,7 @@ export async function openMerchCheckout(
     }
     // Revalidate before creating a session. The mapping may have changed
     // while the address form was open. No fallback to the original SKU.
-    if (isNewMerchVariant(sku)) await checkMerchConfig(selection);
+    if (selection.catalogCents !== undefined || isNewMerchVariant(sku)) await checkMerchConfig(selection);
     const token = await tokenFor(owner);
     const key = holdKey(owner);
     await AsyncStorage.setItem(key, String(Date.now() + RETRY_DELAY_MS));
@@ -162,7 +171,7 @@ export async function openMerchCheckout(
     // These canonical responses are emitted before an order can be created.
     if (!response.ok && result?.ok === false &&
       ["MERCH_CHECKOUT_DISABLED", "MERCH_FULFILLMENT_NOT_CONFIGURED", "STRIPE_NOT_CONFIGURED",
-        "MERCH_VARIANT_UNAVAILABLE", "MERCH_VARIANT_INVALID",
+        "MERCH_VARIANT_UNAVAILABLE", "MERCH_VARIANT_INVALID", "MERCH_NOT_PURCHASABLE", "PHONE_MODEL_REQUIRED",
         "AUTH_REQUIRED", "SHOP_INELIGIBLE", "AUTH_UNAVAILABLE", "CUSTOMER_EMAIL_REQUIRED"].includes(result.code)) {
       await AsyncStorage.removeItem(key);
       throw new Error(result.code === "MERCH_VARIANT_UNAVAILABLE" || result.code === "MERCH_VARIANT_INVALID" ? VARIANT_CLOSED :
@@ -171,7 +180,15 @@ export async function openMerchCheckout(
     }
     if (!response.ok || result?.ok !== true || !result.orderId || !result.stripeSessionId ||
       typeof result.checkoutUrl !== "string") throw new Error(UNCERTAIN);
-    if (isNewMerchVariant(sku) && (result.sku !== sku || result.size !== (size ?? null))) {
+    if (selection.catalogCents !== undefined &&
+        (result.currency !== "usd" || result.merchandiseSubtotalCents !== selection.catalogCents ||
+         !Number.isSafeInteger(result.merchandiseCashDueCents) || result.merchandiseCashDueCents <= 0 ||
+         !Number.isSafeInteger(result.rewardDiscountCents) || result.rewardDiscountCents < 0 ||
+         result.merchandiseCashDueCents + result.rewardDiscountCents !== selection.catalogCents)) {
+      throw new Error(UNCERTAIN);
+    }
+    if ((selection.catalogCents !== undefined || isNewMerchVariant(sku)) &&
+        (result.sku !== sku || result.size !== (size ?? null))) {
       throw new Error(UNCERTAIN);
     }
     try {

@@ -28,7 +28,7 @@ select sku, sku, case when sized then 'clothing' else 'tangibles' end,
 from (values ('tee_nova_glow',8000,true), ('hoodie_nova',12000,true),
    ('hat',6000,true), ('beanie_nova',4500,true), ('sweat_bottoms',7000,true),
    ('keychain_nova',3000,false), ('lantern_keychain',3999,false),
-   ('phone_case',5000,true)) b(sku,cents,sized);
+   ('phone_case',4000,true)) b(sku,cents,sized);
 create table public.merch_orders (
   id uuid primary key, user_id uuid, sku text, title_snapshot text, category_snapshot text,
   unit_price_cents int, quantity int, merchandise_subtotal_cents int, reward_points_reserved bigint,
@@ -80,7 +80,7 @@ async function verify(db) {
   const specs = await rows("select * from public.nova_merch_variant_specs()");
   assert.equal(specs.length, 15);
   assert.deepEqual(Object.fromEntries(specs.map(v => [v.sku, [v.title, v.sizes]])), expected);
-  assert.equal(template.variants.length, 67);
+  assert.equal(template.variants.length, 55);
   assert.equal(template.manual_keychains.length, 3);
   assert.deepEqual(template.variants.map(v => [v.sku,v.option,v.color]).sort(),
     specs.flatMap(v => v.sizes.map(size => [v.sku,size,v.color])).sort());
@@ -134,9 +134,9 @@ async function verify(db) {
       assert.equal(o.metadata.nova_printful_variant_id, blank[0]?.printful_variant_id);
     }
   }
-  assert.equal((await rows("select * from public.merch_reward_reservations")).length, 70);
+  assert.equal((await rows("select * from public.merch_reward_reservations")).length, 58);
   for (const [sku, size] of [["tee_nova_glow_maroon",null], ["hoodie_nova_navy","XS"],
-    ["hat_maroon","M"], ["keychain_logo","L"], ["sweat_bottoms_sport_grey","S"]]) {
+    ["hoodie_nova_navy","4XL"], ["tee_nova_glow_maroon","5XL"], ["hat_maroon","M"], ["keychain_logo","L"], ["sweat_bottoms_sport_grey","S"]]) {
     assert.equal(await ready(sku, size), false);
     await assert.rejects(buy(sku, size), /variant unavailable|size is required|inactive merchandise/);
   }
@@ -147,7 +147,9 @@ async function verify(db) {
   for (const name of ["nova","lunis"]) {
     for (const size of [10,16,22]) {
       const sku = "pillow_" + name + "_" + size;
-      assert.equal((await order(sku, null)).sku, sku);
+      const selected = await order(sku, null);
+      assert.equal(selected.sku, sku);
+      assert.equal(selected.merchandise_subtotal_cents, {10:5500,16:5900,22:6900}[size]);
     }
     assert.equal((await order("pillow_" + name,null)).sku, "pillow_" + name + "_16");
   }
@@ -191,7 +193,7 @@ async function verify(db) {
   await db.exec(variants);
   assert.equal(await ready("keychain_lunis",null),true);
   assert.equal(await ready("hat_maroon","One size"),false);
-  console.log("PASS SQL and Python SKU parity, 67 apparel + 3 manual options, legacy goods, 6 pillows, aliases, grants, inactive/missing/mismatched mappings, rerun");
+  console.log("PASS SQL and Python SKU parity, 55 apparel + 3 manual options, legacy goods, 6 pillows, aliases, grants, inactive/missing/mismatched mappings, rerun");
 }
 
 (async () => {

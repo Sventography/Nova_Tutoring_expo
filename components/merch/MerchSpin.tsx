@@ -5,6 +5,23 @@ import { hoodiePhotos } from "./hoodiePhotos";
 import { HoodieViews } from "./HoodieViews";
 import { spins } from "./spins";
 
+// These are illustrations of the same product and color, not supplier photos.
+// Use matching front/back pairs here when approved photographs are available.
+export const teeViews: Readonly<Record<string, { front: number; back: number }>> = {
+  tee_nova_glow: {
+    front: spins.tee_nova_glow.poster, back: require("../../assets/merch360/tee_nova_glow-back.jpg"),
+  },
+  tee_nova_glow_navy: {
+    front: spins.tee_nova_glow_navy.poster, back: require("../../assets/merch360/tee_nova_glow_navy-back.jpg"),
+  },
+  tee_nova_glow_maroon: {
+    front: spins.tee_nova_glow_maroon.poster, back: require("../../assets/merch360/tee_nova_glow_maroon-back.jpg"),
+  },
+  tee_nova_glow_sport_grey: {
+    front: spins.tee_nova_glow_sport_grey.poster, back: require("../../assets/merch360/tee_nova_glow_sport_grey-back.jpg"),
+  },
+};
+
 const FRAMES = 36;
 const wrap = (n: number) => (n % FRAMES + FRAMES) % FRAMES;
 const navy = "#10213b", aqua = "#55ece2", ice = "#f1f5f9";
@@ -105,6 +122,12 @@ function Turntable({ sku, compact, photo }: Omit<GalleryProps, "onSelect">) {
               style={styles.arrow} onPress={() => turn(frame + 3)}><Text style={styles.chevron}>›</Text></Pressable>
           </>
         )}
+        {sku.startsWith("sweat_bottoms") && !failed && (
+          <Pressable accessibilityRole="button" accessibilityLabel="View outer leg logo"
+            style={styles.mode} onPress={() => turn(27)}>
+            <Text style={styles.modeText}>Side logo</Text>
+          </Pressable>
+        )}
         {!!photo && (
           <Pressable accessibilityRole="button" accessibilityLabel={photoMode ? "Show 360 view" : "Show product photos"}
             style={styles.mode} onPress={() => { clear(); setShowPhoto(!photoMode); }}>
@@ -121,7 +144,13 @@ export function MerchSpin({sku, compact, photo, onSelect}: GalleryProps) {
   const current = options.find(option => option.sku === sku);
   return (
     <View style={styles.gallery}>
-      {hoodiePhotos[sku] ? (
+      {teeViews[sku] ? (
+        <>
+          <HoodieViews key={sku} sku={sku} photos={teeViews[sku]} color={current?.label}
+            product="Nova Glow Tee illustration" compact={compact} />
+          <Text style={styles.caption}>Illustrated preview</Text>
+        </>
+      ) : hoodiePhotos[sku] ? (
         <HoodieViews key={sku} sku={sku} photos={hoodiePhotos[sku]} color={current?.label} compact={compact} />
       ) : (
         <Turntable key={sku} sku={sku} compact={compact} photo={photo} />
@@ -154,6 +183,7 @@ export function MerchSpin({sku, compact, photo, onSelect}: GalleryProps) {
   );
 }
 const styles = StyleSheet.create({
+  caption:{color:"#c4d5e8",textAlign:"center",fontSize:12,paddingTop:7},
   gallery:{backgroundColor:navy,borderRadius:17,overflow:"hidden", marginBottom:10},
   stage:{backgroundColor:ice,borderRadius:15,overflow:"hidden"},
   window:{alignItems:"center",justifyContent:"center",overflow:"hidden"},

@@ -1,7 +1,7 @@
 // Plushies stay visible in the Shop and are not for sale yet.
 // One helper so the list, the cards, and the redemption handlers agree.
 
-export const COMING_SOON_PLUSHIE_LABEL = "Coming Soon!!";
+export const COMING_SOON_PLUSHIE_LABEL = "Coming soon";
 
 export function isComingLaterPlushie(
   it: { category?: string | null; id?: string | null } | null | undefined
