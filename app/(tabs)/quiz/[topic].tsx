@@ -150,6 +150,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   const verifiedQuestion = useRef<Question | null>(null);
   const quizLive = useRef(false);
   const [verifiedError, setVerifiedError] = useState("");
+  const [retryCached, setRetryCached] = useState(false);
   const [connectionNote, setConnectionNote] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [completionAuthorized, setCompletionAuthorized] = useState<string | null>(null);
@@ -338,7 +339,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
   }
 
   async function loadVerified() {
-    setLoading(true); setVerifiedError("");
+    setLoading(true); setVerifiedError(""); setRetryCached(false);
     quizLive.current = false;
     let showedCache = false;
     try {
@@ -407,7 +408,10 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     } catch (error) {
       if (active.current) {
         const message = error instanceof Error ? error.message : "Quiz could not load. Retry to resume.";
-        if (showedCache) setConnectionNote("You're offline. This question stays here. Answers send when Nova reconnects.");
+        if (showedCache) {
+          setRetryCached(true);
+          setConnectionNote(message + " The saved question is still here.");
+        }
         else setVerifiedError(message);
       }
     } finally { if (active.current) setLoading(false); }
@@ -1185,8 +1189,8 @@ if (studyXpEligibleRef.current) {
   // Render states
 
   if (owner && verifiedError) {
-    return <QuizShell onExit={exitQuiz}><Text style={S.title}>Quiz connection</Text><Text style={{ color: "#fff", marginVertical: 16 }}>{verifiedError}</Text>
-      <Pressable accessibilityRole="button" style={[S.btn, S.solid]} onPress={() => { void loadVerified(); }}><Text style={S.btnTxt}>Retry saved quiz</Text></Pressable>
+    return <QuizShell onExit={exitQuiz}><Text style={S.title}>Quiz paused</Text><Text style={{ color: "#fff", marginVertical: 16 }}>{verifiedError}</Text>
+      <Pressable accessibilityRole="button" style={[S.btn, S.solid]} onPress={() => { void loadVerified(); }}><Text style={S.btnTxt}>Retry</Text></Pressable>
       <Pressable accessibilityRole="button" style={[S.btn, S.outline]} onPress={restart}><Text style={S.btnTxt}>Start new quiz</Text></Pressable>
       <Pressable accessibilityRole="button" style={[S.btn, S.outline]} onPress={() => router.replace("/(tabs)/quiz")}><Text style={S.btnTxt}>Topics</Text></Pressable>
     </QuizShell>;
@@ -1434,6 +1438,9 @@ if (studyXpEligibleRef.current) {
       </View>
 
       {!!connectionNote && <Text accessibilityLiveRegion="polite" style={[S.dim, { color: "#E1F5FF" }]}>{connectionNote}</Text>}
+      {retryCached && <Pressable accessibilityRole="button" style={[S.btn, S.solid]} onPress={() => { void loadVerified(); }}>
+        <Text style={S.btnTxt}>Retry saved quiz</Text>
+      </Pressable>}
       <Text textBreakStrategy="balanced" lineBreakStrategyIOS="standard" style={S.qText}>{current.question}</Text>
 
       <View style={{ height: 10 }} />

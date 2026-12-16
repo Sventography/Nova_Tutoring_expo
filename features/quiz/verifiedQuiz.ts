@@ -1,3 +1,18 @@
+export class QuizStartRejected extends Error {}
+
+export function quizRequestError(status: number, path: string) {
+  if (status === 400 && path === "start") return new QuizStartRejected(
+    "Nova couldn’t start this quiz. Retry to make a fresh request, or return to the topic list.");
+  if (status === 401 || status === 403) return Error("Sign in again to resume this quiz.");
+  if (status === 404) return Error("This server doesn’t offer verified quizzes yet. Try again later.");
+  if (status === 429) return Error("Nova is handling a lot of quiz requests. Please wait a moment before retrying.");
+  if (status === 400) return Error("Nova couldn’t verify the saved quiz request. Your progress is still on this device.");
+  return Error("The quiz service is unavailable. Retry to resume where you left off.");
+}
+
+const validTopic = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-z0-9_-]{1,100}$/.test(value);
+
 /** A checkpointed server quiz. Requests contain a choice, never correctness or coins. */
 type IslandReceipt = { island_quiz_xp?: number };
 export type Question = IslandReceipt & { status: "question"; attempt_id: string; topic_id: string;
@@ -44,6 +59,7 @@ export function createVerifiedQuiz(input: { owner: string; store: Store; newId()
   const read = async () => {
     check(); const raw = await input.store.getItem(key); check();
     const c: Checkpoint | null = raw ? JSON.parse(raw) : null;
+    if (c && !c.attempt && !c.pending && (!uuid(c.request) || !validTopic(c.topic))) return null;
     if (c && (!uuid(c.request) || typeof c.topic !== "string" || (c.attempt && !uuid(c.attempt)))) throw Error("Quiz checkpoint could not be read.");
     return c;
   };
@@ -59,17 +75,40 @@ export function createVerifiedQuiz(input: { owner: string; store: Store; newId()
   return {
     resume: (topic: string) => exclusive(async (): Promise<{ state: QuizState; receipt?: AnswerReceipt; topic: string }> => {
       let c = await read();
-      if (!c) { c = { topic, request: input.newId() }; await save(c); }
+      if (!c) {
+        if (!validTopic(topic)) throw Error("Choose a quiz from the topic list.");
+        c = { topic, request: input.newId() };
+        await save(c);
+      }
       // A lost answer response replays the same persisted choice after reopening.
       if (c.pending) { const receipt = await sendAnswer(c); return { state: receipt.next, receipt, topic: c.topic }; }
-      let raw = await input.request(c.attempt ? "current" : "start", c.attempt ?
-        { attempt_id: c.attempt } : { topic_id: c.topic, request_id: c.request });
+      let raw: unknown;
+      try {
+        raw = c.attempt
+          ? await input.request("current", { attempt_id: c.attempt })
+          : await input.request("start", { topic_id: c.topic, request_id: c.request });
+      } catch (error) {
+        // The adapter rejects a malformed start before the database runs.
+        // Network timeouts, existing attempts and pending answers keep their original IDs.
+        if (!c.attempt && error instanceof QuizStartRejected) {
+          check();
+          await input.store.removeItem(key);
+        }
+        throw error;
+      }
       check();
       const active = raw as { status?: string; attempt_id?: string; topic_id?: string };
       if (active?.status === "active_attempt" && uuid(active.attempt_id)) {
         c = { ...c, attempt: active.attempt_id, topic: active.topic_id || c.topic };
         await save(c);
         raw = await input.request("current", { attempt_id: c.attempt }); check();
+      }
+      const status = (raw as { status?: string })?.status;
+      if (status === "attempt_limit") throw Error("You’ve reached the quiz attempt limit. Try again later.");
+      if (status === "expired" || status === "stale" || (!c.attempt && status === "invalid")) {
+        check();
+        await input.store.removeItem(key);
+        throw Error("This quiz session has ended. Retry to start a new one.");
       }
       const state = parseQuizState(raw);
       await save({ ...c, attempt: state.attempt_id });

@@ -50,3 +50,11 @@ assert.ok(ask.includes("VOICE_TRANSCRIBING_STATUS"));
 assert.ok(ask.includes('accessibilityLabel="Retry recording"'));
 
 console.log("PASS: voice transcript shows as the user bubble, and a failed transcription keeps the clip.");
+
+const { voiceFailure } = mod.exports;
+assert.equal(voiceFailure(503, null).retry, true);
+assert.equal(voiceFailure(0, null).retry, true);
+for (const status of [400, 401, 403, 404, 413, 415]) assert.equal(voiceFailure(status, null).retry, false);
+assert.match(ask, /Edit transcribed question/);
+assert.match(voiceSend, /if \(!transcribed.ok \|\| plan.retry/);
+assert.equal(voiceSend.match(/await callAskApi\(/g).length, 1);

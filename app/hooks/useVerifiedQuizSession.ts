@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import "react-native-get-random-values";
 import { URL } from "react-native-url-polyfill";
-import { createVerifiedQuiz } from "../../features/quiz/verifiedQuiz";
+import { createVerifiedQuiz, quizRequestError } from "../../features/quiz/verifiedQuiz";
 import { withStorageLock } from "../../features/storage/withStorageLock";
 import { useUser } from "../context/UserContext";
 function newId() {
@@ -37,8 +37,13 @@ export function useVerifiedQuizSession(owner: string | null) {
         const response = await fetch(base.origin + "/api/wallet/quiz/" + path, { method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + token.current },
           body: JSON.stringify(body), signal: controller.signal, redirect: "error", credentials: "omit", cache: "no-store" });
-        if (!response.ok) throw Error("Quiz could not connect. Reconnect and tap Retry; your saved answer will be checked once.");
-        return response.json();
+        if (!response.ok) throw quizRequestError(response.status, path);
+        return await response.json();
+      } catch (error) {
+        if (controller.signal.aborted || error instanceof TypeError || error instanceof SyntaxError) {
+          throw quizRequestError(0, path);
+        }
+        throw error;
       } finally { clearTimeout(timeout); }
     } });
   return client.current;

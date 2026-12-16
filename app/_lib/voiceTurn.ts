@@ -15,7 +15,7 @@ export type VoiceTurnPlan = {
 };
 
 /**
- * A voice response is one HTTP call. When it includes a transcript, show that
+ * Transcription runs before the single metered Ask request. When it includes a transcript, show that
  * bubble immediately and let the answer follow. When it does not, keep the
  * recording for retry.
  */
@@ -27,4 +27,17 @@ export function planVoiceTurn(input: {
   const transcript = String(input.transcript || "").trim();
   if (transcript) return { transcript, retry: false };
   return { transcript: "", retry: true };
+}
+
+export function voiceFailure(status: number, code: string | null) {
+  if (status === 401 || status === 403 || code === "AI_CONSENT_REQUIRED") {
+    return { retry: false, text: "Check your sign-in and Ask Nova permission before recording again." };
+  }
+  if (status === 400 || status === 413 || status === 415) {
+    return { retry: false, text: "Try recording a shorter question again, or type it instead." };
+  }
+  if (status === 404) return { retry: false, text: "Voice input isn’t available here. You can type your question." };
+  return { retry: true, text: status === 503
+    ? "The voice service is unavailable. Your recording is still here. Tap Retry in a moment."
+    : VOICE_RETRY_MESSAGE };
 }
