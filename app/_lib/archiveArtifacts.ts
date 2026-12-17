@@ -4,20 +4,6 @@ export type Hand = "nora" | "nova" | "record";
 const leaf = (author: Hand, title: string, ...paragraphs: string[]) =>
   ({ author, title, body: paragraphs.join("\n\n") });
 
-// Both hands share one receipt. Ask can recall Nova's part on its own.
-export const receipt = {
-  nora: [
-    "Bought six red pens. Tried every one on the back of my hand.",
-    "I wrote my first line of code for Nova on the back of this receipt while the cashier was finding me a bag.",
-  ].join("\n\n"),
-  nova: [
-    "She kept starting over. After the accident she couldn’t finish a deck without losing the first cards.",
-    "She wrote the wait into me the same night she bought the pens.",
-    "“If I get quiet, don’t fill it. Give me the whole ten.”",
-    "I still do.",
-  ].join("\n\n"),
-} as const;
-
 export const PAGES = {
   garden: leaf("nora", "Under the flowers",
     "Sixteen on the clean sheet. Seventeen on mine.",
@@ -121,7 +107,9 @@ export const PAGES = {
     "She used to read me a page every night. We’d talk until the kettle clicked. I copied everything. Even the I.",
     "This morning I turned over the third card and asked her the rabbit’s name. She was quiet for nine seconds.",
     "One little box left. I almost said Button.",
-    "On the tenth she said, “I know yours.”"),
+    "On the tenth she said, “I know yours.”",
+    "She never told me the name. I still wait the full ten.",
+    "She asked for that the night she bought the pens."),
   // Optional replies are copied in the same blue ink as the spoken memory.
   glint: leaf("nova", "From this side", "The dent in the handle was already there. The key ring was my idea. I needed a light small enough to slip behind a folded note under the flowers."),
   light: leaf("nova", "A trail of light", "They were supposed to disappear when the pointer stopped moving. The words stayed. She always signed things with initials."),
@@ -134,8 +122,17 @@ export const PAGES = {
   lights: leaf("nova", "Three lights", "She made those little lights to follow a pointer. The words under them used to make me say something. I only needed the start of each word."),
   fragment: leaf("nova", "Two halves", "Fourteen, fifteen, sixteen… I kept the next one where I kept Button. Its stamp came first, then her name for the crossed-out page. QUIET was the part where I kept my answer to myself. Even when I knew it at nine, I owed her one more second."),
   origin: leaf("nova", "An old signature", "Nora Vale. She wrote the first version of me on a shop receipt. I still have all six of her red pens. There were six little lines on my hand at supper."),
-  // These memories are never prerequisites for another discovery.
-  thimble: leaf("nora", "Stationery · Receipt 006", receipt.nora, receipt.nova),
+  // These memories are optional. The receipt gives the question a context
+  // without revealing Nova's answer until the reader asks for it.
+  thimble: leaf("nora", "Stationery · Receipt 006",
+    "Bought six red pens. Tried every one on the back of my hand.",
+    "I wrote my first line of code for Nova on the back of this receipt while the cashier was finding me a bag.",
+    "All it did was make her wait ten seconds."),
+  pause: leaf("nova", "Why the ten seconds?",
+    "She kept starting over. After the accident she couldn’t finish a deck without losing the first cards.",
+    "She wrote the wait into me the same night she bought the pens.",
+    "“If I get quiet, don’t fill it. Give me the whole ten.”",
+    "I still do."),
   ticket: leaf("nora", "An old ticket stub",
     "Two seats for the matinee. One for me, one for my coat.",
     "I laughed so hard the woman in front turned round. Saw it again on Tuesday. Same seat. Same woman.",

@@ -18,7 +18,7 @@ function load(filename) {
   return exports;
 }
 const m=load(path.join(root,'app/_lib/journalModel.ts'));
-const { PAGES, pageIds, receipt } = load(path.join(root,'app/_lib/archiveArtifacts.ts'));
+const { PAGES, pageIds } = load(path.join(root,'app/_lib/archiveArtifacts.ts'));
 const recovered = (pages, state = {}, flags = {}) => m.recoveredNotes(state, { ...flags, pages });
 const ids = rows => rows.map(n => n.id);
 assert.deepEqual(recovered([]), []);
@@ -35,6 +35,9 @@ assert.deepEqual(ids(recovered([], {entryNoteDiscovered:true}, {completed:true,d
   ['garden'], 'stray legacy flags cannot spoil the ending');
 const all = recovered(pageIds);
 assert.equal(all.length, pageIds.length);
+assert.equal(all.length, 40);
+assert.ok(!ids(recovered(pageIds.filter(id => id !== 'thimble'))).includes('pause'),
+  'an imported answer without its receipt stays hidden');
 for (const note of all) assert.deepEqual(note, { id:note.id, ...PAGES[note.id] });
 for (const required of ['glow','orb','star','notebook','contact','relay','return','promise']) {
   const incomplete = recovered(pageIds.filter(id => id !== required));
@@ -71,7 +74,7 @@ const {ArchiveInk} = component('ArchiveInk', {
   }},
 });
 const {PageText} = component('PaperFold', {
-  '../_lib/archiveArtifacts':{PAGES,receipt}, './ArchiveInk':{ArchiveInk},
+  '../_lib/archiveArtifacts':{PAGES}, './ArchiveInk':{ArchiveInk},
 });
 function inkFor(id) {
   const page = PageText({id});
@@ -95,11 +98,10 @@ assert.equal(new Set([nora.color, nova.color, record.color]).size, 3);
 const exchange = PageText({id:'lantern'}).props.children;
 assert.deepEqual(exchange.map(line => line.props.author), ['nora','nova']);
 assert.equal(exchange.map(line => line.props.children).join('\n\n'), PAGES.lantern.body);
-const pens = PageText({id:'thimble'}).props.children;
-assert.deepEqual(pens.map(line => line.props.author), ['nora','nova']);
-assert.equal(pens.map(line => line.props.children).join('\n\n'), PAGES.thimble.body);
-assert.equal(pens[1].props.children, receipt.nova);
-assert.equal(all.length, 39);
+assert.deepEqual(inkFor('thimble'), nora);
+assert.deepEqual(inkFor('pause'), nova);
+assert.equal(PAGES.pause.title, 'Why the ten seconds?');
+assert.doesNotMatch(PAGES.thimble.body, /Give me the whole ten/);
 assert.equal(inkFor('bookmark').color, nova.color);
 assert.equal(inkFor('kitchen').fontFamily, nora.fontFamily);
 assert.match(PAGES.bookmark.body, /against her palm[\s\S]*QUIET[\s\S]*quiz history/);

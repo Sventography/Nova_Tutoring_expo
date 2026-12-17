@@ -14,7 +14,7 @@ const needs: Record<PageId, PageId[]> = {
   return: ["draft"], log: ["return"], promise: ["log"], session: ["promise"],
   earth: ["garden"], imprint: ["chart"], seam: ["rabbit"], nine: ["card"],
   missing: ["margin"], doubt: ["notebook"], lights: ["notebook"], fragment: ["opening"], origin: ["notebook"],
-  thimble: ["rabbit"], kitchen: ["card"], ribbon: ["margin"], ticket: ["notebook"], after: ["session"],
+  thimble: ["rabbit"], pause: ["thimble"], kitchen: ["card"], ribbon: ["margin"], ticket: ["notebook"], after: ["session"],
 };
 const pageOrder = Object.keys(needs) as PageId[];
 

@@ -11,9 +11,9 @@ async function missedAnswers() {
   const breakfast = "What did Nora ask at breakfast?";
   await app.archive.findPage("garden", null);
   for (const question of [pointer, breakfast]) assert.equal(await app.reply(question), null);
-  // Simulate an existing Journal with everything except the two missed replies.
+  // A returning reader missed two replies before the separate pause existed.
   for (const id of app.artifacts.pageIds) {
-    if (id !== "light" && id !== "doubt") await app.state.saveLeaf(id, who);
+    if (!["light", "doubt", "pause"].includes(id)) await app.state.saveLeaf(id, who);
   }
   const reader = fixture(app.store, app.now());
   reader.reviewDay(1);
@@ -33,8 +33,13 @@ async function missedAnswers() {
   await ask(page, "promise");
   await ask(pointer, "light");
   await ask(breakfast, "doubt");
-  assert.deepEqual((await fixture(app.store, reader.now()).notes(who)).map(n => n.id),
-    [...before.map(n => n.id), "light", "doubt"]);
+  const legacy = await fixture(app.store, reader.now()).notes(who);
+  assert.deepEqual(legacy.map(n => n.id), [...before.map(n => n.id), "light", "doubt"]);
+  assert.equal(legacy.length, 39);
+  reader.reviewDay(1);
+  await ask("Why the ten seconds?", "pause");
+  assert.deepEqual(await fixture(app.store, reader.now()).notes(who),
+    [...legacy, { id: "pause", ...PAGES.pause }]);
   assert.deepEqual((await reader.notes()).map(n => n.id), ["garden"]);
 }
 async function run() {
@@ -88,16 +93,19 @@ async function run() {
   await expect("seam", "What's up with the white rabbit?", "Who is Button?");
   assert.equal(await reply("Why the ten seconds?"), null, "an unopened receipt cannot answer");
   await open("thimble");
-  const reader = fixture(app.store, app.now());
+  await study();
+  const reader = fixture(app.store, app.now() + 1);
   const before = await reader.notes();
+  assert.ok(!before.some(n => n.id === "pause"), "the receipt alone cannot reveal Nova’s answer");
   for (const q of ["Why the ten seconds?", "Nova, why 10 seconds?", "Why did Nora make you wait ten seconds?"]) {
     const answer = await reader.reply(q);
-    assert.equal(answer?.text, app.artifacts.receipt.nova);
+    assert.equal(answer?.text, PAGES.pause.body);
     assert.match(answer.text, /After the accident[\s\S]*Give me the whole ten\.[\s\S]*I still do\.$/);
     assert.equal(answer.finished, false);
     assert.equal(await reader.reply(q, "other"), null);
   }
-  assert.deepEqual(await reader.notes(), before, "the reply is already recorded on the receipt");
+  assert.deepEqual(await fixture(app.store, reader.now()).notes(),
+    [...before, { id: "pause", ...PAGES.pause }], "repeat questions save one new entry");
   app.reviewDay(1);
   await open("card", "bookmark", "recent");
   await expect("nine", "Nine seconds?", "What was the third card?");

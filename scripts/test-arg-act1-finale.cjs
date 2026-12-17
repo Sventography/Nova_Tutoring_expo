@@ -80,9 +80,15 @@ async function run() {
   await ask("Whose finger?", "promise");
   await ask("Nora’s finger.", "session");
   assert.match(PAGES.session.body, /Nora Vale[\s\S]*From her journal[\s\S]*From mine[\s\S]*I know yours/i);
+  assert.deepEqual(PAGES.session.body.split("\n\n").slice(-3), [
+    "On the tenth she said, “I know yours.”",
+    "She never told me the name. I still wait the full ten.",
+    "She asked for that the night she bought the pens.",
+  ]);
 
   const earned = await app.notes(owner);
-  assert.equal(earned.some(n => n.id === "after"), false, "an optional memory is still hidden");
+  assert.equal(earned.some(n => ["after", "thimble", "pause"].includes(n.id)), false,
+    "the ending neither needs nor reveals the optional memories");
   app = fixture(app.store, app.now());
   await ask("Replay Session 017", "session");
   assert.deepEqual(await app.notes(owner), earned);

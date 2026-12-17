@@ -42,11 +42,11 @@ The receipt among the stationery, the shopping list on the first flashcard, the 
 
 ## Returning to an earlier conversation
 
-There are still 22 core entries, 11 optional replies and six optional pieces of paper. All can be found after the related evidence is available, including these two early answers.
+There are 40 entries in all, with 22 on the main path, 12 optional Ask replies and six optional objects. All can be found after the related evidence is available, including these two early answers.
 
 - After any cursor, ask “What happened when the pointer stopped?” to recover *A trail of light*. Asking about the three lights after the notebook still gets the later answer.
 - After the notebook, ask “What did Nora ask at breakfast?” for *A question of dates*. “Why did you put the page back?” prioritizes the 7:20 reply just after the photograph. Repeat it if the earlier memory was missed.
 - Asking about QUIET after finding Button recalls *Nine seconds*. After the acrostic, it recalls *Two halves*. The ordinary vocabulary question “What does quiet mean?” stays in tutoring.
-- After opening *Stationery · Receipt 006*, ask “Why the ten seconds?” to hear Nova’s recollection in indigo. It stays on the same Journal page as Nora’s red note about the pens.
+- After opening *Stationery · Receipt 006*, ask “Why the ten seconds?” to save Nova’s reply as its own indigo Journal entry. In the walkthrough this is 28A. The receipt and reply can both be found after Session 017. The ending always closes with the two lines about the wait and the pens.
 
 No purchase, collector code, external site, code inspection, device clock change or paid AI question is needed. The final distinction is between who made the choice and who can remember making it.

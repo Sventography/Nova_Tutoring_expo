@@ -1,5 +1,5 @@
 import type { ArgOwner } from "../utils/argState";
-import { PAGES, receipt, type PageId } from "./archiveArtifacts";
+import { PAGES, type PageId } from "./archiveArtifacts";
 import { canFind, findPage, readPages } from "./hiddenArchive";
 
 export type ArchiveReply = { text: string; finished?: boolean };
@@ -54,11 +54,7 @@ const fallback: PageId[] = ["promise", "fragment", "doubt", "missing", "nine", "
 export async function resolveArchiveReply(input: string, owner: ArgOwner = null, answering = false): Promise<ArchiveReply | null> {
   if (input.length > 280) return null;
   const q = normalize(input);
-  // A quotation from a saved receipt must never discover it for the reader.
-  if (aboutPause.test(q)) {
-    const pages = await readPages(owner);
-    return pages.has("thimble") ? { text: receipt.nova, finished: false } : null;
-  }
+  const pause = aboutPause.test(q);
   const replay = /^(?:read|replay) session 0?17$/.test(q);
   const earlier = pointer.test(q) ? "light" : breakfast.test(q) ? "doubt" : undefined;
   const quiet = asksAboutQuiet(input, q);
@@ -72,13 +68,15 @@ export async function resolveArchiveReply(input: string, owner: ArgOwner = null,
   const aboutIdentity = identity.test(q);
   const brief = (object.test(subject) && !/^(?:what is|whats|explain) (?:a |an )?(?:button|card|knot|star chart|cursor|lantern|tracing paper|contact sheet)$/.test(q)) ||
     /^(?:who signed the chart|why are there (?:17|seventeen) stars|who (?:really )?repaired the rabbits ear|what was (?:i|she) counting)$/.test(q) || /^who (?:made|created|wrote) (?:you|nova)$/.test(q);
-  if (!quiet && !earlier && !specific && !brief && !aboutRefusal && !aboutIdentity && !answer && !replay && !phrase.test(q) && !pair.test(q)) return null;
+  if (!pause && !quiet && !earlier && !specific && !brief && !aboutRefusal && !aboutIdentity && !answer && !replay && !phrase.test(q) && !pair.test(q)) return null;
   const found = await readPages(owner);
   if (!found.size) return null;
 
   const available = (ids: PageId[]) => ids.find(key => canFind(key, found));
   let id: PageId | undefined;
-  if (quiet) {
+  if (pause) {
+    id = "pause";
+  } else if (quiet) {
     if (found.has("opening")) id = "fragment";
     else if (found.has("bookmark")) id = "nine";
     else return null;
