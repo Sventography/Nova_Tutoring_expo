@@ -81,7 +81,7 @@ export function DiscoverySteps({
   related?: Discovery | null;
   onOpenRelated?: (discovery: Discovery) => void;
 }) {
-  const { claimLesson, claimBusy, claimMessage } = useLessonReward();
+  const { claimLesson, claimBusy, claimMessage, rewardsEnabled } = useLessonReward();
   const [finished, setFinished] = useState(false);
   const [explaining, setExplaining] = useState(false);
   const shadow = discovery.id === "science-shadow";
@@ -113,7 +113,7 @@ export function DiscoverySteps({
     if (claimBusy) return;
     if (!finished || completionError) onComplete();
     setFinished(true);
-    void claimLesson(discovery.id);
+    if (rewardsEnabled) void claimLesson(discovery.id);
   }
 
   return (
@@ -186,8 +186,8 @@ export function DiscoverySteps({
       {last && finished && (
         <>
           {!!completionError && <Text accessibilityLiveRegion="polite" style={[styles.body, ink]}>{completionError}</Text>}
-          {(claimBusy || !!claimMessage) && <Text accessibilityLiveRegion="polite" style={[styles.body, ink]}>{claimBusy ? "Checking lesson reward…" : claimMessage}</Text>}
-          {!claimBusy && <StepButton title={completionError ? "Retry saving lesson" : "Check lesson reward"} tokens={tokens} onPress={complete} />}
+          {rewardsEnabled && (claimBusy || !!claimMessage) && <Text accessibilityLiveRegion="polite" style={[styles.body, ink]}>{claimBusy ? "Checking lesson reward…" : claimMessage}</Text>}
+          {!claimBusy && (completionError || rewardsEnabled) && <StepButton title={completionError ? "Retry saving lesson" : "Check lesson reward"} tokens={tokens} onPress={complete} />}
         </>
       )}
       {last && <DiscoveryPractice discoveryId={discovery.id} />}

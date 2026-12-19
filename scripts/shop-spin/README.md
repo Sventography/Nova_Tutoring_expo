@@ -1,6 +1,6 @@
 # Shop turntables
 
-Hoodies use a separate front and back pair per color in `assets/hoodies`. The turntable generator leaves those files untouched. The remaining gallery uses a 480 px front still and a 6 × 6 JPEG sheet of 320 px frames at 10° intervals. Only the active viewer requests a sheet. Horizontal movement scrubs the angle, while vertical movement stays with the parent scroll view. The existing product photography is a separate view. The render assets are standard Git blobs so the packager can always resolve them. Re-run the gallery test after adding a product or changing an option.
+Hoodies use a separate front and back pair per color in `assets/hoodies`. The turntable generator leaves those files untouched. The remaining gallery uses a 480 px front still and a 6 × 6 JPEG sheet of 160 px frames at 10° intervals. Only the active viewer requests a sheet. Horizontal movement scrubs the angle, while vertical movement stays with the parent scroll view. The existing product photography is a separate view. The render assets are standard Git blobs so the packager can always resolve them. Re-run the gallery test after adding a product or changing an option.
 
 ## Rebuild previews
 

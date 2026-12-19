@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useDecorativeMotion } from "../../features/immersive/useDecorativeMotion";
 import {
   Image,
@@ -54,8 +54,9 @@ export default function CompanionPresence({
   const { paused, reduced: prefersStill } = useDecorativeMotion();
   const reduced = paused || prefersStill;
   const lastCue = useRef(0);
+  const [artFailed, setArtFailed] = useState(false);
   const art = stageArtForCompanion(companionId);
-  const source = art?.source ?? image ?? null;
+  const source = artFailed ? null : (art?.source ?? image ?? null);
   const legendaryLook =
     legendary ?? legendaryVisualForId(companionId);
   const isLegendary = !!legendaryLook;
@@ -284,6 +285,10 @@ export default function CompanionPresence({
     ],
   }));
 
+  useEffect(() => {
+    setArtFailed(false);
+  }, [companionId, image]);
+
   if (!source) return null;
 
   const accent = legendaryLook?.accent ?? "#67E8F9";
@@ -342,6 +347,7 @@ export default function CompanionPresence({
             resizeMode="contain"
             style={styles.art}
             fadeDuration={0}
+            onError={() => setArtFailed(true)}
           />
           {isLegendary ? (
             <Animated.View

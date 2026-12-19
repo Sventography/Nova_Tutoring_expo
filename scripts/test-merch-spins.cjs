@@ -75,6 +75,6 @@ for (const sku of expected) {
     check(path.join(root,"assets/merch360",sku+"-back.jpg"),480);
   }
   check(poster,480);
-  check(atlas,1920);
+  check(atlas,960);
 }
 console.log("PASS",physical.length,"physical cards,",Object.keys(spins).length,"rotation sheets, 4 hoodie photo pairs and 4 tee illustration pairs,",bytes,"bytes.");

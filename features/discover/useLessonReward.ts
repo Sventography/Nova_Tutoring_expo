@@ -4,7 +4,7 @@ import { useCoins } from "../../app/context/CoinsContext";
 import { useUser } from "../../app/context/UserContext";
 import { verifiedWalletRequest } from "../commerce/verifiedWalletRequest";
 import { celebrateLesson } from "../learning/coinCelebration";
-import { creditGuestLesson, lessonReceipt } from "./lessonReward";
+import { creditGuestLesson, lessonReceipt, lessonRewardsEnabled } from "./lessonReward";
 
 export function useLessonReward() {
   const { session, ready, supabaseUserId } = useUser();
@@ -17,6 +17,10 @@ export function useLessonReward() {
   current.current = owner;
 
   async function claimLesson(lesson: string) {
+    if (!lessonRewardsEnabled()) {
+      setMessage(null);
+      return;
+    }
     if (lock.current) return;
     if (!ready || (session?.user.id ?? null) !== owner) {
       setMessage("Your wallet is loading. Check the lesson reward again in a moment.");
@@ -52,5 +56,5 @@ export function useLessonReward() {
       if (current.current === owner) setMessage("Lesson complete. We couldn’t confirm your balance. You can check again without earning twice.");
     } finally { lock.current = false; setBusy(false); }
   }
-  return { claimLesson, claimBusy, claimMessage };
+  return { claimLesson, claimBusy, claimMessage, rewardsEnabled: lessonRewardsEnabled() };
 }

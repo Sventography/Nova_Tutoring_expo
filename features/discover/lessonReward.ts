@@ -9,6 +9,11 @@ type LessonReceipt = {
   coins_awarded: number;
 };
 
+/** Client lesson coins stay off until the matching server flag and SQL are approved. */
+export function lessonRewardsEnabled() {
+  return process.env.EXPO_PUBLIC_LESSON_REWARDS_ENABLED === "true";
+}
+
 export function lessonReceipt(raw: unknown, lesson: string): LessonReceipt {
   const r = raw as LessonReceipt;
   if (!r || !discoveryForId(lesson) || r.lesson_id !== lesson ||

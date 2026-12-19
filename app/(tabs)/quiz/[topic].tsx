@@ -135,16 +135,24 @@ function QuizShell({
 }
 
 
+function routeParam(value: string | string[] | undefined) {
+  const text = Array.isArray(value) ? value[0] : value;
+  return typeof text === "string" ? text.trim() : "";
+}
+
 export default function TopicQuiz() {
-  const { topic, id = topic ?? "" } = useLocalSearchParams<{ id?: string; topic?: string }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; topic?: string | string[] }>();
+  const id = routeParam(params.id) || routeParam(params.topic);
   const { ready, session } = useUser();
   if (!ready) return null;
   const owner = session?.user.id ?? null;
   return <TopicQuizBody key={`${owner ?? "guest"}:${id}`} owner={owner} />;
 }
 function TopicQuizBody({ owner }: { owner: string | null }) {
-  const { topic, id = topic ?? "", title = "" } =
-    useLocalSearchParams<{ id?: string; topic?: string; title?: string }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; topic?: string | string[]; title?: string | string[] }>();
+  const topic = routeParam(params.topic);
+  const id = routeParam(params.id) || topic;
+  const title = routeParam(params.title);
   const router = useRouter();
   const verifiedSession = useVerifiedQuizSession(owner);
   const verifiedQuestion = useRef<Question | null>(null);

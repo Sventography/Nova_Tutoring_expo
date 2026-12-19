@@ -121,7 +121,7 @@ window.build = async ({base, color, sku, quick}) => {
   });
   pivot.scale.setScalar(.94 / radius);
   studio.add(pivot);
-  const out = sheet(1920, quick ? 320 : 1920);
+  const out = sheet(960, quick ? 160 : 960);
   out.imageSmoothingQuality = 'high';
   let poster, back;
   for (let i=0; i < (quick ? 6 : 36); i++) {
@@ -130,7 +130,7 @@ window.build = async ({base, color, sku, quick}) => {
     // Keep standalone tee artwork lightweight for the two-view gallery.
     if (i === 18 && type === 'tee_nova_glow') back = renderer.domElement.toDataURL('image/jpeg', .94);
     if (!i) poster = renderer.domElement.toDataURL('image/jpeg', .94);
-    out.drawImage(renderer.domElement, i%6*320, Math.floor(i/6)*320, 320,320);
+    out.drawImage(renderer.domElement, i%6*160, Math.floor(i/6)*160, 160,160);
   }
   studio.remove(pivot);
   item.traverse(n => {

@@ -33,7 +33,7 @@ type GalleryProps = {
   onSelect: (sku: string) => void;
 };
 
-// One decoded 1920 × 1920 sheet is already ~14 MiB. Leave every other
+// One decoded 960 × 960 sheet is about 3.5 MiB. Leave every other
 // card on its lightweight front photo, even after a shopper has spun it.
 let active: (() => void) | null = null;
 function Turntable({ sku, compact, photo, showPhoto, togglePhoto }: Omit<GalleryProps, "onSelect"> & {

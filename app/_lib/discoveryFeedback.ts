@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ASK_DISCLOSURE, AskPrivacyError, readAskPreference } from "./askPrivacy";
 import type { Discovery } from "./discoveryModel";
+import { writingFeedback } from "./discoveryWriting";
 import { BACKEND_URL } from "../utils/ask";
 
 type NovaTake = { message: string; careNote: string; signal: string; score: number };
@@ -43,12 +44,20 @@ async function send(
       care_score_seen: care.scoreSeen,
     }),
   });
-  if (response.status === 404 || response.status === 405) return notice(unavailable);
+  if (response.status === 404 || response.status === 405) {
+    const notes = writingFeedback(entry, discovery);
+    return notice((notes.praise + " " + notes.suggestion).trim() || unavailable);
+  }
   if (response.status === 401) return notice("Sign in again to ask Nova. Your draft is still here.");
   if (response.status === 403) return notice(consent);
   if (response.status === 429) return notice("Your online question limit has been reached. You can keep exploring this lesson.");
   if (!response.ok) return notice("Nova couldn’t review that just now. Your draft is still here. Try again later.");
-  const json = await response.json();
+  let json: { feedback?: unknown; answer?: unknown; care_note?: unknown; care_signal?: unknown; care_score?: unknown };
+  try {
+    json = await response.json();
+  } catch {
+    return notice("Nova couldn’t review that just now. Your draft is still here. Try again later.");
+  }
   const feedback = typeof json?.feedback === "string" ? json.feedback.trim() : "";
   const answer = typeof json?.answer === "string" ? json.answer.trim() : "";
   return {

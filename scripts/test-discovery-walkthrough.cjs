@@ -52,7 +52,7 @@ const steps = load("app/components/DiscoverySteps.tsx", {
   "../_lib/discoveryWriting": writing,
   "../_lib/discoveryCareNote": care,
   "../_lib/discoveryFeedback": {},
-  "../../features/discover/useLessonReward": { useLessonReward: () => ({ claimLesson: () => credits++ }) },
+  "../../features/discover/useLessonReward": { useLessonReward: () => ({ claimLesson: () => credits++, rewardsEnabled: false }) },
   "../../features/immersive/AreaChallenge": { AreaChallenge: () => "Squares" },
   "./DiscoveryPractice": { default: () => "Optional practice" },
   "./DiscoveryCompare": compare,
@@ -105,7 +105,7 @@ async function checkFeedback() {
   };
   const { requestNovaTake } = load("app/_lib/discoveryFeedback.ts", {
     "@react-native-async-storage/async-storage": { default: { getItem: async () => pending ? "1" : null } },
-    "./askPrivacy": privacy, "../utils/ask": { BACKEND_URL: "https://example.invalid" },
+    "./askPrivacy": privacy, "./discoveryWriting": writing, "../utils/ask": { BACKEND_URL: "https://example.invalid" },
   });
   const ask = (who = identity, controller = new AbortController()) =>
     requestNovaTake(draft, bunny, who, { acknowledged: false, shown: false, signalSeen: "", scoreSeen: 0 }, controller);
@@ -133,7 +133,10 @@ async function checkFeedback() {
     assert.equal(posts, 0);
     assert.equal((await ask()).message, "Try moving the cutout.");
     status = 404;
-    assert.match((await ask()).message, /server.*draft is still here/);
+    const missing = await ask();
+    const local = writing.writingFeedback(draft, bunny);
+    assert.equal(missing.message, (local.praise + " " + local.suggestion).trim());
+    assert.equal(missing.careNote, "");
     status = 0;
     assert.match((await ask()).message, /Reconnect.*draft is still here/);
     status = 429;

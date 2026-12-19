@@ -1378,11 +1378,13 @@ function FriendshipProgressModal({
                 },
               ]}
             >
-              <Image
-                source={image}
-                style={S.friendshipPortraitImage}
-                resizeMode="contain"
-              />
+              {image ? (
+                <Image
+                  source={image}
+                  style={S.friendshipPortraitImage}
+                  resizeMode="contain"
+                />
+              ) : null}
             </View>
 
             <View style={{ flex: 1 }}>
