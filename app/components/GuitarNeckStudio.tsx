@@ -127,8 +127,9 @@ export default function GuitarNeckStudio({ onBack }: { onBack: () => void }) {
   const onStrumEnd = useCallback(() => {}, []);
 
   const onCrossRange = useCallback((from: number, to: number) => {
-    if (modeRef.current === "notes") return;
-    const frets = audibleRef.current;
+    const frets = modeRef.current === "notes"
+      ? [0, 0, 0, 0, 0, 0]
+      : audibleRef.current;
     if (!frets) return;
     lastCross.current = Date.now();
     if (modeRef.current === "ear" && !heardRef.current) {
@@ -273,14 +274,23 @@ export default function GuitarNeckStudio({ onBack }: { onBack: () => void }) {
       <Text accessibilityRole="header" style={[styles.title, ink]}>Guitar neck</Text>
       <Text style={[styles.status, ink]}>{status}</Text>
       <View style={styles.row}>
-        <ModeChip label="Notes" selected={mode === "notes"} testID="guitar-mode-notes" accent={tokens.accent} text={tokens.text} border={tokens.border} card={tokens.card} onPress={() => chooseMode("notes")} />
-        <ModeChip label="Chords" selected={mode === "chords"} testID="guitar-mode-chords" accent={tokens.accent} text={tokens.text} border={tokens.border} card={tokens.card} onPress={() => chooseMode("chords")} />
-        <ModeChip label="Ear" selected={mode === "ear"} testID="guitar-mode-ear" accent={tokens.accent} text={tokens.text} border={tokens.border} card={tokens.card} onPress={() => chooseMode("ear")} />
+        <ModeChip label="Notes" selected={mode === "notes"} testID="guitar-mode-notes" accent={tokens.accent} text={tokens.text} selectedText={tokens.isDark ? "#071018" : "#FFFFFF"} border={tokens.border} card={tokens.card} onPress={() => chooseMode("notes")} />
+        <ModeChip label="Chords" selected={mode === "chords"} testID="guitar-mode-chords" accent={tokens.accent} text={tokens.text} selectedText={tokens.isDark ? "#071018" : "#FFFFFF"} border={tokens.border} card={tokens.card} onPress={() => chooseMode("chords")} />
+        <ModeChip label="Ear" selected={mode === "ear"} testID="guitar-mode-ear" accent={tokens.accent} text={tokens.text} selectedText={tokens.isDark ? "#071018" : "#FFFFFF"} border={tokens.border} card={tokens.card} onPress={() => chooseMode("ear")} />
       </View>
       <View style={[styles.banner, card]}>
         <Text accessibilityLiveRegion="polite" style={[styles.bannerTitle, ink]}>{bannerTitle}</Text>
         <Text style={[styles.bannerBody, ink]}>{bannerBody}</Text>
       </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Strum the guitar"
+        testID="guitar-strum"
+        onPress={() => playShape(mode === "notes" ? [0, 0, 0, 0, 0, 0] : (audible ?? [0, 0, 0, 0, 0, 0]), "down")}
+        style={[styles.primary, { backgroundColor: tokens.accent, alignSelf: "flex-start", marginBottom: 8 }]}
+      >
+        <Text style={[styles.primaryText, { color: tokens.isDark ? "#071018" : "#FFFFFF" }]}>Strum</Text>
+      </Pressable>
       {mode === "chords" ? (
         <View style={styles.controls}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
@@ -292,6 +302,7 @@ export default function GuitarNeckStudio({ onBack }: { onBack: () => void }) {
                 testID={"guitar-root-" + item.id}
                 accent={tokens.accent}
                 text={tokens.text}
+                selectedText={tokens.isDark ? "#071018" : "#FFFFFF"}
                 border={tokens.border}
                 card={tokens.card}
                 onPress={() => setRoot(item.id)}
@@ -299,8 +310,8 @@ export default function GuitarNeckStudio({ onBack }: { onBack: () => void }) {
             ))}
           </ScrollView>
           <View style={styles.row}>
-            <ModeChip label="Major" selected={quality === "major"} testID="guitar-quality-major" accent={tokens.accent} text={tokens.text} border={tokens.border} card={tokens.card} onPress={() => setQuality("major")} />
-            <ModeChip label="Minor" selected={quality === "minor"} testID="guitar-quality-minor" accent={tokens.accent} text={tokens.text} border={tokens.border} card={tokens.card} onPress={() => setQuality("minor")} />
+            <ModeChip label="Major" selected={quality === "major"} testID="guitar-quality-major" accent={tokens.accent} text={tokens.text} selectedText={tokens.isDark ? "#071018" : "#FFFFFF"} border={tokens.border} card={tokens.card} onPress={() => setQuality("major")} />
+            <ModeChip label="Minor" selected={quality === "minor"} testID="guitar-quality-minor" accent={tokens.accent} text={tokens.text} selectedText={tokens.isDark ? "#071018" : "#FFFFFF"} border={tokens.border} card={tokens.card} onPress={() => setQuality("minor")} />
           </View>
         </View>
       ) : null}
@@ -308,7 +319,7 @@ export default function GuitarNeckStudio({ onBack }: { onBack: () => void }) {
         <View style={styles.controls}>
           <View style={styles.row}>
             <Pressable accessibilityRole="button" testID="guitar-hear" onPress={() => hear(false)} style={[styles.primary, { backgroundColor: tokens.accent }]}>
-              <Text style={styles.primaryText}>{mystery ? "Hear it again" : "Hear the chord"}</Text>
+              <Text style={[styles.primaryText, { color: tokens.isDark ? "#071018" : "#FFFFFF" }]}>{mystery ? "Hear it again" : "Hear the chord"}</Text>
             </Pressable>
           </View>
           <View style={styles.row}>
@@ -362,6 +373,7 @@ function ModeChip({
   testID,
   accent,
   text,
+  selectedText,
   border,
   card,
 }: {
@@ -371,6 +383,7 @@ function ModeChip({
   testID: string;
   accent: string;
   text: string;
+  selectedText: string;
   border: string;
   card: string;
 }) {
@@ -382,7 +395,7 @@ function ModeChip({
       onPress={onPress}
       style={[styles.chip, { borderColor: selected ? accent : border, backgroundColor: selected ? accent : card }]}
     >
-      <Text style={{ color: selected ? "#071018" : text, fontWeight: "700" }}>{label}</Text>
+      <Text style={{ color: selected ? selectedText : text, fontWeight: "700" }}>{label}</Text>
     </Pressable>
   );
 }
@@ -400,7 +413,7 @@ const styles = StyleSheet.create({
   bannerBody: { fontSize: 14, lineHeight: 20 },
   controls: { gap: 8 },
   primary: { minHeight: 44, borderRadius: 12, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
-  primaryText: { fontWeight: "700", color: "#071018" },
+  primaryText: { fontWeight: "700", color: "#FFFFFF" },
   choice: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   link: { fontWeight: "700", fontSize: 16 },
   mood: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, gap: 2, flexShrink: 1 },

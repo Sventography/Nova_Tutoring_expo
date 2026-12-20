@@ -1491,7 +1491,7 @@ function FriendshipProgressModal({
               {" "}{dailyStatus.tapsRemaining} taps and {dailyStatus.petsRemaining} holds left for points.
             </Text>
             <Text style={S.friendshipDailyText}>
-              Drag to move. Pinch to resize. Tap to play or hold to pet.
+              Drag to move. Pinch to resize. Tap for +1 friendship. Hold for a bigger +3 boost until today’s 10-point max.
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
               {(["Smaller", "Larger", "Reset"] as const).map((label) => (
@@ -2116,8 +2116,9 @@ function FloatingCompanionOverlay({
     const resultLine = friendshipResultText(result);
 
     performAnimation("heart_pulse");
+    setPresenceCue({ kind: "delight", token: presenceTokenRef.current });
     triggerBurst(
-      ["💜", "🩷", "💙", "❤️", "💜"],
+      ["💜", "🩷", "✨", "💖", "⭐", "❤️"],
       "heart_trail"
     );
 
@@ -2646,7 +2647,7 @@ function FloatingCompanionOverlay({
           <>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${card.title}, friendship level ${friendshipProgress.level}, ${points} points. View friendship and size controls.`}
+              accessibilityLabel={`${card.title}, friendship level ${friendshipProgress.level}, ${dailyStatus.friendshipPointsEarned} of ${dailyStatus.friendshipPointCap} points today. View friendship and size controls.`}
               onPress={() => setFriendshipOpen(true)}
               style={({ pressed }) => [
                 S.companionFriendshipBadge,
@@ -2655,8 +2656,9 @@ function FloatingCompanionOverlay({
               hitSlop={4}
             >
               <Text style={S.companionFriendshipText}>{card.friendshipEmoji} {friendshipProgress.level}</Text>
+              <Text style={S.companionDailyCapText}>{dailyStatus.friendshipPointsEarned}/{dailyStatus.friendshipPointCap}</Text>
               <View style={{ width: 38, height: 3, borderRadius: 2, backgroundColor: "#52546a", marginTop: 2 }}>
-                <View style={{ width: `${friendshipProgress.progress * 100}%`, height: 3, borderRadius: 2, backgroundColor: card.accent }} />
+                <View style={{ width: `${Math.min(1, dailyStatus.friendshipPointsEarned / Math.max(1, dailyStatus.friendshipPointCap)) * 100}%`, height: 3, borderRadius: 2, backgroundColor: card.accent }} />
               </View>
             </Pressable>
             {friendshipOpen && (
@@ -3452,6 +3454,12 @@ export const S = StyleSheet.create({
     shadowRadius: 7,
     shadowOffset: { width: 0, height: 3 },
     elevation: 10,
+  },
+  companionDailyCapText: {
+    color: "#e2e8f0",
+    fontSize: 9,
+    fontWeight: "800",
+    marginTop: 1,
   },
   companionFriendshipText: {
     color: "#fdf4ff",

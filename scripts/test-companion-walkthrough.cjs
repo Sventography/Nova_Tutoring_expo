@@ -145,6 +145,8 @@ async function run() {
   gestures.Pinch.onEnd();
   assert.equal((await mount("alpha"))().scale, 1.35);
   assert.equal(taps + holds, 0);
+  assert.equal(gestures.Tap.maxDistance, 14);
+  assert.equal(gestures.LongPress.minDuration, 480);
   gestures.Tap.onEnd({}, false);
   gestures.Tap.onEnd({}, true);
   gestures.LongPress.onStart();

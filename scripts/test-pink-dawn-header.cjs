@@ -33,6 +33,7 @@ assert.ok(contrast(title, pinkHeader) >= 4.5, "Pink Dawn header text needs WCAG 
 assert.ok(contrast(title, pinkBg) >= 4.5, "Pink Dawn title text needs WCAG AA contrast on the page background");
 assert.ok(contrast("#FFFFFF", pinkHeader) < 3, "white header text fails on Pink Dawn");
 assert.ok(contrast("#e8fbff", pinkHeader) < 3, "the old light header ink fails on Pink Dawn");
+assert.ok(contrast("#B01060", "#FFF5F8") >= 4.5, "Pink Dawn accent text stays readable on the page");
 
 assert.match(header, /useTheme\(\)/);
 assert.match(header, /const lightHeader = !tokens\.isDark/);

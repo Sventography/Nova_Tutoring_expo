@@ -244,7 +244,7 @@ export const THEMES: Record<
     border: "#1EE3FF",
     accent: "#00C8FF",
     gradient: [
-      "#00E5FF",
+      "#05343C",
       "#00121A",
     ],
     barStyle: "light-content",
@@ -284,7 +284,7 @@ export const THEMES: Record<
     card: "#FFE6EF",
     cardText: "#2A0F18",
     border: "#FF87B0",
-    accent: "#FF4FA0",
+    accent: "#B01060",
     gradient: [
       "#FFD1E1",
       "#FFFFFF",
@@ -330,7 +330,7 @@ export const THEMES: Record<
     card: "#E3FBF3",
     cardText: "#06231B",
     border: "#9EF6D0",
-    accent: "#3ED3A2",
+    accent: "#0B6B4A",
     gradient: [
       "#C9FFE9",
       "#FFFFFF",
@@ -419,7 +419,7 @@ export const THEMES: Record<
     card: "#E9EEF5",
     cardText: "#0D1B2A",
     border: "#A7B7C9",
-    accent: "#5C7A99",
+    accent: "#34506C",
     gradient: [
       "#FFFFFF",
       "#E9EEF5",

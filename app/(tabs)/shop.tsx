@@ -5550,6 +5550,7 @@ function ShopCatalog() {
                       }
                       onLongPress={() => setDetailItem(it)}
                       delayLongPress={350}
+                      hitSlop={8}
                       accessibilityRole="button"
                       accessibilityLabel={`${
                         isActive ? "Unequip" : "Equip"

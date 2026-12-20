@@ -490,7 +490,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                 onPress={surprise}
                 style={[s.streakPill, { borderColor: tokens.accent, backgroundColor: tokens.accent }]}
               >
-                <Text style={[s.streakLabel, { color: ON_ACCENT }]}>Surprise me</Text>
+                <Text style={[s.streakLabel, { color: tokens.isDark ? ON_ACCENT : "#FFFFFF" }]}>Surprise me</Text>
               </Pressable>
             </View>
             <ActionButton
@@ -913,7 +913,7 @@ function ActionButton({
         },
       ]}
     >
-      <Text style={[s.buttonText, { color: primary ? ON_ACCENT : tokens.text }]}>{title}</Text>
+      <Text style={[s.buttonText, { color: primary ? (tokens.isDark ? ON_ACCENT : "#FFFFFF") : tokens.text }]}>{title}</Text>
     </Pressable>
   );
 }

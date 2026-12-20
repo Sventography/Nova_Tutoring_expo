@@ -59,7 +59,7 @@ const FretCell = memo(function FretCell({
         styles.cell,
         {
           backgroundColor,
-          borderLeftWidth: fret === 0 ? 5 : 0,
+          borderLeftWidth: fret === 0 ? 8 : 0,
         },
       ]}
     >
@@ -215,7 +215,18 @@ export default function GuitarFretboard({
   const frets = Array.from({ length: FRET_COUNT + 1 }, (_, fret) => fret);
 
   return (
-    <View testID="guitar-neck" accessibilityLabel="Guitar neck" accessibilityHint="Swipe across the strings to strum. Tap a string to pluck." style={styles.wood}>
+    <View testID="guitar-neck" accessibilityLabel="Guitar neck" accessibilityHint="Swipe across the strings to strum. Tap a fret or open string to play that note." style={styles.wood}>
+      <View style={styles.headstock} accessibilityLabel="Headstock, standard tuning E A D G B E">
+        <Text style={styles.headstockTitle}>E A D G B E</Text>
+        <View style={styles.pegs}>
+          {STRING_LABELS.map((label, index) => (
+            <View key={label + index} style={styles.peg}>
+              <View style={styles.pegDot} />
+              <Text style={styles.pegLabel}>{label}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
       <GestureDetector gesture={gesture}>
         <View collapsable={false}>
           {barre && cellW > 0 ? (
@@ -303,14 +314,40 @@ export default function GuitarFretboard({
 
 const styles = StyleSheet.create({
   wood: {
-    backgroundColor: "#3b2416",
+    backgroundColor: "#4a2a18",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#6b4a2e",
+    borderColor: "#7a4b2a",
     paddingTop: 6,
     paddingBottom: 6,
     overflow: "hidden",
   },
+  headstock: {
+    backgroundColor: "#2a160e",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderBottomWidth: 6,
+    borderBottomColor: "#f3ead7",
+  },
+  headstockTitle: {
+    color: "#f6ecdf",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 1.4,
+    textAlign: "center",
+    marginBottom: 6,
+  },
+  pegs: { flexDirection: "row", justifyContent: "space-between" },
+  peg: { alignItems: "center", gap: 3 },
+  pegDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: "#d6d3cd",
+    borderWidth: 1,
+    borderColor: "#8a8680",
+  },
+  pegLabel: { color: "#f6ecdf", fontSize: 10, fontWeight: "800" },
   row: { height: ROW_H, flexDirection: "row", alignItems: "center" },
   stringName: { width: NAME_W, textAlign: "center", color: "#f6ecdf", fontWeight: "700", fontSize: 13 },
   gutter: { width: GUTTER_W, textAlign: "center", fontSize: 12, fontWeight: "700" },
@@ -323,8 +360,8 @@ const styles = StyleSheet.create({
     height: ROW_H,
     alignItems: "center",
     justifyContent: "center",
-    borderRightWidth: 1,
-    borderRightColor: "#f0d7b0",
+    borderRightWidth: 2,
+    borderRightColor: "#c5cdd6",
     borderLeftColor: "#f7f1e6",
     zIndex: 2,
   },
