@@ -3,6 +3,7 @@ import { useDecorativeMotion } from "../../features/immersive/useDecorativeMotio
 import {
   Image,
   StyleSheet,
+  Text,
   View,
   type ImageSourcePropType,
 } from "react-native";
@@ -33,6 +34,7 @@ type CompanionPresenceProps = {
   legendary?: LegendaryVisual | null;
   motion?: PresenceMotion;
   motionToken?: number;
+  fallbackLabel?: string | null;
 };
 
 const SWEEP_EASING = Easing.inOut(Easing.cubic);
@@ -50,13 +52,17 @@ export default function CompanionPresence({
   legendary,
   motion = "idle",
   motionToken = 0,
+  fallbackLabel,
 }: CompanionPresenceProps) {
   const { paused, reduced: prefersStill } = useDecorativeMotion();
   const reduced = paused || prefersStill;
   const lastCue = useRef(0);
-  const [artFailed, setArtFailed] = useState(false);
+  const [stageFailed, setStageFailed] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
   const art = stageArtForCompanion(companionId);
-  const source = artFailed ? null : (art?.source ?? image ?? null);
+  const stageSource = stageFailed ? null : (art?.source ?? null);
+  const catalogSource = imageFailed ? null : (image ?? null);
+  const source = stageSource ?? catalogSource;
   const legendaryLook =
     legendary ?? legendaryVisualForId(companionId);
   const isLegendary = !!legendaryLook;
@@ -286,10 +292,11 @@ export default function CompanionPresence({
   }));
 
   useEffect(() => {
-    setArtFailed(false);
+    setStageFailed(false);
+    setImageFailed(false);
   }, [companionId, image]);
 
-  if (!source) return null;
+  const label = (fallbackLabel || companionId || "Friend").trim() || "Friend";
 
   const accent = legendaryLook?.accent ?? "#67E8F9";
   const soft = legendaryLook?.accentSoft ?? "rgba(103,232,249,0.22)";
@@ -342,13 +349,25 @@ export default function CompanionPresence({
               : null,
           ]}
         >
-          <Image
-            source={source}
-            resizeMode="contain"
-            style={styles.art}
-            fadeDuration={0}
-            onError={() => setArtFailed(true)}
-          />
+          {source ? (
+            <Image
+              source={source}
+              resizeMode="contain"
+              style={styles.art}
+              fadeDuration={0}
+              onError={() => {
+                if (stageSource) setStageFailed(true);
+                else setImageFailed(true);
+              }}
+            />
+          ) : (
+            <View style={styles.fallback} accessibilityLabel={label}>
+              <Text style={styles.fallbackMark}>★</Text>
+              <Text style={styles.fallbackLabel} numberOfLines={2}>
+                {label}
+              </Text>
+            </View>
+          )}
           {isLegendary ? (
             <Animated.View
               pointerEvents="none"
@@ -420,6 +439,24 @@ const styles = StyleSheet.create({
   art: {
     width: "100%",
     height: "100%",
+  },
+  fallback: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+    gap: 4,
+  },
+  fallbackMark: {
+    color: "#FDE68A",
+    fontSize: 22,
+    fontWeight: "800",
+  },
+  fallbackLabel: {
+    color: "#F8FAFC",
+    fontSize: 11,
+    fontWeight: "800",
+    textAlign: "center",
   },
   sweep: {
     position: "absolute",

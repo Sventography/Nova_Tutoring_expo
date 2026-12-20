@@ -392,7 +392,7 @@ function JournalBody({ owner }: { owner: JournalScope }) {
   );
 }
 const s = StyleSheet.create({
-  page: { width: "100%", maxWidth: 820, alignSelf: "center", padding: 18, paddingBottom: 44, gap: 12 },
+  page: { width: "100%", maxWidth: 820, alignSelf: "center", padding: 18, paddingBottom: 72, gap: 12 },
   title: { fontSize: 29, fontWeight: "700" }, heading: { fontSize: 20, fontWeight: "700" },
   keyboardBar: { alignItems: "flex-end", paddingHorizontal: 18, paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth },
   body: { fontSize: 16, lineHeight: 24 }, actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

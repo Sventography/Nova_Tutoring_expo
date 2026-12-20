@@ -68,6 +68,7 @@ async function submit(input, transcriptLoaded = true) {
     addIslandXp: reward, onAskQuestion: reward, syncArchiveReward: reward,
     callAskApi: async () => { state.calls++; }, presentMeteredAsk: reward,
     isOnline: () => true, accountToken: "fixture", activePersonality: "encouraging",
+    accountId: "fixture", currentAccount: ref("fixture"),
   };
   const mod = {exports: null};
   new Function("module", ...Object.keys(scope), code)(mod, ...Object.values(scope));

@@ -258,12 +258,15 @@ function DiscoverBody({ owner }: { owner: string | null }) {
     setJourneyBusy(true);
     const task = journeyQueue.current.then(async () => {
       const next = await updateStoredJourney(personalKey, change);
+      if (!mounted.current) return;
       setJourney(next);
       setJourneyStatus("");
-    }).catch(() => setJourneyStatus("Could not save your journey. Please try again."));
+    }).catch(() => {
+      if (mounted.current) setJourneyStatus("Could not save your journey. Please try again.");
+    });
     journeyQueue.current = task;
     void task.then(() => {
-      if (journeyQueue.current === task) setJourneyBusy(false);
+      if (mounted.current && journeyQueue.current === task) setJourneyBusy(false);
     });
   }, [journeyReady, personalKey]);
 

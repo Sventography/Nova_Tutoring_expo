@@ -224,9 +224,10 @@ export default function AccountScreen() {
       // Never leave a temporary preview behind after a failed upload.
       setAvatarLocal(previousAvatar);
 
+      console.warn("[Profile] avatar save failed", error);
       alert(
         "Avatar error",
-        error?.message || "The selected photo could not be saved."
+        "That photo could not be saved. Try a smaller picture, or pick another one."
       );
     } finally {
       setSavingAvatar(false);

@@ -101,7 +101,7 @@ function wavePaletteFor(
     };
   }
 
-  if (id === "theme:pink" || id === "pink") {
+  if (id === "theme:pink" || id === "pink" || id === "theme_pink" || id === "theme:pink-dawn") {
     return {
       colors: [
         "rgba(255,255,255,0)",

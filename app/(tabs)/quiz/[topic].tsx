@@ -19,7 +19,7 @@ import { useImmersiveMode } from "../../../features/immersive/useImmersiveMode";
 
 import { useVerifiedQuizSession } from "../../hooks/useVerifiedQuizSession";
 import { celebrateExtra, createQuizSummary } from "../../../features/learning/coinCelebration";
-import type { Question } from "../../../features/quiz/verifiedQuiz";
+import { kidSafeQuizMessage, type Question } from "../../../features/quiz/verifiedQuiz";
 import { withStorageLock } from "../../../features/storage/withStorageLock";
 import { awardGuestCertificate } from "../../../features/quiz/guestQuizRewards";
 import { buildQuiz } from "../../_lib/quiz";
@@ -419,7 +419,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
       await Promise.all([refreshCoins(), refreshIsland()]);
     } catch (error) {
       if (active.current) {
-        const message = error instanceof Error ? error.message : "Quiz could not load. Retry to resume.";
+        const message = kidSafeQuizMessage(error, "Quiz could not load. Retry to resume.");
         if (showedCache) {
           setRetryCached(true);
           setConnectionNote(message + " The saved question is still here.");
@@ -563,12 +563,21 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     const chosen = current.choices[i];
     let isCorrect = chosen === current.answer;
     if (owner) {
-      if (!verifiedQuestion.current) return;
+      if (!verifiedQuestion.current) {
+        answered.current = false;
+        setLocked(false);
+        setSelected(null);
+        setVerifiedError("Nova lost this question. Retry to resume.");
+        return;
+      }
       try {
         const receipt = await verifiedSession.answer(verifiedQuestion.current, i + 1);
         if (!active.current) return;
         if (receipt.next.status === "question" && receipt.next.step !== idx + 2) {
-          await loadVerified(); return;
+          answered.current = false;
+          setLocked(false);
+          await loadVerified();
+          return;
         }
         isCorrect = receipt.correct;
         quizCoins.current?.answer(idx, receipt);
@@ -590,7 +599,12 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
               ? "Correct! Your answer is saved."
               : "Your answer is saved.");
       } catch (error) {
-        if (active.current) setVerifiedError(error instanceof Error ? error.message : "Answer could not save. Retry the saved quiz.");
+        if (active.current) {
+          answered.current = false;
+          setLocked(false);
+          setSelected(null);
+          setVerifiedError(kidSafeQuizMessage(error, "Answer could not save. Retry the saved quiz."));
+        }
         return;
       }
     }
@@ -795,7 +809,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
       quizLive.current = false;
       void deleteContent(contentCacheKey(owner, "quiz-question", String(id))).catch(() => undefined);
       void verifiedSession.restart().then(() => { if (active.current) setReloadNonce(n => n + 1); })
-        .catch(error => { if (active.current) { setLoading(false); setVerifiedError(error.message); } });
+        .catch(error => { if (active.current) { setLoading(false); setVerifiedError(kidSafeQuizMessage(error, "Quiz could not load. Retry to resume.")); } });
       return;
     }
     if (autoRef.current) clearTimeout(autoRef.current);

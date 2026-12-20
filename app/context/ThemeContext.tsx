@@ -94,6 +94,10 @@ const canonMap: Record<
   starry_night: "theme:starry",
 
   "theme:pink": "theme:pink",
+  "theme:pink-dawn": "theme:pink",
+  theme_pink: "theme:pink",
+  pink: "theme:pink",
+  pink_dawn: "theme:pink",
   "theme:dark": "theme:dark",
   "theme:mint": "theme:mint",
   "theme:glitter": "theme:glitter",
@@ -535,8 +539,13 @@ export function ThemeProvider({
       for (const sku of Object.keys(
         purchases
       )) {
+        const rawSku = String(sku)
+          .trim()
+          .toLowerCase();
         if (
-          !sku.startsWith("theme:")
+          !rawSku.startsWith("theme:") &&
+          !rawSku.startsWith("theme_") &&
+          !(rawSku in canonMap)
         ) {
           continue;
         }

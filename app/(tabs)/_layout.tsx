@@ -1337,6 +1337,10 @@ function FriendshipProgressModal({
   dailyStatus: CompanionDailyStatus;
   image: any;
 }) {
+  const [portraitFailed, setPortraitFailed] = useState(false);
+  useEffect(() => {
+    setPortraitFailed(false);
+  }, [image, profile.id]);
   const progress =
     getFriendshipProgress(points);
   const nextReward =
@@ -1378,13 +1382,21 @@ function FriendshipProgressModal({
                 },
               ]}
             >
-              {image ? (
+              {image && !portraitFailed ? (
                 <Image
                   source={image}
                   style={S.friendshipPortraitImage}
                   resizeMode="contain"
+                  onError={() => setPortraitFailed(true)}
                 />
-              ) : null}
+              ) : (
+                <Text
+                  accessibilityLabel={profile.title}
+                  style={S.friendshipPortraitFallback}
+                >
+                  {profile.friendshipEmoji || "★"}
+                </Text>
+              )}
             </View>
 
             <View style={{ flex: 1 }}>
@@ -2327,7 +2339,7 @@ function FloatingCompanionOverlay({
     if (legendaryPresentation) {
       legendaryEntrance.setValue(0);
 
-      Animated.spring(
+      const entrance = Animated.spring(
         legendaryEntrance,
         {
           toValue: 1,
@@ -2335,7 +2347,8 @@ function FloatingCompanionOverlay({
           tension: 72,
           useNativeDriver: false,
         }
-      ).start();
+      );
+      entrance.start();
 
       const timer = setTimeout(() => {
         if (speechVisibleRef.current) return;
@@ -2361,7 +2374,11 @@ function FloatingCompanionOverlay({
         } catch {}
       }, 360);
 
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        entrance.stop();
+        legendaryEntrance.stopAnimation();
+      };
     }
 
     legendaryEntrance.setValue(1);
@@ -2691,6 +2708,9 @@ function FloatingCompanionOverlay({
         >
           <CompanionPresence
             companionId={activeId}
+            fallbackLabel={
+              activeCompanion.title || profile?.shortLabel || "Friend"
+            }
             image={
               (activeCompanion as any).image
             }
@@ -3475,6 +3495,11 @@ export const S = StyleSheet.create({
   friendshipPortraitImage: {
     width: 50,
     height: 50,
+  },
+  friendshipPortraitFallback: {
+    color: "#f8fafc",
+    fontSize: 26,
+    lineHeight: 30,
   },
   friendshipModalEyebrow: {
     fontSize: 10,
