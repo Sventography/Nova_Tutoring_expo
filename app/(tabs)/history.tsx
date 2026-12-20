@@ -1,3 +1,4 @@
+import { PaperFold } from "../components/PaperFold";
 // app/(tabs)/history.tsx
 //
 // Nova Tutoring — quiz history organized by canonical subject taxonomy.
@@ -603,6 +604,7 @@ function HistoryBody({ owner }: { owner: string | null }) {
           </Pressable>
         </View>
 
+        {mode === "recent" ? <PaperFold id="recent" /> : <PaperFold id="log" />}
         {loading ? (
           <View style={styles.loadingWrap}>
             <ActivityIndicator color={CYAN} />
@@ -619,6 +621,7 @@ function HistoryBody({ owner }: { owner: string | null }) {
               Finish a quiz and it will appear here under its subject and
               discipline.
             </Text>
+            {mode === "subject" && <PaperFold id="margin" />}
           </View>
         ) : mode === "subject" ? (
           <View style={styles.sectionStack}>

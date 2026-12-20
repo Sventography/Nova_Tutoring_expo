@@ -87,6 +87,7 @@ function simulation() {
     setErrorCode: noop, setMessages: f => { state.messages = f(state.messages); },
     activePersonality: "encouraging", validKeys: ["encouraging"], aiPeriodEnd: null,
     deleteRecordingFile: uri => state.removed.push(uri),
+    resolveArchiveReply: async () => null, answering: false, archiveOwner: "owner",
     askAchievementsServerBacked: true, refreshServerAskAchievements: async () => ({achievementIds: []}),
     onServerQuizAchievementsEligible: noop, refreshAiPlan: noop, applyAiUsageSnapshot: noop, addIslandXp: noop,
     emitCompanionActivity: noop, emitCompanionStudyContext: noop, recordPractice: noop,

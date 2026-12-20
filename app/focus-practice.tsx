@@ -13,18 +13,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
-import { FOCUS_MARGIN } from "./_lib/archiveArtifacts";
+import { PaperFold } from "./components/PaperFold";
 import { LinearGradient } from "expo-linear-gradient";
 
 import {
   getFocusTopicInsights,
   type FocusTopicInsight,
 } from "./_lib/focusPracticeInsights";
-import {
-  getArgDiscoveryState,
-  markFocusPracticeNoteDiscovered,
-} from "./utils/argState";
-
 const CYAN = "#67e8f9";
 const CARD = "rgba(15,23,42,0.84)";
 const BORDER = "rgba(103,232,249,0.24)";
@@ -56,27 +51,13 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [topics, setTopics] = useState<FocusTopicInsight[]>([]);
-  const [showArgNote, setShowArgNote] = useState(false);
+
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadFailed(false);
     try {
-      const [nextTopics, discovery] = await Promise.all([
-        getFocusTopicInsights(owner),
-        getArgDiscoveryState(owner),
-      ]);
-
-      setTopics(nextTopics);
-
-      const revealArgNote =
-        discovery.focusPracticeUnlocked;
-
-      setShowArgNote(revealArgNote);
-
-      if (revealArgNote) {
-        void markFocusPracticeNoteDiscovered(owner);
-      }
+      setTopics(await getFocusTopicInsights(owner));
     } catch {
       setLoadFailed(true);
     } finally {
@@ -286,41 +267,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
           </View>
         )}
 
-        {showArgNote ? (
-          <View
-            style={{
-              borderRadius: 14,
-              borderWidth: 1,
-              borderColor: "rgba(245,158,11,0.42)",
-              backgroundColor: "rgba(120,53,15,0.12)",
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-            }}
-          >
-            <Text
-              style={{
-                color: "#d6a447",
-                fontSize: 10,
-                lineHeight: 15,
-                fontWeight: "900",
-                letterSpacing: 0.9,
-              }}
-            >
-              [N.V.]
-            </Text>
-            <Text
-              style={{
-                marginTop: 4,
-                color: "#d6a447",
-                fontSize: 12,
-                lineHeight: 18,
-                fontWeight: "700",
-              }}
-            >
-              {FOCUS_MARGIN}
-            </Text>
-          </View>
-        ) : null}
+        <PaperFold id="margin" />
 
         <View style={styles.note}>
           <Ionicons
