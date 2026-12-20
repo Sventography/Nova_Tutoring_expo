@@ -95,3 +95,14 @@ export const supabase = createClient(
     },
   }
 );
+
+// Do not replace the app session while confirming the account holder’s password.
+export async function verifyAccountPassword(email: string, password: string) {
+  if (!isSupabaseConfigured || !email || !password) throw Error("Enter the account email and password.");
+  const temporary = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { storageKey: "nova.parent.verify", autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
+  const { data, error } = await temporary.auth.signInWithPassword({ email, password });
+  if (data.session) await temporary.auth.signOut({ scope: "local" }).catch(() => undefined);
+  return { data: { user: data.user }, error };
+}

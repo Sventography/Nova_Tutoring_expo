@@ -68,6 +68,10 @@ async function clearOwnerData(owner: string) {
     "@nova/eventIntro.v1:", "@nova/astral-topic-certificate-bonus:v1:"].map(base => base + owner + ":");
   prefixes.push("@nova/verified-quiz-complete/v1/" + owner + "/");
   prefixes.push(contentCacheOwnerPrefix(owner));
+  prefixes.push(journey + "/lesson/");
+  exact.add(journey + "/tour.v1");
+  prefixes.push("@nova/companion.place.v1/" + owner + "/");
+  prefixes.push("@nova/riddle-count/" + owner + "/");
   prefixes.push("@nova/dailyQuests.v1:" + owner + ":");
   prefixes.push("@nova/companion.dailyCheckIn.v1/" + owner + "/");
   prefixes.push("@nova/companion.bondAction.v1/" + owner + "/");

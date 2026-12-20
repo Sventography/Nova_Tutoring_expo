@@ -1,4 +1,5 @@
 // app/(tabs)/_layout.tsx
+import { useIsImmersive } from "../../features/immersive/useImmersiveMode";
 import React, {
   useEffect,
   useMemo,
@@ -14,7 +15,6 @@ import {
   Image,
   Animated,
   Easing,
-  PanResponder,
   Modal,
   ScrollView,
   DeviceEventEmitter,
@@ -40,7 +40,7 @@ import FxOverlay from "../components/FxOverlay";
 import GlobalTextDefaults from "../components/GlobalTextDefaults";
 import CompanionMoments from "../components/CompanionMoments";
 import CompanionPresence from "../components/CompanionPresence";
-import CompanionDock from "../components/CompanionDock";
+import CompanionDock, { type DockControls, usePrefersReducedMotion } from "../components/CompanionDock";
 import {
   presenceMotionFor,
   stageFrameFor,
@@ -1168,32 +1168,26 @@ function activityLabel(
   return labels[activity];
 }
 
-function CompanionIconBurst({
-  icons,
-  burstKey,
-  animation,
-}: {
+function CompanionIconBurst({ icons, burstKey, animation }: {
   icons: string[];
   burstKey: number;
   animation: CompanionAnimationKey;
 }) {
-  const anim = useRef(
-    new Animated.Value(0)
-  ).current;
-
+  const anim = useRef(new Animated.Value(0)).current;
+  const reduced = usePrefersReducedMotion();
   useEffect(() => {
+    if (reduced) return;
     anim.setValue(0);
-
-    Animated.timing(anim, {
+    const burst = Animated.timing(anim, {
       toValue: 1,
-      duration:
-        animation === "light_show"
-          ? 1650
-          : 1150,
+      duration: animation === "light_show" ? 1650 : 1150,
       easing: Easing.out(Easing.quad),
       useNativeDriver: false,
-    }).start();
-  }, [anim, animation, burstKey]);
+    });
+    burst.start();
+    return () => burst.stop();
+  }, [anim, animation, burstKey, reduced]);
+  if (reduced) return null;
 
   const visibleIcons =
     icons.length > 0
@@ -1320,7 +1314,14 @@ function CompanionIconBurst({
   );
 }
 
+type FriendshipCard = Pick<CommonCompanionFriendshipProfile,
+  "title" | "friendshipEmoji" | "accent" | "personality"> & {
+    levels?: FriendshipLevelReward[];
+    id: string;
+  };
+
 function FriendshipProgressModal({
+  controls,
   visible,
   onClose,
   profile,
@@ -1330,7 +1331,8 @@ function FriendshipProgressModal({
 }: {
   visible: boolean;
   onClose: () => void;
-  profile: CommonCompanionFriendshipProfile;
+  controls: DockControls;
+  profile: FriendshipCard;
   points: number;
   dailyStatus: CompanionDailyStatus;
   image: any;
@@ -1376,11 +1378,13 @@ function FriendshipProgressModal({
                 },
               ]}
             >
-              <Image
-                source={image}
-                style={S.friendshipPortraitImage}
-                resizeMode="contain"
-              />
+              {image ? (
+                <Image
+                  source={image}
+                  style={S.friendshipPortraitImage}
+                  resizeMode="contain"
+                />
+              ) : null}
             </View>
 
             <View style={{ flex: 1 }}>
@@ -1421,6 +1425,7 @@ function FriendshipProgressModal({
             </Pressable>
           </View>
 
+          <ScrollView showsVerticalScrollIndicator>
           <View style={S.friendshipProgressCard}>
             <View
               style={
@@ -1456,12 +1461,7 @@ function FriendshipProgressModal({
                 style={[
                   S.friendshipProgressFill,
                   {
-                    width: `${
-                      Math.max(
-                        0.025,
-                        progress.progress
-                      ) * 100
-                    }%`,
+                    width: `${progress.progress * 100}%`,
                     backgroundColor:
                       profile.accent,
                   },
@@ -1474,18 +1474,37 @@ function FriendshipProgressModal({
                 S.friendshipDailyText
               }
             >
-              Today: {dailyStatus.tapsRemaining}{" "}
-              tap XP,{" "}
-              {dailyStatus.petsRemaining} pets,
-              and{" "}
-              {
-                dailyStatus.activitiesRemaining
-              }{" "}
-              learning reactions remaining
+              {dailyStatus.friendshipPointsEarned} of {dailyStatus.friendshipPointCap} points today.
+              {" "}{dailyStatus.tapsRemaining} taps and {dailyStatus.petsRemaining} holds left for points.
             </Text>
+            <Text style={S.friendshipDailyText}>
+              Drag to move. Pinch to resize. Tap to play or hold to pet.
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+              {(["Smaller", "Larger", "Reset"] as const).map((label) => (
+                <Pressable key={label} accessibilityRole="button"
+                  accessibilityLabel={label === "Reset" ? "Reset companion size and position" : `Make companion ${label.toLowerCase()}`}
+                  style={{ minHeight: 44, flexGrow: 1, borderRadius: 12, paddingHorizontal: 10, backgroundColor: "#274461", alignItems: "center", justifyContent: "center" }}
+                  onPress={() => {
+                    if (label === "Reset") controls.reset();
+                    else controls.resize(label === "Larger" ? 0.2 : -0.2);
+                    onClose();
+                  }}>
+                  <Text style={{ color: "#fff", fontWeight: "700" }}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
 
-          {nextReward ? (
+          {!profile.levels ? (
+            <View style={S.friendshipNextCard}>
+              <Text style={S.friendshipNextTitle}>Island lights · {progress.level} of 6</Text>
+              <Text style={S.friendshipNextDescription}>
+                Every friendship level lights another star around this companion’s Island.
+                Friendship stays on this device and does not affect coin bonuses.
+              </Text>
+            </View>
+          ) : nextReward ? (
             <View
               style={[
                 S.friendshipNextCard,
@@ -1555,11 +1574,7 @@ function FriendshipProgressModal({
             </View>
           )}
 
-          <ScrollView
-            style={{ maxHeight: 330 }}
-            showsVerticalScrollIndicator={false}
-          >
-            {profile.levels.map((reward) => {
+          {profile.levels?.map((reward) => {
               const unlocked =
                 reward.level <=
                 progress.level;
@@ -1683,13 +1698,7 @@ function FriendshipProgressModal({
   );
 }
 
-/**
- * Live draggable companion.
- *
- * Friendship progression is enabled only when a profile exists in
- * commonCompanionFriendship.ts. Legendary companions therefore keep their
- * previous interaction cycle and are not included in this system.
- */
+/** Regular companions have bond rewards. Legendary friendship is cosmetic. */
 function FloatingCompanionOverlay({
   headerHeight,
 }: {
@@ -1708,45 +1717,21 @@ function FloatingCompanionOverlay({
   const auroraBurst = isOwned("cosmetic:aurora-burst");
   const { supabaseUserId } = useUser() as { supabaseUserId?: string | null };
   const bondOwnerRef = useRef<string | null>(supabaseUserId ?? null);
-  bondOwnerRef.current = supabaseUserId ?? null;
+  // Persist only awarded interactions and serialize network calls. Repeated
+  // taps above a cap still animate without flooding the companion service.
+  const bondQueue = useRef(Promise.resolve());
   const syncBond = (id: string, kind: "tap" | "pet" | "activity") => {
     const userId = bondOwnerRef.current;
     if (!userId) return;
-    void recordCompanionBond(userId, id, kind).catch(() => {});
+    bondQueue.current = bondQueue.current.then(async () => {
+      if (bondOwnerRef.current === userId) await recordCompanionBond(userId, id, kind);
+    }).catch(() => {});
   };
 
-  const bob = useRef(
-    new Animated.Value(0)
-  ).current;
-  const pan = useRef(
-    new Animated.ValueXY({ x: 0, y: 0 })
-  ).current;
-  const scale = useRef(
-    new Animated.Value(1)
-  ).current;
-  const hop = useRef(
-    new Animated.Value(0)
-  ).current;
-  const shake = useRef(
-    new Animated.Value(0)
-  ).current;
-  const driftX = useRef(
-    new Animated.Value(0)
-  ).current;
-  const rotate = useRef(
-    new Animated.Value(0)
-  ).current;
-  const tilt = useRef(
-    new Animated.Value(0)
-  ).current;
   const legendaryEntrance = useRef(
     new Animated.Value(1)
   ).current;
 
-  const [legendEffect, setLegendEffect] =
-    useState<CompanionEffectType>("stars");
-  const [legendEffectKey, setLegendEffectKey] =
-    useState(0);
   const [burstIcons, setBurstIcons] =
     useState<string[]>([]);
   const [burstAnimation, setBurstAnimation] =
@@ -1795,25 +1780,16 @@ function FloatingCompanionOverlay({
   const isLegendary =
     !!legendaryPresentation &&
     !isCommon;
-  const points = isCommon
-    ? getFriendshipPoints(activeId)
-    : 0;
-  const friendshipProgress =
-    getFriendshipProgress(points);
-  const dailyStatus = isCommon
-    ? getFriendshipDailyStatus(activeId)
-    : {
-        date: "",
-        tapsUsed: 0,
-        petsUsed: 0,
-        activitiesUsed: 0,
-        tapsRemaining: 0,
-        petsRemaining: 0,
-        activitiesRemaining: 0,
-        friendshipPointsEarned: 0,
-        friendshipPointsRemaining: 0,
-        friendshipPointCap: 0,
-      };
+  const points = getFriendshipPoints(activeId);
+  const friendshipProgress = getFriendshipProgress(points);
+  const dailyStatus = getFriendshipDailyStatus(activeId);
+  const card: FriendshipCard | null = profile || (legendaryPresentation ? {
+    id: activeId,
+    title: legendaryPresentation.title,
+    accent: legendaryPresentation.accent,
+    personality: legendaryPresentation.abilityLabel,
+    friendshipEmoji: "✦",
+  } : null);
 
   const activeRef =
     useRef<any>(activeCompanion);
@@ -1827,26 +1803,10 @@ function FloatingCompanionOverlay({
   const recordActivityRef =
     useRef(recordCompanionActivity);
   const speechVisibleRef = useRef(false);
-  const draggingRef = useRef(false);
-  const tapCandidateRef = useRef(false);
-  const longPressTriggeredRef =
-    useRef(false);
-  const offsetRef = useRef({
-    x: 0,
-    y: 0,
-  });
   const clickModeRef = useRef(0);
   const lastTapAtRef = useRef(0);
 
   const speechTimerRef =
-    useRef<ReturnType<typeof setTimeout> | null>(
-      null
-    );
-  const longPressTimerRef =
-    useRef<ReturnType<typeof setTimeout> | null>(
-      null
-    );
-  const singleTapTimerRef =
     useRef<ReturnType<typeof setTimeout> | null>(
       null
     );
@@ -1878,16 +1838,6 @@ function FloatingCompanionOverlay({
     recordCompanionActivity;
   legendaryPresentationRef.current =
     legendaryPresentation;
-
-  const rotation = rotate.interpolate({
-    inputRange: [-1, 1],
-    outputRange: ["-360deg", "360deg"],
-  });
-
-  const tiltRotation = tilt.interpolate({
-    inputRange: [-1, 1],
-    outputRange: ["-16deg", "16deg"],
-  });
 
   const clearSpeechTimer = () => {
     if (speechTimerRef.current) {
@@ -1931,26 +1881,9 @@ function FloatingCompanionOverlay({
     setBurstKey((key) => key + 1);
   };
 
-  const resetTransforms = () => {
-    scale.stopAnimation();
-    hop.stopAnimation();
-    shake.stopAnimation();
-    driftX.stopAnimation();
-    rotate.stopAnimation();
-    tilt.stopAnimation();
-
-    scale.setValue(1);
-    hop.setValue(0);
-    shake.setValue(0);
-    driftX.setValue(0);
-    rotate.setValue(0);
-    tilt.setValue(0);
-  };
-
   const performAnimation = (
     animation: CompanionAnimationKey
   ) => {
-    resetTransforms();
     presenceTokenRef.current += 1;
     setPresenceCue({
       kind: presenceMotionFor(animation),
@@ -1961,28 +1894,14 @@ function FloatingCompanionOverlay({
   const friendshipResultText = (
     result: CompanionInteractionResult
   ): string => {
-    if (result.maxed) {
-      return "Bonded friendship is already at maximum. 💜";
-    }
-
-    if (result.dailyCapReached) {
-      return "Friendship XP is full for today—our reactions still work, and we can earn more tomorrow.";
-    }
-
+    const gain = result.awardedPoints ? `Friendship +${result.awardedPoints}` : "";
     if (result.leveledUp) {
-      const reward =
-        profileRef.current?.levels[
-          result.level - 1
-        ];
-
-      return `Friendship Level ${result.level}: ${
-        reward?.title || "New reward"
-      } unlocked!`;
+      const title = profileRef.current?.levels[result.level - 1]?.title || "New Island light";
+      return `${gain} · Level ${result.level}\n${title} unlocked!`;
     }
-
-    return result.awardedPoints > 0
-      ? `Friendship +${result.awardedPoints}`
-      : "";
+    if (result.maxed) return "Bonded · Maximum friendship reached.";
+    if (result.dailyCapReached) return [gain, "All 10 friendship points earned today."].filter(Boolean).join("\n");
+    return gain || "Try a different interaction for more points today.";
   };
 
   const handleSingleTap = async () => {
@@ -1999,41 +1918,19 @@ function FloatingCompanionOverlay({
 
       const mode = clickModeRef.current;
 
-      if (legendary) {
-        const legendaryAnimations:
-          CompanionAnimationKey[] = [
-            legendary.powerAnimation,
-            "big_hop",
-            "victory_dance",
-            "light_show",
-            "party_spin",
-          ];
-
-        performAnimation(
-          legendaryAnimations[
-            mode %
-              legendaryAnimations.length
-          ]
-        );
-
+      if (legendary && companion) {
+        const animations: CompanionAnimationKey[] = [
+          legendary.powerAnimation, "big_hop", "victory_dance", "light_show", "party_spin",
+        ];
+        const animation = animations[mode % animations.length];
+        performAnimation(animation);
+        triggerBurst(["✦", legendary.emblem, "✧", "✦"], animation);
+        const result = await recordInteractionRef.current(companion.id, "tap");
+        if (activeRef.current !== companion) return;
         showSpeech(
-          legendary.tapLines[
-            mode %
-              legendary.tapLines.length
-          ],
-          "tap",
-          2900
+          [legendary.tapLines[mode % legendary.tapLines.length], friendshipResultText(result)].join("\n"),
+          "tap", 3000
         );
-
-        try {
-          if (Platform.OS !== "web") {
-            void Haptics.impactAsync(
-              Haptics
-                .ImpactFeedbackStyle
-                .Medium
-            );
-          }
-        } catch {}
       } else if (mode === 0) {
         performAnimation("happy_bounce");
       } else if (mode === 1) {
@@ -2066,7 +1963,8 @@ function FloatingCompanionOverlay({
         currentProfile.id,
         "tap"
       );
-    syncBond(currentProfile.id, "tap");
+    if (profileRef.current !== currentProfile) return;
+    if (result.awardedPoints > 0) syncBond(currentProfile.id, "tap");
     const effectivePoints =
       result.points;
     const currentReward =
@@ -2150,7 +2048,8 @@ function FloatingCompanionOverlay({
         currentProfile.id,
         "tap"
       );
-    syncBond(currentProfile.id, "tap");
+    if (profileRef.current !== currentProfile) return;
+    if (result.awardedPoints > 0) syncBond(currentProfile.id, "tap");
     const animation =
       specialReward.animations[
         specialReward.animations.length - 1
@@ -2181,10 +2080,9 @@ function FloatingCompanionOverlay({
   };
 
   const handlePet = async () => {
-    const currentProfile =
-      profileRef.current;
-
-    if (!currentProfile) return;
+    const currentProfile = profileRef.current;
+    const companion = activeRef.current;
+    if (!companion) return;
 
     try {
       if (Platform.OS !== "web") {
@@ -2196,19 +2094,13 @@ function FloatingCompanionOverlay({
       }
     } catch {}
 
-    const result =
-      await recordInteractionRef.current(
-        currentProfile.id,
-        "pet"
-      );
-    syncBond(currentProfile.id, "pet");
-    const lines = getUnlockedDialogue(
-      currentProfile.id,
-      result.points,
-      "pet"
-    );
-    const resultLine =
-      friendshipResultText(result);
+    const result = await recordInteractionRef.current(companion.id, "pet");
+    if (activeRef.current !== companion) return;
+    if (currentProfile && result.awardedPoints > 0) syncBond(currentProfile.id, "pet");
+    const lines = currentProfile
+      ? getUnlockedDialogue(currentProfile.id, result.points, "pet")
+      : ["That felt good!", "Thank you for the pats."];
+    const resultLine = friendshipResultText(result);
 
     performAnimation("heart_pulse");
     triggerBurst(
@@ -2242,7 +2134,7 @@ function FloatingCompanionOverlay({
           currentProfile.id,
           activity
         ).then((result) => {
-          syncBond(currentProfile.id, "activity");
+          if (result.awardedPoints > 0) syncBond(currentProfile.id, "activity");
           return result;
         })
       : {
@@ -2262,6 +2154,7 @@ function FloatingCompanionOverlay({
             ).nextLevelAt,
         };
 
+    if (profileRef.current !== currentProfile) return;
     const lines = getUnlockedDialogue(
       currentProfile.id,
       result.points,
@@ -2292,8 +2185,7 @@ function FloatingCompanionOverlay({
       reward.animations[
         reward.animations.length - 1
       ] || "happy_bounce";
-    const resultLine =
-      friendshipResultText(result);
+    const resultLine = award ? friendshipResultText(result) : "";
 
     performAnimation(animation);
     triggerBurst(
@@ -2407,32 +2299,20 @@ function FloatingCompanionOverlay({
     ) {
       lastTapAtRef.current = 0;
 
-      if (singleTapTimerRef.current) {
-        clearTimeout(
-          singleTapTimerRef.current
-        );
-        singleTapTimerRef.current = null;
-      }
-
       void handleDoubleTap();
       return;
     }
 
+    // Award the first tap immediately. A quick second tap still unlocks
+    // the special reaction and counts as a separate interaction.
     lastTapAtRef.current = now;
-
-    if (!hasDoubleTap) {
-      void handleSingleTap();
-      return;
-    }
-
-    singleTapTimerRef.current =
-      setTimeout(() => {
-        singleTapTimerRef.current = null;
-        void handleSingleTap();
-      }, 315);
+    void handleSingleTap();
   };
 
   useEffect(() => {
+    clearSpeechTimer();
+    lastTapAtRef.current = 0;
+    setBurstKey(0);
     if (!activeCompanion) {
       setSpeech(null);
       setFriendshipOpen(false);
@@ -2440,7 +2320,6 @@ function FloatingCompanionOverlay({
       return;
     }
 
-    setLegendEffect(getCompanionEffect(activeId));
     setSpeech(null);
     setFriendshipOpen(false);
     speechVisibleRef.current = false;
@@ -2459,6 +2338,7 @@ function FloatingCompanionOverlay({
       ).start();
 
       const timer = setTimeout(() => {
+        if (speechVisibleRef.current) return;
         performAnimation(
           legendaryPresentation
             .powerAnimation
@@ -2488,14 +2368,9 @@ function FloatingCompanionOverlay({
 
     if (profile) {
       const timer = setTimeout(() => {
+        if (speechVisibleRef.current) return;
         showSpeech(
-          `Friendship Level ${
-            getFriendshipProgress(
-              getFriendshipPoints(
-                profile.id
-              )
-            ).level
-          }. Tap me, hold to pet me, or tap my friendship badge.`,
+          `Friendship Level ${getFriendshipProgress(pointsRef.current).level}. Tap to play, hold to pet, or tap my badge for controls.`,
           "idle",
           3900
         );
@@ -2506,7 +2381,6 @@ function FloatingCompanionOverlay({
   }, [
     activeCompanion,
     activeId,
-    getFriendshipPoints,
     legendaryEntrance,
     legendaryPresentation,
     profile,
@@ -2524,7 +2398,6 @@ function FloatingCompanionOverlay({
       timer = setTimeout(() => {
         if (
           !cancelled &&
-          !draggingRef.current &&
           !speechVisibleRef.current
         ) {
           const idleLines =
@@ -2686,6 +2559,7 @@ function FloatingCompanionOverlay({
     if (!activity) return;
 
     const timer = setTimeout(() => {
+      if (speechVisibleRef.current) return;
       activityHandlerRef.current(
         activity,
         false
@@ -2696,22 +2570,12 @@ function FloatingCompanionOverlay({
   }, [pathname]);
 
   useEffect(() => {
+    bondOwnerRef.current = supabaseUserId ?? null;
     return () => {
       clearSpeechTimer();
-
-      if (longPressTimerRef.current) {
-        clearTimeout(
-          longPressTimerRef.current
-        );
-      }
-
-      if (singleTapTimerRef.current) {
-        clearTimeout(
-          singleTapTimerRef.current
-        );
-      }
+      bondOwnerRef.current = null;
     };
-  }, []);
+  }, [supabaseUserId]);
 
   if (!activeCompanion) return null;
 
@@ -2732,10 +2596,10 @@ function FloatingCompanionOverlay({
 
   const perkWidth = isLegendary ? 188 : frame.width;
   const columnWidth = Math.max(frame.width, perkWidth);
-  const resetLane = 32;
+  const badgeLane = 32;
   const perkBlock = isLegendary ? 78 : 0;
   const stackHeight =
-    resetLane + frame.height + perkBlock;
+    badgeLane + frame.height + perkBlock;
 
   const legendaryEntranceOpacity =
     legendaryEntrance.interpolate({
@@ -2746,16 +2610,46 @@ function FloatingCompanionOverlay({
   return (
     <>
       <CompanionDock
-        screenKey={pathname || "/"}
         ownerKey={supabaseUserId || "guest"}
         baseWidth={columnWidth}
         baseHeight={stackHeight}
         topInset={headerHeight}
-        bottomExtra={
-          String(pathname || "").includes("ask")
-            ? 78
-            : 8
-        }
+        bottomExtra={78}
+        bubble={speech ? (
+          <View accessibilityLiveRegion="polite" style={[S.companionSpeechBubble,
+            isLegendary && S.legendarySpeechBubble, { borderColor: speechAccent, shadowColor: speechAccent }]}>
+            <Text style={[S.companionSpeechTitle, { color: speechAccent }]}>
+              {profile?.shortLabel || activeCompanion.title} · {friendshipProgress.stage}
+            </Text>
+            <Text style={S.companionSpeechText}>{speech}</Text>
+          </View>
+        ) : null}
+        renderBadge={controls => card ? (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${card.title}, friendship level ${friendshipProgress.level}, ${points} points. View friendship and size controls.`}
+              onPress={() => setFriendshipOpen(true)}
+              style={({ pressed }) => [
+                S.companionFriendshipBadge,
+                { borderColor: card.accent, opacity: pressed ? 0.72 : 1 },
+              ]}
+              hitSlop={4}
+            >
+              <Text style={S.companionFriendshipText}>{card.friendshipEmoji} {friendshipProgress.level}</Text>
+              <View style={{ width: 38, height: 3, borderRadius: 2, backgroundColor: "#52546a", marginTop: 2 }}>
+                <View style={{ width: `${friendshipProgress.progress * 100}%`, height: 3, borderRadius: 2, backgroundColor: card.accent }} />
+              </View>
+            </Pressable>
+            {friendshipOpen && (
+              <FriendshipProgressModal
+                visible onClose={() => setFriendshipOpen(false)}
+                controls={controls} profile={card} points={points} dailyStatus={dailyStatus}
+                image={activeCompanion.image}
+              />
+            )}
+          </>
+        ) : null}
         onTap={() => {
           try {
             if (Platform.OS !== "web") {
@@ -2766,13 +2660,7 @@ function FloatingCompanionOverlay({
           } catch {}
           queueTap();
         }}
-        onLongPress={
-          profile
-            ? () => {
-                void handlePet();
-              }
-            : undefined
-        }
+        onLongPress={() => void handlePet()}
       >
       <Animated.View
         style={{
@@ -2783,64 +2671,19 @@ function FloatingCompanionOverlay({
             : 1,
         }}
       >
-        {speech ? (
-          <View
-            pointerEvents="none"
-            style={[
-              S.companionSpeechBubble,
-              isLegendary &&
-                S.legendarySpeechBubble,
-              {
-                borderColor:
-                  speechAccent,
-                shadowColor:
-                  speechAccent,
-                bottom: stackHeight + 8,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                S.companionSpeechTitle,
-                {
-                  color: speechAccent,
-                },
-              ]}
-            >
-              {profile
-                ? `${profile.shortLabel} · ${friendshipProgress.stage}`
-                : `LEGENDARY · ${
-                    legendaryPresentation
-                      ?.title ||
-                    activeCompanion.title
-                  }`}
-            </Text>
-            <Text
-              style={
-                S.companionSpeechText
-              }
-            >
-              {speech}
-            </Text>
-            <View
-              style={[
-                S.companionSpeechArrow,
-                {
-                  borderTopColor:
-                    speechAccent,
-                },
-              ]}
-            />
-          </View>
-        ) : null}
-
         <View
           accessibilityRole="button"
           accessibilityLabel={`${
             activeCompanion.title || "Companion"
-          }. Tap for a reaction. Drag to move. Pinch to resize.`}
+          }. Tap for a reaction. Hold to pet. Drag to move. Pinch to resize.`}
+          accessible
+          accessibilityActions={[{ name: "activate" }, { name: "longpress", label: "Pet companion" }]}
+          onAccessibilityAction={event => {
+            if (event.nativeEvent.actionName === "activate") queueTap();
+            if (event.nativeEvent.actionName === "longpress") void handlePet();
+          }}
           style={{
-            marginTop: resetLane,
+            marginTop: badgeLane,
             width: frame.width,
             height: frame.height,
             alignSelf: "center",
@@ -2866,25 +2709,10 @@ function FloatingCompanionOverlay({
             motion={presenceCue.kind}
             motionToken={presenceCue.token}
           />
-          {profile ? (
-            <Pressable
-              onPress={() =>
-                setFriendshipOpen(true)
-              }
-              style={({ pressed }) => [
-                S.companionFriendshipBadge,
-                {
-                  borderColor: profile.accent,
-                  opacity: pressed ? 0.72 : 1,
-                },
-              ]}
-              hitSlop={8}
-            >
-              <Text style={S.companionFriendshipText}>
-                {profile.friendshipEmoji}{" "}
-                {friendshipProgress.level}
-              </Text>
-            </Pressable>
+          {burstKey > 0 ? (
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <CompanionIconBurst icons={burstIcons} burstKey={burstKey} animation={burstAnimation} />
+            </View>
           ) : null}
         </View>
 
@@ -2903,7 +2731,7 @@ function FloatingCompanionOverlay({
                 backgroundColor:
                   legendaryPresentation
                     .background,
-                top: resetLane + frame.height + 6,
+                top: badgeLane + frame.height + 6,
                 left: 0,
                 right: undefined,
                 width: columnWidth,
@@ -2944,22 +2772,6 @@ function FloatingCompanionOverlay({
         ) : null}
       </Animated.View>
       </CompanionDock>
-
-      {profile ? (
-        <FriendshipProgressModal
-          visible={friendshipOpen}
-          onClose={() =>
-            setFriendshipOpen(false)
-          }
-          profile={profile}
-          points={points}
-          dailyStatus={dailyStatus}
-          image={
-            (activeCompanion as any)
-              .image
-          }
-        />
-      ) : null}
     </>
   );
 }
@@ -3030,6 +2842,7 @@ export default function TabsLayout() {
 }
 
 function InnerTabsLayout() {
+  const immersive = useIsImmersive();
   const insets = useSafeAreaInsets();
 
   /*
@@ -3062,7 +2875,7 @@ function InnerTabsLayout() {
 
   const cursorRef = useRef<TouchCursorHandle | null>(null);
 
-  const { ready } = useUser();
+  const { ready, supabaseUserId } = useUser();
 
   useEffect(() => {
     if (Platform.OS === "web") return;
@@ -3142,6 +2955,7 @@ function InnerTabsLayout() {
           }
         }}
         style={{
+          display: immersive ? "none" : "flex",
           position: "absolute",
           top: 0,
           left: 0,
@@ -3172,8 +2986,7 @@ function InnerTabsLayout() {
           },
           sceneStyle: {
             backgroundColor: "#000000",
-            paddingTop:
-              headerHeight,
+            paddingTop: immersive ? 0 : headerHeight,
           },
           tabBarLabelStyle: {
             fontSize: 11,
@@ -3196,7 +3009,7 @@ function InnerTabsLayout() {
             />
           ),
         }}
-        tabBar={(props) => <ScrollableTabBar {...props} />}
+        tabBar={(props) => immersive ? null : <ScrollableTabBar {...props} />}
       >
         <Tabs.Screen
           name="discover"
@@ -3348,8 +3161,11 @@ function InnerTabsLayout() {
         {Platform.OS !== "web" ? (
           <TouchCursorOverlay ref={cursorRef} />
         ) : null}
-        <FloatingCompanionOverlay headerHeight={headerHeight} />
-        <CompanionMoments />
+        {/* The companion subscribers must still receive study activity while hidden. */}
+        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, immersive && { display: "none" }]}>
+          <FloatingCompanionOverlay key={supabaseUserId || "guest"} headerHeight={headerHeight} />
+          <CompanionMoments />
+        </View>
       </View>
     </View>
   );
@@ -3566,10 +3382,6 @@ export const S = StyleSheet.create({
     width: "100%",
   },
   companionSpeechBubble: {
-    position: "absolute",
-    right: 0,
-    bottom: 80,
-    width: 232,
     borderRadius: 16,
     borderWidth: 1.5,
     backgroundColor: "rgba(2,8,23,0.97)",
@@ -3582,8 +3394,6 @@ export const S = StyleSheet.create({
     elevation: 9,
   },
   legendarySpeechBubble: {
-    bottom: 122,
-    width: 250,
     borderWidth: 2,
     shadowOpacity: 0.72,
     shadowRadius: 18,
@@ -3602,24 +3412,12 @@ export const S = StyleSheet.create({
     lineHeight: 17,
     fontWeight: "700",
   },
-  companionSpeechArrow: {
-    position: "absolute",
-    right: 20,
-    bottom: -9,
-    width: 0,
-    height: 0,
-    borderLeftWidth: 8,
-    borderRightWidth: 8,
-    borderTopWidth: 9,
-    borderLeftColor: "transparent",
-    borderRightColor: "transparent",
-  },
   companionFriendshipBadge: {
     position: "absolute",
     top: 0,
-    right: 0,
-    minWidth: 39,
-    height: 25,
+    alignSelf: "center",
+    minWidth: 54,
+    height: 29,
     borderRadius: 999,
     borderWidth: 1.5,
     backgroundColor: "rgba(30,5,38,0.98)",

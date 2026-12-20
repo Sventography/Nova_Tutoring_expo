@@ -27,6 +27,11 @@ export const LOOP: Setup = {
 export const REMBRANDT: Setup = {
   ...DEFAULT, key: { x: -0.65, depth: 0.65 }, height: 35, brightness: 90,
 };
+// The ad’s key is 60° camera right and 30° above the eyes.
+export const AD_SETUP: Setup = {
+  ...DEFAULT, key: { x: Math.sqrt(3) * 0.45, depth: 0.45 }, height: 30,
+  brightness: 90, softness: 45, fill: { x: -0.9 * Math.tan(Math.PI / 12), depth: 0.9 },
+};
 export const FILL_START: Position = { x: 0.75, depth: 0.58 };
 
 export function clamp(n: number, min: number, max: number) {
@@ -37,6 +42,14 @@ export function moveLight(from: Position, dx: number, dy: number, width: number,
   return {
     x: clamp(from.x + 2 * dx / width, -1, 1),
     depth: clamp(from.depth + 0.68 * dy / height, 0.32, 1),
+  };
+}
+
+export function dragPortrait(start: Setup, dx: number, dy: number, span: number) {
+  const size = Math.max(1, span);
+  return {
+    key: { ...start.key, x: clamp(start.key.x + 2 * dx / size, -1, 1) },
+    height: Math.round(clamp(start.height - 65 * dy / size, 0, 65)),
   };
 }
 
@@ -71,7 +84,7 @@ export type LightingPattern = "Rembrandt" | "butterfly" | "split" | "loop" | "yo
 export function lightingPattern(setup: Setup): LightingPattern {
   const angle = Math.abs(Math.atan2(setup.key.x, setup.key.depth) * 180 / Math.PI);
   if (angle < 12 && setup.height >= 45) return "butterfly";
-  if (angle >= 75) return "split";
+  if (angle >= 65 && setup.height < 30) return "split";
   if (Math.abs(angle - 45) <= 12 && Math.abs(setup.height - 35) <= 12 && setup.brightness >= 70) return "Rembrandt";
   if (angle >= 25 && angle <= 40 && setup.height >= 20 && setup.height <= 45) return "loop";
   return "your own mix";
@@ -98,7 +111,7 @@ export function lighting(setup: Setup) {
     return softness === 0 ? hard : clamp(hard * (1 - softness * 0.45) + 0.42 * softness, 0, 1);
   };
   const rim = backPower === 0 ? 0 : clamp(backPower * (0.4 + Math.abs(backSide)), 0, 0.85);
-  // The illustrated nose and cheek masks converge around a raised 45° key.
+  // Estimate the pattern for accessibility and older saved setups.
   // The patch tapers away with angle and height, including mirrored lighting.
   const triangle = Math.max(0, 1 - Math.abs(Math.abs(angle) * 180 / Math.PI - 45) / 19) *
     Math.max(0, 1 - Math.abs(height - 35) / 22) * Math.min(1, keyPower * 1.65);

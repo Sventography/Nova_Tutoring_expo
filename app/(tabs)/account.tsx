@@ -18,6 +18,8 @@ import * as ImagePicker from "expo-image-picker";
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { deviceDiagnostics } from "../_lib/crashLog";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { useUser } from "../context/UserContext";
 import { useTheme } from "../context/ThemeContext";
@@ -666,7 +668,10 @@ export default function AccountScreen() {
             </Text>
           </Pressable>
 
-          <Pressable onPress={onContactUs} style={S.textLinkWrap}>
+          <Pressable onPress={onContactUs} style={S.textLinkWrap}
+            accessibilityRole="button"
+            accessibilityHint="Tap to contact support or hold to view device diagnostics"
+            onLongPress={async () => alert("Device diagnostics", await deviceDiagnostics(AsyncStorage))}>
             <Text style={S.textLink}>Contact Us</Text>
           </Pressable>
 

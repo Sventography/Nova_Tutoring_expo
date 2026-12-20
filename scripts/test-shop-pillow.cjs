@@ -37,19 +37,26 @@ assert.match(seed, /19123/);
 assert.match(seed, /19124/);
 
 const plushieHelper = text("app/_lib/comingLaterPlushie.ts");
-assert.match(plushieHelper, /Coming Soon!!/);
+const plushieExports = {};
+vm.runInNewContext(compile(plushieHelper), { exports: plushieExports });
+assert.equal(plushieExports.COMING_SOON_PLUSHIE_LABEL, "Coming soon");
 assert.match(shop, /COMING_SOON_PLUSHIE_LABEL/);
 assert.match(shop, /isComingLaterPlushie/);
 assert.match(shop, /pagingEnabled/);
 assert.match(shop, /merchCheckoutEnabled !== true/);
 assert.match(shop, /Illustration, final product may vary/);
-assert.match(shop, /galleryRef\.current\?\.scrollTo/);
-assert.match(shop, /hitSlop=\{19\}/);
 {
-  const dot = shop.match(/hitSlop=\{(\d+)\}[\s\S]{0,180}width: 7,/);
-  assert.ok(dot, "gallery dot hit slop");
-  const target = 7 + Number(dot[1]) * 2;
-  assert.ok(target >= 44, "gallery dot tap target is " + target + "pt");
+  const start = shop.indexOf('key={`${activeCharacter}-dot-${index}`}');
+  assert.ok(start >= 0, "pillow photo selector");
+  const button = shop.slice(start, shop.indexOf("</Pressable>", start));
+  assert.match(button, /accessibilityRole="button"/);
+  assert.match(button, /accessibilityState=\{\{ selected: index === galleryFrame, disabled: false \}\}/);
+  assert.match(button, /accessibilityLabel=\{[^?]+\? `\$\{activeCharacter\} pillow illustration`\s*: `\$\{activeCharacter\} pillow on a bed`/);
+  assert.match(button, /index === 0 \? "Pillow" : "On a bed"/);
+  assert.match(button, /onPress=[\s\S]*setGalleryFrame\(index\)/);
+  assert.match(button, /galleryRef\.current\?\.scrollTo\(\{ x: index \* galleryWidth/);
+  assert.ok(Number(button.match(/minHeight:\s*(\d+)/)?.[1]) >= 44, "gallery target height");
+  assert.ok(Number(button.match(/minWidth:\s*(\d+)/)?.[1]) >= 44, "gallery target width");
 }
 assert.match(text("app/components/SizeSelector.tsx"), /accessibilityRole="button"/);
 assert.match(text("app/components/SizeSelector.tsx"), /accessibilityState=\{\{ selected, disabled: false \}\}/);
@@ -134,13 +141,13 @@ const notices = [];
 const stored = {};
 const env = {
   STAGING_CHECKOUT_CLOSED: false,
-  isComingLaterPlushie: (item) => item?.category === "plushies",
+  isComingLaterPlushie: plushieExports.isComingLaterPlushie,
   isComingSoon: () => false,
   isPhysicalMerchItem: (item) => item.category === "tangibles" || item.category === "clothing",
   merchCheckoutEnabled: true,
   setMerchCheckoutEnabled() {},
   MERCH_CHECKOUT_UNAVAILABLE: "Physical merchandise checkout is currently unavailable.",
-  COMING_SOON_PLUSHIE_LABEL: "Coming Soon!!",
+  COMING_SOON_PLUSHIE_LABEL: plushieExports.COMING_SOON_PLUSHIE_LABEL,
   COMING_SOON_TEXT: "Coming in the next update!",
   ONE_TIME_UNAVAILABLE_COPY: "unavailable",
   requestingMerch: { current: false },
@@ -177,31 +184,49 @@ const expectedSkus = [
     stored["pillow_character:pillowSize"] = size;
     await context.moneyBuy(pillow, { character, size });
     assert.equal(sheet.at(-1).sku, sku, sku);
+    assert.equal(sheet.at(-1).catalogCents, amounts[sku], "local catalog price for " + sku);
     assert.equal(sheet.at(-1).size, undefined, "size is encoded in the pillow SKU");
-    assert.equal("amount" in sheet.at(-1), false, "client must not send a price");
+    assert.equal("amount" in sheet.at(-1), false, "client must not set a charge amount");
   }
   delete stored["pillow_character:pillowSize"];
   await context.moneyBuy(pillow, { character: "Lunis" });
+  assert.equal(sheet.length, expectedSkus.length + 1);
   assert.equal(sheet.at(-1).sku, "pillow_lunis_16", "16 inch is the default size");
+  assert.equal(sheet.at(-1).catalogCents, amounts.pillow_lunis_16);
 
   const plush = { id: "plushie_star", category: "plushies", priceUSD: 60 };
   const before = sheet.length;
+  await context.moneyBuy(pillow, { character: "Unknown" });
+  assert.equal(sheet.length, before, "unknown characters must not open checkout");
+  assert.equal(notices.at(-1)[0], "Choose a character");
+  await context.moneyBuy(pillow, { character: "Nova", size: "22 inch", stillSelected: () => false });
+  assert.equal(sheet.length, before, "a stale pillow selection must not open checkout");
   await context.moneyBuy(plush);
   assert.equal(sheet.length, before, "plushies are not purchasable");
-  assert.equal(notices.at(-1)[0], "Coming Soon!!");
+  assert.equal(notices.at(-1)[0], "Coming soon");
 
-  const photos = [
+  if (process.argv.includes("--logic-only")) {
+    console.log("PASS: pillow sizes, SKUs, prices, gallery controls and checkout guards");
+    console.warn("SKIP: --logic-only excludes the four pillow PNG payload checks");
+    return;
+  }
+
+  const photoFiles = [
     "pillow_nova_product.png",
     "pillow_lunis_product.png",
     "pillow_nova_bedroom.png",
     "pillow_lunis_bedroom.png",
-  ].map((file) => {
-    const bytes = fs.readFileSync(path.join(root, "app/assets/shop", file));
+  ].map(file => path.join(root, "app/assets/shop", file));
+  const missing = photoFiles.filter(file => !fs.existsSync(file));
+  assert.equal(missing.length, 0, "Missing pillow artwork: " + missing.map(file => path.basename(file)).join(", "));
+  const photos = photoFiles.map((file) => {
+    const bytes = fs.readFileSync(file);
     assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", file);
     assert.ok(!bytes.subarray(0, 80).toString("utf8").includes("git-lfs"), file + " is still a Git LFS pointer");
     return bytes;
   });
   assert.equal(photos[0].equals(photos[1]), false, "Nova and Lunis product shots must differ");
+  assert.equal(photos[2].equals(photos[3]), false, "Nova and Lunis bedroom shots must differ");
   assert.equal(photos[0].equals(photos[2]), false, "Nova product and bedroom shots must differ");
   assert.equal(photos[1].equals(photos[3]), false, "Lunis product and bedroom shots must differ");
 

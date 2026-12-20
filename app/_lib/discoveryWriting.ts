@@ -1,85 +1,100 @@
 export type WritingLesson = {
+  id?: string;
+  interest?: string;
   title: string;
   activity: string;
   insight: string;
+  hook?: string;
 };
 
-export type WritingNotes = {
-  praise: string;
-  suggestion: string;
+export type WritingNotes = { praise: string; suggestion: string };
+
+function shadowFeedback(text: string): WritingNotes {
+  const answer = text.toLowerCase().replace(/[’]/g, "'").replace(/[.!]+$/, "").trim();
+  const unsure = /not sure|unsure|don't know|do not know|no idea|can't tell|\?/.test(answer);
+  const larger = /\b(bigger|larger|taller|longer|grow(?:s|ing)?|increase(?:s)?|expand(?:s)?)\b/.test(answer);
+  const smaller = /\b(smaller|shorter|shrink(?:s|ing)?|decrease(?:s)?|tinier)\b/.test(answer);
+  const same = /\b(same|unchanged|no change|won't change|doesn't change)\b/.test(answer);
+  const clarify = {
+    praise: "Let’s focus on the shadow. Keep the lamp and wall still.",
+    suggestion: "When the bunny moves toward the lamp, do the rays reach farther apart on the wall or closer together? You can try it before deciding.",
+  };
+  // Reflect a prediction, never award correctness from a word match. Avoid
+  // interpreting negated, reversed, mixed or unrelated statements as predictions.
+  if (unsure || !answer) return {
+    praise: "It’s fine to try the experiment first.",
+    suggestion: "Move toward the lamp one tap at a time. Watch the gap between the tips of the shadow’s ears and the bottom of its feet.",
+  };
+  if (Number(larger) + Number(smaller) + Number(same) !== 1 ||
+      /\b(away|farther|further|towards? (?:the )?wall|closer to (?:the )?wall)\b/.test(answer) ||
+      (!same && /\b(not|never|isn't|won't|doesn't|don't|can't|no)\b/.test(answer)) ||
+      !(/\bshadow(?:'s size)? (?:will |would |should |might |gets? |becomes? |is |grows?|shrinks?|stays? )/.test(answer)
+        || /\b(?:bigger|smaller|larger|shorter|taller) shadow\b/.test(answer)
+        || /^(?:i think )?(?:(?:it|it'll|it will|it gets|it'll get|it will get|it should get) )?(?:much |a little )?(?:bigger|larger|smaller|shorter|grow|shrink|stay the same|same|no change|unchanged)$/.test(answer))) {
+    return clarify;
+  }
+  if (same) return {
+    praise: "You’re predicting a steady shadow size.",
+    suggestion: "Watch the height reading as you move the bunny. Does the shadow stay the same height even though the cutout does?",
+  };
+  if (smaller) return {
+    praise: "You’re predicting that the shadow will shrink.",
+    suggestion: "Move the bunny toward the lamp, then toward the wall. In which direction do the rays meet closer together on the wall?",
+  };
+  return {
+    praise: "You’re predicting that the shadow will grow.",
+    suggestion: "Test that by moving the bunny toward the lamp. Can you get the shadow to twice the bunny’s height?",
+  };
+}
+
+const writingPrompts: Record<string, string> = {
+  "writing-dialogue": "What gesture could show the feeling that the speaker leaves out?",
+  "writing-character": "What would change if the second character acted for the opposite reason?",
+  "writing-tension": "What does your character stand to lose when time runs out?",
+  "writing-symbol": "Which detail would give the same object a different meaning?",
+  "writing-pacing": "Read it aloud. Which pause changes when you shorten a sentence?",
+  "writing-setting": "What would the same conversation sound like in a quieter place?",
+  "writing-revision": "Which detail would you miss most if you cut it?",
+  "writing-pov": "What could the other person know that this narrator misses?",
+  "writing-payoff": "Which early detail makes the ending feel earned?",
 };
 
-function words(value: string): string[] {
-  return value.toLowerCase().match(/[a-z][a-z'-]{3,}/g) ?? [];
-}
+const prompts: Record<string, string> = {
+  "art-depth": "Switch between None and Strong. Which ridge loses the most contrast?",
+  "art-color": "What happens to the gray centers when you swap their backgrounds?",
+  "film-light": "Which side of the face is in shadow when you move the key light to your right?",
+  "music-mood": "Which note changes when you switch from C major to C minor?",
+  "space-gravity": "What stays the same on each jump, and what changes with gravity?",
+  "math-scale": "How many copies of the first square fit in the doubled square?",
+  "math-chance": "How many independent coin flips does each sequence take?",
+  "science-ice": "What would happen to the water at the surface if the ice sank?",
+};
 
-function sentences(value: string): string[] {
-  return value
-    .split(/[\n.!?]+/)
-    .map((part) => part.trim())
-    .filter((part) => part.split(/\s+/).length >= 4);
-}
-
-function examples(value: string): string[] {
-  return sentences(value).filter((part) => !/^(the )?theme\b/i.test(part));
-}
-
-function wantsTwo(activity: string): boolean {
-  return /\b(two|2)\b/i.test(activity) && /\b(plot|story|version|sentence|perspective|payoff|example)s?\b/i.test(activity);
-}
-
-function themeWord(activity: string): string | undefined {
-  const match = activity.match(/\b(?:about|of|for)\s+([a-z][a-z'-]{3,})/i);
-  return match?.[1]?.toLowerCase();
-}
-
-/**
- * Local notes on a piece of writing. Checks the activity's own criteria
- * (a second example, a named theme, length, and lesson words) and returns
- * one encouragement plus one next step. It does not call a model.
- */
+/** Local reflections are prompts, not grades. No minimum length or online request. */
 export function writingFeedback(entry: string, lesson: WritingLesson): WritingNotes {
   const text = entry.replace(/\s+/g, " ").trim();
-  const count = text ? text.split(/\s+/).length : 0;
-  if (count < 8) {
-    return {
-      praise: "You started. That is the hard part.",
-      suggestion: "Write at least a couple of sentences so there is something to respond to.",
-    };
+  if (lesson.id === "science-shadow") return shadowFeedback(text);
+  if (!text) return { praise: "You can skip this part.", suggestion: lesson.activity };
+  const unsure = /\b(not sure|unsure|don['’]t know|do not know|no idea|can['’]t tell)\b/i.test(text);
+  const praise = unsure
+    ? "It’s fine to compare the examples before deciding."
+    : lesson.interest === "writing"
+      ? "Read your draft aloud once."
+      : "Try checking your idea against the activity.";
+  if (lesson.id === "writing-theme" || (!lesson.id && lesson.activity === "Invent two different plots about patience.")) {
+    const pieces = entry.split(/[\n.!?]+/).map(part => part.trim())
+      .filter(part => part && !/^(?:the )?theme\b|^both\b/i.test(part));
+    const theme = /\bpatience\b/i.test(text) ? "You named patience as the theme. " : "";
+    return pieces.length >= 2
+      ? { praise: theme + "Compare your two separate examples.", suggestion: "Which choice in each plot shows patience?" }
+      : { praise: theme || praise, suggestion: "What second plot could show patience in a different way?" };
   }
-
-  const pieces = examples(text);
-  const lower = text.toLowerCase();
-  const theme = themeWord(lesson.activity);
-  const namedTheme = !!theme && lower.includes(theme);
-  const twoAsked = wantsTwo(lesson.activity);
-  const hasTwo = pieces.length >= 2;
-  const lessonWords = [...new Set(words(`${lesson.insight} ${lesson.activity}`))]
-    .filter((word) => !["this", "that", "with", "from", "your", "what", "when", "they", "them", "into", "about", "through"].includes(word));
-  const used = lessonWords.filter((word) => lower.includes(word)).slice(0, 3);
-
-  const praises: string[] = [];
-  if (namedTheme && theme) praises.push(`You named the theme “${theme}.”`);
-  if (twoAsked && hasTwo) praises.push("You gave two separate examples, which is what this activity asks for.");
-  else if (!twoAsked && pieces.length >= 1) praises.push("You explained the idea in your own words.");
-  if (used.length) praises.push(`You used lesson language (${used.join(", ")}).`);
-  if (count >= 25 && praises.length < 2) praises.push("You wrote enough to see how you are thinking.");
-  if (!praises.length) praises.push("You wrote something of your own, and that is worth keeping.");
-
-  let suggestion: string;
-  if (twoAsked && !hasTwo) {
-    suggestion = theme
-      ? `Add a second plot that also shows ${theme}, different from the one you already wrote.`
-      : "Add a second example so the two can be compared.";
-  } else if (theme && !namedTheme) {
-    suggestion = `Name the theme “${theme}” in the writing so a reader can see it.`;
-  } else if (count < 20) {
-    suggestion = "Add one more sentence about what changes for the people in the story.";
-  } else if (used.length === 0) {
-    suggestion = "Borrow one word from the lesson and show what it looks like in your example.";
-  } else {
-    suggestion = "Read it once aloud and cut any sentence that does not change the idea.";
-  }
-
-  return { praise: praises.slice(0, 2).join(" "), suggestion };
+  if (lesson.interest === "writing") return {
+    praise, suggestion: writingPrompts[lesson.id ?? ""] ?? lesson.activity,
+  };
+  return {
+    praise,
+    suggestion: prompts[lesson.id ?? ""] ??
+      ((lesson.hook ?? lesson.insight) + " Which part of the example helps explain that?"),
+  };
 }

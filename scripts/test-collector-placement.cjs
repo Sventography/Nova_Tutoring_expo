@@ -14,7 +14,10 @@ function load(name) {
   const js = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020},
   }).outputText;
-  vm.runInNewContext(js, {exports, require: name => load(name.replace(/^\.\//, ''))}, {filename});
+  vm.runInNewContext(js, {exports, process: {env: {}}, require(name) {
+    if (!name.startsWith('.')) throw Error('Unexpected helper import: ' + name);
+    return load(path.resolve(path.dirname(filename), name));
+  }}, {filename});
   modules.set(filename, exports);
   return exports;
 }

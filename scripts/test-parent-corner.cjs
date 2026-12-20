@@ -88,7 +88,8 @@ const remoteNewer = { ...record, updatedAt: '2026-12-08T19:00:00.000Z', pinHash:
 assert.equal(pin.reconcilePin(record, { status: 'present', record: remoteNewer }).record.pinHash, remoteNewer.pinHash);
 assert.equal(pin.reconcilePin(record, { status: 'present', record: remoteNewer }).record.synced, true);
 const localNewer = { ...record, updatedAt: '2026-12-08T20:00:00.000Z' };
-assert.equal(pin.reconcilePin(localNewer, { status: 'present', record }).upload, true);
+assert.equal(pin.reconcilePin(localNewer, { status: 'present', record }).upload, false);
+assert.equal(pin.reconcilePin(localNewer, { status: 'present', record }).record.pinHash, record.pinHash);
 
 const dirty = activity.sanitizePracticeEvent({
   kind: 'ask',
@@ -191,6 +192,10 @@ require.extensions['.ts'] = function (mod, filename) {
 const { cleanDeletedAccount } = require('../features/account/deletedAccountData.ts');
 const ownerKeys = activity.parentCornerStorageKeys(owner);
 const peerKeys = activity.parentCornerStorageKeys(peer);
+for (const [id, keys] of [[owner,ownerKeys],[peer,peerKeys]]) {
+  keys.push(`@nova/riddle-count/${id}/2026-12-16`, `@nova/companion.place.v1/${id}//ask`,
+    `@nova/discover/journey.v1/account/${id}/lesson/music-mood`, `@nova/discover/journey.v1/account/${id}/tour.v1`);
+}
 for (const key of [...ownerKeys, ...peerKeys]) disk.set(key, 'fixture');
 disk.set(ownerKeys[0], JSON.stringify(record));
 

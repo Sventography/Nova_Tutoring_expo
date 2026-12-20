@@ -13,6 +13,7 @@ replay cannot create a second Printful order.
 from __future__ import annotations
 
 import hashlib
+import json
 import hmac
 import os
 import re
@@ -22,6 +23,7 @@ from uuid import UUID
 
 import requests
 
+import merch_variants
 
 PRINTFUL_API_BASE = "https://api.printful.com"
 _ATTEMPTS = 3
@@ -322,6 +324,40 @@ def split_design_files(raw: Any) -> tuple[list[dict], int | None]:
     return files[:8], template_id
 
 
+def mapping_fingerprint(variant: dict) -> str:
+    """Fail closed on partial artwork, and bind the exact files to a new order."""
+    blank = variant.get("printful_variant_id")
+    files = variant.get("printful_files")
+    if type(blank) is not int or blank <= 0:
+        raise ValueError("invalid_blank")
+    if not isinstance(files, list) or not 1 <= len(files) <= 8:
+        raise ValueError("missing_print_files")
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise ValueError("invalid_print_file")
+        references = set(entry).intersection(("url", "id", "product_template_id"))
+        if len(references) != 1:
+            raise ValueError("ambiguous_print_file")
+        key = references.pop()
+        value = entry[key]
+        if key == "url":
+            if (not isinstance(value, str) or len(value) > 500 or not value.startswith("https://")
+                    or any(char.isspace() for char in value)
+                    or re.search(r"replace_with|placeholder", value, re.I)):
+                raise ValueError("invalid_print_url")
+            parsed = urlsplit(value)
+            host = (parsed.hostname or "").rstrip(".")
+            if (not host or parsed.username is not None or parsed.password is not None
+                    or not parsed.path.strip("/") or host.endswith(".invalid")
+                    or re.search(r"(?:^|[.])example[.](?:org|com|net)$", host)):
+                raise ValueError("invalid_print_url")
+        elif (type(value) not in (str, int) or not re.fullmatch(r"[1-9][0-9]*", str(value))
+              or (key == "product_template_id" and len(files) != 1)):
+            raise ValueError("invalid_print_reference")
+    data = [variant.get("sku"), variant.get("option"), blank, files]
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def build_line_item(order: dict, variant: dict) -> dict:
     try:
         variant_id = int(variant.get("printful_variant_id"))
@@ -557,6 +593,29 @@ def fulfill_paid_order(
 
     option = order_option(order)
     variant, reason = select_variant(variants, option)
+    selection = merch_variants.VARIANTS.get(order.get("sku"))
+    snapshot = as_mapping(order.get("metadata"))
+    if variant and snapshot.get("nova_fulfillment") == "printful":
+        try:
+            matches = (
+                variant.get("active") is True and variant.get("sku") == order.get("sku")
+                and variant.get("printful_variant_id") == snapshot.get("nova_printful_variant_id")
+                and mapping_fingerprint(variant) == snapshot.get("nova_print_sha256")
+            )
+        except ValueError:
+            matches = False
+        if not matches:
+            variant, reason = None, "changed_variant"
+    if variant and selection and selection.requires_mapping:
+        # An operator might replace the active mapping while the customer
+        # pays. Route mismatches to the owner instead of shipping a substitute.
+        frozen = as_mapping(order.get("metadata")).get("nova_printful_variant_id")
+        if (
+            variant.get("sku") != selection.sku
+            or type(frozen) is not int or frozen <= 0
+            or variant.get("printful_variant_id") != frozen
+        ):
+            variant, reason = None, "changed_variant"
     if variant is None:
         _mark_manual(
             order,

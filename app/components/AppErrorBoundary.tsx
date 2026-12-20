@@ -18,16 +18,13 @@ export default class AppErrorBoundary extends React.Component<React.PropsWithChi
 
   render() {
     if (!this.state.error) return this.props.children;
-    const detail = this.state.error instanceof Error && this.state.error.message
-      ? this.state.error.message
-      : "Something on this screen stopped working.";
     return (
       <View style={styles.wrap}>
         <Text accessibilityRole="header" style={styles.title}>Nova hit a problem</Text>
         <Text style={styles.body}>
-          This screen stopped instead of closing the app. Your account is still signed in.
+          This screen stopped working. You can try opening it again.
         </Text>
-        <Text style={styles.detail}>{detail}</Text>
+        <Text style={styles.detail}>If it happens again, hold Contact Us in Account to view device diagnostics.</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Try this screen again"

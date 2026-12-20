@@ -1,19 +1,39 @@
 # Pending review
 
-`20261213203000_merch_pillow_checkout_prices.sql` is not in `supabase/migrations`. A Supabase GitHub integration and `supabase db push` only apply files in that migrations directory, so this file stays here until someone reviews it.
+Nothing in this directory is a deployment instruction. Leave these files outside `supabase/migrations`. No checkout, order submission, automatic confirmation or catalog activation is authorized by the fixtures.
 
-Do not run it. Diff it against the live database first:
+## Physical merchandise
 
-- `nova_create_merch_checkout_order`
-- `nova_merch_quote_for_user`
-- `merch_catalog`
+`20261216110000_merch_catalog_reconciliation.sql` supersedes the older pillow proposal. The new transaction only deactivates the seven named legacy plushie SKUs, inserts missing Nova and Lunis pillows and adds the missing lantern keychain. All inserts are inactive. It preserves reviewed records on rerun and aborts on conflicting names, prices or policy. It does not replace either pricing function or create any Printful maps.
 
-The only historical copy of the checkout function is the staging-only script in commit `e0a83ba`, and that commit is not on `release/107`. If the live function has drifted, keep the live rewards, shipping, and grants. This file does not turn on `MERCH_CHECKOUT_ENABLED` or any Printful flag.
+The server converts the two legacy pillow aliases to their 16-inch SKUs before it calls `nova_create_merch_checkout_order`. The existing function can reserve orders for exact active catalog SKUs, retain the supplied server-side metadata and price a single unit through `nova_merch_quote_for_user`. No raw alias is required in `merch_catalog`. Before any staging work, compare those definitions, the schema, grants, triggers and intended reward policy against the target environment.
 
-## What to check before applying
+| Proposed item | Unit cents | Minimum cash cents | Initial state |
+| --- | ---: | ---: | --- |
+| Nova or Lunis pillow, 10 inch | 5500 | 4125 | Inactive |
+| Nova or Lunis pillow, 16 inch | 5900 | 4425 | Inactive |
+| Nova or Lunis pillow, 22 inch | 6900 | 5175 | Inactive |
+| Glowing Nova Lantern Keychain | 3999 | 3000 | Inactive, manual inventory unconfirmed |
 
-**Plushie row deactivation (lines 72-76).** The update sets `active = false` on every `plushie_%` SKU and every `merch_catalog` row whose category is `plushies`. That changes live catalog rows. It is not limited to rows this file inserts. Confirm those rows are the coming-soon plushies and that no other product uses that category.
+The minimum cash amount is 75% rounded up to a whole cent. The current policy uses two reward points per cent and a 2500 basis point cap on merchandise discounts. Shipping and tax remain separate.
 
-**Lowercase SKU matching (lines 109 and 144).** Line 109 lowercases the incoming SKU and removes whitespace. Line 144 looks up `merch_catalog.sku` with that lowercase value. A mixed-case live SKU will not match, and checkout will reject an item the shop already sells. Compare the live `sku` values before applying.
+The [variant review guide](MERCH_VARIANTS.md) describes the separate inactive color and design proposal and the disposable SQL test. Its mapping table prerequisite remains necessary for printed items. All five manual choices, including the original keychain and the lantern, require a separate stock and packing review and explicit JSON boolean `metadata.nova_manual_ready` on the exact active catalog row. Manual items never borrow a Printful map.
 
-**75% minimum cash, copied from staging.** `min_cash_cents` is 4125, 4425, and 5175, which is 75% of 5500, 5900, and 6900. That ratio comes from the staging script's 2500 basis-point reward cap. It was not measured from the live `merch_catalog` rows. If the live `min_cash_cents` or `max_reward_discount_bps` differs, keep the live figures.
+## Offline readiness check
+
+Run these from the repository root with server dependencies installed. The first command checks the two inactive worksheets against an empty catalog. A nonzero exit is expected. The second accepts two local JSON arrays of catalog and mapping rows. Supply only merchandise data and keep those exports out of version control.
+
+```sh
+python3 -B server/merch_readiness.py
+python3 -B server/merch_readiness.py --catalog-json catalog.json --mappings-json mappings.json --details
+PYTHONPATH=server python3 -B -m unittest discover -s server/tests -p 'test_merch*.py'
+PYTHONPATH=server python3 -B -m unittest discover -s server/tests -p 'test_printful*.py'
+```
+
+Use the catalog columns `sku, title, category, active, currency, unit_price_cents, requires_size, reward_eligible, reward_points_per_cent, max_reward_discount_bps, min_cash_cents, metadata` and mapping columns `sku, option, active, printful_variant_id, printful_files`. A check returns 1 for any blocked selection, active plushie or separate pillow alias row. It reports local row consistency only. It cannot verify supplier stock, print rights, file contents, delivery, payment settings, callback configuration, service permissions or owner approval.
+
+Printed orders require an exact active mapping, valid file references, fulfillment enabled and configured API and webhook credentials. A reference blank ID in a worksheet can reject a mismatch. The worksheet can never enable an item. The API compares the stored quote against the selection before opening Stripe and fingerprints the selected blank and file references. A change during payment routes a paid order to review. File references must point at immutable approved content because unchanged URLs cannot reveal a changed file.
+
+## Superseded reference
+
+Do not apply `20261213203000_merch_pillow_checkout_prices.sql`. Its staging RPC survives only as an isolated test fixture. That proposal would enable pillows, overwrite existing terms, alter security behavior and deactivate an entire category or SKU pattern (lines 72-76). Its lowercasing and lookups (lines 109 and 144) also differ from exact database matching. The current server handles normalization without changing the live RPCs.

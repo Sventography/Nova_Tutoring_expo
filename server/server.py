@@ -2522,17 +2522,6 @@ def _release_reserved_ask(quota_is_guest, request_id, error_code):
     )
 
 
-# OpenAI-style keys (sk-* and sk-proj-*), Bearer tokens, and long
-# base64 / base64url blobs. Ordinary words and the audio marker stay.
-_PROVIDER_SECRET = re.compile(
-  r"sk-(?:proj-)?[A-Za-z0-9*._~+/=-]{8,}"
-  r"|\bBearer\s+[A-Za-z0-9*._~+/=-]{8,}"
-  r"|\b[A-Za-z0-9+/]{40,}={0,2}(?!\w)"
-  r"|\b[A-Za-z0-9_-]{48,}(?!\w)",
-  re.IGNORECASE,
-)
-
-
 def _child_safety_body(answer, *, voice_turn):
   body = {
     "ok": True,
@@ -2681,13 +2670,16 @@ def _enforce_child_safe_reply(
 
 
 def _provider_error_message(error):
-  # The type alone hid the client-side file rejection. Keep the message,
-  # and keep audio bytes and credentials out of the log line.
-  raw = getattr(error, "message", None)
-  text = raw if isinstance(raw, str) and raw.strip() else str(error)
-  text = "".join(ch if ch.isprintable() else " " for ch in text)
-  text = _PROVIDER_SECRET.sub("[redacted]", text)
-  return " ".join(text.split())[:300]
+  # Only return fixed diagnostic labels. Even after token redaction arbitrary
+  # provider text may contain a student's words, a file path or raw audio.
+  message = getattr(error, "message", None)
+  if not isinstance(message, str):
+    message = str(error)
+  if message.startswith("Expected entry at `file`"):
+    return "Expected entry at `file` did not match the upload format. [redacted]"
+  if message.startswith("Transcription rejected the upload"):
+    return "Transcription rejected the upload. [redacted]"
+  return "Provider error. [redacted]"
 
 
 def _ask_logic():
@@ -3504,18 +3496,11 @@ def _ask_logic():
       "status_code",
       None,
     )
-    error_code = getattr(
-      error,
-      "code",
-      None,
-    )
-
     print(
       "[server] OpenAI error:",
       {
         "type": error_type,
-        "status": status_code,
-        "code": error_code,
+        "status": status_code if isinstance(status_code, int) else None,
         "message": _provider_error_message(error),
       },
     )
@@ -3526,11 +3511,7 @@ def _ask_logic():
           "supabase_url": SUPABASE_URL,
           "service_role_key": SUPABASE_SERVICE_ROLE_KEY,
           "request_id": quota_request_id,
-          "error_code": (
-            str(error_code)
-            if error_code
-            else error_type
-          ),
+          "error_code": error_type,
         }
 
         if quota_is_guest:
@@ -3624,6 +3605,8 @@ def discovery_feedback():
     isinstance(body.get("care_score_seen"), bool) or not isinstance(body.get("care_score_seen"), (int, float))
   ):
     return jsonify(ok=False, error="Discovery feedback accepts text only."), 400
+  if not draft.strip():
+    return jsonify(ok=False, error="Add a response or continue the lesson."), 400
   draft = draft[:4000]
   activity = activity[:2000]
   lesson_id = lesson_id[:80]
@@ -3659,16 +3642,15 @@ def discovery_feedback():
     ), 429
 
   request_id = reservation.get("request_id")
-  goal = activity.strip() or "the lesson the learner is working on"
-  system = (
-    ASK_PERSONALITY_SYSTEM_PROMPTS["encouraging"]
-    + "\n\n"
-    + DISCOVERY_FEEDBACK_RULE
-    + f"\n\nLesson goal: {goal}"
-  )
+  system = ASK_PERSONALITY_SYSTEM_PROMPTS["encouraging"] + "\n\n" + DISCOVERY_FEEDBACK_RULE
+  if lesson_id == "science-shadow":
+    system += (
+      "\nWith a fixed point light and wall, the shadow grows when the object "
+      "moves toward the light and shrinks when it moves toward the wall."
+    )
   messages = [
     {"role": "system", "content": system},
-    {"role": "user", "content": draft},
+    {"role": "user", "content": json.dumps({"activity": activity, "answer": draft}, ensure_ascii=False)},
   ]
 
   def complete(prompt):
@@ -3699,7 +3681,10 @@ def discovery_feedback():
 
   notes = None
   if not answer:
-    notes = writing_feedback(draft, activity)
+    if request_id:
+      _release_reserved_ask(False, request_id, "discovery_local_fallback")
+      request_id = None
+    notes = writing_feedback(draft, activity, lesson_id=lesson_id)
     answer = f"{notes['praise']} {notes['suggestion']}"
   feedback = answer
 
@@ -3769,6 +3754,7 @@ def ask_voice():
 def ask_transcribe():
   # Words only. A failed transcription must not reserve or charge a question.
   # The following typed /api/ask is the single charge for this voice turn.
+  request_clock = RequestClock()
   user_id, failure = ask_privacy.permitted_account()
   if failure:
     return failure
@@ -3780,25 +3766,45 @@ def ask_transcribe():
     body, status = voice_failure
     return jsonify(body), status
 
-  try:
-    if user_id:
-      _require_current_ai_permission(user_id)
-    question, _transcription_cost = transcribe_question_audio(openai_client, voice_audio)
-  except _AiPermissionChanged:
+  # Check the revision again after reading the upload. A failed consent
+  # lookup is distinct from a withdrawn grant and must also block the call.
+  confirmed, failure = ask_privacy.permitted_account()
+  if failure:
+    return failure
+  if not user_id or confirmed != user_id:
     return ask_privacy.denied(403, "AI_CONSENT_REQUIRED")
-  except Exception as error:
-    print(
-      "[ask] transcription failed:",
-      {
-        "type": type(error).__name__,
-        "message": _provider_error_message(error),
-      },
+
+  # Reserve time for the safety check and response. The old 30s per attempt
+  # plus SDK retries could outlive the worker even before screening began.
+  safety = SafetyClock()
+  timeout = min(12.0, request_clock.remaining() - safety.remaining() - 2.0)
+  if timeout < 1.0:
+    return jsonify(ok=False, code="VOICE_TRANSCRIPT_TIMEOUT", error="Please try again."), 503
+  try:
+    question, _transcription_cost = transcribe_question_audio(
+      no_retry(openai_client), voice_audio, timeout=timeout,
     )
+  except Exception as error:
+    status = getattr(error, "status_code", None)
+    if not isinstance(status, int):
+      status = None
+    code = "VOICE_TRANSCRIPT_FAILED"
+    response_status = 503
+    if status in (413, 415):
+      response_status = status
+      code = "VOICE_RECORDING_INVALID"
+    elif status == 429:
+      code = "VOICE_TRANSCRIPT_BUSY"
+    elif status in (408, 504) or isinstance(error, TimeoutError) or type(error).__name__ == "APITimeoutError":
+      code = "VOICE_TRANSCRIPT_TIMEOUT"
+    # No exception message, audio bytes, transcript or user identifiers.
+    print("[ask] transcription failed:", {
+      "type": type(error).__name__, "status": status, "code": code,
+      "message": _provider_error_message(error),
+    }, flush=True)
     return jsonify(
-      ok=False,
-      code="VOICE_TRANSCRIPT_FAILED",
-      error="We couldn't transcribe that recording.",
-    ), 503
+      ok=False, code=code, error="We couldn't transcribe that recording.",
+    ), response_status
 
   question = str(question or "").strip()
   if len(question) > 12_000:
@@ -3809,7 +3815,7 @@ def ask_transcribe():
       code="VOICE_TRANSCRIPT_FAILED",
       error="We couldn't hear a question. Try again, or type it.",
     ), 400
-  verdict = screen_question(openai_client, question, SafetyClock())
+  verdict = screen_question(openai_client, question, safety)
   blocked = _question_block(verdict)
   if blocked is not None:
     outcome, answer, _error_code = blocked

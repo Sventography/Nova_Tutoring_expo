@@ -1,7 +1,9 @@
 // app/hooks/useServerBrainteaserEconomy.ts
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 import { supabase } from "../lib/supabase";
+import { canonicalRiddleAnswer } from "../../features/learning/riddles";
+import { readRewardBalance } from "../../features/learning/readRewardBalance";
 import { useCoins } from "../context/CoinsContext";
 import { useUser } from "../context/UserContext";
 
@@ -63,6 +65,7 @@ export type ServerBrainteaserAward = ServerBrainteaserStatus & {
   perfectBonusBaseCoins: number;
   perfectBonusCoins: number;
   totalCoinsAwarded: number;
+  balance: number | null;
   pairCompleted: boolean;
   perfectPair: boolean;
   hasAstralNova: boolean;
@@ -116,7 +119,13 @@ async function wait(ms: number): Promise<void> {
 }
 
 export function useServerBrainteaserEconomy() {
-  const { supabaseUserId } = useUser() as any;
+  const { supabaseUserId, session } = useUser();
+  const token = session?.user?.id === supabaseUserId ? session?.access_token : null;
+  const current = useRef(token);
+  useLayoutEffect(() => {
+    current.current = token;
+    return () => { current.current = null; };
+  }, [token]);
   const { refreshCoins } = useCoins();
 
   const serverBacked =
@@ -130,7 +139,9 @@ export function useServerBrainteaserEconomy() {
       let lastError: unknown = null;
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (!token || current.current !== token) throw Error("Riddle session changed.");
         const { data, error } = await fn();
+        if (current.current !== token) throw Error("Riddle session changed.");
         if (!error) return data;
 
         lastError = error;
@@ -143,7 +154,7 @@ export function useServerBrainteaserEconomy() {
       );
       throw lastError;
     },
-    []
+    [token]
   );
 
   const loadStatus = useCallback(
@@ -155,7 +166,7 @@ export function useServerBrainteaserEconomy() {
       }
 
       const data = await rpcWithRetry(
-        () => supabase.rpc("nova_brainteaser_status"),
+        () => supabase.rpc("nova_brainteaser_status").setHeader("Authorization", "Bearer " + token),
         "status"
       );
 
@@ -173,7 +184,7 @@ export function useServerBrainteaserEconomy() {
 
       return status;
     },
-    [rpcWithRetry, serverBacked]
+    [rpcWithRetry, serverBacked, token]
   );
 
   const submitAnswer = useCallback(
@@ -188,6 +199,7 @@ export function useServerBrainteaserEconomy() {
         );
       }
 
+      const before = await readRewardBalance(supabaseUserId);
       const slot = Math.max(
         0,
         Math.min(1, Math.trunc(Number(input.slot) || 0))
@@ -198,8 +210,8 @@ export function useServerBrainteaserEconomy() {
           supabase.rpc("nova_submit_brainteaser_answer", {
             p_slot: slot,
             p_question: String(input.question || ""),
-            p_answer: String(input.answer || ""),
-          }),
+            p_answer: canonicalRiddleAnswer(input.question, input.answer),
+          }).setHeader("Authorization", "Bearer " + token),
         `submit slot ${slot}`
       );
 
@@ -211,11 +223,23 @@ export function useServerBrainteaserEconomy() {
       }
 
       const status = normalizeStatus(row);
+      if (!status.question0 || !status.question1 ||
+          !(slot === 0 ? status.slot0Answered : status.slot1Answered) ||
+          (slot === 0 ? status.question0 : status.question1) !== input.question) {
+        throw Error("Riddle pair changed.");
+      }
       const totalCoinsAwarded = safeInt(row.total_coins_awarded);
 
-      if (row.newly_submitted === true && totalCoinsAwarded > 0) {
-        await refreshCoins();
-      }
+      // An interrupted POST may return a duplicate on retry. Refresh the
+      // wallet even then, but never replay that receipt or invent a net amount.
+      let balance: number | null = null;
+      await refreshCoins({ onVerifiedBalance(after) {
+        if (before !== null && after === before + totalCoinsAwarded &&
+            Number(row.submitted_slot) === slot && row.submitted_slot != null &&
+            Number(row.answer_coins) === safeInt(row.answer_coins) &&
+            Number(row.perfect_bonus_coins ?? 0) === safeInt(row.perfect_bonus_coins) &&
+            Number(row.total_coins_awarded) === totalCoinsAwarded) balance = after;
+      } });
 
       return {
         ...status,
@@ -228,13 +252,14 @@ export function useServerBrainteaserEconomy() {
         perfectBonusBaseCoins: safeInt(row.perfect_bonus_base_coins),
         perfectBonusCoins: safeInt(row.perfect_bonus_coins),
         totalCoinsAwarded,
+        balance,
         pairCompleted: row.pair_completed === true,
         perfectPair: row.perfect_pair === true,
         hasAstralNova: row.has_astral_nova === true,
         hasAetherwyrm: row.has_aetherwyrm === true,
       };
     },
-    [refreshCoins, rpcWithRetry, serverBacked]
+    [refreshCoins, rpcWithRetry, serverBacked, supabaseUserId, token]
   );
 
   return {

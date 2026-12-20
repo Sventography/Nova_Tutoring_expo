@@ -15,14 +15,16 @@ import {
   ScrollView,
   Modal,
   ActivityIndicator,
+  AppState,
 } from "react-native";
-import { useRouter, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { discoveryForId } from "../_lib/discoveryModel";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import { useCoins } from "../context/CoinsContext";
 import { isLegacyArchiveQuestion, openLanternFieldNotes, resolveArchiveReply, type ArchiveReply } from "../_lib/archiveConversation";
-import { completeArchive, archiveReceiptText } from "../_lib/archiveReward";
+import { celebrateExtra } from "../../features/learning/coinCelebration";
+import { completeArchive, archiveReceiptText, type ArchiveReward } from "../_lib/archiveReward";
 import { CHAPTER_PROMPT } from "../_lib/archiveArtifacts";
 import { makeJournalNote } from "../_lib/journalModel";
 import { commitJournalNote } from "../_lib/journalStorage";
@@ -58,6 +60,7 @@ import { emitCompanionActivity, emitCompanionStudyContext } from "../_lib/compan
 import {
   beginRecording,
   discardRecording,
+  deleteRecordingFile,
   finishRecording,
   loadSpokenReplies,
   MAX_VOICE_MS,
@@ -71,6 +74,7 @@ import {
   planVoiceTurn,
   VOICE_RECORDING_STATUS,
   VOICE_RETRY_MESSAGE,
+  voiceFailure,
   VOICE_TRANSCRIBING_STATUS,
 } from "../_lib/voiceTurn";
 import { isOnline, subscribeConnectivity } from "../_lib/connectivity";
@@ -882,10 +886,23 @@ export type PersonalityKey =
   | "playful"
   | "storyteller";
 
+// A slow connection must not leave the microphone and composer locked forever.
+// Never retry an Ask request automatically, since it may already have been metered.
+async function askRequest(url: string, options: RequestInit, timeoutMs: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    return { res, responseText: await res.text() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function callTranscribeApi(
   accessToken: string,
   voice: VoiceClip
-): Promise<{ ok: boolean; transcript: string; code: string | null; safetyAnswer: string | null }> {
+): Promise<{ ok: boolean; status?: number; transcript: string; code: string | null; safetyAnswer: string | null }> {
   try {
     if (typeof accessToken !== "string" || !accessToken) {
       return { ok: false, transcript: "", code: null, safetyAnswer: null };
@@ -898,15 +915,14 @@ async function callTranscribeApi(
     } else {
       return { ok: false, transcript: "", code: null, safetyAnswer: null };
     }
-    const res = await fetch(`${BACKEND_BASE}/api/ask/transcribe`, {
+    const { res, responseText } = await askRequest(`${BACKEND_BASE}/api/ask/transcribe`, {
       method: "POST",
       headers: {
         Authorization: "Bearer " + accessToken,
         "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
       },
       body: form,
-    });
-    const responseText = await res.text();
+    }, 45000);
     let json: any = {};
     try {
       json = responseText ? JSON.parse(responseText) : {};
@@ -917,6 +933,7 @@ async function callTranscribeApi(
     const safetyAnswer = typeof json?.safety_answer === "string" ? json.safety_answer.trim() : "";
     return {
       ok: res.ok && json?.ok !== false && transcript.length > 0,
+      status: res.status,
       transcript,
       code: typeof json?.code === "string" ? json.code : null,
       safetyAnswer: safetyAnswer || null,
@@ -971,13 +988,12 @@ async function callAskApi(
       });
     }
 
-    const res = await fetch(url, {
+    const { res, responseText } = await askRequest(url, {
       method: "POST",
       headers,
       body: requestBody,
-    });
+    }, 75000);
 
-    const responseText = await res.text();
     let json: any = {};
 
     try {
@@ -988,7 +1004,7 @@ async function callAskApi(
       json = {};
     }
 
-    if (!res.ok || json.error) {
+    if (!res.ok || json?.ok === false || json?.error) {
       const rawError =
         json?.error?.message ??
         json?.error ??
@@ -1107,10 +1123,7 @@ async function callAskApi(
       },
     };
   } catch (e: any) {
-    console.warn(
-      "[Ask] request exception",
-      e
-    );
+    console.warn("[Ask] request exception", e?.name || "RequestError");
 
     return {
       ok: false,
@@ -1805,7 +1818,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const activeExperience = getPersonalityOption(activePersonality);
 
   const [messages, setMessages] = useState<Msg[]>([]);
-  const [transcriptLoaded, setTranscriptLoaded] = useState(false);
+  const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1835,6 +1848,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const submitRecordingRef = useRef<() => Promise<void>>(async () => {});
   const heldVoiceRef = useRef<VoiceClip | null>(null);
   const [transcribing, setTranscribing] = useState(false);
+  const [unansweredVoice, setUnansweredVoice] = useState<{ id: string; text: string } | null>(null);
+  const voiceStarting = useRef(false);
+  const voiceEpoch = useRef(0);
+  const screenActive = useRef(false);
+  const followVoice = useRef(false);
   const [voiceRetryReady, setVoiceRetryReady] = useState(false);
   const spokenRepliesRef = useRef(true);
   const archiveChallenge = useRef<string | null>(null);
@@ -1842,6 +1860,17 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const accountId = isAiGuest ? null : session?.user?.id ?? null;
   const accountToken = accountId ? session?.access_token ?? null : null;
   currentAccount.current = accountId;
+
+  const syncArchiveReward = useCallback((who: string, receipt: ArchiveReward) => {
+    if (currentAccount.current !== who) return;
+    if (receipt.status !== "awarded" && receipt.status !== "already_awarded") return;
+    void refreshCoins({ onVerifiedBalance(balance) {
+      if (currentAccount.current === who && receipt.status === "awarded" && receipt.coins) {
+        celebrateExtra(who, "archive", "first-twenty", receipt.coins, balance);
+      }
+    } });
+    void refreshArchiveOwnership();
+  }, [refreshCoins, refreshArchiveOwnership]);
   const appliedPersonalityRef = useRef<PersonalityKey | null>(null);
   const experienceGreetings = useMemo(
     () => Object.fromEntries(PERSONALITY_OPTIONS.map((option) => [option.key, option.greeting])),
@@ -1857,27 +1886,55 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     return subscribeConnectivity(setOnline);
   }, []);
 
-  useEffect(() => {
-    return () => {
+  // A tab switch need not unmount Ask. Cancel any pending microphone
+  // start and never submit an unfinished recording from a background tab.
+  useFocusEffect(useCallback(() => {
+    screenActive.current = true;
+    const leave = () => {
+      screenActive.current = false;
+      voiceEpoch.current++;
       if (recordTimer.current) clearTimeout(recordTimer.current);
+      recordTimer.current = null;
       void discardRecording(recordingRef.current);
       recordingRef.current = null;
+      setRecording(false);
       stopSpeaking();
+      setSpeaking(false);
     };
-  }, []);
+    const sub = AppState.addEventListener("change", state => {
+      if (state === "background") leave();
+      else if (state === "active") screenActive.current = true;
+    });
+    return () => { sub.remove(); leave(); };
+  }, [accountId]));
 
   const transcriptOwner = accountId ?? "guest";
+  const transcriptLoaded = loadedOwner === transcriptOwner;
   useEffect(() => {
     let live = true;
-    setTranscriptLoaded(false);
+    currentAccount.current = accountId;
+    setLoadedOwner(null);
+    setMessages([]);
+    setInput("");
+    setError(null);
+    setErrorCode(null);
+    heldVoiceRef.current = null;
+    setVoiceRetryReady(false);
+    setUnansweredVoice(null);
+    followVoice.current = false;
     appliedPersonalityRef.current = null;
     void loadAskTranscript(transcriptOwner).then(saved => {
       if (!live) return;
       setMessages(saved?.length ? saved as Msg[] : []);
-      setTranscriptLoaded(true);
-    }).catch(() => { if (live) setTranscriptLoaded(true); });
-    return () => { live = false; };
-  }, [transcriptOwner]);
+      setLoadedOwner(transcriptOwner);
+    }).catch(() => { if (live) setLoadedOwner(transcriptOwner); });
+    return () => {
+      live = false;
+      currentAccount.current = null;
+      void deleteRecordingFile(heldVoiceRef.current?.uri);
+      heldVoiceRef.current = null;
+    };
+  }, [accountId, transcriptOwner]);
 
   useEffect(() => {
     setMemoryTier(askMemoryTier || "free");
@@ -1889,7 +1946,15 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     // Committing the first personality (often the encouraging fallback, or a
     // cached experience) and then treating the real selection as a switch left
     // the previous greeting on screen.
-    if (!transcriptLoaded || purchasesReady === false) return;
+    if (!transcriptLoaded) return;
+    if (purchasesReady === false) {
+      // Ownership gates new paid intros. Already received chat turns still
+      // need to be visible and saved if a purchase refresh stalls.
+      if (messages.some(message => message.role === "user")) {
+        void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
+      }
+      return;
+    }
     const result = reconcileExperienceThread(
       messages,
       activePersonality,
@@ -1904,9 +1969,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
   }, [messages, transcriptLoaded, purchasesReady, activePersonality, transcriptOwner, experienceGreetings]);
 
-  const visibleMessages = (!transcriptLoaded || purchasesReady === false)
+  const visibleMessages = !transcriptLoaded
     ? []
-    : reconcileExperienceThread(
+    : purchasesReady === false
+      ? (messages.some(message => message.role === "user") ? messages : [])
+      : reconcileExperienceThread(
         messages,
         activePersonality,
         appliedPersonalityRef.current,
@@ -1932,7 +1999,8 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   }, []);
 
   useEffect(() => {
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    return () => clearTimeout(timer);
   }, [visibleMessages]);
 
   const visibleError = error;
@@ -1953,7 +2021,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       setError(apiRes.error || "Something went wrong.");
       setErrorCode(apiRes.data?.code ?? null);
       const heard = apiRes.data?.transcript?.trim();
-      if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId && !heard) {
+      if (existingMessageId?.startsWith("voice-")) {
+        setUnansweredVoice({ id: existingMessageId, text: fallbackText });
+        setError(apiRes.error || "Your words came through, but no answer arrived. You can edit the text before sending again.");
+      } else if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId && !heard) {
         setMessages(current => current.filter(message => message.id !== existingMessageId));
         setInput(current => current || fallbackText);
       } else if (!existingMessageId && heard && apiRes.data?.code !== "AI_MONTHLY_LIMIT_REACHED") {
@@ -1966,6 +2037,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     }
 
     if (!apiRes.data) return;
+    setUnansweredVoice(null);
     setErrorCode(null);
     const answer = assistantTurn.text;
     if (apiRes.data.memory_saved === false) {
@@ -1992,6 +2064,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       ];
     });
 
+    if (spokenRepliesRef.current && answer.trim()) {
+      if (screenActive.current && AppState.currentState !== "background") {
+        setSpeaking(true);
+        void speakAnswer(answer, () => setSpeaking(false)).catch(() => setSpeaking(false));
+      }
+    }
     if (apiRes.data.ask_memory_tier != null) setMemoryTier(apiRes.data.ask_memory_tier);
     if (apiRes.data.ask_memory_limit != null) setMemoryLimit(apiRes.data.ask_memory_limit);
 
@@ -2034,10 +2112,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       durationSeconds: Math.max(0, Math.round((Date.now() - startedAt) / 1000)),
     });
 
-    if (spokenRepliesRef.current && answer.trim()) {
-      setSpeaking(true);
-      speakAnswer(answer, () => setSpeaking(false));
-    }
+
   }, [
     accountId,
     activePersonality,
@@ -2112,7 +2187,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const send = useCallback(
     async () => {
       const trimmed = input.trim();
-      if (!trimmed || sendLock.current || eraseState === "working") return;
+      if (!trimmed || sendLock.current || voiceStarting.current || !transcriptLoaded || eraseState === "working") return;
+      setUnansweredVoice(null);
+      void deleteRecordingFile(heldVoiceRef.current?.uri);
+      heldVoiceRef.current = null;
+      setVoiceRetryReady(false);
 
       sendLock.current = true;
 
@@ -2157,9 +2236,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
             text: archiveReceiptText(receipt),
           }]);
           setInput("");
-          if (receipt.status === "awarded" || receipt.status === "already_awarded") {
-            void refreshCoins(); void refreshArchiveOwnership();
-          }
+          syncArchiveReward(accountId, receipt);
           return;
         }
         // A discovered lore question always resolves from the local story
@@ -2201,10 +2278,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 setMessages((m) => m.map((message) => message.id === answer.id
                   ? { ...message, archiveReceipt: { accountId, text: receiptText } }
                   : message));
-                if (receipt.status === "awarded" || receipt.status === "already_awarded") {
-                  void refreshCoins();
-                  void refreshArchiveOwnership();
-                }
+                syncArchiveReward(accountId, receipt);
               }
             } else {
               setMessages((m) => m.map((message) => message.id === answer.id
@@ -2245,14 +2319,14 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     },
     [
       input,
+      transcriptLoaded,
       eraseState,
       accountId,
       accountToken,
       archiveOwner,
       inArchiveEnding,
       lastMessage,
-      refreshCoins,
-      refreshArchiveOwnership,
+      syncArchiveReward,
       visibleMessages,
         onServerQuizAchievementsEligible,
       askAchievementsServerBacked,
@@ -2285,18 +2359,32 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   };
 
   const clearHeldVoice = () => {
+    void deleteRecordingFile(heldVoiceRef.current?.uri);
     heldVoiceRef.current = null;
     setVoiceRetryReady(false);
   };
 
   const sendVoiceClip = async (clip: VoiceClip) => {
-    if (sendLock.current) {
+    if (sendLock.current || voiceStarting.current || !transcriptLoaded || !screenActive.current) return;
+    voiceStarting.current = true;
+    const epoch = voiceEpoch.current;
+    heldVoiceRef.current = clip;
+    try {
+      const blocked = await blockLiveTutoring();
+      if (accountId !== currentAccount.current) return;
+      if (blocked || epoch !== voiceEpoch.current || heldVoiceRef.current !== clip) {
+        if (heldVoiceRef.current !== clip) return;
+        if (!blocked) setError("Recording paused. Tap Retry when you’re ready to send.");
+        holdVoiceClip(clip);
+        return;
+      }
+    } catch {
+      if (accountId !== currentAccount.current || heldVoiceRef.current !== clip) return;
       holdVoiceClip(clip);
+      setError("Couldn’t check permission. Your recording is still here.");
       return;
-    }
-    if (await blockLiveTutoring()) {
-      holdVoiceClip(clip);
-      return;
+    } finally {
+      voiceStarting.current = false;
     }
     if (aiLimitReached) {
       holdVoiceClip(clip);
@@ -2313,11 +2401,14 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     sendLock.current = true;
     setLoading(true);
     setTranscribing(true);
+    setUnansweredVoice(null);
     setVoiceRetryReady(false);
     setError(null);
     setErrorCode(null);
     stopSpeaking();
     setSpeaking(false);
+    let heard: { id: string; text: string } | null = null;
+    let answered = false;
     try {
       const askedAt = Date.now();
       const transcribed = await callTranscribeApi(accountToken, clip);
@@ -2326,14 +2417,17 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         ok: transcribed.ok,
         transcript: transcribed.transcript,
       });
-      if (plan.retry || !plan.transcript) {
-        holdVoiceClip(clip);
+      if (!transcribed.ok || plan.retry || !plan.transcript) {
+        const failure = voiceFailure(transcribed.status ?? 0, transcribed.code);
+        if (failure.retry) holdVoiceClip(clip);
+        else clearHeldVoice();
         setErrorCode("VOICE_TRANSCRIPT_FAILED");
-        setError(VOICE_RETRY_MESSAGE);
+        setError(failure.text);
         return;
       }
       clearHeldVoice();
       const userId = `voice-${askedAt}`;
+      followVoice.current = true;
       if (transcribed.safetyAnswer) {
         const safetyAnswer = transcribed.safetyAnswer;
         setMessages((current) => (
@@ -2354,13 +2448,22 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           : [...current, { id: userId, role: "user" as const, text: plan.transcript }]
       ));
       setTranscribing(false);
+      heard = { id: userId, text: plan.transcript };
       const apiRes = await callAskApi(plan.transcript, activePersonality, accountToken);
+      answered = !!assistantMessageFromAsk(apiRes);
       if (currentAccount.current !== accountId) return;
       await presentMeteredAsk(apiRes, plan.transcript, userId, askedAt);
     } catch {
-      holdVoiceClip(clip);
-      setErrorCode("VOICE_TRANSCRIPT_FAILED");
-      setError(VOICE_RETRY_MESSAGE);
+      if (currentAccount.current !== accountId || answered) return;
+      if (heard) {
+        setUnansweredVoice(heard);
+        setErrorCode(null);
+        setError("Your words came through, but no answer arrived. You can edit the text before sending again.");
+      } else {
+        holdVoiceClip(clip);
+        setErrorCode("VOICE_TRANSCRIPT_FAILED");
+        setError(VOICE_RETRY_MESSAGE);
+      }
     } finally {
       sendLock.current = false;
       setLoading(false);
@@ -2374,11 +2477,19 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     stopRecordingTimer();
     setRecording(false);
     if (!active) return;
+    const epoch = voiceEpoch.current;
+    voiceStarting.current = true;
     let clip: VoiceClip | null = null;
     try {
       clip = await finishRecording(active);
     } catch {
       clip = null;
+    } finally {
+      voiceStarting.current = false;
+    }
+    if (epoch !== voiceEpoch.current || currentAccount.current !== accountId || !screenActive.current) {
+      void deleteRecordingFile(clip?.uri);
+      return;
     }
     if (!clip) {
       setErrorCode(null);
@@ -2391,33 +2502,42 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   submitRecordingRef.current = submitRecording;
 
   const onMic = async () => {
-    if (loading || eraseState === "working") return;
+    if (loading || !transcriptLoaded || voiceStarting.current || eraseState === "working") return;
     if (recordingRef.current) {
       await submitRecording();
       return;
     }
-    if (await blockLiveTutoring()) return;
-    if (aiLimitReached) {
-      setError("You've reached the Nova AI question limit for this period.");
-      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
-      return;
-    }
-    if (!isOnline()) {
-      setError("You're offline. Voice questions are not sent until Nova reconnects.");
-      return;
-    }
-    const access = await requestMicrophoneAccess();
-    if (access !== "granted") {
-      setErrorCode("MIC_DENIED");
-      setError(access === "denied"
-        ? "Microphone access is off. You can still type your question."
-        : "Voice recording isn't available here. You can still type your question.");
-      return;
-    }
+    const epoch = voiceEpoch.current;
+    const stillHere = () => epoch === voiceEpoch.current && screenActive.current && currentAccount.current === accountId;
+    if (!stillHere() || sendLock.current) return;
+    voiceStarting.current = true;
     try {
+      if (await blockLiveTutoring() || !stillHere()) return;
+      if (aiLimitReached) {
+        setError("You've reached the Nova AI question limit for this period.");
+        setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+        return;
+      }
+      if (!isOnline()) {
+        setError("You're offline. Voice questions are not sent until Nova reconnects.");
+        return;
+      }
+      const access = await requestMicrophoneAccess();
+      if (!stillHere()) return;
+      if (access !== "granted") {
+        setErrorCode("MIC_DENIED");
+        setError(access === "denied"
+          ? "Microphone access is off. You can still type your question."
+          : "Voice recording isn't available here. You can still type your question.");
+        return;
+      }
       stopSpeaking();
       setSpeaking(false);
       const next = await beginRecording();
+      if (!stillHere()) {
+        await discardRecording(next);
+        return;
+      }
       recordingRef.current = next;
       clearHeldVoice();
       setRecording(true);
@@ -2427,10 +2547,13 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         void submitRecordingRef.current();
       }, MAX_VOICE_MS);
     } catch {
+      if (!stillHere()) return;
       recordingRef.current = null;
       setRecording(false);
       setErrorCode("MIC_DENIED");
       setError("Voice recording isn't available here. You can still type your question.");
+    } finally {
+      voiceStarting.current = false;
     }
   };
 
@@ -2981,7 +3104,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   ? "interactive"
                   : "on-drag"
               }
-              onScrollBeginDrag={Keyboard.dismiss}
+              onScrollBeginDrag={() => { followVoice.current = false; Keyboard.dismiss(); }}
+              onContentSizeChange={() => {
+                if (!followVoice.current) return;
+                listRef.current?.scrollToEnd({ animated: true });
+                if (lastMessage?.role === "assistant") followVoice.current = false;
+              }}
               ListFooterComponent={
                 recording || transcribing ? (
                   <View style={{ alignItems: "flex-end", paddingHorizontal: 12, marginVertical: 6 }}>
@@ -3064,7 +3192,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   accessibilityRole="button"
                   accessibilityLabel={recording ? "Stop and send voice question" : "Ask by voice"}
                   onPress={() => { void onMic(); }}
-                  disabled={loading || eraseState === "working"}
+                  disabled={loading || !transcriptLoaded || eraseState === "working"}
                   style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
                 >
                   <Ionicons
@@ -3091,7 +3219,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   accessibilityRole="button"
                   accessibilityLabel="Send message"
                   onPress={send}
-                  disabled={loading || !input.trim()}
+                  disabled={loading || !transcriptLoaded || !input.trim()}
                 >
                   <Ionicons
                     name="arrow-up-circle"
@@ -3116,7 +3244,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                     borderColor:
                       "rgba(248,113,113,0.58)",
                     backgroundColor:
-                      "rgba(127,29,29,0.18)",
+                      "#451D27",
                     paddingHorizontal: 11,
                     paddingVertical: 10,
                     flexDirection: "row",
@@ -3173,6 +3301,17 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                         <Text style={{ color: "#FDE68A", fontWeight: "800", textDecorationLine: "underline" }}>
                           See Nova AI plans in the Shop
                         </Text>
+                      </Pressable>
+                    ) : null}
+                    {unansweredVoice && !input.trim() ? (
+                      <Pressable accessibilityRole="button" disabled={loading}
+                        onPress={() => {
+                          setInput(unansweredVoice.text);
+                          setMessages(current => current.filter(m => m.id !== unansweredVoice.id));
+                          setUnansweredVoice(null); setError(null); setErrorCode(null);
+                        }}
+                        style={{ minHeight: 44, justifyContent: "center" }}>
+                        <Text style={{ color: "#FDE68A", fontWeight: "800" }}>Edit transcribed question</Text>
                       </Pressable>
                     ) : null}
                     {voiceRetryReady ? (
@@ -3269,7 +3408,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                     await clearAskMemory(accountToken, accountId);
                     await clearAskTranscript(accountId);
                     if (currentAccount.current !== accountId) return;
-                    setMessages([]); setEraseState("done");
+                    clearHeldVoice(); setUnansweredVoice(null); setMessages([]); setEraseState("done");
                   } catch { setEraseState("failed"); }
                 }}>
                   <Text style={{ color: tokens.accent, fontWeight: "800" }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>

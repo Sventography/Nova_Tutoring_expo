@@ -6,13 +6,19 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function loadProfileIdentity() {
-  const source = fs.readFileSync(path.join(process.env.NOVA_TEST_ROOT || path.resolve(__dirname, '..'), 'app/_lib/profileIdentity.ts'), 'utf8');
+function loadProfileHelper(root, relativePath) {
+  const source = fs.readFileSync(path.join(root, relativePath), 'utf8');
   const code = ts.transpileModule(source, {compilerOptions: {
     target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
   }}).outputText;
   const exported = {};
-  vm.runInNewContext(code, {exports: exported, URL, URLSearchParams, decodeURIComponent, encodeURIComponent, require});
+  vm.runInNewContext(code, {
+    exports: exported, URL, URLSearchParams, decodeURIComponent, encodeURIComponent, process: {env: {}},
+    require(name) {
+      assert.equal(name, '../../shared/username_filter_words.json');
+      return {default: require(path.join(root, 'shared/username_filter_words.json'))};
+    },
+  });
   return exported;
 }
 
@@ -120,7 +126,8 @@ async function main() {
       if (name === '../../features/storage/withStorageLock') return locks;
       if (name === '../_lib/guestWallet') return {GUEST_META_KEY: '@nova/coins:guest:v4:meta:v2'};
       if (name === '../lib/supabase') return {supabase: db};
-      if (name === '../_lib/profileIdentity') return loadProfileIdentity();
+      if (name === '../_lib/profileIdentity') return loadProfileHelper(root, 'app/_lib/profileIdentity.ts');
+      if (name === '../_lib/usernameFilter') return loadProfileHelper(root, 'app/_lib/usernameFilter.ts');
       if (['expo-constants', '../_lib/passwordRecovery', '../_lib/journalStorage', '../utils/argState'].includes(name)) return {};
       throw new Error('Unexpected import ' + name);
     },

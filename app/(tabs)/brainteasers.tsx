@@ -2,29 +2,34 @@
 import React, {
   useCallback,
   useEffect,
-  useMemo,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { brainteaserSolved, awardCoins } from "../utils/achievements-api";
+import { useCoins } from "../context/CoinsContext";
+import { celebrateRiddle } from "../../features/learning/coinCelebration";
+import { canonicalRiddleAnswer, guestRiddles, RIDDLE_PROGRESS, riddleCountKey, submitGuestRiddle } from "../../features/learning/riddles";
+import { brainteaserSolved } from "../utils/achievements-api";
 import {
   View,
   Text,
   TextInput,
   Pressable,
   StyleSheet,
-  Alert,
+  AppState,
+  DeviceEventEmitter,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
+import { useFocusEffect } from "expo-router";
+import { StudyStage } from "../../features/immersive/StudyStage";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTheme } from "../context/ThemeContext";
 import { useLegendaryCompanions } from "../hooks/useLegendaryCompanions";
 import { useIsland } from "../context/IslandContext";
 import { useAchievements } from "../context/AchievementsContext";
-import { useServerBrainteaserEconomy } from "../hooks/useServerBrainteaserEconomy";
+import { useServerBrainteaserEconomy, type ServerBrainteaserStatus } from "../hooks/useServerBrainteaserEconomy";
 import { useUser } from "../context/UserContext";
 import { contentCacheKey, readContent, ttlUntilLocalMidnight, writeContent } from "../_lib/deviceCache";
-import { isOnline, noteTransportFailure, noteTransportSuccess, subscribeConnectivity } from "../_lib/connectivity";
+import { noteTransportFailure, noteTransportSuccess, subscribeConnectivity } from "../_lib/connectivity";
 import { recordPractice } from "../../features/parentCorner/activityStore";
 import { emitCompanionActivity } from "../_lib/companionActivity";
 
@@ -130,46 +135,12 @@ function isFuzzyCorrect(user: string, real: string) {
   return false;
 }
 
-function useCoinsSafe(): { addCoins?: (n: number) => void } | null {
-  try {
-    return require("../context/CoinsContext").useCoins?.();
-  } catch {
-    return null;
-  }
-}
-function useToastSafe(): { show: (m: string) => void; success: (m: string) => void } {
-  try {
-    const t = require("../context/ToastContext").useToast?.();
-    return {
-      show: (m) => (t?.show ?? ((x: string) => Alert.alert("Notice", x)))(m),
-      success: (m) =>
-        (t?.success ?? t?.show ?? ((x: string) => Alert.alert("Success", x)))(m),
-    };
-  } catch {
-    return {
-      show: (m) => Alert.alert("Notice", m),
-      success: (m) => Alert.alert("Success", m),
-    };
-  }
-}
-
 function todayISO() {
   const d = new Date();
   const y = d.getFullYear(),
     m = String(d.getMonth() + 1).padStart(2, "0"),
     day = String(d.getDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
-}
-function todayKey(k: string) {
-  return `riddles:${todayISO()}:${k}`;
-}
-async function getCount() {
-  return parseInt((await AsyncStorage.getItem(todayKey("count"))) || "0", 10) || 0;
-}
-async function incrCount() {
-  const n = await getCount();
-  await AsyncStorage.setItem(todayKey("count"), String(n + 1));
-  return n + 1;
 }
 
 type Riddle = { q: string; a: string };
@@ -277,627 +248,283 @@ function todayPair() {
   return [R[i1], R[j]];
 }
 
+type PairStatus = Pick<ServerBrainteaserStatus, "dayKey" | "question0" | "question1" |
+  "answeredCount" | "slot0Answered" | "slot0Correct" | "slot1Answered" | "slot1Correct">;
+
+function statusResults(status: PairStatus) {
+  return [
+    ...(status.slot0Answered ? [status.slot0Correct] : []),
+    ...(status.slot1Answered ? [status.slot1Correct] : []),
+  ];
+}
+
 export default function BrainteasersTab() {
-  const coins = useCoinsSafe();
-  const toast = useToastSafe();
+  const { supabaseUserId } = useUser();
+  const [day, setDay] = useState(todayISO);
+  useFocusEffect(useCallback(() => {
+    const check = () => setDay(todayISO());
+    check();
+    const timer = setInterval(check, 30_000);
+    const foreground = AppState.addEventListener("change", state => { if (state === "active") check(); });
+    return () => { clearInterval(timer); foreground.remove(); };
+  }, []));
+  return <DailyPair key={`${supabaseUserId ?? "guest"}/${day}`} day={day} owner={supabaseUserId}
+    onNewDay={() => setDay(todayISO())} />;
+}
+
+function DailyPair({ day, owner, onNewDay }: {
+  day: string; owner: string | null; onNewDay: () => void;
+}) {
   const { tokens } = useTheme();
-  const {
-    calculateCoinReward,
-    hasAstralNova,
-    hasAetherwyrm,
-  } = useLegendaryCompanions();
-  const { addIslandXp } =
-    useIsland();
-  const riddleHeard = (label: string) => {
-    const notes = [
-      label,
-      hasAstralNova ? "Astral Nova boosted this riddle." : "",
-      hasAetherwyrm ? "Includes Aetherwyrm +20%." : "",
-    ].filter(Boolean);
-    emitCompanionActivity({ activity: "brainteasers", summary: notes.join(" "), award: true });
-  };
-  const achievements = useAchievements();
-  const onServerAchievementsEligible =
-    achievements.onServerQuizAchievementsEligible;
-
-  const serverBrainteaser =
-    useServerBrainteaserEconomy();
-  const { supabaseUserId, session } = useUser();
-  const [reconnects, setReconnects] = useState(0);
-  useEffect(() => subscribeConnectivity(next => { if (next) setReconnects(n => n + 1); }), []);
-  const practiceOwner = session?.user?.id ?? null;
-  const shownAt = useRef(Date.now());
-
-  const [pair, setPair] =
-    useState<Riddle[]>(() => todayPair());
-
-
-  const [idx, setIdx] = useState(0);
-  useEffect(() => { shownAt.current = Date.now(); }, [idx]);
-  const [answer, setAnswer] = useState("");
+  const { calculateCoinReward, hasAstralNova, hasAetherwyrm } = useLegendaryCompanions();
+  const { refreshCoins } = useCoins();
+  const { addIslandXp } = useIsland();
+  const { onServerQuizAchievementsEligible } = useAchievements();
+  const eligible = useRef(onServerQuizAchievementsEligible);
+  eligible.current = onServerQuizAchievementsEligible;
+  const { loadStatus, submitAnswer } = useServerBrainteaserEconomy();
+  const [pair, setPair] = useState<Riddle[]>(() => owner ? [] : todayPair());
   const [results, setResults] = useState<boolean[]>([]);
+  const [slot, setSlot] = useState(0);
+  const [answer, setAnswer] = useState("");
   const [banner, setBanner] = useState("");
-  const [locked, setLocked] = useState(false);
-  const [leftToday, setLeftToday] = useState<number | null>(null);
-  const [correctMap, setCorrectMap] = useState<{ [k: string]: boolean }>({});
-
-  const STORAGE_CORRECT = useMemo(() => todayKey("correct"), []);
-  const STORAGE_BONUS = useMemo(() => todayKey("bonus"), []);
-  const STORAGE_DONE = useMemo(() => todayKey("done"), []);
-
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [fullscreen, setFullscreen] = useState(true);
   const inputRef = useRef<TextInput | null>(null);
+  const shownAt = useRef(Date.now());
+  const current = useRef(true);
+  const submitting = useRef(false);
+  const draftQuestion = useRef("");
+  const done = results.length === 2;
+  const cur = pair[slot];
+  const [busy, setBusy] = useState(false);
+
+  useLayoutEffect(() => {
+    current.current = true;
+    return () => { current.current = false; };
+  }, []);
+  useFocusEffect(useCallback(() => { setFullscreen(true); }, []));
+  useEffect(() => { shownAt.current = Date.now(); }, [slot]);
+  useEffect(() => {
+    if (!retry) return;
+    return subscribeConnectivity(online => {
+      if (online && !submitting.current) setRevision(n => n + 1);
+    });
+  }, [retry]);
+
+  const progress = useCallback((count: number) => {
+    DeviceEventEmitter.emit(RIDDLE_PROGRESS, { owner, day, count });
+    void AsyncStorage.setItem(riddleCountKey(owner, day), String(count)).catch(() => {});
+  }, [owner, day]);
+
+  const accept = useCallback((status: PairStatus, verified: boolean) => {
+    const { dayKey, question0, question1, answeredCount, slot0Answered, slot0Correct, slot1Answered, slot1Correct } = status;
+    setPair([{ q: question0, a: "" }, { q: question1, a: "" }]);
+    setResults(statusResults(status));
+    setSlot(slot0Answered ? 1 : 0);
+    if (!verified || !owner) return;
+    const activeQuestion = slot0Answered ? question1 : question0;
+    if (answeredCount >= 2 || draftQuestion.current !== activeQuestion) setAnswer("");
+    progress(answeredCount);
+    // The cache is for display only, with no answers, awards or credentials.
+    void writeContent(contentCacheKey(owner, "riddle-pair", day), {
+      dayKey, question0, question1, answeredCount, slot0Answered, slot0Correct, slot1Answered, slot1Correct,
+    }, ttlUntilLocalMidnight()).catch(() => {});
+  }, [owner, day, progress]);
 
   useEffect(() => {
+    if (submitting.current) return;
     let cancelled = false;
-
+    setLoading(true);
+    setRetry(false);
     void (async () => {
-      if (serverBrainteaser.serverBacked) {
-        setLocked(true);
-        const owner = String(supabaseUserId || "");
-
-        try {
-          const localDone =
-            (await AsyncStorage.getItem(
-              STORAGE_DONE
-            )) === "1";
-
-          if (localDone) {
-            if (!cancelled) {
-              setLeftToday(0);
-              setBanner(
-                "You’ve done today’s 2 riddles. Come back tomorrow ✨"
-              );
-              setLocked(true);
-            }
-            return;
-          }
-
-          if (owner) {
-            const saved = await readContent<{
-              dayKey: string; question0: string; question1: string; answeredCount: number;
-              slot0Answered: boolean; slot0Correct: boolean; slot1Answered: boolean; slot1Correct: boolean;
-            }>(contentCacheKey(owner, "riddle-pair", todayISO()));
-            if (!cancelled && saved?.fresh && saved.value.question0 && saved.value.question1) {
-              setPair([{ q: saved.value.question0, a: "" }, { q: saved.value.question1, a: "" }]);
-              setLeftToday(Math.max(0, 2 - saved.value.answeredCount));
-              setResults([saved.value.slot0Answered ? saved.value.slot0Correct : null, saved.value.slot1Answered ? saved.value.slot1Correct : null].filter((value): value is boolean => value !== null));
-              setBanner(saved.value.answeredCount >= 2
-                ? "You’ve done today’s 2 riddles. Come back tomorrow ✨"
-                : "Saved riddles are on this device. Nova is checking them.");
-              if (saved.value.answeredCount >= 1) setIdx(Math.min(1, saved.value.answeredCount));
-            }
-          }
-
-          const status =
-            await serverBrainteaser.loadStatus();
-
-          if (cancelled) return;
-          noteTransportSuccess();
-
-          setPair([
-            { q: status.question0, a: "" },
-            { q: status.question1, a: "" },
-          ]);
-
-          setLeftToday(
-            Math.max(
-              0,
-              2 - status.answeredCount
-            )
-          );
-
-          setResults(
-            [
-              status.slot0Answered
-                ? status.slot0Correct
-                : null,
-              status.slot1Answered
-                ? status.slot1Correct
-                : null,
-            ].filter(
-              (value): value is boolean =>
-                value !== null
-            )
-          );
-
-          setCorrectMap({
-            ...(status.slot0Correct
-              ? { [status.question0]: true }
-              : {}),
-            ...(status.slot1Correct
-              ? { [status.question1]: true }
-              : {}),
-          });
-
-          if (status.achievementIds.length) {
-            onServerAchievementsEligible?.(
-              status.achievementIds
-            );
-          }
-
-          if (owner) {
-            void writeContent(contentCacheKey(owner, "riddle-pair", todayISO()), {
-              dayKey: status.dayKey || todayISO(),
-              question0: status.question0,
-              question1: status.question1,
-              answeredCount: status.answeredCount,
-              slot0Answered: status.slot0Answered,
-              slot0Correct: status.slot0Correct,
-              slot1Answered: status.slot1Answered,
-              slot1Correct: status.slot1Correct,
-            }, ttlUntilLocalMidnight()).catch(() => undefined);
-          }
-
-          if (status.answeredCount >= 2) {
-            setIdx(1);
-            setBanner(
-              "You’ve done today’s 2 riddles. Come back tomorrow ✨"
-            );
-            setLocked(true);
-          } else {
-            setIdx(
-              status.answeredCount >= 1
-                ? 1
-                : 0
-            );
-            setAnswer("");
-            setLocked(false);
-            setBanner("");
-          }
-        } catch (error) {
-          console.warn(
-            "[Brainteasers] server status failed",
-            error
-          );
-
-          noteTransportFailure();
-          if (!cancelled) {
-            setBanner(
-              "You're offline. Saved riddles stay on this screen. Answers are checked when Nova reconnects."
-            );
-            setLocked(true);
-          }
-        }
-
-        return;
+      if (owner) {
+        const saved = await readContent<PairStatus>(contentCacheKey(owner, "riddle-pair", day));
+        if (cancelled) return;
+        if (saved?.fresh && saved.value.question0 && saved.value.question1) accept(saved.value, false);
+        const status = await loadStatus();
+        if (cancelled) return;
+        accept(status, true);
+        noteTransportSuccess();
+        if (status.achievementIds.length) eligible.current?.(status.achievementIds);
+      } else {
+        const next = await guestRiddles(AsyncStorage, day, todayPair());
+        if (cancelled) return;
+        if (next.results.length >= 2 || draftQuestion.current !== todayPair()[next.results.length]?.q) setAnswer("");
+        setResults(next.results);
+        setSlot(next.results.length ? 1 : 0);
+        progress(next.results.length);
       }
-
-      const used = await getCount();
+      setBanner("");
+    })().catch(() => {
       if (cancelled) return;
-
-      setLeftToday(
-        Math.max(0, 2 - used)
-      );
-
-      const cm = JSON.parse(
-        (await AsyncStorage.getItem(
-          STORAGE_CORRECT
-        )) || "{}"
-      );
-
-      if (cancelled) return;
-
-      setCorrectMap(cm);
-
-      if (
-        used >= 2 ||
-        (cm[pair[0].q] &&
-          cm[pair[1].q])
-      ) {
-        setBanner(
-          "You’ve done today’s 2 riddles. Come back tomorrow ✨"
-        );
-        setLocked(true);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    STORAGE_CORRECT,
-    STORAGE_DONE,
-    onServerAchievementsEligible,
-    serverBrainteaser.loadStatus,
-    serverBrainteaser.serverBacked,
-    supabaseUserId,
-    reconnects,
-  ]);
-
-  function show(msg: string, ms = 1400) {
-    setBanner(msg);
-    if (ms > 0) setTimeout(() => setBanner(""), ms);
-  }
-
-  function reportXpFailure() {
-    show("Island XP could not be added.", 2200);
-  }
+      if (owner) noteTransportFailure();
+      setRetry(true);
+      setBanner(owner ? "Couldn’t check today’s riddles. Reconnect and retry." : "Couldn’t load your saved riddles. Try again.");
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [owner, day, revision, loadStatus, accept, progress]);
 
   async function submit() {
-    if (locked) return;
-    const used = await getCount();
-    if (used >= 2) {
-      show("Daily limit reached. See you tomorrow ✨", 1800);
-      return;
-    }
-
-    const cur = pair[idx];
-    if (!cur) return;
-
-    if (serverBrainteaser.serverBacked) {
-      if (!isOnline()) {
-        show("You're offline. This riddle stays here. Nova checks the answer when you reconnect.", 2400);
-        return;
-      }
-      setLocked(true);
-
-      try {
-        const award =
-          await serverBrainteaser.submitAnswer({
-            slot: idx,
-            question: cur.q,
-            answer,
-          });
-
-        setPair([
-          { q: award.question0, a: "" },
-          { q: award.question1, a: "" },
-        ]);
-
-        setLeftToday(
-          Math.max(
-            0,
-            2 - award.answeredCount
-          )
-        );
-
-        const nextResults: boolean[] = [];
-
-        if (award.slot0Answered) {
-          nextResults.push(
-            award.slot0Correct
-          );
-        }
-
-        if (award.slot1Answered) {
-          nextResults.push(
-            award.slot1Correct
-          );
-        }
-
-        setResults(nextResults);
-
-        setCorrectMap({
-          ...(award.slot0Correct
-            ? { [award.question0]: true }
-            : {}),
-          ...(award.slot1Correct
-            ? { [award.question1]: true }
-            : {}),
-        });
-
-        if (award.achievementIds.length) {
-          onServerAchievementsEligible?.(
-            award.achievementIds
-          );
-        }
-
-        if (award.newlySubmitted) {
-          void recordPractice(practiceOwner, {
-            kind: "riddle",
-            topic: cur.q,
-            outcome: award.isCorrect ? "correct" : "incorrect",
-            durationSeconds: Math.max(0, Math.round((Date.now() - shownAt.current) / 1000)),
-          });
-        }
-
-        if (
-          award.newlySubmitted &&
-          award.isCorrect
-        ) {
-          const label =
-            `Correct! +${award.answerCoins} coins`;
-
-          toast.success(label);
-          show(label);
-          riddleHeard(label);
-
-          if (addIslandXp) {
-            void addIslandXp(
-              5,
-              "brainteaser_correct",
-              {
-                serverBacked: true,
-                dayKey: award.dayKey,
-                slot: award.submittedSlot,
-              }
-            ).catch(reportXpFailure);
-          }
-        } else if (
-          award.newlySubmitted &&
-          !award.isCorrect
-        ) {
-          show(
-            `Close! Answer: ${award.correctAnswer}`,
-            1600
-          );
-        }
-
-        if (idx === 0) {
-          setTimeout(() => {
-            setIdx(1);
-            setAnswer("");
-            setLocked(false);
-            setTimeout(
-              () =>
-                inputRef.current?.focus?.(),
-              50
-            );
-          }, 900);
-
-          return;
-        }
-
-        setTimeout(() => {
-          if (
-            award.newlySubmitted &&
-            award.perfectBonusCoins > 0
-          ) {
-            const label =
-              `Perfect! +${award.perfectBonusCoins} bonus`;
-
-            toast.success(label);
-            show(`${label} ✨`, 1800);
-            riddleHeard(label);
-
-            if (addIslandXp) {
-              void addIslandXp(
-                5,
-                "brainteaser_pair_bonus",
-                {
-                  serverBacked: true,
-                  dayKey: award.dayKey,
-                  perfectPair: true,
-                }
-              ).catch(reportXpFailure);
-            }
-          } else {
-            show(
-              "Nice try! See you tomorrow ✨",
-              1800
-            );
-          }
-
-          setLocked(true);
-        }, 900);
-
-        return;
-      } catch (error) {
-        console.warn(
-          "[Brainteasers] server submission failed",
-          error
-        );
-
-        show(
-          "Couldn’t verify that answer. Your coins were not changed.",
-          2200
-        );
-        setLocked(false);
-        return;
-      }
-    }
-
-    setLocked(true);
-    const alreadyCorrect = !!correctMap[cur.q];
-    const ok = alreadyCorrect || isFuzzyCorrect(answer, cur.a);
-    void recordPractice(practiceOwner, {
-      kind: "riddle",
-      topic: cur.q,
-      outcome: ok ? "correct" : "incorrect",
-      durationSeconds: Math.max(0, Math.round((Date.now() - shownAt.current) / 1000)),
-    });
-    const newUsed = await incrCount();
-    setLeftToday(Math.max(0, 2 - newUsed));
-
-    if (ok && !alreadyCorrect) {
-      const reward =
-        calculateCoinReward(
-          2,
-          "brainteaser"
-        );
-
-      coins?.addCoins?.(
-        reward.totalCoins
-      );
-
-      const label =
-        `Correct! +${reward.totalCoins} coins`;
-      toast.success(label);
-      show(label);
-      riddleHeard(label);
-
-      // 🌴 Nova Island XP: +5 XP per correct riddle
-      if (addIslandXp) {
-        void addIslandXp(5, "brainteaser_correct").catch(reportXpFailure);
-      }
-
-      const nextMap = { ...correctMap, [cur.q]: true };
-
-      try {
-        const totalSolvedToday = Object.keys(nextMap).length;
-        brainteaserSolved(totalSolvedToday);
-        awardCoins(25, "brainteaser:solve");
-      } catch {}
-      setCorrectMap(nextMap);
-      await AsyncStorage.setItem(STORAGE_CORRECT, JSON.stringify(nextMap));
-    } else if (!ok) {
-      show(`Close! Answer: ${cur.a}`, 1600);
-    }
-
-    setResults((prev) => {
-      const arr = [...prev];
-      if (arr.length === idx) arr.push(!!ok);
-      else arr[idx] = !!ok;
-      return arr;
-    });
-
-    setTimeout(async () => {
-      if (idx === 0) {
-        setIdx(1);
-        setAnswer("");
-        setLocked(false);
-        setTimeout(() => inputRef.current?.focus?.(), 50);
+    if (submitting.current || done || loading || retry || !cur || !answer.trim()) return;
+    if (todayISO() !== day) { onNewDay(); return; }
+    // A return-key event and a button tap can arrive in the same render.
+    submitting.current = true;
+    setBusy(true);
+    inputRef.current?.blur();
+    setBanner("");
+    try {
+      const durationSeconds = Math.max(0, Math.round((Date.now() - shownAt.current) / 1000));
+      let correct: boolean, correctAnswer: string, newlySubmitted: boolean, perfect: boolean;
+      let astral = hasAstralNova, aether = hasAetherwyrm;
+      let awardDay = day;
+      if (owner) {
+        const award = await submitAnswer({ slot, question: cur.q, answer });
+        if (!current.current) return;
+        accept(award, true);
+        noteTransportSuccess();
+        awardDay = award.dayKey;
+        correct = award.isCorrect;
+        correctAnswer = award.correctAnswer;
+        newlySubmitted = award.newlySubmitted;
+        perfect = award.slot0Correct && award.slot1Correct && award.perfectBonusCoins > 0;
+        astral = award.hasAstralNova;
+        aether = award.hasAetherwyrm;
+        celebrateRiddle(owner, award);
+        if (award.achievementIds.length) eligible.current?.(award.achievementIds);
       } else {
-        const c1 = !!(correctMap[pair[0].q] || (idx === 0 && ok));
-        const c2 = !!(correctMap[pair[1].q] || (idx === 1 && ok));
-        const both =
-          (c1 && c2) || (ok && (correctMap[pair[0].q] || correctMap[pair[1].q]));
-        const bonusGiven = (await AsyncStorage.getItem(STORAGE_BONUS)) === "1";
-        if (both && !bonusGiven) {
-          const reward =
-            calculateCoinReward(
-              10,
-              "brainteaser_perfect"
-            );
-
-          coins?.addCoins?.(
-            reward.totalCoins
-          );
-
-          await AsyncStorage.setItem(
-            STORAGE_BONUS,
-            "1"
-          );
-
-          const label =
-            `Perfect! +${reward.totalCoins} bonus`;
-          toast.success(label);
-          show(`${label} ✨`, 1800);
-          riddleHeard(label);
-
-          // 🌴 Extra Nova Island XP: +5 XP for solving both
-          if (addIslandXp) {
-            void addIslandXp(5, "brainteaser_pair_bonus").catch(reportXpFailure);
-          }
-        } else {
-          show("Nice try! See you tomorrow ✨", 1800);
-        }
-        await AsyncStorage.setItem(STORAGE_DONE, "1");
-        setLocked(true);
+        correct = isFuzzyCorrect(canonicalRiddleAnswer(cur.q, answer), cur.a);
+        correctAnswer = cur.a;
+        const award = await submitGuestRiddle(AsyncStorage, day, pair, slot, correct,
+          calculateCoinReward(2, "brainteaser").totalCoins,
+          calculateCoinReward(10, "brainteaser_perfect").totalCoins,
+          () => current.current && todayISO() === day);
+        if (!current.current) return;
+        setResults(award.results);
+        setSlot(award.results.length ? 1 : 0);
+        progress(award.results.length);
+        newlySubmitted = award.newlySubmitted;
+        perfect = award.perfectBonusCoins > 0;
+        await refreshCoins({ onVerifiedBalance(balance) {
+          if (balance !== award.balance || !current.current) return;
+          celebrateRiddle(null, {
+            ...award, dayKey: day, submittedSlot: slot, isCorrect: correct,
+            totalCoinsAwarded: award.answerCoins + award.perfectBonusCoins,
+            slot0Correct: !!award.results[0], slot1Correct: !!award.results[1],
+            answeredCount: award.results.length,
+          });
+        } });
+        if (!current.current) return;
+        if (correct && newlySubmitted) brainteaserSolved(award.results.filter(Boolean).length);
       }
-    }, 900);
+      setAnswer("");
+      if (!newlySubmitted) return;
+      void recordPractice(owner, {
+        kind: "riddle", topic: cur.q, outcome: correct ? "correct" : "incorrect", durationSeconds,
+      }).catch(() => {});
+      if (!correct) {
+        setBanner(correctAnswer ? `The answer was ${correctAnswer}.` : "Good try.");
+        return;
+      }
+      setBanner("Correct!");
+      const notes = ["Correct!", astral && "Astral Nova boosted this riddle.", aether && "Includes Aetherwyrm +20%."];
+      emitCompanionActivity({ activity: "brainteasers", summary: notes.filter(Boolean).join(" "), award: true });
+      const xpError = () => { if (current.current) setBanner("Island XP could not be added."); };
+      void addIslandXp?.(5, "brainteaser_correct",
+        owner ? { serverBacked: true, dayKey: awardDay, slot } : undefined).catch(xpError);
+      if (perfect) {
+        void addIslandXp?.(5, "brainteaser_pair_bonus",
+          owner ? { serverBacked: true, dayKey: awardDay, perfectPair: true } : undefined).catch(xpError);
+      }
+    } catch {
+      if (current.current) {
+        setRetry(true);
+        setBanner("Couldn’t confirm this answer. Check your progress before trying again.");
+      }
+    } finally {
+      submitting.current = false;
+      if (current.current) setBusy(false);
+    }
   }
 
-  const cur = pair[idx];
-  const left = leftToday ?? 2;
-
+  const locked = loading || retry || busy || !cur;
   return (
-    <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
+    <StudyStage
+      title="Brainteasers"
+      subtitle={`${done ? 2 : slot + 1} of 2`}
+      step={results.length}
+      total={2}
+      exitLabel="Show navigation"
+      onExit={() => { inputRef.current?.blur(); setFullscreen(false); }}
+      onExpand={fullscreen ? undefined : () => setFullscreen(true)}
+    >
       <View style={S.wrap}>
-        <View style={S.header}>
-          <Text style={[S.title, { color: tokens.text }]}>Brainteasers</Text>
-          <Text style={[S.subtle, { color: tokens.cardText }]}>
-            {results.length}/2 answered
-          </Text>
-        </View>
         {banner ? (
-          <View
-            style={[
-              S.banner,
-              { backgroundColor: tokens.card, borderColor: tokens.accent },
-            ]}
-          >
-            <Text style={[S.bannerTxt, { color: tokens.accent }]}>{banner}</Text>
+          <View style={[S.banner, { backgroundColor: tokens.card, borderColor: tokens.accent }]}>
+            <Text style={[S.bannerTxt, { color: tokens.cardText }]} accessibilityLiveRegion="polite">{banner}</Text>
           </View>
         ) : null}
-        {left <= 0 && results.length >= 2 ? (
+        {retry && (
+          <Pressable style={[S.btn, { borderColor: tokens.accent }]} accessibilityRole="button" onPress={() => setRevision(n => n + 1)}>
+            <Text style={[S.btnTxt, { color: tokens.text }]}>Retry</Text>
+          </Pressable>
+        )}
+        {done ? (
           <View style={S.center}>
-            <Text style={[S.locked, { color: tokens.text }]}>
+            <Text accessibilityLiveRegion="polite" style={[S.locked, { color: tokens.text }]}>
               You’ve completed today’s riddles.
             </Text>
           </View>
-        ) : (
+        ) : cur ? (
           <>
-            <Text style={[S.qMeta, { color: tokens.cardText }]}>
-              Question {idx + 1} / 2
-            </Text>
-            <Text style={[S.qText, { color: tokens.text }]}>{cur?.q}</Text>
+            <Text style={[S.qText, { color: tokens.text }]}>{cur.q}</Text>
             <TextInput
               ref={inputRef}
-              style={[
-                S.input,
-                {
-                  borderColor: tokens.border,
-                  backgroundColor: tokens.card,
-                  color: tokens.text,
-                },
-              ]}
+              style={[S.input, { borderColor: tokens.border, backgroundColor: tokens.card, color: tokens.text }]}
+              accessibilityLabel="Your answer"
               value={answer}
-              onChangeText={setAnswer}
+              onChangeText={text => { draftQuestion.current = cur.q; setAnswer(text); setBanner(""); }}
               placeholder="Type your answer…"
-              placeholderTextColor={tokens.isDark ? "#678a94" : "#6b7685"}
+              placeholderTextColor={tokens.isDark ? "#93aab3" : "#586775"}
               autoCapitalize="none"
               autoCorrect={false}
               returnKeyType="done"
               onSubmitEditing={submit}
-              editable={!locked && left > 0 && (!serverBrainteaser.serverBacked || leftToday !== null)}
+              editable={!locked}
+              maxLength={300}
             />
             <Pressable
-              style={[
-                S.btn,
-                answer
-                  ? {
-                      borderColor: tokens.accent,
-                      backgroundColor: tokens.isDark
-                        ? "rgba(0,255,170,0.20)"
-                        : "rgba(0,200,140,0.15)",
-                    }
-                  : {
-                      borderColor: tokens.isDark
-                        ? "rgba(255,255,255,0.2)"
-                        : "rgba(0,0,0,0.12)",
-                      backgroundColor: tokens.isDark
-                        ? "rgba(255,255,255,0.06)"
-                        : "rgba(0,0,0,0.04)",
-                    },
-              ]}
+              style={[S.btn, { borderColor: answer.trim() ? tokens.accent : tokens.border }]}
+              accessibilityRole="button"
               onPress={submit}
-              disabled={!answer || locked || (serverBrainteaser.serverBacked && leftToday === null)}
+              disabled={!answer.trim() || locked}
             >
-              <Text style={[S.btnTxt, { color: tokens.text }]}>
-                {locked ? "…" : "Submit"}
-              </Text>
+              <Text style={[S.btnTxt, { color: tokens.text }]}>{busy ? "Checking…" : "Submit"}</Text>
             </Pressable>
-            <Text style={[S.left, { color: tokens.cardText }]}>
-              {Math.max(0, left - (results.length ? 1 : 0))} left today
-            </Text>
           </>
-        )}
+        ) : loading ? <Text style={{ color: tokens.text }}>Checking today’s riddles…</Text> : null}
       </View>
-    </LinearGradient>
+    </StudyStage>
   );
 }
 
 export const S = StyleSheet.create({
-  wrap: { flex: 1, padding: 16 },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  title: { fontWeight: "800", fontSize: 20 },
-  subtle: {},
-  qMeta: { marginTop: 6, marginBottom: 4 },
-  qText: { fontSize: 18, lineHeight: 24, marginBottom: 10 },
+  wrap: { flexGrow: 1, justifyContent: "center", paddingVertical: 12 },
+  qText: { fontSize: 23, fontWeight: "800", lineHeight: 31, marginBottom: 24 },
   input: {
+    minHeight: 52,
+    fontSize: 17,
     borderWidth: 1.5,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
   btn: {
-    marginTop: 10,
+    minHeight: 50,
+    justifyContent: "center",
+    marginTop: 12,
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: "center",
@@ -912,7 +539,6 @@ export const S = StyleSheet.create({
     borderWidth: 1,
   },
   bannerTxt: { fontWeight: "700" },
-  left: { marginTop: 8 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   locked: { fontSize: 16, opacity: 0.85 },
 });

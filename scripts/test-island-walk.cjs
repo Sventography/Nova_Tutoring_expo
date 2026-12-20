@@ -29,6 +29,19 @@ function load(filename) {
 const walk = load(path.join(root, "app/_lib/islandWalk.ts"));
 const bounds = load(path.join(root, "app/_lib/islandBuilderBounds.ts"));
 
+assert.equal(walk.stickResponse(Number.NaN), 0);
+assert.equal(walk.stickResponse(-walk.STICK_DEADZONE), 0);
+assert.equal(walk.stickResponse(walk.STICK_DEADZONE), 0);
+assert.ok(walk.stickResponse(walk.STICK_DEADZONE + 0.001) < 0.001);
+assert.ok(walk.stickResponse(0.5) < 0.3);
+assert.equal(walk.stickResponse(1), 1);
+assert.equal(walk.stickResponse(-2), -1);
+for (let n = 1; n <= 100; n++) {
+  const response = walk.stickResponse(n / 100);
+  assert.ok(response >= walk.stickResponse((n - 1) / 100));
+  assert.ok(response === -walk.stickResponse(-n / 100));
+}
+
 const home = walk.makeWalkWorld();
 assert.equal(home.pads.length, 1);
 assert.equal(home.pads[0].id, "home");

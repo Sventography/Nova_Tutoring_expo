@@ -307,8 +307,12 @@ class UsernameFilterTests(unittest.TestCase):
 
     def test_typescript_filter_matches_python(self):
         names = ATTACKS + ALLOW + _lines("first-names.txt") + _lines("surnames.txt") + _lines("common-words.txt")
+        # Use the local TypeScript loader when installed. The standalone tsx
+        # command opens an IPC socket even for a stdin-only comparison.
+        runner = (["node", "--import", "tsx"] if (ROOT / "node_modules/tsx/package.json").exists()
+                  else ["npx", "--yes", "tsx"])
         result = subprocess.run(
-            ["npx", "--yes", "tsx", str(ROOT / "server/tests/dump_username_filter.ts")],
+            [*runner, str(ROOT / "server/tests/dump_username_filter.ts")],
             input=json.dumps(names),
             text=True,
             capture_output=True,
@@ -317,8 +321,11 @@ class UsernameFilterTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         mismatches = []
-        for line in result.stdout.splitlines():
+        rows = result.stdout.splitlines()
+        self.assertEqual(len(rows), len(names))
+        for expected_name, line in zip(names, rows):
             name, allowed, rule, term = json.loads(line)
+            self.assertEqual(name, expected_name)
             info = inspect_username(name)
             if (info["allowed"], info["rule"], info["term"]) != (allowed, rule, term):
                 mismatches.append((name, (allowed, rule, term), (info["allowed"], info["rule"], info["term"])))

@@ -14,6 +14,8 @@ import requests
 from flask import Response, jsonify, request
 
 import merch_catalog
+import merch_variants
+import merch_readiness
 import printful_fulfillment
 from phone_models import is_phone_model
 
@@ -206,7 +208,7 @@ def register_merch_checkout_routes(
                 "id": f"eq.{order_id}",
                 "select": (
                     "id,user_id,sku,title_snapshot,category_snapshot,"
-                    "unit_price_cents,merchandise_subtotal_cents,"
+                    "unit_price_cents,quantity,merchandise_subtotal_cents,"
                     "reward_points_reserved,reward_discount_cents,"
                     "merchandise_cash_due_cents,shipping_amount_cents,"
                     "tax_amount_cents,payment_total_cents,currency,size,shipping,"
@@ -332,6 +334,29 @@ def register_merch_checkout_routes(
             return dict(value or {})
         except Exception:
             return {}
+
+    def _expire_checkout(order_id: str, session_id: str, reason: str) -> bool:
+        """Release points only after this exact session can no longer accept payment."""
+        if not (stripe_module and stripe_key and session_id):
+            return False
+        try:
+            expired = stripe_module.checkout.Session.expire(session_id)
+            metadata = _stripe_mapping(_stripe_value(expired, "metadata"))
+            if (_stripe_value(expired, "id") != session_id or metadata.get("nova_merch_order_id") != order_id
+                    or _stripe_value(expired, "status") != "expired"
+                    or _stripe_value(expired, "payment_status") != "unpaid"):
+                return False
+            return _cancel_order(order_id, reason)
+        except Exception as error:
+            # If another tab paid or expired this session, leave reconciliation
+            # to its signed event. A timeout cannot prove a successful expiry.
+            print("[merch] session cancellation unconfirmed:", type(error).__name__)
+            return False
+
+    def _cancel_pending(order: dict, reason: str) -> bool:
+        if order.get("status") in ("paid", "fulfilled") or order.get("paid_at"):
+            return False
+        return _expire_checkout(order["id"], order.get("payment_reference"), reason)
 
     def _stripe_shipping_snapshot(session: Any) -> dict:
         # Basil (2025-03-31+) moved shipping_details under
@@ -495,6 +520,10 @@ def register_merch_checkout_routes(
             f"Item: {title}",
             f"SKU: {sku}",
         ]
+        variant = merch_variants.VARIANTS.get(sku)
+        if variant:
+            label = "Color" if variant.sizes else "Design"
+            common.append(f"{label}: {variant.label}")
         option_line = merch_option_line(sku, size)
         if option_line:
             common.append(option_line)
@@ -850,7 +879,7 @@ def register_merch_checkout_routes(
         safe = printful_fulfillment.safe_sku(sku)
         if not safe:
             return []
-        return _rest_get(
+        rows = _rest_get(
             "merch_printful_variants",
             {
                 "sku": f"eq.{safe}",
@@ -859,9 +888,12 @@ def register_merch_checkout_routes(
                     "sku,option,printful_variant_id,"
                     "printful_files,active"
                 ),
-                "limit": 50,
+                "limit": 51,
             },
         )
+        # A truncated result may hide a second matching option. The largest
+        # supported SKU has 41 options.
+        return rows if len(rows) <= 50 else []
 
     def _customer_email_for(order: dict) -> str:
         shipping = (
@@ -1019,6 +1051,18 @@ def register_merch_checkout_routes(
                 "Stripe session references an unknown Nova order."
             )
 
+        if not session_id or session_id != order.get("payment_reference") or currency != order.get("currency"):
+            raise RuntimeError("Stripe session does not match the order reference or currency.")
+        saved = order.get("metadata") or {}
+        if saved.get("nova_fulfillment") and (
+            metadata.get("nova_sku") != order.get("sku") or metadata.get("nova_size") != order.get("size")
+        ):
+            raise RuntimeError("Stripe selection changed after reservation.")
+
+        # Two designs can cost exactly the same. Check the identity before
+        # updating shipping details or taking any fulfillment action.
+        merch_variants.verify_payment_selection(order, metadata)
+
         expected_cash_due = int(
             order.get("merchandise_cash_due_cents") or 0
         )
@@ -1129,8 +1173,9 @@ def register_merch_checkout_routes(
             )
         )
 
-        if payment_status == "paid":
-            _attempt_printful_fulfillment(order_id)
+        if result.get("order_status") not in ("paid", "fulfilled"):
+            raise RuntimeError("The server has not confirmed payment.")
+        _attempt_printful_fulfillment(order_id)
 
         return {
             "finalized": bool(result.get("finalized")),
@@ -1148,11 +1193,59 @@ def register_merch_checkout_routes(
             "payment_total_cents": amount_total,
         }
 
+    def _variant_available(variant: merch_variants.Variant, size: str | None) -> bool:
+        if not variant.requires_mapping:
+            return True
+        try:
+            # The same database predicate runs at order insertion. A missing
+            # migration or inactive SKU is unavailable even if checkout is on.
+            return _rpc("nova_merch_variant_available", {
+                "p_sku": variant.sku, "p_size": size,
+            }) is True
+        except Exception as error:
+            print("[merch] variant readiness failed:", type(error).__name__)
+            return False
+
+    def _verified_selection(item: merch_readiness.Option) -> dict | None:
+        """Preview and checkout both require a current, exact route to fulfillment."""
+        try:
+            if item.variant and not _variant_available(item.variant, item.size):
+                return None
+            rows = _rest_get("merch_catalog", {
+                "sku": f"eq.{item.sku}", "active": "eq.true", "currency": "eq.usd",
+                "select": ("sku,active,category,currency,unit_price_cents,metadata,requires_size,"
+                           "reward_eligible,reward_points_per_cent,max_reward_discount_bps,min_cash_cents"),
+                "limit": 2,
+            })
+            merch_readiness.validate_catalog(item, rows)
+            if item.manual:
+                return {"nova_fulfillment": "manual"}
+            config = printful_fulfillment.configuration_status()
+            if not all(config.get(key) is True for key in ("enabled", "api_key_present", "webhook_secret_present")):
+                return None
+            return {
+                "nova_fulfillment": "printful",
+                **merch_readiness.validate_mapping(item, _get_printful_variants(item.sku)),
+            }
+        except (ValueError, TypeError, OSError, KeyError, RuntimeError, requests.RequestException):
+            return None
+
     @app.get("/api/merch/config")
     def merch_config():
-        return jsonify(
+        configured = merch_checkout_configuration_status()
+        extra = {}
+        if "sku" in request.args:
+            sku = merch_catalog.normalize_sku(request.args.get("sku"))
+            size = (request.args.get("size") or "").strip() or None
+            try:
+                item = merch_readiness.resolve(sku, size)
+                available = checkout_enabled and all(configured.values()) and _verified_selection(item) is not None
+                extra.update(variant_available=available, unit_price_cents=item.cents if available else None)
+            except (ValueError, merch_catalog.MerchNotPurchasable, OSError, RuntimeError):
+                extra.update(variant_available=False, unit_price_cents=None)
+        response = jsonify(
             ok=True,
-            configured=merch_checkout_configuration_status(),
+            configured=configured,
             rewards_to_cent=2,
             max_discount_percent=25,
             flat_shipping_cents=FLAT_SHIPPING_CENTS,
@@ -1164,7 +1257,10 @@ def register_merch_checkout_routes(
             printful_fulfillment=(
                 printful_fulfillment.configuration_status()
             ),
+            **extra,
         )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/api/merch/checkout/start")
     def merch_checkout_start():
@@ -1249,45 +1345,29 @@ def register_merch_checkout_routes(
                 rejected_fields=supplied_forbidden,
             ), 400
 
-        sku = str(body.get("sku") or "").strip()
-        size = str(body.get("size") or "").strip() or None
-
-        if not sku:
-            return jsonify(ok=False, error="Missing merchandise SKU."), 400
-
-        # Pillow list prices live in merch_catalog. The client cannot
-        # name an amount; forbidden price fields were already rejected.
         try:
-            catalog_price = merch_catalog.catalog_quote(sku)
+            if set(body) - {"sku", "size", "shipping", "requestedRewardPoints", "requested_reward_points"}:
+                raise ValueError("Unexpected merchandise fields")
+            sku = merch_catalog.canonical_sku(body.get("sku"))
+            if sku == PHONE_CASE_SKU and (not isinstance(body.get("size"), str) or not is_phone_model(body["size"])):
+                return jsonify(ok=False, code="PHONE_MODEL_REQUIRED",
+                               error="Choose a supported phone model before checkout."), 400
+            item = merch_readiness.resolve(body.get("sku"), body.get("size"))
+            sku, size, variant = item.sku, item.size, item.variant
+            selection_fields = item.fields()
+        except (OSError, RuntimeError):
+            return jsonify(ok=False, code="MERCH_VARIANT_UNAVAILABLE",
+                           error="This merchandise option is currently unavailable."), 409
         except merch_catalog.MerchNotPurchasable:
-            return jsonify(
-                ok=False,
-                code="MERCH_NOT_PURCHASABLE",
-                error="This item is not for sale.",
-            ), 400
-        if catalog_price is not None:
-            sku = str(catalog_price["sku"])
+            return jsonify(ok=False, code="MERCH_NOT_PURCHASABLE", error="This item is not for sale."), 400
+        except ValueError:
+            return jsonify(ok=False, code="MERCH_VARIANT_INVALID",
+                           error="Choose a valid merchandise option and size."), 400
 
-        if sku == PHONE_CASE_SKU and not is_phone_model(size):
-            return jsonify(
-                ok=False,
-                code="PHONE_MODEL_REQUIRED",
-                error="Choose a supported phone model before checkout.",
-            ), 400
-
-        try:
-            requested_rewards = int(
-                body.get("requestedRewardPoints")
-                if body.get("requestedRewardPoints") is not None
-                else body.get("requested_reward_points") or 0
-            )
-        except Exception:
-            return jsonify(
-                ok=False,
-                error="requestedRewardPoints must be an integer.",
-            ), 400
-
-        requested_rewards = max(0, requested_rewards)
+        requested_rewards = body.get("requestedRewardPoints", body.get("requested_reward_points", 0))
+        if (type(requested_rewards) is not int or requested_rewards < 0
+                or ("requestedRewardPoints" in body and "requested_reward_points" in body)):
+            return jsonify(ok=False, error="Choose a valid nonnegative Rewards amount."), 400
 
         try:
             shipping = _normalize_shipping(body.get("shipping"))
@@ -1295,6 +1375,14 @@ def register_merch_checkout_routes(
             return jsonify(ok=False, error=str(error)), 400
 
         user_id = str(user.get("id"))
+
+        fulfillment = _verified_selection(item)
+        if fulfillment is None:
+            return jsonify(
+                ok=False,
+                code="MERCH_VARIANT_UNAVAILABLE",
+                error="This merchandise option is currently unavailable.",
+            ), 409
 
         # Opportunistic cleanup; failure must not block a valid new checkout.
         try:
@@ -1318,6 +1406,8 @@ def register_merch_checkout_routes(
                         "p_metadata": {
                             "cancelTokenHash": cancel_hash,
                             "createdBy": "api/merch/checkout/start",
+                            **selection_fields,
+                            **fulfillment,
                         },
                     },
                 )
@@ -1334,46 +1424,46 @@ def register_merch_checkout_routes(
             ), 400
 
         order_id = str(order_row.get("order_id") or "")
-        cash_due = int(order_row.get("merchandise_cash_due_cents") or 0)
-        currency = str(order_row.get("currency") or "usd").lower()
-        reward_points = int(order_row.get("reward_points_reserved") or 0)
-        discount_cents = int(order_row.get("reward_discount_cents") or 0)
         title = str(order_row.get("title") or sku)
-
-        if catalog_price is not None:
-            list_price = int(catalog_price["price_cents"])
-            if cash_due + discount_cents != list_price:
-                if order_id:
-                    try:
-                        _cancel_order(order_id, "catalog_price_mismatch")
-                    except Exception:
-                        pass
-                return jsonify(
-                    ok=False,
-                    code="CATALOG_PRICE_MISMATCH",
-                    error=(
-                        "Nova could not price this item from its catalog."
-                    ),
-                ), 400
-
-        order_snapshot = (
-            _get_order(order_id)
-            if order_id
-            else None
-        )
-        option = str(
-            (order_snapshot or {}).get("size") or size or ""
-        ).strip()
-
-        shipping_cents = int(
-            (order_snapshot or {}).get(
-                "shipping_amount_cents"
-            ) or 0
-        )
-
+        cash_due = order_row.get("merchandise_cash_due_cents")
+        reward_points = order_row.get("reward_points_reserved")
+        discount_cents = order_row.get("reward_discount_cents")
+        currency = order_row.get("currency")
+        if type(cash_due) is int and type(discount_cents) is int and cash_due + discount_cents != item.cents:
+            if order_id:
+                try:
+                    _cancel_order(order_id, "catalog_price_mismatch")
+                except Exception:
+                    pass
+            return jsonify(ok=False, code="CATALOG_PRICE_MISMATCH",
+                           error="Nova could not price this item from its catalog."), 400
+        try:
+            order_snapshot = _get_order(order_id) if order_id else None
+        except (ValueError, RuntimeError, requests.RequestException):
+            order_snapshot = None
+        saved = order_snapshot or {}
+        metadata = saved.get("metadata") or {}
+        shipping_cents = saved.get("shipping_amount_cents")
+        option = size or ""
+        # Compare the RPC receipt, durable reservation, and exact advertised
+        # selection for every item, including older base and phone SKUs.
         if (
-            not order_id
-            or cash_due <= 0
+            not order_id or saved.get("id") != order_id or saved.get("user_id") != user_id
+            or currency != "usd" or saved.get("currency") != currency
+            or saved.get("size") != size or saved.get("sku") != sku or order_row.get("sku") != sku
+            or not isinstance(metadata, dict)
+            or any(metadata.get(k) != v for k, v in {**selection_fields, **fulfillment}.items())
+            or (variant and not merch_variants.matches_order(variant, size, saved))
+            or any(type(v) is not int for v in (cash_due, discount_cents, reward_points, shipping_cents))
+            or cash_due <= 0 or discount_cents < 0 or not 0 <= reward_points <= requested_rewards
+            or reward_points != 2 * discount_cents or cash_due < item.min_cash
+            or saved.get("quantity") != 1 or saved.get("status") != "reserved"
+            or order_row.get("merchandise_subtotal_cents") != item.cents
+            or saved.get("unit_price_cents") != item.cents
+            or saved.get("merchandise_subtotal_cents") != item.cents
+            or saved.get("merchandise_cash_due_cents") != cash_due
+            or saved.get("reward_discount_cents") != discount_cents
+            or saved.get("reward_points_reserved") != reward_points
             or shipping_cents != FLAT_SHIPPING_CENTS
         ):
             if order_id:
@@ -1390,6 +1480,17 @@ def register_merch_checkout_routes(
                 error="Nova could not create a valid merchandise checkout.",
             ), 500
 
+        # Both the Checkout line item and the payment visible in Stripe's
+        # dashboard identify the selection, independent of discount amount.
+        stripe_variant = {}
+        if variant:
+            title = variant.title
+            if size:
+                title += f" · {size}"
+            stripe_variant["payment_intent_data"] = {
+                "metadata": {"nova_merch_order_id": order_id, **selection_fields},
+                "description": title,
+            }
         root = origin.geturl()
         success_url = (
             f"{root}/checkout/merch/success"
@@ -1414,8 +1515,9 @@ def register_merch_checkout_routes(
                             "product_data": {
                                 "name": title,
                                 "description": merch_line_description(
-                                    option, reward_points
+                                    None if variant else option, reward_points
                                 ),
+                                **({"metadata": selection_fields} if variant else {}),
                                 "tax_code": "txcd_99999999",
                             },
                             "tax_behavior": "exclusive",
@@ -1454,9 +1556,10 @@ def register_merch_checkout_routes(
                 cancel_url=cancel_url,
                 expires_at=int(time.time()) + (35 * 60),
                 client_reference_id=order_id,
+                **stripe_variant,
                 metadata={
                     "nova_merch_order_id": order_id,
-                    "nova_sku": sku,
+                    **(selection_fields or {"nova_sku": sku}),
                     "nova_reward_points_reserved": str(reward_points),
                     "nova_reward_discount_cents": str(discount_cents),
                     "nova_cash_due_cents": str(cash_due),
@@ -1485,7 +1588,7 @@ def register_merch_checkout_routes(
             ), 502
 
         try:
-            _rpc(
+            binding = _rpc(
                 "nova_mark_merch_order_payment_pending",
                 {
                     "p_order_id": order_id,
@@ -1493,16 +1596,15 @@ def register_merch_checkout_routes(
                     "p_payment_provider": "stripe",
                 },
             )
+            if binding is False:
+                raise RuntimeError("Order rejected the Stripe session.")
+            bound = _get_order(order_id)
+            if (not bound or bound.get("payment_reference") != session.id
+                    or bound.get("id") != order_id or bound.get("user_id") != user_id):
+                raise RuntimeError("Order could not confirm its Stripe session.")
         except Exception as error:
             print("[merch] could not bind Stripe session:", type(error).__name__)
-            try:
-                stripe_module.checkout.Session.expire(session.id)
-            except Exception:
-                pass
-            try:
-                _cancel_order(order_id, "stripe_bind_failed")
-            except Exception:
-                pass
+            _expire_checkout(order_id, _stripe_value(session, "id"), "stripe_bind_failed")
             return jsonify(
                 ok=False,
                 code="ORDER_BIND_FAILED",
@@ -1512,6 +1614,8 @@ def register_merch_checkout_routes(
         return jsonify(
             ok=True,
             orderId=order_id,
+            sku=sku,
+            size=option or None,
             checkoutUrl=session.url,
             stripeSessionId=session.id,
             currency=currency,
@@ -1554,16 +1658,17 @@ def register_merch_checkout_routes(
         if auth_error:
             return auth_error
 
-        body = request.get_json(silent=True) or {}
-        order_id = str(body.get("orderId") or body.get("order_id") or "").strip()
-        if not order_id:
-            return jsonify(ok=False, error="Missing order id."), 400
+        body = request.get_json(silent=True)
+        try:
+            order_id = str(UUID(str((body.get("orderId") or body.get("order_id")) if isinstance(body, dict) else "")))
+        except ValueError:
+            return jsonify(ok=False, error="Invalid order id."), 400
 
         order = _get_order(order_id)
         if not order or str(order.get("user_id")) != str(user.get("id")):
             return jsonify(ok=False, error="Order not found."), 404
 
-        changed = _cancel_order(order_id, "cancelled_by_user")
+        changed = _cancel_pending(order, "cancelled_by_user")
         return jsonify(ok=True, cancelled=bool(changed))
 
     @app.get("/checkout/merch/cancel")
@@ -1574,20 +1679,18 @@ def register_merch_checkout_routes(
         valid = False
         if order_id and token:
             try:
-                order = _get_order(order_id)
+                order = _get_order(str(UUID(order_id)))
                 expected = str(
                     ((order or {}).get("metadata") or {}).get("cancelTokenHash")
                     or ""
                 )
                 actual = _cancel_token_hash(token)
-                valid = bool(expected) and hmac.compare_digest(expected, actual)
-
-                if valid:
-                    _cancel_order(order_id, "cancelled_from_stripe")
+                if expected and hmac.compare_digest(expected, actual):
+                    valid = _cancel_pending(order, "cancelled_from_stripe")
             except Exception as error:
                 print("[merch] cancel landing error:", type(error).__name__)
 
-        title = "Checkout cancelled" if valid else "Checkout closed"
+        title = "Checkout cancelled" if valid else "Check your order"
         message = (
             "No merchandise payment was completed. Any held Nova Rewards were released."
             if valid
@@ -1709,7 +1812,12 @@ def register_merch_checkout_routes(
                 "checkout.session.expired",
                 "checkout.session.async_payment_failed",
             ):
-                _cancel_order(order_id, "expired")
+                order = _get_order(order_id)
+                session_id = _stripe_value(data_object, "id")
+                if order and session_id and order.get("payment_reference") == session_id and order.get(
+                    "status"
+                ) not in ("paid", "fulfilled"):
+                    _cancel_order(order_id, "expired")
 
         except Exception as error:
             # Return non-2xx so Stripe retries a transient finalization failure.

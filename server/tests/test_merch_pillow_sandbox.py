@@ -171,6 +171,10 @@ class PillowCheckoutSandboxTests(unittest.TestCase):
             {"PRINTFUL_FULFILLMENT_ENABLED": "", "PRINTFUL_AUTO_CONFIRM": ""},
             clear=False,
         ))
+        # Mock readiness separately from the actual fulfillment flag.
+        # These tests must never send a physical fulfillment request.
+        self.routes = {"enabled":False,"auto_confirm":False,"api_key_present":True,"webhook_secret_present":True}
+        stack.enter_context(patch("printful_fulfillment.configuration_status", return_value=self.routes))
         self.urls = []
         self.order = {
             "id": ORDER,
@@ -217,6 +221,16 @@ class PillowCheckoutSandboxTests(unittest.TestCase):
 
     def read(self, url, **kwargs):
         self.urls.append(url)
+        if url.endswith("/merch_catalog"):
+            sku = kwargs["params"]["sku"][3:]
+            cents = EXPECTED_CENTS[sku]
+            return self.response([{"sku":sku, "unit_price_cents":cents, "currency":"usd","active":True,
+                                   "category":"tangibles", "reward_eligible":True, "reward_points_per_cent":2,
+                                   "requires_size":False,"max_reward_discount_bps":2500,"min_cash_cents":cents*3//4}])
+        if url.endswith("/merch_printful_variants"):
+            sku = kwargs["params"]["sku"][3:]
+            return self.response([{"sku":sku, "option":"", "active":True, "printful_files":[{"id":100}],
+                                   "printful_variant_id":catalog_quote(sku)["printful_variant_id"]}])
         self.assertTrue(url.startswith("https://db.example.invalid/rest/v1/merch_orders"))
         return self.response([self.order.copy()])
 
@@ -240,11 +254,13 @@ class PillowCheckoutSandboxTests(unittest.TestCase):
             price = int(quote["price_cents"]) if quote else 0
             if getattr(self, "mismatch", False):
                 price = 100
+            self.order.update(quantity=1, status="reserved", unit_price_cents=price, reward_discount_cents=0,
+                              reward_points_reserved=0, merchandise_subtotal_cents=price, metadata=payload["p_metadata"])
             self.order["sku"] = sku
             self.order["merchandise_cash_due_cents"] = price
             self.order["title_snapshot"] = quote["title"] if quote else sku
             return self.response({
-                "order_id": ORDER,
+                "order_id": ORDER, "sku": sku, "merchandise_subtotal_cents": price, "reward_points_reserved": 0,
                 "merchandise_cash_due_cents": price,
                 "reward_discount_cents": 0,
                 "currency": "usd",
@@ -254,6 +270,7 @@ class PillowCheckoutSandboxTests(unittest.TestCase):
             self.cancelled = payload.get("p_reason")
             return self.response(True)
         if name == "nova_mark_merch_order_payment_pending":
+            self.order["status"] = "pending_payment"
             return self.response(True)
         if name == "nova_finalize_merch_payment":
             first = self.order["status"] != "paid"
@@ -265,6 +282,7 @@ class PillowCheckoutSandboxTests(unittest.TestCase):
         raise AssertionError("Unexpected external operation " + url)
 
     def start(self, sku="pillow_nova_16", **extra):
+        self.routes["enabled"] = True
         body = {"sku": sku, "shipping": SHIPPING}
         body.update(extra)
         return self.client.post("/api/merch/checkout/start", json=body)
@@ -319,6 +337,9 @@ class PillowCheckoutSandboxTests(unittest.TestCase):
         config = self.client.get("/api/merch/config").json
         self.assertFalse(config["printful_fulfillment"]["enabled"])
         self.assertFalse(config["printful_fulfillment"]["auto_confirm"])
+        closed = self.client.post("/api/merch/checkout/start", json={"sku":"pillow_nova_16","shipping":SHIPPING})
+        self.assertEqual(closed.json["code"], "MERCH_VARIANT_UNAVAILABLE")
+        self.sdk.checkout.Session.create.assert_not_called()
         start = self.start()
         self.assertEqual(start.status_code, 200, start.json)
         self.assertEqual(self.created["p_sku"], "pillow_nova_16")

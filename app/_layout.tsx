@@ -8,6 +8,8 @@ import React from "react";
 import { Stack } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
+import { ImmersiveProvider } from "../features/immersive/useImmersiveMode";
+import CoinCelebration from "../components/CoinCelebration";
 import AppProviders from "./AppProviders";
 import { AiPlanProvider } from "./context/AiPlanContext";
 import AppErrorBoundary from "./components/AppErrorBoundary";
@@ -26,6 +28,7 @@ export default function RootLayout() {
         <AppProviders>
           <AiPlanProvider>
             <FxProvider>
+              <ImmersiveProvider>
                 <ThemeOverlay />
                 <Stack
                   screenOptions={{
@@ -37,8 +40,11 @@ export default function RootLayout() {
                 >
                   <Stack.Screen name="index" options={{ gestureEnabled: false }} />
                   <Stack.Screen name="(tabs)" options={{ gestureEnabled: false }} />
+                  <Stack.Screen name="quiz/[topic]" options={{ gestureEnabled: false }} />
                 </Stack>
-              </FxProvider>
+                <CoinCelebration />
+              </ImmersiveProvider>
+            </FxProvider>
           </AiPlanProvider>
         </AppProviders>
       </AppErrorBoundary>

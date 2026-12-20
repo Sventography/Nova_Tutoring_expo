@@ -1,13 +1,14 @@
 import React from "react";
+import { Image } from "react-native";
+import { PortraitExample } from "../../features/lightingLab/PortraitExamples";
 import Svg, { Circle, Ellipse, G, Line, Path, Rect, Text as SvgText } from "react-native-svg";
 import type { Discovery } from "../_lib/discoveryModel";
 
-type Kind = "plot" | "pace" | "light" | "contrast" | "scale" | "orbit" | "storyboard" | "sound" | "chance" | "sources" | "grid";
+type Kind = "plot" | "pace" | "contrast" | "scale" | "orbit" | "storyboard" | "sound" | "chance" | "sources" | "grid";
 
 function kindFor(id: string): Kind {
   if (id === "writing-pacing" || id === "film-pace") return "pace";
   if (id === "writing-theme" || id === "writing-payoff") return "plot";
-  if (id === "film-light" || id === "science-shadow" || id === "art-value") return "light";
   if (id === "art-color" || id === "film-palette") return "contrast";
   if (id === "math-scale" || id === "art-perspective" || id === "art-depth") return "scale";
   if (id.startsWith("space-") || id === "science-force") return "orbit";
@@ -19,7 +20,33 @@ function kindFor(id: string): Kind {
 }
 
 export function LessonScene({ discovery, step, accent }: { discovery: Discovery; step: 0 | 1 | 2; accent: string }) {
-  const kind = kindFor(discovery.id);
+  const { id } = discovery;
+  if (id === "music-mood") {
+    if (step === 0) return <Image source={require("../../features/discover/teal-guitar.jpg")}
+      style={{ width: "100%", height: 270, borderRadius: 18 }} resizeMode="cover"
+      accessible accessibilityLabel="Six strings over the pickups of a teal electric guitar." />;
+    return <Svg width="100%" height={202} viewBox="0 0 320 184" accessibilityRole="image"
+      accessibilityLabel="C major uses C, E and G. Lower E by one semitone to E flat for C minor.">
+      <Rect width={320} height={184} rx={16} fill="#101D2C" />
+      {["C major", "C minor"].map((title, row) => (
+        <G key={title} transform={`translate(0 ${row * 88})`}>
+          <SvgText x={18} y={53} fill="#F6F8FF" fontWeight="bold" fontSize={17}>{title}</SvgText>
+          {["C", row ? "E♭" : "E", "G"].map((note, col) => (
+            <G key={note}>
+              <Circle cx={136 + col * 67} cy={46} r={23} fill={col === 1 ? "#FFCB67" : "#AEFAEC"} />
+              <SvgText x={136 + col * 67} y={53} fontWeight="bold" fontSize={20} textAnchor="middle" fill="#122635">{note}</SvgText>
+            </G>
+          ))}
+        </G>
+      ))}
+      <Path d="M203 76 V103 M196 96 L203 103 210 96" stroke="#FFCB67" strokeWidth={3} fill="none" />
+      <SvgText x={18} y={95} fontSize={13} fill="#FFCB67">Lower the third one semitone</SvgText>
+    </Svg>;
+  }
+  if (id === "film-light" || id === "film-lens" || id === "film-cut" || id === "art-value") {
+    return <PortraitExample topic={id} step={step} />;
+  }
+  const kind = kindFor(id);
   const ink = "#E8F1FA";
   const dim = "#8FB4D4";
   const show = step >= 1;
@@ -29,7 +56,6 @@ export function LessonScene({ discovery, step, accent }: { discovery: Discovery;
       <Rect x="10" y="10" width="300" height="228" rx="14" fill="#0E1A28" />
       {kind === "plot" && <PlotScene show={show} accent={accent} ink={ink} dim={dim} />}
       {kind === "pace" && <PaceScene show={show} accent={accent} ink={ink} />}
-      {kind === "light" && <LightScene show={show} accent={accent} ink={ink} />}
       {kind === "contrast" && <ContrastScene show={show} ink={ink} />}
       {kind === "scale" && <ScaleScene show={show} accent={accent} ink={ink} />}
       {kind === "orbit" && <OrbitScene show={show} accent={accent} ink={ink} />}
@@ -46,7 +72,6 @@ function labelFor(kind: Kind, step: number) {
   const names: Record<Kind, string> = {
     plot: "Two story events beside the idea they share",
     pace: "A long sentence beside three short ones",
-    light: "A face lit from the side, with a shadow on the far cheek",
     contrast: "The same gray square on a black ground and a white ground",
     scale: "A small square and the larger square made by doubling its side",
     orbit: "A moon path bending around a planet",
@@ -89,24 +114,6 @@ function PaceScene({ show, accent, ink }: { show: boolean; accent: string; ink: 
         <Rect key={line} x="24" y={88 + index * 36} width={70 + index * 10} height="28" rx="8" fill={accent} />
       ))}
       {show && <SvgText x="160" y="214" fill={ink} fontSize="13" textAnchor="middle">Short lines speed the reader up</SvgText>}
-    </G>
-  );
-}
-
-function LightScene({ show, accent, ink }: { show: boolean; accent: string; ink: string }) {
-  return (
-    <G>
-      <Path d="M250 36 L150 90 L250 70 Z" fill={accent} opacity={0.35} />
-      <Circle cx="250" cy="48" r="10" fill="#F7C775" />
-      <Ellipse cx="150" cy="108" rx="36" ry="44" fill="#C9865A" />
-      <Path d="M132 150 Q150 168 168 150 L176 196 H124 Z" fill="#24506A" />
-      <Ellipse cx="168" cy="112" rx="16" ry="28" fill="#3A241C" opacity={0.55} />
-      <Circle cx="138" cy="100" r="3" fill={ink} />
-      <Path d="M140 124 Q150 130 160 124" fill="none" stroke="#5C2E32" strokeWidth="2" />
-      {show && <>
-        <SvgText x="250" y="28" fill="#F7C775" fontSize="12" textAnchor="middle">Key</SvgText>
-        <SvgText x="188" y="132" fill={ink} fontSize="11">Shadow</SvgText>
-      </>}
     </G>
   );
 }

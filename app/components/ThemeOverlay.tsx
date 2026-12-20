@@ -1,9 +1,9 @@
 // app/components/ThemeOverlay.tsx
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
+import { useDecorativeMotion } from "../../features/immersive/useDecorativeMotion";
 import {
   Animated,
-  AppState,
   Easing,
   Platform,
   StyleSheet,
@@ -445,17 +445,7 @@ export default function ThemeOverlay() {
   const { enabled: fxEnabled } = useFx();
   const { width, height } =
     useWindowDimensions();
-  const [foreground, setForeground] = useState(() => {
-    const state = AppState.currentState;
-    return state !== "background" && state !== "inactive";
-  });
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      setForeground(state !== "background" && state !== "inactive");
-    });
-    return () => subscription.remove();
-  }, []);
+  const { paused, reduced } = useDecorativeMotion();
 
   const themeId =
     theme?.themeId ??
@@ -525,7 +515,7 @@ export default function ThemeOverlay() {
   if (
     suppressOverlay ||
     freeDefaultActive ||
-    !foreground
+    paused || reduced
   ) {
     return null;
   }

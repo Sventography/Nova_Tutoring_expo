@@ -1,5 +1,7 @@
 import React from "react";
 import { View } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
+import { useIslandCanvasLifecycle } from "./useIslandCanvasLifecycle";
 import { Canvas } from "../../components/islandFiber";
 import type { Interest } from "../../app/_lib/discoveryModel";
 import { growth } from "./preferences";
@@ -33,8 +35,10 @@ function Pavilion({ theme, stage }: { theme: Interest; stage: number }) {
   return null;
 }
 export default function Garden({ interests, level }: { interests: Interest[]; level: number }) {
+  const { glMounted, sceneActive } = useIslandCanvasLifecycle(useIsFocused());
+  if (!glMounted) return <View style={{height:250}} />;
   return <View style={{height:250}} accessible accessibilityLabel="Private 3D interest garden">
-    <Canvas camera={{position:[0,3.2,7.2],rotation:[-0.31,0,0],fov:43}} dpr={[1,1.5]} frameloop="demand">
+    <Canvas camera={{position:[0,3.2,7.2],rotation:[-0.31,0,0],fov:43}} dpr={[1,1.5]} releasing={!sceneActive} frameloop={sceneActive ? "demand" : "never"}>
       <ambientLight intensity={1.6}/><directionalLight position={[3,6,4]} intensity={2}/>
       {interests.map((id,i) => <group key={id} position={[(i-(interests.length-1)/2)*2.3,0,0]}>
         <mesh position={[0,-0.2,0]}><cylinderGeometry args={[1.06,0.70,0.4,20]}/><meshStandardMaterial color="#698b74"/></mesh>

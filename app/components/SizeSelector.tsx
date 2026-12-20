@@ -21,7 +21,7 @@ export default function SizeSelector({ sizes, value, onChange }: Props) {
             onPress={() => onChange(s)}
             style={[styles.pill, selected && styles.pillActive]}
           >
-            <Text style={styles.label}>{s}</Text>
+            <Text style={[styles.label, selected && styles.labelActive]}>{s}</Text>
           </Pressable>
         );
       })}
@@ -30,8 +30,13 @@ export default function SizeSelector({ sizes, value, onChange }: Props) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  pill: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: "#0ff" },
-  pillActive: { borderWidth: 2 },
-  label: { fontSize: 12, color: "#fff", fontWeight: "700" }
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  pill: {
+    minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "center",
+    paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, borderWidth: 1.5,
+    backgroundColor: "#192c47", borderColor: "#445b74",
+  },
+  pillActive: { backgroundColor: "#55ece2", borderColor: "#087874" },
+  label: { fontSize: 13, color: "#eff8ff", fontWeight: "700" },
+  labelActive: { color: "#10213b", fontWeight: "900" },
 });

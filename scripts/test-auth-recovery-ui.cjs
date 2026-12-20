@@ -97,13 +97,14 @@ function screen(relative, { platform = 'web', session = null, params = { mode: '
           return load(path.join(root, 'app/_lib/screenChrome.ts'));
         }
         if (name === '@react-native-async-storage/async-storage') return {
-          default: { setItem: async () => {}, removeItem: async () => {} },
+          default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} },
         };
         if (name.endsWith('/context/UserContext')) return { useUser: () => auth };
         if (name.endsWith('/context/ThemeContext')) return { useTheme: () => ({ tokens: { gradient: ['black', 'navy'] } }) };
         if (name.endsWith('/utils/toast')) return { showToast() {} };
         if (name.endsWith('/constants/community')) return { DISCORD_INVITE_URL: 'https://example.test/discord' };
         if (name.endsWith('/features/privacy/eligibility')) return load(path.join(root, 'features/privacy/eligibility.ts'));
+        if (name.endsWith('/_lib/crashLog')) return load(path.join(root, 'app/_lib/crashLog.ts'));
         if (name.endsWith('/_lib/useAuthAlert')) return load(path.resolve(path.dirname(file), name + '.tsx'));
         throw Error('Unexpected import: ' + name);
       },
@@ -237,6 +238,11 @@ async function resetRequestChecks(relative, label) {
   }
 
   const account = screen('app/(tabs)/account.tsx', {session: {user: {id: 'test', email: 'tester@example.test'}}});
+  await account.button('Contact Us').props.onLongPress();
+  await account.settle();
+  assert.match(account.text(), /No recent app errors/);
+  assert.deepEqual(account.calls.navigate, []);
+  account.dismiss();
   account.press('Change Photo');
   await account.settle();
   assert.equal(account.button('Saving Photo…').props.disabled, true);

@@ -6,7 +6,7 @@ import { choosePath, startAdventure, advanceAdventure, type Adventure } from "..
 import { adventureKey, readAdventure, saveAdventure } from "../../features/discover/adventureCheckpoint";
 import { emitCompanionActivity } from "../_lib/companionActivity";
 
-export default function LearningAdventure({ owner, adventure, onExit, onComplete, completed, saving, ready, saveStatus, onRetryLoad }: { owner: string | null; adventure: Adventure; onExit: () => void; onComplete: () => void; completed: boolean; saving: boolean; ready: boolean; saveStatus: string; onRetryLoad: () => void }) {
+export default function LearningAdventure({ owner, adventure, onSceneChange, onExit, onComplete, completed, saving, ready, saveStatus, onRetryLoad }: { owner: string | null; adventure: Adventure; onSceneChange?: (id: string) => void; onExit: () => void; onComplete: () => void; completed: boolean; saving: boolean; ready: boolean; saveStatus: string; onRetryLoad: () => void }) {
   const { tokens } = useTheme();
   const [run,setRun] = useState(()=>startAdventure(adventure));
   const [selected,setSelected] = useState<number | null>(null);
@@ -47,6 +47,7 @@ export default function LearningAdventure({ owner, adventure, onExit, onComplete
     finally { pending.current = false; if (active.current) setWriting(false); }
   }
   const sceneId=run.sceneId;
+  useEffect(() => { onSceneChange?.(sceneId); }, [sceneId, onSceneChange]);
   const scene = adventure.scenes[sceneId];
   const response=selected===null?undefined:choosePath(adventure,sceneId,selected);
   const ink = { color: tokens.text };

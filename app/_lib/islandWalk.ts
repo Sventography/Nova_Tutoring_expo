@@ -105,8 +105,8 @@ export const IOS_WALK_FPS = 30;
 export const ENTER_BLEND_SECONDS = 0.7;
 export const EXIT_BLEND_SECONDS = 0.85;
 
-/** Open lawn south-east of the central landmarks, facing the middle. */
-export const WALK_START: WalkPoint = { x: 2.35, z: 5.55 };
+/** Start just inside the Star Toss target, facing the guides and library. */
+export const WALK_START: WalkPoint = { x: 1.98, z: 3.17 };
 
 /**
  * Daily quest pavilion. Matches the DailyQuestStation group at local
@@ -673,6 +673,14 @@ function finishStick(x: number, z: number, yaw: number, moving: boolean) {
   return stickStep;
 }
 
+export function stickResponse(value: number) {
+  const axis = clampUnit(value);
+  if (Math.abs(axis) <= STICK_DEADZONE) return 0;
+  // Ease in from zero at the dead zone without lowering full travel speed.
+  const t = (Math.abs(axis) - STICK_DEADZONE) / (1 - STICK_DEADZONE);
+  return Math.sign(axis) * t * (0.4 + 0.6 * t);
+}
+
 export function applyStick(
   pose: WalkPose,
   stick: WalkStick,
@@ -693,9 +701,8 @@ export function applyStick(
     stickPoint.z = rescued.z;
   }
 
-  const turn = Math.abs(clampUnit(stick.x)) < STICK_DEADZONE ? 0 : clampUnit(stick.x);
-  const throttle =
-    Math.abs(clampUnit(stick.y)) < STICK_DEADZONE ? 0 : clampUnit(stick.y);
+  const turn = stickResponse(stick.x);
+  const throttle = stickResponse(stick.y);
   if (duration === 0 || (turn === 0 && throttle === 0)) {
     return finishStick(stickPoint.x, stickPoint.z, yaw, false);
   }

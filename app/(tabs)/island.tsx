@@ -855,7 +855,17 @@ export default function IslandScreen() {
   return <IslandScreenBody key={owner ?? "guest"} owner={owner} />;
 }
 function IslandScreenBody({ owner }: { owner: string | null }) {
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
+  const [walking, setWalking] = useState(false);
+  const [sceneHeight, setSceneHeight] = useState(windowHeight);
+  const page = useRef<ScrollView>(null);
+  const overviewOffset = useRef(0);
+  const restoreOverview = useRef(false);
+  const onWalkingChange = React.useCallback((active: boolean) => {
+    restoreOverview.current = !active;
+    setWalking(active);
+    if (active) page.current?.scrollTo({ y: 0, animated: false });
+  }, []);
   const router = useRouter();
   const dailyQuests =
     useDailyQuests();
@@ -1878,19 +1888,37 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
       style={styles.container}
     >
       <ScrollView
-        contentContainerStyle={[styles.content, { width: contentWidth }]}
+        ref={page}
+        onLayout={event => {
+          const height = event.nativeEvent.layout.height;
+          if (height > 0) setSceneHeight(height);
+        }}
+        onScroll={event => {
+          if (!walking && !restoreOverview.current) {
+            overviewOffset.current = Math.max(0, event.nativeEvent.contentOffset.y);
+          }
+        }}
+        scrollEventThrottle={32}
+        onContentSizeChange={() => {
+          if (!walking && restoreOverview.current) {
+            restoreOverview.current = false;
+            page.current?.scrollTo({ y: overviewOffset.current, animated: false });
+          }
+        }}
+        contentContainerStyle={walking ? { width: "100%" } : [styles.content, { width: contentWidth }]}
         showsVerticalScrollIndicator={false}
         scrollEnabled={
-          !sceneInteracting
+          !walking && !sceneInteracting
         }
         bounces={
-          !sceneInteracting
+          !walking && !sceneInteracting
         }
         directionalLockEnabled
         disableScrollViewPanResponder={
-          sceneInteracting
+          walking || sceneInteracting
         }
       >
+        <View style={walking && { display: "none" }}>
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <View style={styles.onlineBadge}>
@@ -2056,9 +2084,14 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           </Pressable>
         ) : null}
 
-        <View style={styles.sceneCard}>
-          <IslandSceneBoundary onError={() => setSceneInteracting(false)}>
+        </View>
+        <View style={walking ? undefined : styles.sceneCard}>
+          <IslandSceneBoundary onError={() => {
+            setSceneInteracting(false);
+            if (walking) onWalkingChange(false);
+          }}>
           <LazyNovaIslandScene
+            onWalkingChange={onWalkingChange}
             onDistrictPress={setFocusedDistrict}
             focusedDistrict={focused}
             districtIds={shore.ids}
@@ -2067,7 +2100,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
             residentMotion={!shore.reduced && shore.motion}
             construction={!shore.reduced && shore.celebrating}
             height={
-              islandBuilder.isEditing
+              walking ? sceneHeight : islandBuilder.isEditing
                 ? contentWidth >= 560
                   ? 640
                   : 570
@@ -2296,6 +2329,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           </Animated.View>
         </View>
 
+        <View style={walking && { display: "none" }}>
         {!islandBuilder.isEditing ? (
           <View
             style={
@@ -2995,6 +3029,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           Quizzes, brainteasers, Ask Nova, and daily login rewards already
           feed this island. Every point of XP now has somewhere to live. 💫
         </Text>
+        </View>
       </ScrollView>
 
       <Modal

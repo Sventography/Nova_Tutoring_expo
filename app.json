@@ -18,7 +18,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sventography.novatutoring.ios",
-      "buildNumber": "112",
+      "buildNumber": "113",
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
           {

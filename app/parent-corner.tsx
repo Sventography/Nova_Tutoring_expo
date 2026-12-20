@@ -2,6 +2,7 @@ import "react-native-get-random-values";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,7 +17,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { useTheme } from "./context/ThemeContext";
 import { useUser } from "./context/UserContext";
-import { supabase } from "./lib/supabase";
+import { supabase, verifyAccountPassword } from "./lib/supabase";
 import { parentCornerPinKey } from "../features/parentCorner/activity";
 import {
   createPinRecord,
@@ -61,8 +62,8 @@ async function fetchRemotePin(accountId: string): Promise<RemotePinView> {
   return record ? { status: "present", record } : { status: "unavailable" };
 }
 
-async function saveRemotePin(record: PinRecord): Promise<boolean> {
-  const { error } = await supabase.from("parent_corner_pins").upsert({
+async function insertRemotePin(record: PinRecord): Promise<boolean> {
+  const { error } = await supabase.from("parent_corner_pins").insert({
     user_id: record.accountId,
     pin_hash: record.pinHash,
     pin_salt: record.pinSalt,
@@ -72,19 +73,28 @@ async function saveRemotePin(record: PinRecord): Promise<boolean> {
   return !error;
 }
 
-async function clearRemotePin(accountId: string): Promise<boolean> {
-  const { error } = await supabase.from("parent_corner_pins").delete().eq("user_id", accountId);
-  return !error;
+async function clearRemotePin(record: PinRecord): Promise<boolean> {
+  const { data, error } = await supabase.from("parent_corner_pins").delete()
+    .eq("user_id", record.accountId).eq("pin_salt", record.pinSalt).select("user_id");
+  return !error && data?.length === 1;
 }
 
 export default function ParentCornerScreen() {
+  const { session } = useUser();
+  const owner = session?.user?.is_anonymous ? "guest" : session?.user?.id ?? "guest";
+  return <ParentGate key={owner} />;
+}
+
+function ParentGate() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { tokens } = useTheme();
   const { ready, session } = useUser();
-  const accountId = session?.user?.id ?? null;
+  const accountId = session?.user?.is_anonymous ? null : session?.user?.id ?? null;
   const email = session?.user?.email ?? "";
   const [record, setRecord] = useState<PinRecord | null>(null);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [attempt, retryCheck] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [pin, setPin] = useState("");
@@ -99,7 +109,11 @@ export default function ParentCornerScreen() {
   useEffect(() => {
     let live = true;
     setUnlocked(false);
+    setPassword(""); setPin(""); setConfirm(""); setRecord(null);
     setLoaded(false);
+    setMessage("");
+    setResetOpen(false);
+    setCheckFailed(false);
     setSummary(null);
     if (!accountId) {
       setRecord(null);
@@ -110,19 +124,31 @@ export default function ParentCornerScreen() {
       const local = await readLocalPin(accountId).catch(() => null);
       const remote = await fetchRemotePin(accountId).catch(() => ({ status: "unavailable" } as RemotePinView));
       if (!live) return;
+      if (!local && remote.status === "unavailable") throw Error("PIN status unavailable");
       const next = reconcilePin(local, remote);
       if (next.upload && next.record) {
-        const saved = await saveRemotePin(next.record);
-        if (saved) next.record.synced = true;
+        // Migrate a legacy device-only PIN without ever replacing a concurrent setup.
+        if (!await insertRemotePin(next.record)) throw Error("Check your PIN again.");
+        next.record.synced = true;
       }
-      if (next.record) await writeLocalPin(next.record);
+      if (next.record) await writeLocalPin(next.record).catch(() => undefined);
       else if (local) await AsyncStorage.removeItem(parentCornerPinKey(accountId));
       if (!live) return;
       setRecord(next.record);
       setLoaded(true);
-    })().catch(() => { if (live) setLoaded(true); });
+    })().catch(() => { if (live) { setCheckFailed(true); setLoaded(true); } });
     return () => { live = false; };
-  }, [accountId]);
+  }, [accountId, attempt]);
+
+  useEffect(() => {
+    const listener = AppState.addEventListener("change", state => {
+      if (state === "background") {
+        setPassword(""); setPin(""); setConfirm(""); setUnlocked(false);
+        setSummary(null); setResetOpen(false); retryCheck(n => n + 1);
+      }
+    });
+    return () => listener.remove();
+  }, []);
 
   const loadSummary = useCallback(async () => {
     if (!accountId) return;
@@ -143,24 +169,39 @@ export default function ParentCornerScreen() {
     setBusy(true);
     setMessage("");
     try {
+      if (!email || !password) throw new Error("Enter the account password to set up Parent Corner.");
       const created = createPinRecord(accountId, pin.trim(), confirm.trim());
-      const saved = await saveRemotePin(created);
-      created.synced = saved;
-      await writeLocalPin(created);
+      const { data, error } = await verifyAccountPassword(email, password);
+      setPassword("");
+      if (error || data.user?.id !== accountId) throw new Error("Could not verify this account. Check the password and connection.");
+      const remote = await fetchRemotePin(accountId);
+      if (remote.status === "present") {
+        setRecord(remote.record);
+        setPin(""); setConfirm("");
+        setMessage("A PIN already exists for this account. Enter it or choose Forgot PIN.");
+        return;
+      }
+      if (remote.status !== "missing") throw new Error("Connect to check for an existing PIN before setup.");
+      if (!await insertRemotePin(created)) {
+        retryCheck(n => n + 1);
+        return;
+      }
+      created.synced = true;
+      await writeLocalPin(created).catch(() => undefined);
       setRecord(created);
       setPin("");
       setConfirm("");
-      setUnlocked(true);
-      if (!saved) setMessage("PIN saved on this device. It will sync with this account when the connection is available.");
+      setUnlocked(AppState.currentState !== "background");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save that PIN.");
     } finally {
+      setPassword("");
       setBusy(false);
     }
   }
 
   function onUnlock() {
-    if (!record) return;
+    if (!record || busy || resetOpen) return;
     if (!pinMatches(record, pin.trim())) {
       setMessage("That PIN does not match.");
       setPin("");
@@ -176,7 +217,7 @@ export default function ParentCornerScreen() {
     setBusy(true);
     setMessage("");
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error } = await verifyAccountPassword(email, password);
       const passwordAccepted = !error && data.user?.id === accountId;
       const decision = resetPinAllowed({ accountId, signedInAccountId: accountId, passwordAccepted });
       if (decision.ok === false) {
@@ -189,7 +230,7 @@ export default function ParentCornerScreen() {
         return;
       }
       const remote = await fetchRemotePin(accountId);
-      if (remote.status === "unavailable" || (remote.status === "present" && !(await clearRemotePin(accountId)))) {
+      if (remote.status === "unavailable" || (remote.status === "present" && (!record || record.pinSalt !== remote.record.pinSalt || !(await clearRemotePin(remote.record))))) {
         setMessage("Could not reset the PIN on this account yet. Check the connection and try again.");
         return;
       }
@@ -201,7 +242,10 @@ export default function ParentCornerScreen() {
       setPin("");
       setConfirm("");
       setMessage("PIN reset. Set a new one for this account.");
+    } catch {
+      setMessage("Could not confirm the reset. Reopen Parent Corner to check your PIN.");
     } finally {
+      setPassword("");
       setBusy(false);
     }
   }
@@ -241,13 +285,24 @@ export default function ParentCornerScreen() {
         </View>
       ) : null}
 
-      {ready && loaded && gate === "setup" ? (
+      {ready && loaded && checkFailed ? (
         <View style={card}>
-          <Text style={[S.section, ink]}>Set a PIN</Text>
+          <Text style={[S.body, ink]}>We couldn’t check whether you have a PIN. Connect and try again.</Text>
+          <Pressable accessibilityRole="button" style={[S.button, { borderColor: tokens.accent }]} onPress={() => retryCheck(n => n + 1)}>
+            <Text style={[S.buttonText, ink]}>Check PIN again</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {ready && loaded && !checkFailed && gate === "setup" ? (
+        <View style={card}>
+          <Text style={[S.section, ink]}>Create your Parent Corner PIN</Text>
+          <Text style={[S.body, ink]}>{email ? "Parents, enter your account password and choose a private PIN. Type the PIN twice to confirm." : "Sign in with an email and password to set up Parent Corner."}</Text>
+          <TextInput value={password} onChangeText={setPassword} secureTextEntry placeholder="Account password" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} autoCapitalize="none" />
           <Text style={[S.body, { color: tokens.cardText }]}>Choose 4 to 6 digits. You will enter them to open this summary.</Text>
           <TextInput value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={6} placeholder="PIN" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} />
           <TextInput value={confirm} onChangeText={setConfirm} keyboardType="number-pad" secureTextEntry maxLength={6} placeholder="Confirm PIN" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} />
-          <Pressable style={[S.button, { borderColor: tokens.accent }]} onPress={onCreatePin} disabled={busy}>
+          <Pressable style={[S.button, { borderColor: tokens.accent }]} onPress={onCreatePin} disabled={busy || !email}>
             <Text style={[S.buttonText, ink]}>{busy ? "Saving…" : "Save PIN"}</Text>
           </Pressable>
         </View>
@@ -255,13 +310,16 @@ export default function ParentCornerScreen() {
 
       {ready && loaded && gate === "locked" ? (
         <View style={card}>
+          {!resetOpen && <>
           <Text style={[S.section, ink]}>Enter PIN</Text>
+          <Text style={[S.body, ink]}>This account already has a PIN. If you don’t remember creating it, use Forgot PIN below.</Text>
           <TextInput value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={6} placeholder="PIN" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} />
           <Pressable style={[S.button, { borderColor: tokens.accent }]} onPress={onUnlock}>
             <Text style={[S.buttonText, ink]}>Unlock</Text>
           </Pressable>
-          <Pressable onPress={() => { setResetOpen(open => !open); setMessage(""); }}>
-            <Text style={[S.link, { color: tokens.accent }]}>Forgot PIN? Reset it with your account password.</Text>
+          </>}
+          <Pressable disabled={busy} onPress={() => { setResetOpen(open => !open); setMessage(""); setPassword(""); setPin(""); }}>
+            <Text style={[S.link, { color: tokens.accent }]}>{resetOpen ? "Back to Enter PIN" : "Forgot PIN? Reset it with your account password."}</Text>
           </Pressable>
           {resetOpen ? (
             <View>

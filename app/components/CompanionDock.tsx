@@ -3,9 +3,7 @@ import {
   AccessibilityInfo,
   Keyboard,
   Platform,
-  Pressable,
   StyleSheet,
-  Text,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -32,8 +30,11 @@ type SavedPlace = {
   scale: number;
 };
 
+export type DockControls = { resize: (delta: number) => void; reset: () => void };
+
 type CompanionDockProps = {
-  screenKey: string;
+  bubble?: React.ReactNode;
+  renderBadge: (controls: DockControls) => React.ReactNode;
   ownerKey: string;
   baseWidth: number;
   baseHeight: number;
@@ -46,11 +47,13 @@ type CompanionDockProps = {
   children: React.ReactNode;
 };
 
-function storageKey(owner: string, screen: string) {
-  return `${PLACE_KEY}/${owner}/${screen || "/"}`;
+// Reuse the saved Ask position on upgrade. A tab switch never changes the key
+// or the reference rectangle, even when Ask's composer is not in view.
+function storageKey(owner: string) {
+  return `${PLACE_KEY}/${owner}//ask`;
 }
 
-function usePrefersReducedMotion() {
+export function usePrefersReducedMotion() {
   const [reduced, setReduced] = useState(false);
   useEffect(() => {
     let live = true;
@@ -84,10 +87,11 @@ function usePrefersReducedMotion() {
 /**
  * Moves and resizes one companion. A tap is left for the reaction.
  * A one-finger drag moves it, and a two-finger pinch resizes it.
- * The position and size are remembered for this person on this screen.
+ * The position and size are remembered across tabs for this person.
  */
 export default function CompanionDock({
-  screenKey,
+  bubble,
+  renderBadge,
   ownerKey,
   baseWidth,
   baseHeight,
@@ -100,7 +104,6 @@ export default function CompanionDock({
   const { width: screenW, height: screenH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reduced = usePrefersReducedMotion();
-  const [custom, setCustom] = useState(false);
   const [ready, setReady] = useState(false);
 
   const x = useSharedValue(0);
@@ -115,7 +118,7 @@ export default function CompanionDock({
   const maxY = useSharedValue(screenH - 80);
   const baseW = useSharedValue(baseWidth);
   const baseH = useSharedValue(baseHeight);
-  const reducedSV = useSharedValue(reduced ? 1 : 0);
+  const bubbleHeight = useSharedValue(0);
   const revealed = useSharedValue(0);
   const keyboardLift = useSharedValue(0);
   const keyboardShrink = useSharedValue(1);
@@ -136,17 +139,12 @@ export default function CompanionDock({
         ny: Math.min(1, Math.max(0, ny)),
         scale: Math.min(MAX_SCALE, Math.max(MIN_SCALE, nextScale)),
       };
-      const customized =
-        Math.abs(place.nx - 1) > 0.04 ||
-        Math.abs(place.ny - 1) > 0.04 ||
-        Math.abs(place.scale - 1) > 0.04;
-      setCustom(customized);
       void AsyncStorage.setItem(
-        storageKey(ownerKey, screenKey),
+        storageKey(ownerKey),
         JSON.stringify(place)
       ).catch(() => {});
     },
-    [ownerKey, screenKey]
+    [ownerKey]
   );
 
   const placeToPoint = useCallback(
@@ -206,7 +204,6 @@ export default function CompanionDock({
     maxY.value = bounds.maxY;
     baseW.value = baseWidth;
     baseH.value = baseHeight;
-    reducedSV.value = reduced ? 1 : 0;
   }, [
     baseH,
     baseHeight,
@@ -220,15 +217,13 @@ export default function CompanionDock({
     maxY,
     minX,
     minY,
-    reduced,
-    reducedSV,
   ]);
 
   useEffect(() => {
     let live = true;
     setReady(false);
     const fallback: SavedPlace = { nx: 1, ny: 1, scale: 1 };
-    AsyncStorage.getItem(storageKey(ownerKey, screenKey))
+    AsyncStorage.getItem(storageKey(ownerKey))
       .then((raw) => {
         if (!live) return;
         let place = fallback;
@@ -250,11 +245,6 @@ export default function CompanionDock({
         x.value = point.x;
         y.value = point.y;
         scale.value = point.scale;
-        setCustom(
-          Math.abs(place.nx - 1) > 0.04 ||
-            Math.abs(place.ny - 1) > 0.04 ||
-            Math.abs(place.scale - 1) > 0.04
-        );
         setReady(true);
       })
       .catch(() => {
@@ -263,7 +253,6 @@ export default function CompanionDock({
         x.value = point.x;
         y.value = point.y;
         scale.value = 1;
-        setCustom(false);
         setReady(true);
       });
     return () => {
@@ -272,7 +261,7 @@ export default function CompanionDock({
       cancelAnimation(y);
       cancelAnimation(scale);
     };
-  }, [ownerKey, placeToPoint, scale, screenKey, x, y]);
+  }, [ownerKey, placeToPoint, scale, x, y]);
 
   const reset = useCallback(() => {
     const point = placeToPoint({ nx: 1, ny: 1, scale: 1 });
@@ -281,9 +270,20 @@ export default function CompanionDock({
     x.value = anim(point.x);
     y.value = anim(point.y);
     scale.value = anim(1);
-    setCustom(false);
-    void AsyncStorage.removeItem(storageKey(ownerKey, screenKey)).catch(() => {});
-  }, [ownerKey, placeToPoint, reduced, scale, screenKey, x, y]);
+    void AsyncStorage.removeItem(storageKey(ownerKey)).catch(() => {});
+  }, [ownerKey, placeToPoint, reduced, scale, x, y]);
+
+  const resize = useCallback((delta: number) => {
+    const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale.value + delta));
+    const spanX = Math.max(0, bounds.maxX - bounds.minX - baseWidth * next);
+    const spanY = Math.max(0, bounds.maxY - bounds.minY - baseHeight * next);
+    const nx = Math.min(1, Math.max(0, (x.value - bounds.minX) / Math.max(1, spanX)));
+    const ny = Math.min(1, Math.max(0, (y.value - bounds.minY) / Math.max(1, spanY)));
+    x.value = bounds.minX + nx * spanX;
+    y.value = bounds.minY + ny * spanY;
+    scale.value = next;
+    remember(nx, ny, next);
+  }, [baseHeight, baseWidth, bounds.maxX, bounds.maxY, bounds.minX, bounds.minY, remember, scale, x, y]);
 
   const tapRef = useRef(onTap);
   const longRef = useRef(onLongPress);
@@ -298,7 +298,7 @@ export default function CompanionDock({
 
   const gesture = useMemo(
     () =>
-      Gesture.Simultaneous(
+      Gesture.Race(
         Gesture.Pinch()
           .onBegin(() => {
             startScale.value = scale.value;
@@ -331,74 +331,48 @@ export default function CompanionDock({
               scale.value
             );
           }),
-        Gesture.Race(
-          Gesture.Pan()
-            .maxPointers(1)
-            .minDistance(14)
-            .onBegin(() => {
-              startX.value = x.value;
-              startY.value = y.value;
-            })
-            .onUpdate((event) => {
-              const width = baseW.value * scale.value;
-              const height = baseH.value * scale.value;
-              x.value = Math.min(
-                Math.max(startX.value + event.translationX, minX.value),
-                Math.max(minX.value, maxX.value - width)
-              );
-              y.value = Math.min(
-                Math.max(startY.value + event.translationY, minY.value),
-                Math.max(minY.value, maxY.value - height)
-              );
-            })
-            .onEnd(() => {
-              const width = baseW.value * scale.value;
-              const height = baseH.value * scale.value;
-              const centerX = x.value + width / 2;
-              const centerY = y.value + height / 2;
-              const toLeft = Math.abs(centerX - minX.value);
-              const toRight = Math.abs(maxX.value - centerX);
-              const toTop = Math.abs(centerY - minY.value);
-              const toBottom = Math.abs(maxY.value - centerY);
-              const nearest = Math.min(toLeft, toRight, toTop, toBottom);
-              let nextX = x.value;
-              let nextY = y.value;
-              if (nearest === toLeft) nextX = minX.value;
-              else if (nearest === toRight) {
-                nextX = Math.max(minX.value, maxX.value - width);
-              } else if (nearest === toTop) nextY = minY.value;
-              else nextY = Math.max(minY.value, maxY.value - height);
-              const spring = (value: number) =>
-                reducedSV.value
-                  ? withTiming(value, { duration: 0 })
-                  : withSpring(value, {
-                      damping: 18,
-                      stiffness: 220,
-                      mass: 0.55,
-                    });
-              x.value = spring(nextX);
-              y.value = spring(nextY);
-              const spanX = Math.max(1, maxX.value - minX.value - width);
-              const spanY = Math.max(1, maxY.value - minY.value - height);
-              runOnJS(remember)(
-                (nextX - minX.value) / spanX,
-                (nextY - minY.value) / spanY,
-                scale.value
-              );
-            }),
-          Gesture.LongPress()
-            .minDuration(560)
-            .maxDistance(12)
-            .onStart(() => {
-              runOnJS(fireLong)();
-            }),
-          Gesture.Tap()
-            .maxDuration(260)
-            .maxDistance(12)
-            .onEnd(() => {
-              runOnJS(fireTap)();
-            })
-        )
+        Gesture.Pan()
+          .maxPointers(1)
+          .minDistance(8)
+          .onBegin(() => {
+            startX.value = x.value;
+            startY.value = y.value;
+          })
+          .onUpdate((event) => {
+            const width = baseW.value * scale.value;
+            const height = baseH.value * scale.value;
+            x.value = Math.min(
+              Math.max(startX.value + event.translationX, minX.value),
+              Math.max(minX.value, maxX.value - width)
+            );
+            y.value = Math.min(
+              Math.max(startY.value + event.translationY, minY.value),
+              Math.max(minY.value, maxY.value - height)
+            );
+          })
+          .onEnd(() => {
+            const width = baseW.value * scale.value;
+            const height = baseH.value * scale.value;
+            const spanX = Math.max(1, maxX.value - minX.value - width);
+            const spanY = Math.max(1, maxY.value - minY.value - height);
+            runOnJS(remember)(
+              (x.value - minX.value) / spanX,
+              (y.value - minY.value) / spanY,
+              scale.value
+            );
+          }),
+        Gesture.LongPress()
+          .minDuration(560)
+          .maxDistance(8)
+          .onStart(() => {
+            runOnJS(fireLong)();
+          }),
+        Gesture.Tap()
+          .maxDuration(560)
+          .maxDistance(8)
+          .onEnd((_event, success) => {
+            if (success) runOnJS(fireTap)();
+          })
       ),
     [
       baseH,
@@ -409,7 +383,6 @@ export default function CompanionDock({
       maxY,
       minX,
       minY,
-      reducedSV,
       remember,
       scale,
       startScale,
@@ -420,51 +393,52 @@ export default function CompanionDock({
     ]
   );
 
-  const moveStyle = useAnimatedStyle((): any => ({
+  // Transform a single native parent so its hit area and visible size agree.
+  const moveStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: x.value },
       { translateY: y.value + keyboardLift.value },
-    ],
+      { scale: scale.value * keyboardShrink.value },
+    ] as [{ translateX: number }, { translateY: number }, { scale: number }],
     opacity: revealed.value * keyboardFade.value,
   }));
 
-  const scaleStyle = useAnimatedStyle((): any => ({
-    transform: [{ scale: scale.value * keyboardShrink.value }],
-  }));
-
-  const resetStyle = useAnimatedStyle((): any => ({
-    transform: [{ scale: scale.value }],
-  }));
+  const bubbleWidth = Math.min(248, Math.max(1, bounds.maxX - bounds.minX));
+  const bubbleStyle = useAnimatedStyle(() => {
+    const size = scale.value * keyboardShrink.value;
+    const center = x.value + baseW.value * size / 2;
+    const top = y.value + keyboardLift.value;
+    const above = top - bubbleHeight.value - 8;
+    const below = top + baseH.value * size + 8;
+    return {
+      left: Math.max(minX.value, Math.min(maxX.value - bubbleWidth, center - bubbleWidth / 2)),
+      top: Math.max(minY.value, above >= minY.value ? above : Math.min(below, maxY.value - bubbleHeight.value)),
+      opacity: revealed.value,
+    };
+  });
 
   return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+    <View pointerEvents={ready ? "box-none" : "none"} style={StyleSheet.absoluteFill}>
       <Animated.View
         pointerEvents="box-none"
-        style={[
-          styles.mover,
-          { width: baseWidth, height: baseHeight },
-          moveStyle,
-        ]}
+        style={[styles.mover, { width: baseWidth, height: baseHeight }, moveStyle]}
       >
         <GestureDetector gesture={gesture}>
-          <Animated.View style={[styles.scalable, scaleStyle]}>
+          <Animated.View collapsable={false} style={StyleSheet.absoluteFill}>
             {children}
           </Animated.View>
         </GestureDetector>
-        {custom ? (
-          <Animated.View pointerEvents="box-none" style={[styles.reset, resetStyle]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Reset companion size and position"
-              onPress={reset}
-              hitSlop={8}
-              style={styles.resetButton}
-            >
-              <Text style={styles.resetText}>Reset</Text>
-            </Pressable>
-          </Animated.View>
-        ) : null}
+        {renderBadge({ resize, reset })}
       </Animated.View>
+      {bubble ? (
+        <Animated.View
+          pointerEvents="none"
+          onLayout={event => { bubbleHeight.value = event.nativeEvent.layout.height; }}
+          style={[{ position: "absolute", width: bubbleWidth }, bubbleStyle]}
+        >
+          {bubble}
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -474,29 +448,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 0,
     top: 0,
-  },
-  scalable: {
-    width: "100%",
-    height: "100%",
     transformOrigin: "left top",
-  },
-  reset: {
-    position: "absolute",
-    top: 2,
-    left: 2,
-    transformOrigin: "left top",
-  },
-  resetButton: {
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(226,232,240,0.45)",
-    backgroundColor: "rgba(2,8,20,0.92)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  resetText: {
-    color: "#e2e8f0",
-    fontSize: 11,
-    fontWeight: "800",
   },
 });

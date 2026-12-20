@@ -6,8 +6,6 @@ export type Size =
   | "XL"
   | "2XL"
   | "3XL"
-  | "4XL"
-  | "5XL"
   | "One size";
 
 /**
@@ -19,8 +17,8 @@ export type Size =
  * a product id.
  */
 const SIZES_BY_SKU: Record<string, Size[]> = {
-  tee_nova_glow: ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"],
-  hoodie_nova: ["S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"],
+  tee_nova_glow: ["XS", "S", "M", "L", "XL", "2XL", "3XL"],
+  hoodie_nova: ["S", "M", "L", "XL", "2XL", "3XL"],
   beanie_nova: ["One size"],
   pajamas: ["XS", "S", "M", "L", "XL", "2XL"],
   pajama_bottoms: ["XS", "S", "M", "L", "XL", "2XL"],

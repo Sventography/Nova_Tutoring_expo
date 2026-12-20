@@ -53,7 +53,9 @@ export default function IslandWalkRig({
       toQuat: new THREE.Quaternion(),
       eye: new THREE.Vector3(),
       look: new THREE.Vector3(),
-      holder: new THREE.Object3D(),
+      // Match the real camera's -Z forward axis in both walk and exit blends.
+      // Object3D.lookAt aims +Z and would turn the view away from the island.
+      holder: new THREE.PerspectiveCamera(),
     }),
     []
   );
@@ -234,5 +236,5 @@ type Scratch = {
   toQuat: THREE.Quaternion;
   eye: THREE.Vector3;
   look: THREE.Vector3;
-  holder: THREE.Object3D;
+  holder: THREE.PerspectiveCamera;
 };
