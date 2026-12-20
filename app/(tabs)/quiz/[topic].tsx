@@ -322,7 +322,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
 
   // The nested quiz stack and the root route share the same visible and
   // hardware exit. Keep the active-attempt warning on both paths.
-  const inTabs = useSegments().includes("(tabs)");
+  const inTabs = (useSegments() as readonly string[]).includes("(tabs)");
   const exitQuiz = () => {
     const leave = () => {
       if (inTabs) return router.replace("/(tabs)/quiz");

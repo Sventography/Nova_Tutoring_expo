@@ -212,7 +212,7 @@ export default function GuitarNeckStudio({ onBack }: { onBack: () => void }) {
     setVerdict(correct ? "yes" : "no");
     const xp = earReward(ownerId, correct, awardedRef.current);
     if (xp > 0 && island.ready) {
-      void island.addIslandXp(xp, "Night Studio guitar").then(() => {
+      void island.addIslandXp(xp, "Guitar neck").then(() => {
         if (roundRef.current !== round) return;
         setAwarded((count) => count + 1);
         setAwardNote("+" + xp + " Island XP");

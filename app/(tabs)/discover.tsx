@@ -82,7 +82,6 @@ const STUDY_TOOLS = [
   ["Quizzes", "/quiz"],
   ["Brainteasers", "/brainteasers"],
   ["My Journal", "/journal"],
-  ["Night Studio", "/night-studio"],
   ["My Island", "/island"],
 ] as const;
 

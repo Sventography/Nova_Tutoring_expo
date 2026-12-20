@@ -7,7 +7,7 @@ export default function GuitarNeckScreen() {
     <GuitarNeckStudio
       onBack={() => {
         if (router.canGoBack()) router.back();
-        else router.replace("/night-studio");
+        else router.replace("/(tabs)/discover");
       }}
     />
   );

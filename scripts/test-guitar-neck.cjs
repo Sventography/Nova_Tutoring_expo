@@ -159,7 +159,6 @@ assert.throws(() => tone.midiHz(12.5));
 
 const screen = fs.readFileSync(path.join(root, "app/components/GuitarNeckStudio.tsx"), "utf8");
 const route = fs.readFileSync(path.join(root, "app/guitar-neck.tsx"), "utf8");
-const studio = fs.readFileSync(path.join(root, "app/night-studio.tsx"), "utf8");
 const tabs = fs.readFileSync(path.join(root, "app/(tabs)/_layout.tsx"), "utf8");
 const discover = fs.readFileSync(path.join(root, "app/(tabs)/discover.tsx"), "utf8");
 assert.match(screen, /useGuitarVoices/);
@@ -168,13 +167,13 @@ assert.match(screen, /earReward/);
 assert.doesNotMatch(screen, /supabase\.from|verifiedWalletRequest/);
 assert.match(screen, /accessibilityLabel="Back"/);
 assert.match(route, /GuitarNeckStudio/);
-assert.match(route, /\/night-studio/);
-assert.match(studio, /\/guitar-neck/);
-assert.match(studio, /Guitar neck/);
-assert.doesNotMatch(studio, /guitarTone|synthesizeString/);
+assert.match(route, /\/\(tabs\)\/discover/);
+assert.equal(fs.existsSync(path.join(root, "app/night-studio.tsx")), false);
 assert.equal(tabs.includes("guitar-neck"), false);
-assert.match(discover, /\["Night Studio", "\/night-studio"\]/);
-assert.equal(discover.includes("guitar-neck"), false);
+assert.equal(discover.includes("Night Studio"), false);
+assert.equal(discover.includes("/night-studio"), false);
+assert.ok(fs.existsSync(path.join(root, "app/components/GuitarFretboard.tsx")));
+assert.ok(fs.existsSync(path.join(root, "features/lightingLab/LightingLab.tsx")));
 
 console.log("guitar neck checks passed");
 

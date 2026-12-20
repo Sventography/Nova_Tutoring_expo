@@ -48,6 +48,7 @@ import {
 import { useUser } from "../context/UserContext";
 import { useCompanion } from "../context/CompanionContext";
 import { usePurchases } from "../context/PurchasesContext";
+import { useTheme } from "../context/ThemeContext";
 import { recordCompanionBond } from "../_lib/companionServer";
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { AchieveEmitter } from "../context/AchievementsContext"; // 🌟 listen for celebrate events
@@ -2896,6 +2897,8 @@ function InnerTabsLayout() {
   const cursorRef = useRef<TouchCursorHandle | null>(null);
 
   const { ready, supabaseUserId } = useUser();
+  const { tokens } = useTheme();
+  const headerChromeBg = tokens.isDark ? "#06121a" : tokens.gradient[0];
 
   useEffect(() => {
     if (Platform.OS === "web") return;
@@ -2930,7 +2933,7 @@ function InnerTabsLayout() {
       style={{
         flex: 1,
         position: "relative",
-        backgroundColor: "#06121a",
+        backgroundColor: headerChromeBg,
       }}
       onTouchStart={
         Platform.OS === "web"
@@ -2982,7 +2985,7 @@ function InnerTabsLayout() {
           right: 0,
           zIndex: 1000,
           backgroundColor:
-            "#06121a",
+            headerChromeBg,
         }}
       >
         <HeaderBar />

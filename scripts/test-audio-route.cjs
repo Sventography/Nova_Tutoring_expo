@@ -74,8 +74,6 @@ const guitar = fs.readFileSync(path.join(root, "app/components/useGuitarVoices.t
 assert.match(guitar, /allowsRecordingIOS:\s*false/);
 assert.match(guitar, /volume:\s*0\.85/);
 assert.equal(guitar.includes("allowsRecordingIOS: true"), false);
-const night = fs.readFileSync(path.join(root, "app/night-studio.tsx"), "utf8");
-assert.equal(night.includes("allowsRecordingIOS: true"), false);
 const harmony = fs.readFileSync(path.join(root, "app/components/HarmonyPlayback.tsx"), "utf8");
 const voices = fs.readFileSync(path.join(root, "features/discover/harmonyVoices.ts"), "utf8");
 assert.match(harmony, /new HarmonyVoices/);
