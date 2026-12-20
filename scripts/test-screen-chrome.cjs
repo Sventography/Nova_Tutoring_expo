@@ -36,8 +36,6 @@ const pushed = [
   "app/focus-practice-session.tsx",
   "app/night-studio.tsx",
   "app/parent-corner.tsx",
-  "app/archive.tsx",
-  "app/archive-field-notes.tsx",
   "app/interest-garden.tsx",
   "app/collector/index.tsx",
   "app/(onboarding)/tutorial.tsx",

@@ -38,6 +38,7 @@ const fixture = async (t, file, segments = ["(tabs)"]) => {
     "@react-native-async-storage/async-storage": { getItem: async () => null, setItem: async () => {} },
     "@expo/vector-icons": { Ionicons: "icon" },
     "expo-linear-gradient": { LinearGradient: "gradient" },
+    PaperFold: { PaperFold: ({ id }) => React.createElement("clue", { testID: `paperfold:${id}` }) },
     "expo-haptics": { selectionAsync: async () => {}, impactAsync: async () => {}, ImpactFeedbackStyle: {} },
     "expo-router": {
       useFocusEffect: fn => React.useEffect(fn, [fn]),
@@ -110,6 +111,7 @@ test("a deck opens, reveals one card, moves forward and resumes after Back", asy
   assert.doesNotMatch(s.text(), /Second/);
   await s.press(/^Question: First/);
   assert.match(s.text(), /Answer One/);
+  assert.equal(s.find({ testID: "paperfold:kitchen" }).props.testID, "paperfold:kitchen");
   await s.press(/^Next card/);
   assert.match(s.text(), /Question Second/);
   await s.hardware();

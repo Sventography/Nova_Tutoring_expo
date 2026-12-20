@@ -1,0 +1,57 @@
+name: Integrated Nova candidate checks
+
+on:
+  push:
+    branches: [integration/nova-stability-arg-20261219]
+  pull_request:
+    branches: [integration/nova-stability-arg-20261219]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-integrated-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      EXPO_NO_DOTENV: '1'
+      EXPO_PUBLIC_SUPABASE_URL: https://abcdefghijklmnopqrst.supabase.co
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-not-a-real-supabase-key
+      EXPO_PUBLIC_BACKEND_URL: https://nova-integration.invalid
+      EXPO_PUBLIC_COLLECTOR_REDEMPTION_ENABLED: 'false'
+      EXPO_PUBLIC_COLLECTOR_STAGING_MODE: 'false'
+      EXPO_PUBLIC_COLLECTOR_STAGING_WEB_PREVIEW: 'false'
+      EXPO_PUBLIC_NORAS_LANTERN_PREVIEW: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+      - name: Check integrated app types
+        run: npm run typecheck
+      - name: Run isolated app regression scripts
+        shell: bash
+        run: |
+          failed=0
+          for script in scripts/test-*.cjs; do
+            echo "::group::$script"
+            if ! node "$script"; then failed=1; fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - name: Check ARG calendar waits in Eastern Time
+        run: TZ=America/New_York node scripts/test-arg-evidence-trail.cjs
+      - name: Export integrated iOS bundle
+        run: npx expo export --platform ios --output-dir dist-ios --max-workers 2
+      - name: Export integrated Android bundle
+        run: npx expo export --platform android --output-dir dist-android --max-workers 2

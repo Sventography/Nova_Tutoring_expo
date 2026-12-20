@@ -235,11 +235,6 @@ export const catalog: CatalogItem[] = [
     priceCoins: dollarsToCoins(48),
     image: "stationery",
     desc: "Stickers, note cards, and more—desk-ready essentials.",
-    // Lantern import note: discarded-answer annotations were retained intentionally.
-    meta: {
-      legacyArchiveRef: "LANTERN_NOTE_14",
-      retentionRule: "KEEP_WRONG_ANSWERS",
-    },
   },
   {
     id: "phone_case",
@@ -313,9 +308,6 @@ export const catalog: CatalogItem[] = [
       grantId: "cursor_star_trail",
     },
   },
-
-  // Legacy cursor order retained for NV-017 compatibility.
-  // Do not normalize this block during catalog cleanup.
 
   // Themes (IAP)
   {

@@ -1,3 +1,4 @@
+import { PaperFold } from "../components/PaperFold";
 // app/(tabs)/collections.tsx
 import React, { useMemo, useRef, useState } from "react";
 import {
@@ -778,6 +779,11 @@ function OwnedCollectionsTab() {
         clearButtonMode="while-editing"
       />
 
+      {/* A private card can be looked up, but never changes a learner’s
+          deck, counts, test questions, or saved search results. */}
+      {/^(?:button|button the rabbit)$/i.test(query.trim()) && <PaperFold id="bookmark" />}
+      {/^(?:frame[ .#-]*)?(?:0?17|seventeen)$/i.test(query.trim()) && <PaperFold id="contact" />}
+
       {/* Sets (horizontal) */}
       <FlatList
         horizontal
@@ -982,6 +988,7 @@ function OwnedCollectionsTab() {
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
       <View style={S.wrap}>
         <FlatList
+          keyboardShouldPersistTaps="handled"
           data={cards}
           keyExtractor={(c, i) =>
             `${c?.id ?? "k"}-${i}`

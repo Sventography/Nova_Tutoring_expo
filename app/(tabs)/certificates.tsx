@@ -1,3 +1,4 @@
+import { PaperFold } from "../components/PaperFold";
 // app/(tabs)/certificates.tsx
 import React, {
   useRef,
@@ -427,6 +428,7 @@ export default function CertificatesScreen() {
         </View>
       </View>
 
+      <PaperFold id="ribbon" />
       <Text style={s.sectionTitle}>Unlocked Certificates</Text>
 
       {unlocked.length === 0 ? (

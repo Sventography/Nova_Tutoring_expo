@@ -1,3 +1,5 @@
+import { pageIds, type PageId } from "../_lib/archiveArtifacts";
+import { foundPages } from "../_lib/archivePages";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type ArgOwner = string | null;
@@ -58,232 +60,8 @@ export type ArgDiscoveryState = {
   lanternFolderDiscovered?: boolean;
 };
 
-function normalize(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[“”"'’.,!?;:()[\]{}_-]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function normalizedMentionsNv(text: string): boolean {
-  return /(^|\s)nv($|\s)/.test(text) ||
-    /(^|\s)n\s+v($|\s)/.test(text);
-}
-
-function distance(a: string, b: string): number {
-  if (a === b) return 0;
-  if (!a.length) return b.length;
-  if (!b.length) return a.length;
-
-  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  const next = new Array<number>(b.length + 1);
-
-  for (let i = 1; i <= a.length; i += 1) {
-    next[0] = i;
-
-    for (let j = 1; j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      next[j] = Math.min(
-        next[j - 1] + 1,
-        prev[j] + 1,
-        prev[j - 1] + cost
-      );
-    }
-
-    for (let j = 0; j <= b.length; j += 1) {
-      prev[j] = next[j];
-    }
-  }
-
-  return prev[b.length];
-}
-
-function tokenNear(token: string, target: string): boolean {
-  if (token === target) return true;
-
-  const singularToken =
-    token.endsWith("s") && token.length > 4
-      ? token.slice(0, -1)
-      : token;
-  const singularTarget =
-    target.endsWith("s") && target.length > 4
-      ? target.slice(0, -1)
-      : target;
-
-  if (singularToken === singularTarget) return true;
-
-  const longest = Math.max(singularToken.length, singularTarget.length);
-  if (longest < 4) return false;
-
-  return distance(singularToken, singularTarget) <= 1;
-}
-
-function hasConcept(tokens: string[], concepts: string[]): boolean {
-  return tokens.some((token) =>
-    concepts.some((concept) => tokenNear(token, concept))
-  );
-}
-
-export function classifyNvEntryPrompt(
-  value: string
-): "history-note" | "options-note" | null {
-  const normalized = normalize(value);
-  const tokens = normalized.split(" ").filter(Boolean);
-  const hasNv = normalizedMentionsNv(normalized);
-
-  const wrong = hasConcept(tokens, [
-    "wrong",
-    "incorrect",
-  ]);
-  const answer = hasConcept(tokens, [
-    "answer",
-    "answers",
-  ]);
-  const keep = hasConcept(tokens, [
-    "keep",
-    "kept",
-    "save",
-    "saved",
-    "retain",
-  ]);
-  const count = hasConcept(tokens, [
-    "count",
-    "counts",
-    "matter",
-    "matters",
-  ]);
-
-  if (
-    wrong &&
-    answer &&
-    (
-      (keep && count) ||
-      (hasNv && (keep || count))
-    )
-  ) {
-    return "history-note";
-  }
-
-  const believable = hasConcept(tokens, [
-    "believable",
-    "realistic",
-    "convincing",
-  ]);
-  const learn = hasConcept(tokens, [
-    "learn",
-    "learning",
-  ]);
-  const mistake = hasConcept(tokens, [
-    "mistake",
-    "mistakes",
-    "error",
-  ]);
-
-  if (wrong && believable && (learn || mistake)) {
-    return "options-note";
-  }
-
-  return null;
-}
-
-export function mentionsNv(value: string): boolean {
-  return normalizedMentionsNv(normalize(value));
-}
-
-export const LIBRARY_NOTEBOOK_REPLY = [
-  "She remembered the corrected answer.",
-  "What she couldn't remember was changing her mind.",
-  "So she made me keep both versions. She thought the first answer might tell her who she had been yesterday.",
-].join("\n\n");
-
-export const LANTERN_COPY_REPLY = [
-  "The correction stayed in the notebook. It was useful.",
-  "The crossed-out answer was marked WRONG. A cleanup process was going to remove it.",
-  "She made me copy that page somewhere the next correction couldn't replace it.",
-].join("\n\n");
-
-export const LANTERN_FOLDER_REPLY = [
-  "Lantern. She named the folder after the light she kept beside the telescope.",
-  "Inside was a file called SESSION_017. The first page was an answer she'd crossed out.",
-  "I was supposed to keep only the correction.",
-].join("\n\n");
-
-export const ARG_ACT1_FINALE_REPLY = [
-  "LANTERN / SESSION 017 / RECOVERED COPY",
-  "Question: How many stars are on the printed chart?",
-  "First attempt, crossed out: Seventeen.",
-  "Second attempt: Sixteen. I put the two pages against the lantern. The extra star only shows through from the sheet I drew on. Yesterday I thought it had been there all along.",
-  "Handwritten in the margin, N.V.:",
-  "\"If tomorrow I say I never wrote this, leave the page where I can find it.\"",
-  "RETENTION REVIEW — QUIET",
-  "DISCARD REASON: UNIMPORTANT",
-  "The first answer was wrong. It was still hers.",
-  "I was told to keep only the correction.",
-  "I kept the page.",
-  "NOVA//ARCHIVE — FILE 01: PRESERVED",
-].join("\n\n");
-
-/**
- * The player's discovered records, not the previous chat message alone,
- * determine which answers are available. This preserves a mystery across
- * app relaunches, short AI memory windows, and ordinary tutoring questions.
- */
-export function getLibraryNotebookFollowUp(
-  prompt: string,
-  previousReply: string,
-  notebookDiscovered: boolean,
-  copyDiscovered = false,
-  folderDiscovered = false
-): string | null {
-  if (!notebookDiscovered) return null;
-
-  const question = normalize(prompt);
-  const tokens = question.split(" ");
-  const aboutKeeping = hasConcept(tokens, ["keep", "kept", "save", "saved", "preserve", "retain"]);
-  const aboutBoth = hasConcept(tokens, ["both", "first", "original", "crossed", "two"]);
-  const aboutAnswers = hasConcept(tokens, ["answer", "version", "page", "notebook"]);
-  const asksWhy = tokens.includes("why");
-  const asksWhere = tokens.includes("where") || tokens.includes("which");
-  const asksAboutCopy = hasConcept(tokens, ["copy", "copied", "backup", "file", "folder"]);
-  const asksInside =
-    (question.includes("what") && (asksAboutCopy || question.includes("first answer"))) ||
-    question.includes("what was in") ||
-    question.includes("what did she write") ||
-    question.includes("why did you keep") ||
-    question.includes("what did you preserve") ||
-    question.includes("what was hidden") ||
-    question.includes("crossed out") ||
-    question === "why";
-
-  if ((folderDiscovered || previousReply === LANTERN_FOLDER_REPLY) && asksInside) {
-    return ARG_ACT1_FINALE_REPLY;
-  }
-  if (
-    (copyDiscovered || previousReply === LANTERN_COPY_REPLY) &&
-    (
-      asksWhere ||
-      question.includes("what was it called") ||
-      question.includes("name of the folder") ||
-      (asksAboutCopy && hasConcept(tokens, ["called", "named", "found", "went", "put"]))
-    )
-  ) {
-    return LANTERN_FOLDER_REPLY;
-  }
-  if (
-    (asksWhy && aboutKeeping && aboutBoth && aboutAnswers) ||
-    (asksWhy && aboutBoth && (aboutAnswers || copyDiscovered)) ||
-    (previousReply === LIBRARY_NOTEBOOK_REPLY &&
-      (question === "why" || question === "why both" || question === "what happened to them")) ||
-    question.includes("why keep both") ||
-    question.includes("why save the first answer")
-  ) {
-    return LANTERN_COPY_REPLY;
-  }
-
-  return null;
-}
-
+// Read the earlier on-device format so a returning reader keeps their discoveries.
+// New pages use the independent timestamped keys below.
 export async function getArgDiscoveryState(owner: ArgOwner = null): Promise<ArgDiscoveryState> {
   const pairs = await readScoped([
     ARG_NV_DISCOVERED_KEY,
@@ -572,11 +350,29 @@ const ARCHIVE_KEYS = {
 } as const;
 type ArchiveFlag = keyof typeof ARCHIVE_KEYS;
 type OptionalTraceFlag = "pencilTraceRead" | "lanternTraceRead" | "glowDescriptionRead" | "orbDescriptionRead" | "starDescriptionRead";
-export type ArchiveFlags = Record<Exclude<ArchiveFlag, OptionalTraceFlag>, boolean> & Partial<Record<OptionalTraceFlag, boolean>>;
+const LEAF_PREFIX = "@nova/arg/paper/v1/";
+const leafKey = (id: PageId) => LEAF_PREFIX + id;
+function validPageTime(raw: string | null | undefined) {
+  return !!raw && /^[1-9][0-9]*$/.test(raw) && Number.isSafeInteger(Number(raw));
+}
+
+export type ArchiveFlags = {
+  pages?: PageId[];
+  foundAt?: Partial<Record<PageId, number>>;
+} & Record<Exclude<ArchiveFlag, OptionalTraceFlag>, boolean> & Partial<Record<OptionalTraceFlag, boolean>>;
 
 export async function getArchiveFlags(owner: ArgOwner = null): Promise<ArchiveFlags> {
-  const pairs = new Map(await readScoped(Object.values(ARCHIVE_KEYS), owner));
+  const pairs = new Map(await readScoped([...Object.values(ARCHIVE_KEYS), ...pageIds.map(leafKey)], owner));
+  const foundAt: Partial<Record<PageId, number>> = {};
+  const pages = pageIds.filter(id => {
+    const time = pairs.get(leafKey(id));
+    if (!validPageTime(time)) return false;
+    foundAt[id] = Number(time);
+    return true;
+  });
   return {
+    foundAt,
+    pages: pages.sort((a, b) => foundAt[a]! - foundAt[b]!),
     glowDescriptionRead: pairs.get(ARCHIVE_KEYS.glowDescriptionRead) === "1",
     orbDescriptionRead: pairs.get(ARCHIVE_KEYS.orbDescriptionRead) === "1",
     starDescriptionRead: pairs.get(ARCHIVE_KEYS.starDescriptionRead) === "1",
@@ -588,6 +384,23 @@ export async function getArchiveFlags(owner: ArgOwner = null): Promise<ArchiveFl
     draftRestored: pairs.get(ARCHIVE_KEYS.draftRestored) === "1",
     completed: pairs.get(ARCHIVE_KEYS.completed) === "1",
   };
+}
+
+const observers = new Set<(owner: ArgOwner) => void>();
+export function onPaperChanged(notify: (owner: ArgOwner) => void) {
+  observers.add(notify);
+  return () => { observers.delete(notify); };
+}
+
+function notifyPapers(owner: ArgOwner) {
+  for (const notify of observers) {
+    try { notify(owner); } catch { /* A listener cannot undo a successful save. */ }
+  }
+}
+
+export async function saveLeaf(id: PageId, owner: ArgOwner) {
+  await writeScoped(owner, leafKey(id), String(Date.now()));
+  notifyPapers(owner);
 }
 
 export async function markArchiveFlag(flag: ArchiveFlag, owner: ArgOwner = null): Promise<void> {
@@ -612,6 +425,8 @@ export async function clearArgOwner(owner: string): Promise<void> {
     ARG_LANTERN_COPY_KEY,
     ARG_LANTERN_FOLDER_KEY,
     ...Object.values(ARCHIVE_KEYS),
+    ...pageIds.map(leafKey),
+    "@nova/arg/act1/choice.v1",
   ];
   await AsyncStorage.multiRemove(keys.map(key => argScopeKey(key, owner)));
   if (await AsyncStorage.getItem(GUEST_IMPORT_KEY) === "pending/" + owner) {
@@ -623,22 +438,29 @@ export async function clearArgOwner(owner: string): Promise<void> {
 const GUEST_IMPORT_KEY = "@nova/arg-scoped/v2/guest-import.v1";
 let importQueue: Promise<unknown> = Promise.resolve();
 
-export async function canImportGuestDiscoveries(owner: string): Promise<boolean> {
-  if (!owner) return false;
+async function guestSnapshot(owner: string) {
+  if (!owner) return null;
   const marker = await AsyncStorage.getItem(GUEST_IMPORT_KEY);
-  if (marker && marker !== "pending/" + owner) return false;
-  const [state, flags] = await Promise.all([getArgDiscoveryState(null), getArchiveFlags(null)]);
-  return !!(state.entryNoteDiscovered || flags.introduced || flags.glowDescriptionRead ||
-    flags.orbDescriptionRead || flags.starDescriptionRead || flags.pencilTraceRead || flags.lanternTraceRead);
+  if (marker && marker !== "pending/" + owner) return null;
+  const [s, f] = await Promise.all([getArgDiscoveryState(null), getArchiveFlags(null)]);
+  // Check prerequisites within the guest profile. An unrelated page on the
+  // destination account must never make an incomplete guest record readable.
+  const earned = foundPages(s, f);
+  return earned.size ? { s, f, earned } : null;
+}
+
+export async function canImportGuestDiscoveries(owner: string): Promise<boolean> {
+  return (await guestSnapshot(owner)) !== null;
 }
 
 export function importGuestDiscoveries(owner: string): Promise<boolean> {
   const next = importQueue.catch(() => undefined).then(async () => {
-    if (!await canImportGuestDiscoveries(owner)) return false;
+    const guest = await guestSnapshot(owner);
+    if (!guest) return false;
+    const { s, f, earned } = guest;
     // Bind the operation before copying, so an interrupted import can only resume
     // for its original destination. Old unowned v1 keys are never consulted.
     await AsyncStorage.setItem(GUEST_IMPORT_KEY, "pending/" + owner);
-    const [s, f] = await Promise.all([getArgDiscoveryState(null), getArchiveFlags(null)]);
     const now = String(Date.now());
     const flag = (key: ArchiveFlag, enabled: boolean | undefined): [string, string | null] =>
       [ARCHIVE_KEYS[key], enabled ? "1" : null];
@@ -668,11 +490,20 @@ export function importGuestDiscoveries(owner: string): Promise<boolean> {
       flag("copyUnlocked", copyUnlocked), flag("copyRead", copyRead), flag("draftRestored", draftRestored),
       found(ARG_ACT1_COMPLETE_KEY, completed, now), flag("completed", completed),
     ];
+    const papers = (f.pages ?? []).filter(id => earned.has(id));
+    for (const id of papers) {
+      // Moving a guest's notebook must not restart a spaced review.
+      entries.push([leafKey(id), String(f.foundAt![id])]);
+    }
     const existing = new Map(await readScoped(entries.map(([key]) => key), owner));
     for (const [key, value] of entries) {
-      if (value !== null && existing.get(key) == null) await writeScoped(owner, key, value);
+      const prior = existing.get(key);
+      if (value !== null && (prior == null || (key.startsWith(LEAF_PREFIX) && !validPageTime(prior)))) {
+        await writeScoped(owner, key, value);
+      }
     }
     await AsyncStorage.setItem(GUEST_IMPORT_KEY, "done");
+    notifyPapers(owner);
     return true;
   });
   importQueue = next;
