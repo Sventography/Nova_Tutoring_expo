@@ -1,0 +1,98 @@
+import {
+  beatsFor,
+  characterArcScore,
+  craftSuggestions,
+  detectOnTheNose,
+  detectPassiveVoice,
+  dialogueToActionRatio,
+  estimateRuntime,
+  formatScreenplay,
+  formatScreenplayElement,
+  moveBeat,
+  pacingBalance,
+  parseScreenplayLine,
+} from "../writingEngine";
+
+describe("writingEngine screenplay element parsing/formatting", () => {
+  it("parses industry elements from a short scene", () => {
+    const page = formatScreenplay(`INT. STUDIO - NIGHT
+Mara lifts the canvas.
+MARA
+(quiet)
+Hold the lamp higher.
+CUT TO:`);
+    expect(page.map((line) => line.element)).toEqual([
+      "slugline",
+      "action",
+      "character",
+      "parenthetical",
+      "dialogue",
+      "transition",
+    ]);
+    expect(page[0].formatted).toBe("INT. STUDIO - NIGHT");
+    expect(page[2].formatted).toBe("MARA");
+    expect(page[3].formatted).toBe("(quiet)");
+  });
+
+  it("formats raw element text", () => {
+    expect(formatScreenplayElement("slugline", "ext. harbor - dawn")).toBe("EXT. HARBOR - DAWN");
+    expect(formatScreenplayElement("character", "mara")).toBe("MARA");
+    expect(formatScreenplayElement("parenthetical", "whisper")).toBe("(whisper)");
+    expect(parseScreenplayLine("FADE OUT.", "action")).toBe("transition");
+  });
+});
+
+describe("writingEngine runtime estimation and dialogue-to-action ratio", () => {
+  it("estimates pages and minutes at about one minute per page", () => {
+    const lines = formatScreenplay(Array.from({ length: 55 }, (_, i) => `Action beat ${i}.`).join("\n"));
+    const runtime = estimateRuntime(lines);
+    expect(runtime.pages).toBeCloseTo(1, 1);
+    expect(runtime.minutes).toBeCloseTo(runtime.pages, 5);
+  });
+
+  it("flags dialogue-heavy pages", () => {
+    const lines = formatScreenplay(`INT. ROOM - DAY
+MARA
+I feel angry.
+JON
+As you know, the truth is we should leave.
+MARA
+I am sad.`);
+    const ratio = dialogueToActionRatio(lines);
+    expect(ratio.ratio).toBeGreaterThan(0.5);
+    expect(detectOnTheNose("I feel angry.")).toBe(true);
+    expect(detectPassiveVoice("The canvas was lifted by Mara.")).toBe(true);
+    expect(craftSuggestions(lines).join(" ")).toMatch(/slugline|Dialogue|On-the-nose|Passive/i);
+  });
+});
+
+describe("writingEngine beat pacing balance", () => {
+  it("scores a canonical 3-act order higher than a scrambled climax-first sheet", () => {
+    const ordered = beatsFor("threeAct");
+    const scrambled = moveBeat(ordered, ordered.length - 2, 0);
+    const good = pacingBalance(ordered);
+    const bad = pacingBalance(scrambled);
+    expect(good.score).toBeGreaterThan(bad.score);
+    expect(good.climaxIndex).toBeGreaterThan(3);
+  });
+
+  it("moves beats without mutating the source list", () => {
+    const beats = beatsFor("shortFilm5");
+    const moved = moveBeat(beats, 0, 2);
+    expect(moved[2].id).toBe(beats[0].id);
+    expect(beats[0].id).toBe("hook");
+  });
+
+  it("scores a complete want-versus-need arc", () => {
+    const score = characterArcScore({
+      name: "Mara",
+      want: "Win the commission",
+      need: "Tell the truth",
+      flaw: "Hides behind craft",
+      ghost: "The flooded studio",
+      start: "Guarded",
+      end: "Asks for help",
+    });
+    expect(score.score).toBeGreaterThan(80);
+  });
+});
