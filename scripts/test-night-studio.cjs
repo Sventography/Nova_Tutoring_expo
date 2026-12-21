@@ -45,14 +45,14 @@ const appJson = JSON.parse(fs.readFileSync(path.join(root, "app.json"), "utf8"))
 assert.match(config, /version:\s*appJson\.expo\.version/);
 assert.equal(appJson.expo.version, "2.0.0");
 assert.equal(appJson.expo.android.versionCode, 4);
-assert.match(config, /buildNumber:\s*"113"/);
-assert.equal(appJson.expo.ios.buildNumber, "113");
+assert.match(config, /buildNumber:\s*"114"/);
+assert.equal(appJson.expo.ios.buildNumber, "114");
 const plist = fs.readFileSync(path.join(root, "ios/NovaTutoring/Info.plist"), "utf8");
 const project = fs.readFileSync(path.join(root, "ios/NovaTutoring.xcodeproj/project.pbxproj"), "utf8");
 assert.match(plist, /<key>CFBundleShortVersionString<\/key>\s*<string>2\.0\.0<\/string>/);
 assert.equal(project.split("MARKETING_VERSION = 2.0.0;").length - 1, 2);
-assert.match(plist, /<key>CFBundleVersion<\/key>\s*<string>113<\/string>/);
-assert.equal(project.split("CURRENT_PROJECT_VERSION = 113;").length - 1, 2);
+assert.match(plist, /<key>CFBundleVersion<\/key>\s*<string>114<\/string>/);
+assert.equal(project.split("CURRENT_PROJECT_VERSION = 114;").length - 1, 2);
 assert.equal(project.includes("CURRENT_PROJECT_VERSION = 107;"), false);
 assert.equal(project.includes("CURRENT_PROJECT_VERSION = 106;"), false);
 assert.match(screen, /Could not read tonight\. Retry/);
