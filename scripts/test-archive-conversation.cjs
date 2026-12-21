@@ -44,6 +44,13 @@ async function reply(input, pattern) {
 async function run() {
   assert.equal(await resolveArchiveReply('Explain the Pythagorean theorem'), null);
   assert.equal(storageReads, 0);
+  const unknownNora = await resolveArchiveReply('Who was Nora?');
+  assert.match(unknownNora?.text ?? '', /quieter trail|she was here first/i);
+  assert.doesNotMatch(unknownNora?.text ?? '', /Nora Vale was here first|accident|Session 017/i);
+  assert.match((await resolveArchiveReply('Who is Nora?'))?.text ?? '', /quieter trail|she was here first/i);
+  assert.match((await resolveArchiveReply('Tell me about Nora'))?.text ?? '', /quieter trail|she was here first/i);
+  assert.match((await resolveArchiveReply('Nora Vale'))?.text ?? '', /quieter trail|she was here first/i);
+  assert.equal(await resolveArchiveReply('Tell me about Nora’s notebook'), null);
   assert.equal(await resolveArchiveReply(CHAPTER_PROMPT), null);
   assert.equal(await resolveArchiveReply('Read the telescope observation'), null);
   assert.equal(await state.markWhiteRabbitDiscovered(), false);
@@ -60,6 +67,9 @@ async function run() {
   assert.equal(await state.markWhiteRabbitDiscovered(), true);
   await reply('Who really mended the rabbit’s ear?', /Focus Practice/);
   await reply('Read the Focus Practice margin.', /what i almost believed/);
+  const knownNora = await reply('Who was Nora?', /Nora Vale/);
+  assert.match(knownNora.text, /wrong answer|white rabbit|N\.V\./);
+  assert.doesNotMatch(knownNora.text, /accident|Session 017 closed/i);
   cache.clear();
   ({ resolveArchiveReply, isLegacyArchiveQuestion } = load(conversationPath));
   await reply('Continue the Nova archive', /Why would Nora save a wrong answer/);
@@ -95,6 +105,8 @@ async function run() {
   assert.equal((await reply('Replay Session 017', /Final transcript/)).finished, true);
   assert.equal((await reply(CHAPTER_PROMPT, /Session 017 closed/)).finished, true);
   assert.equal((await state.getArchiveFlags()).completed, true);
+  const revealedNora = await reply('Who is Nora Vale?', /Nora Vale was here first/);
+  assert.match(revealedNora.text, /lived them/);
 
   for (const regular of [
     'How do telescopes count stars?',
