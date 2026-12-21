@@ -1,6 +1,12 @@
 import { URL } from "react-native-url-polyfill";
 import { supabase } from "../../app/lib/supabase";
-import type { DemoStatusPayload } from "./demoTimer";
+import { isActiveNightStudioEntitlement, parseDemoStatusPayload, type DemoStatusPayload } from "./demoTimer";
+
+export type NightStudioEntitlementPayload = {
+  status?: string;
+  tier?: string;
+  sources?: Array<{ active?: boolean }>;
+};
 
 function backendOrigin(): string | null {
   try {
@@ -15,43 +21,41 @@ function backendOrigin(): string | null {
   }
 }
 
-function asPayload(value: unknown): DemoStatusPayload | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  return {
-    elapsedSeconds: typeof record.elapsed_seconds === "number" ? record.elapsed_seconds
-      : typeof record.elapsedSeconds === "number" ? record.elapsedSeconds : undefined,
-    remainingSeconds: typeof record.remaining_seconds === "number" ? record.remaining_seconds
-      : typeof record.remainingSeconds === "number" ? record.remainingSeconds : undefined,
-    started: record.started === true,
-    expired: record.expired === true,
-    subscribed: record.subscribed === true,
-  };
+async function sessionAuth(): Promise<{ token: string | null; signedIn: boolean }> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const session = data.session;
+    const signedIn = Boolean(session?.access_token && session.user && session.user.is_anonymous !== true);
+    return { token: signedIn ? session!.access_token : null, signedIn };
+  } catch {
+    return { token: null, signedIn: false };
+  }
 }
 
-async function authorizedFetch(path: string, init: RequestInit): Promise<DemoStatusPayload | null> {
+async function studioFetch(path: string, init: RequestInit, deviceKey: string): Promise<unknown | null> {
   const origin = backendOrigin();
   if (!origin) return null;
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
-  if (!token || data.session?.user?.is_anonymous) return null;
+  const { token } = await sessionAuth();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...(deviceKey ? { "X-Night-Studio-Device-Key": deviceKey } : {}),
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.headers as Record<string, string> | undefined),
+    };
+    if (token) headers.Authorization = "Bearer " + token;
     const result = await fetch(origin + path, {
       ...init,
       signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + token,
-        ...(init.headers || {}),
-      },
+      headers,
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
     });
     if (!result.ok) return null;
-    return asPayload(await result.json());
+    return await result.json();
   } catch {
     return null;
   } finally {
@@ -59,21 +63,46 @@ async function authorizedFetch(path: string, init: RequestInit): Promise<DemoSta
   }
 }
 
-export async function fetchDemoStatus(): Promise<DemoStatusPayload | null> {
-  return authorizedFetch("/api/night-studio/demo/status", { method: "GET" });
+export async function fetchDemoStatus(deviceKey: string): Promise<DemoStatusPayload | null> {
+  const key = String(deviceKey || "").trim();
+  if (!key) return null;
+  const payload = await studioFetch(
+    "/api/night-studio/demo/status?device_key=" + encodeURIComponent(key),
+    { method: "GET" },
+    key,
+  );
+  return parseDemoStatusPayload(payload);
 }
 
 export async function sendDemoHeartbeat(body: {
   elapsedSeconds: number;
-  started: boolean;
-  installId: string;
+  deviceKey: string;
 }): Promise<DemoStatusPayload | null> {
-  return authorizedFetch("/api/night-studio/demo/heartbeat", {
+  const key = String(body.deviceKey || "").trim();
+  const delta = Math.floor(body.elapsedSeconds);
+  if (!key || !Number.isInteger(delta) || delta < 0 || delta > 60) return null;
+  const payload = await studioFetch("/api/night-studio/demo/heartbeat", {
     method: "POST",
     body: JSON.stringify({
-      elapsed_seconds: body.elapsedSeconds,
-      started: body.started,
-      install_id: body.installId,
+      elapsed_seconds: delta,
+      device_key: key,
     }),
-  });
+  }, key);
+  return parseDemoStatusPayload(payload);
+}
+
+export async function fetchNightStudioEntitlement(deviceKey?: string): Promise<NightStudioEntitlementPayload | null> {
+  const { signedIn } = await sessionAuth();
+  if (!signedIn) return null;
+  const key = String(deviceKey || "").trim();
+  const path = key
+    ? "/api/night-studio/entitlement?device_key=" + encodeURIComponent(key)
+    : "/api/night-studio/entitlement";
+  const payload = await studioFetch(path, { method: "GET" }, key);
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  return payload as NightStudioEntitlementPayload;
+}
+
+export function entitlementUnlocksStudio(payload: NightStudioEntitlementPayload | null | undefined): boolean {
+  return isActiveNightStudioEntitlement(payload);
 }

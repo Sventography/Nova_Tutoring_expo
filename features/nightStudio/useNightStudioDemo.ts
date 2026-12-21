@@ -1,10 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { fetchDemoStatus, sendDemoHeartbeat } from "./demoApi";
-import { readDemoClock, readLocalEntitlement, writeDemoClock, writeLocalEntitlement } from "./demoStorage";
+import {
+  entitlementUnlocksStudio,
+  fetchDemoStatus,
+  fetchNightStudioEntitlement,
+  sendDemoHeartbeat,
+} from "./demoApi";
+import {
+  readAckedDemoSeconds,
+  readDemoClock,
+  readLocalEntitlement,
+  writeAckedDemoSeconds,
+  writeDemoClock,
+  writeLocalEntitlement,
+} from "./demoStorage";
 import {
   demoBadgeLabel,
   emptyDemoClock,
+  heartbeatDeltas,
   isDemoExpired,
   mergeServerDemoStatus,
   persistElapsed,
@@ -23,24 +36,50 @@ export function useNightStudioDemo(owner: string | null) {
   const [now, setNow] = useState(() => Date.now());
   const [storefrontCountry, setStorefrontCountry] = useState<string | null>(null);
   const clockRef = useRef(clock);
+  const ackedRef = useRef(0);
   clockRef.current = clock;
+
+  const syncHeartbeats = useCallback(async (current: DemoClock) => {
+    const deviceKey = await readInstallId();
+    const deltas = heartbeatDeltas(current.elapsedSeconds, ackedRef.current);
+    let latest = current;
+    for (const delta of deltas) {
+      const remote = await sendDemoHeartbeat({ elapsedSeconds: delta, deviceKey });
+      if (!remote) break;
+      const merged = mergeServerDemoStatus(latest, remote, Date.now());
+      latest = merged.clock;
+      const acked = remote.elapsedSeconds ?? ackedRef.current + delta;
+      ackedRef.current = Math.max(ackedRef.current, acked);
+      await writeAckedDemoSeconds(owner, ackedRef.current);
+      if (merged.subscribed) setSubscribed(true);
+    }
+    return latest;
+  }, [owner]);
 
   const refresh = useCallback(async () => {
     const stamp = Date.now();
     let next = await readDemoClock(owner, stamp);
+    ackedRef.current = await readAckedDemoSeconds(owner);
     const localPaid = await readLocalEntitlement(owner);
     const storePaid = await hasNightStudioPurchase();
-    const remote = await fetchDemoStatus();
+    const deviceKey = await readInstallId();
+    const remote = await fetchDemoStatus(deviceKey);
+    const entitlement = await fetchNightStudioEntitlement(deviceKey);
     const merged = mergeServerDemoStatus(next, remote, stamp);
     next = merged.clock;
-    const paid = localPaid || storePaid || merged.subscribed;
-    if (storePaid) await writeLocalEntitlement(owner, true);
+    if (remote?.elapsedSeconds !== undefined) {
+      ackedRef.current = Math.max(ackedRef.current, remote.elapsedSeconds);
+      await writeAckedDemoSeconds(owner, ackedRef.current);
+    }
+    next = await syncHeartbeats(next);
+    const paid = localPaid || storePaid || merged.subscribed || entitlementUnlocksStudio(entitlement);
+    if (storePaid || entitlementUnlocksStudio(entitlement)) await writeLocalEntitlement(owner, true);
     await writeDemoClock(owner, next, stamp);
     setClock(next);
     setSubscribed(paid);
     setNow(stamp);
     setReady(true);
-  }, [owner]);
+  }, [owner, syncHeartbeats]);
 
   useEffect(() => {
     let live = true;
@@ -63,25 +102,16 @@ export function useNightStudioDemo(owner: string | null) {
     const beat = setInterval(() => {
       const stamp = Date.now();
       const current = persistElapsed(clockRef.current, stamp);
-      void readInstallId().then((installId) =>
-        sendDemoHeartbeat({
-          elapsedSeconds: current.elapsedSeconds,
-          started: current.started,
-          installId,
-        }).then((remote) => {
-          if (!remote) return;
-          const merged = mergeServerDemoStatus(current, remote, Date.now());
-          setClock(merged.clock);
-          if (merged.subscribed) setSubscribed(true);
-          void writeDemoClock(owner, merged.clock);
-        }),
-      );
+      void syncHeartbeats(current).then((next) => {
+        setClock(next);
+        void writeDemoClock(owner, next);
+      });
     }, 15000);
     return () => {
       clearInterval(tick);
       clearInterval(beat);
     };
-  }, [clock.started, owner, subscribed]);
+  }, [clock.started, owner, subscribed, syncHeartbeats]);
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {

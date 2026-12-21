@@ -12,6 +12,11 @@ export function entitlementStorageKey(owner: string | null): string {
   return "@nova/night-studio/entitlement/v1/" + (owner ? "account/" + encodeURIComponent(owner) : "guest");
 }
 
+export function ackedDemoStorageKey(installId: string, owner: string | null): string {
+  const who = owner ? "account/" + encodeURIComponent(owner) : "guest";
+  return "@nova/night-studio/demo-ack/v1/" + encodeURIComponent(installId) + "/" + who;
+}
+
 function asClock(value: unknown): DemoClock {
   if (!value || typeof value !== "object" || Array.isArray(value)) return emptyDemoClock();
   const record = value as Partial<DemoClock>;
@@ -44,6 +49,18 @@ export async function writeDemoClock(owner: string | null, clock: DemoClock, now
     await AsyncStorage.setItem(key, JSON.stringify(next));
     return next;
   });
+}
+
+export async function readAckedDemoSeconds(owner: string | null): Promise<number> {
+  const raw = await AsyncStorage.getItem(ackedDemoStorageKey(await readInstallId(), owner));
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+}
+
+export async function writeAckedDemoSeconds(owner: string | null, seconds: number): Promise<number> {
+  const next = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  await AsyncStorage.setItem(ackedDemoStorageKey(await readInstallId(), owner), String(next));
+  return next;
 }
 
 export async function readLocalEntitlement(owner: string | null): Promise<boolean> {

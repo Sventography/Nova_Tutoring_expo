@@ -1,6 +1,7 @@
 /** 10-minute Night Studio free demo clock. Starts only after a topic and a lesson. */
 
 export const DEMO_LIMIT_SECONDS = 600;
+export const MAX_HEARTBEAT_SECONDS = 60;
 
 export type DemoClock = {
   started: boolean;
@@ -17,6 +18,59 @@ export type DemoStatusPayload = {
   expired?: boolean;
   subscribed?: boolean;
 };
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+export function parseDemoStatusPayload(value: unknown): DemoStatusPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const remaining = asFiniteNumber(record.remainingSeconds) ?? asFiniteNumber(record.remaining_seconds);
+  const used = asFiniteNumber(record.demoSecondsUsed)
+    ?? asFiniteNumber(record.demo_seconds_used)
+    ?? asFiniteNumber(record.elapsed_seconds)
+    ?? asFiniteNumber(record.elapsedSeconds)
+    ?? (remaining !== undefined ? DEMO_LIMIT_SECONDS - remaining : undefined);
+  const remainingSeconds = remaining ?? (used !== undefined ? DEMO_LIMIT_SECONDS - used : undefined);
+  const elapsedSeconds = used !== undefined
+    ? Math.max(0, Math.min(DEMO_LIMIT_SECONDS, Math.floor(used)))
+    : undefined;
+  return {
+    elapsedSeconds,
+    remainingSeconds: remainingSeconds !== undefined
+      ? Math.max(0, Math.min(DEMO_LIMIT_SECONDS, Math.floor(remainingSeconds)))
+      : undefined,
+    started: record.started === true || (elapsedSeconds !== undefined && elapsedSeconds > 0),
+    expired: record.expired === true || (elapsedSeconds !== undefined && elapsedSeconds >= DEMO_LIMIT_SECONDS),
+    subscribed: record.subscribed === true,
+  };
+}
+
+export function heartbeatDeltas(localElapsed: number, lastAckedSeconds: number): number[] {
+  const local = Number.isFinite(localElapsed) ? Math.max(0, Math.floor(localElapsed)) : 0;
+  const acked = Number.isFinite(lastAckedSeconds) ? Math.max(0, Math.floor(lastAckedSeconds)) : 0;
+  let pending = Math.max(0, Math.min(DEMO_LIMIT_SECONDS, local) - Math.min(DEMO_LIMIT_SECONDS, acked));
+  const chunks: number[] = [];
+  while (pending > 0) {
+    const chunk = Math.min(MAX_HEARTBEAT_SECONDS, pending);
+    chunks.push(chunk);
+    pending -= chunk;
+  }
+  return chunks;
+}
+
+export function isActiveNightStudioEntitlement(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (record.status === "active") return true;
+  if (typeof record.tier === "string" && record.tier !== "none" && record.tier.trim() !== "") return true;
+  if (Array.isArray(record.sources)) {
+    return record.sources.some((source) =>
+      Boolean(source && typeof source === "object" && (source as { active?: unknown }).active === true));
+  }
+  return false;
+}
 
 export function emptyDemoClock(): DemoClock {
   return {

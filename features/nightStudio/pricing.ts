@@ -25,7 +25,7 @@ export const NIGHT_STUDIO_PLANS: readonly NightStudioPlan[] = [
     priceLabel: "$19.99/mo",
     appleProductId: "night_studio_standard_monthly",
     preferred: false,
-    perks: ["Full Night Studio lessons", "Coin rewards for finished work"],
+    perks: ["10 sessions", "Full Night Studio lessons", "Coin rewards for finished work"],
   },
   {
     id: "premium-monthly",
@@ -36,7 +36,7 @@ export const NIGHT_STUDIO_PLANS: readonly NightStudioPlan[] = [
     priceLabel: "$29.99/mo",
     appleProductId: "night_studio_premium_monthly",
     preferred: false,
-    perks: ["Everything in Standard", "Guitar neck and Learn to Sing sessions"],
+    perks: ["20 sessions + 60 voice min", "Everything in Standard", "Guitar neck and Learn to Sing sessions"],
   },
   {
     id: "pro-monthly",
@@ -47,7 +47,7 @@ export const NIGHT_STUDIO_PLANS: readonly NightStudioPlan[] = [
     priceLabel: "$49.99/mo",
     appleProductId: "night_studio_pro_monthly",
     preferred: false,
-    perks: ["Pro Member profile badge", "Three Day-1 Pro perks"],
+    perks: ["50 sessions + 150 voice min", "Pro Member profile badge", "Three Day-1 Pro perks"],
   },
   {
     id: "standard-annual",
@@ -58,7 +58,7 @@ export const NIGHT_STUDIO_PLANS: readonly NightStudioPlan[] = [
     priceLabel: "$79.99/yr",
     appleProductId: "night_studio_standard_annual",
     preferred: false,
-    perks: ["Full Night Studio lessons", "Coin rewards for finished work"],
+    perks: ["10 sessions", "Full Night Studio lessons", "Coin rewards for finished work"],
   },
   {
     id: "premium-annual",
@@ -69,7 +69,7 @@ export const NIGHT_STUDIO_PLANS: readonly NightStudioPlan[] = [
     priceLabel: "$239.99/yr",
     appleProductId: "night_studio_premium_annual",
     preferred: true,
-    perks: ["Everything in Standard", "Guitar neck and Learn to Sing sessions"],
+    perks: ["20 sessions + 60 voice min", "Everything in Standard", "Guitar neck and Learn to Sing sessions"],
   },
   {
     id: "pro-annual",
@@ -80,9 +80,12 @@ export const NIGHT_STUDIO_PLANS: readonly NightStudioPlan[] = [
     priceLabel: "$399.99/yr",
     appleProductId: "night_studio_pro_annual",
     preferred: false,
-    perks: ["Pro Member profile badge", "Three Day-1 Pro perks"],
+    perks: ["50 sessions + 150 voice min", "Pro Member profile badge", "Three Day-1 Pro perks"],
   },
 ] as const;
+
+export const NIGHT_STUDIO_PLAN_GUIDANCE =
+  "Annual Premium is the preferred choice for most users, while Pro Annual is built for serious learners and creators honing their craft";
 
 export const NIGHT_STUDIO_PRODUCT_IDS = NIGHT_STUDIO_PLANS.map((plan) => plan.appleProductId);
 

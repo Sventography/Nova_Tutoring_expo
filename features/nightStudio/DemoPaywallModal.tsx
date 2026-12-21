@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { plansForPeriod, type NightStudioPeriod, type NightStudioPlan } from "./pricing";
+import { NIGHT_STUDIO_PLAN_GUIDANCE, plansForPeriod, type NightStudioPeriod, type NightStudioPlan } from "./pricing";
 import { b2bBannerCopy, shouldShowWebCheckout, webSavingsCopy } from "./storefront";
 import { nightStudioB2bUrl, nightStudioWebPricingUrl } from "./urls";
 import { createStoreSession, getStoreKit } from "../commerce/storeKit";
@@ -20,7 +20,7 @@ type Props = {
 };
 
 export function DemoPaywallModal({ visible, expired, storefrontCountry, accountToken, onClose, onPurchased }: Props) {
-  const [period, setPeriod] = useState<NightStudioPeriod>("monthly");
+  const [period, setPeriod] = useState<NightStudioPeriod>("annual");
   const [products, setProducts] = useState<NightStudioStoreProduct[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -100,6 +100,7 @@ export function DemoPaywallModal({ visible, expired, storefrontCountry, accountT
                 ? "Your free demo has expired. Keep learning, hone a skill you already have, or start a new one by viewing subscription pricing."
                 : "Keep learning, hone a skill you already have, or start a new one. Choose a Night Studio plan to continue."}
             </StudioText>
+            <StudioText style={styles.guidance}>{NIGHT_STUDIO_PLAN_GUIDANCE}</StudioText>
             <View style={styles.toggle}>
               {(["monthly", "annual"] as const).map((value) => (
                 <Pressable
@@ -179,6 +180,7 @@ const styles = StyleSheet.create({
   close: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   body: { padding: 18, gap: 12, paddingBottom: 36 },
   lead: { color: T.muted },
+  guidance: { color: T.champagne, fontSize: 15, lineHeight: 22 },
   toggle: { flexDirection: "row", backgroundColor: T.surface, borderRadius: 14, padding: 4, borderWidth: 1, borderColor: T.hairline },
   toggleBtn: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 10 },
   toggleOn: { backgroundColor: T.gold },

@@ -136,7 +136,111 @@ assert.match(tour, /1 of|of \{NIGHT_STUDIO_TOUR_STEPS.length\}|Got it/);
 assert.match(tour, /Skip/);
 assert.match(paywall, /Preferred/);
 assert.match(paywall, /shouldShowWebCheckout/);
+assert.match(paywall, /useState<NightStudioPeriod>\("annual"\)/);
+assert.match(paywall, /NIGHT_STUDIO_PLAN_GUIDANCE/);
+assert.equal(
+  pricing.NIGHT_STUDIO_PLAN_GUIDANCE,
+  "Annual Premium is the preferred choice for most users, while Pro Annual is built for serious learners and creators honing their craft",
+);
+assert.deepEqual(pricing.planById("standard-annual").perks[0], "10 sessions");
+assert.deepEqual(pricing.planById("premium-annual").perks[0], "20 sessions + 60 voice min");
+assert.deepEqual(pricing.planById("pro-annual").perks[0], "50 sessions + 150 voice min");
 assert.doesNotMatch(paywall, /Apple fee|Stripe fee|30%/i);
 assert.match(screen, /verifiedWalletRequest\(owner, "night-studio"/);
 
-console.log("PASS: Night Studio demo timer, US storefront gating, and six-tier pricing");
+assert.deepEqual(demo.heartbeatDeltas(15, 0), [15]);
+assert.deepEqual(demo.heartbeatDeltas(75, 0), [60, 15]);
+assert.deepEqual(demo.heartbeatDeltas(75, 60), [15]);
+assert.deepEqual(demo.heartbeatDeltas(40, 40), []);
+assert.deepEqual(demo.heartbeatDeltas(40, 55), []);
+assert.ok(demo.heartbeatDeltas(600, 0).every((chunk) => chunk >= 0 && chunk <= 60));
+assert.equal(demo.heartbeatDeltas(600, 0).reduce((sum, chunk) => sum + chunk, 0), 600);
+
+const parsedUsed = demo.parseDemoStatusPayload({ demoSecondsUsed: 40, remainingSeconds: 560, expired: false });
+assert.equal(parsedUsed.elapsedSeconds, 40);
+assert.equal(parsedUsed.remainingSeconds, 560);
+assert.equal(parsedUsed.expired, false);
+const parsedRemaining = demo.parseDemoStatusPayload({ remainingSeconds: 120, expired: false });
+assert.equal(parsedRemaining.elapsedSeconds, 480);
+assert.equal(parsedRemaining.remainingSeconds, 120);
+const parsedLegacy = demo.parseDemoStatusPayload({ elapsed_seconds: 90, expired: false });
+assert.equal(parsedLegacy.elapsedSeconds, 90);
+const parsedExpired = demo.parseDemoStatusPayload({ demoSecondsUsed: 600, remainingSeconds: 0, expired: true });
+assert.equal(parsedExpired.expired, true);
+assert.equal(demo.isActiveNightStudioEntitlement({ status: "active", tier: "premium" }), true);
+assert.equal(demo.isActiveNightStudioEntitlement({ status: "none", tier: "none", sources: [] }), false);
+assert.equal(demo.isActiveNightStudioEntitlement({ status: "canceled", tier: "none", sources: [{ active: true, source: "apple" }] }), true);
+assert.equal(demo.isActiveNightStudioEntitlement({ status: "none", tier: "pro" }), true);
+
+(async () => {
+  const calls = [];
+  const api = load("features/nightStudio/demoApi.ts", {
+    "react-native-url-polyfill": { URL },
+    "../../app/lib/supabase": {
+      supabase: {
+        auth: {
+          getSession: async () => ({ data: { session: null } }),
+        },
+      },
+    },
+  });
+  const originalFetch = global.fetch;
+  global.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes("/demo/status")) {
+      return { ok: true, json: async () => ({ ok: true, demoSecondsUsed: 25, remainingSeconds: 575, expired: false }) };
+    }
+    if (String(url).includes("/demo/heartbeat")) {
+      const body = JSON.parse(init.body);
+      assert.equal(body.elapsed_seconds <= 60, true);
+      assert.equal(body.device_key, "guest-device-key-01");
+      return { ok: true, json: async () => ({ ok: true, demoSecondsUsed: 25 + body.elapsed_seconds, remainingSeconds: 575 - body.elapsed_seconds, expired: false }) };
+    }
+    if (String(url).includes("/entitlement")) {
+      return { ok: true, json: async () => ({ ok: true, status: "active", tier: "premium", sources: [{ source: "stripe", active: true }] }) };
+    }
+    return { ok: false, json: async () => ({}) };
+  };
+  try {
+    const status = await api.fetchDemoStatus("guest-device-key-01");
+    assert.equal(status.elapsedSeconds, 25);
+    assert.equal(calls[0].url.includes("device_key=guest-device-key-01"), true);
+    assert.equal(calls[0].init.headers["X-Night-Studio-Device-Key"], "guest-device-key-01");
+    assert.equal(calls[0].init.headers.Authorization, undefined);
+
+    const beat = await api.sendDemoHeartbeat({ elapsedSeconds: 15, deviceKey: "guest-device-key-01" });
+    assert.equal(beat.elapsedSeconds, 40);
+    const heartbeatCall = calls.find((call) => call.url.includes("/demo/heartbeat"));
+    const heartbeatBody = JSON.parse(heartbeatCall.init.body);
+    assert.equal(heartbeatBody.elapsed_seconds, 15);
+    assert.equal(heartbeatBody.device_key, "guest-device-key-01");
+    assert.equal(heartbeatCall.init.headers["X-Night-Studio-Device-Key"], "guest-device-key-01");
+    assert.equal(await api.sendDemoHeartbeat({ elapsedSeconds: 75, deviceKey: "guest-device-key-01" }), null);
+
+    const guestEntitlement = await api.fetchNightStudioEntitlement("guest-device-key-01");
+    assert.equal(guestEntitlement, null);
+
+    const signedIn = load("features/nightStudio/demoApi.ts", {
+      "react-native-url-polyfill": { URL },
+      "../../app/lib/supabase": {
+        supabase: {
+          auth: {
+            getSession: async () => ({
+              data: { session: { access_token: "token", user: { id: "user-1", is_anonymous: false } } },
+            }),
+          },
+        },
+      },
+    });
+    const entitlement = await signedIn.fetchNightStudioEntitlement("guest-device-key-01");
+    assert.equal(signedIn.entitlementUnlocksStudio(entitlement), true);
+    const entitlementCall = calls.find((call) => call.url.includes("/entitlement"));
+    assert.equal(entitlementCall.init.headers.Authorization, "Bearer token");
+  } finally {
+    global.fetch = originalFetch;
+  }
+  console.log("PASS: Night Studio demo timer, US storefront gating, and six-tier pricing");
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
