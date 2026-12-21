@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextProps } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -7,19 +7,26 @@ import Portrait from "../features/lightingLab/Portrait";
 import { REMBRANDT, lightingPattern } from "../features/lightingLab/model";
 import { Audio } from "expo-av";
 import * as FileSystem from "expo-file-system/legacy";
-import { useRouter, useSegments } from "expo-router";
+import { useFocusEffect, useRouter, useSegments } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { useCoins } from "./context/CoinsContext";
-import { useTheme } from "./context/ThemeContext";
 import { useUser } from "./context/UserContext";
+import { NightStudioSplash } from "../features/nightStudio/NightStudioSplash";
+import { NightStudioHeader } from "../features/nightStudio/NightStudioHeader";
+import { TopicBrowser } from "../features/nightStudio/TopicBrowser";
+import { NovaStudioTour, NIGHT_STUDIO_TOUR_STEPS } from "../features/nightStudio/NovaStudioTour";
+import { DemoPaywallModal } from "../features/nightStudio/DemoPaywallModal";
+import { NIGHT_STUDIO_THEME } from "../features/nightStudio/theme";
+import { hasCompletedTour, markTourComplete } from "../features/nightStudio/tourStorage";
+import { useNightStudioDemo } from "../features/nightStudio/useNightStudioDemo";
+import { consumeResumeWorkspace, markResumeWorkspace, peekResumeWorkspace } from "../features/nightStudio/visit";
 import { buildJournalCopy } from "./_lib/journalModel";
 import { saveJournalCopy, syncJournal } from "./_lib/journalStorage";
 import { recordPractice } from "../features/parentCorner/activityStore";
 import { readStory } from "./_lib/nightStory";
 import { harmonyWave, waveBase64 } from "./_lib/harmonyAudio";
 import {
-  GROUPS,
   INTERESTS,
   challengeById,
   challengesFor,
@@ -36,10 +43,18 @@ import { readRewardBalance } from "../features/learning/readRewardBalance";
 import { verifiedWalletRequest } from "../features/commerce/verifiedWalletRequest";
 
 function useStudioPalette() {
-  const { tokens } = useTheme();
-  return tokens.id === "theme:default"
-    ? { ...tokens, accent: "#4FE1D1", card: "#0E2034", border: "#284761", gold: "#FFD683" }
-    : { ...tokens, gold: tokens.isDark ? "#FFD683" : "#784A09" };
+  return {
+    id: "night-studio",
+    text: NIGHT_STUDIO_THEME.text,
+    card: NIGHT_STUDIO_THEME.card,
+    border: NIGHT_STUDIO_THEME.hairline,
+    gold: NIGHT_STUDIO_THEME.champagne,
+    accent: NIGHT_STUDIO_THEME.gold,
+    bg: NIGHT_STUDIO_THEME.bg,
+    cardText: NIGHT_STUDIO_THEME.muted,
+    gradient: ["#161820", "#0E0F14"] as [string, string],
+    isDark: true,
+  };
 }
 
 function Text({ style, ...props }: TextProps) {
@@ -60,6 +75,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   const insideTabLayout = (useSegments() as readonly string[]).includes("(tabs)");
   const tokens = useStudioPalette();
   const { coins, refreshCoins } = useCoins();
+  const demo = useNightStudioDemo(owner);
   const key = studioKey(owner);
   const [save, setSave] = useState<StudioProgress | null>(null);
   // Keep the three in-progress activities mounted so returning to a bench
@@ -70,8 +86,38 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [entered, setEntered] = useState(() => peekResumeWorkspace());
+  const [tourStep, setTourStep] = useState<number | null>(null);
+  const [paywall, setPaywall] = useState(false);
   const filing = useRef(false);
   const active = useRef(false);
+  const expiredPrompted = useRef(false);
+
+  const leaveStudio = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/discover");
+  }, [router]);
+
+  useFocusEffect(useCallback(() => {
+    if (consumeResumeWorkspace()) setEntered(true);
+    return () => {
+      if (!peekResumeWorkspace()) {
+        setEntered(false);
+        setTourStep(null);
+      }
+    };
+  }, []));
+
+  useEffect(() => {
+    if (!demo.expired) {
+      expiredPrompted.current = false;
+      return;
+    }
+    if (expiredPrompted.current) return;
+    expiredPrompted.current = true;
+    setCurrent(null);
+    setPaywall(true);
+  }, [demo.expired]);
 
   useEffect(() => {
     active.current = true;
@@ -166,9 +212,36 @@ function NightStudioBody({ owner }: { owner: string | null }) {
 
   function openLesson(id: string) {
     if (filing.current) return;
+    const lesson = challengeById(id);
+    if (!lesson) return;
+    if (demo.expired) {
+      setPaywall(true);
+      return;
+    }
     setStatus("");
+    void demo.startLesson(lesson.interest, lesson.id);
     setOpened(previous => previous.includes(id) ? previous : [...previous, id]);
     setCurrent(id);
+  }
+
+  function openSession(path: "/guitar-neck" | "/singing-coach", topicId: string, lessonId: string) {
+    if (demo.expired) {
+      setPaywall(true);
+      return;
+    }
+    void demo.startLesson(topicId, lessonId);
+    markResumeWorkspace();
+    router.push(path);
+  }
+
+  async function enterWorkspace() {
+    setEntered(true);
+    if (!(await hasCompletedTour(owner))) setTourStep(0);
+  }
+
+  function finishTour() {
+    setTourStep(null);
+    void markTourComplete(owner);
   }
 
   function closeLesson() {
@@ -198,23 +271,37 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     );
   }
 
+  const pagePad = {
+    paddingTop: insideTabLayout ? 18 : topSafePadding(insets.top, 18),
+    paddingBottom: insets.bottom + 32,
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
-      {current === null && (
+      {!entered && current === null && (
+        <NightStudioSplash
+          paddingTop={pagePad.paddingTop}
+          paddingBottom={pagePad.paddingBottom}
+          demoBadge={demo.subscribed ? null : demo.badge}
+          onEnter={() => void enterWorkspace()}
+          onBack={leaveStudio}
+        />
+      )}
+      {entered && current === null && (
         <ScrollView
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
-          contentContainerStyle={[styles.page, { paddingTop: insideTabLayout ? 18 : topSafePadding(insets.top, 18), paddingBottom: insets.bottom + 32 }]}
+          contentContainerStyle={[styles.page, pagePad]}
           style={{ marginLeft: insets.left, marginRight: insets.right }}
         >
-          <View style={styles.between}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.canGoBack() ? router.back() : router.replace("/discover")} style={styles.back}>
-              <Ionicons name="chevron-back" color={tokens.text} size={20} />
-              <Text>Back</Text>
-            </Pressable>
-            <Text style={{ color: tokens.gold, fontWeight: "700" }}>{coins} Nova Coins</Text>
-          </View>
-          <Text accessibilityRole="header" style={styles.title}>Night Studio</Text>
+          <NightStudioHeader
+            coins={coins}
+            demoBadge={demo.subscribed ? null : demo.badge}
+            showPlans={!demo.subscribed}
+            onBack={() => setEntered(false)}
+            onTour={() => setTourStep(0)}
+            onPlans={() => setPaywall(true)}
+          />
           {notice}
           {!save && !status ? <Text>Opening tonight…</Text> : null}
           {!save && !!status && <Pressable accessibilityRole="button" style={styles.back} onPress={() => setAttempt(value => value + 1)}><Text>Retry loading</Text></Pressable>}
@@ -246,10 +333,10 @@ function NightStudioBody({ owner }: { owner: string | null }) {
             accessibilityRole="button"
             accessibilityLabel="Guitar neck. Tap frets, strum chords, and train your ear."
             testID="night-studio-guitar"
-            onPress={() => router.push("/guitar-neck")}
+            onPress={() => openSession("/guitar-neck", "music", "guitar-neck")}
           >
             <LinearGradient
-              colors={tokens.id === "theme:default" ? ["#143956", "#0D2C39"] : tokens.gradient}
+              colors={tokens.gradient}
               start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
               style={[styles.card, { borderColor: tokens.border }]}
             >
@@ -265,10 +352,10 @@ function NightStudioBody({ owner }: { owner: string | null }) {
             accessibilityRole="button"
             accessibilityLabel="Learn to Sing. Match notes with your voice and get pitch coaching."
             testID="night-studio-singing"
-            onPress={() => router.push("/singing-coach")}
+            onPress={() => openSession("/singing-coach", "music", "singing-coach")}
           >
             <LinearGradient
-              colors={tokens.id === "theme:default" ? ["#143956", "#0D2C39"] : tokens.gradient}
+              colors={tokens.gradient}
               start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
               style={[styles.card, { borderColor: tokens.border }]}
             >
@@ -280,7 +367,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
               <Text>Hear a target note, sing it back, and get pitch coaching.</Text>
             </LinearGradient>
           </Pressable>
-          {save && picking && <Picker chosen={save.tonight} done={save.done} onSave={ids => void chooseTonight(ids)} />}
+          {save && picking && <TopicBrowser chosen={save.tonight} done={save.done} onSave={ids => void chooseTonight(ids)} />}
           {owner && save && save.done.map(reward)}
         </ScrollView>
       )}
@@ -294,8 +381,8 @@ function NightStudioBody({ owner }: { owner: string | null }) {
         const lessons = challengesFor(lesson.interest);
         const position = lessons.findIndex(item => item.id === lesson.id) + 1;
         return (
-          <StudyStage key={id} title={label} exitLabel="Close lesson" onExit={closeLesson}
-            inactive={!visible} subtitle={`Night Studio  ·  Lesson ${position} of ${lessons.length}`} step={position} total={lessons.length}>
+          <StudyStage key={id} title={label} exitLabel="Close lesson" onExit={closeLesson} appearance="studio"
+            inactive={!visible} subtitle={`Night Studio  ·  Lesson ${position} of ${lessons.length}${demo.badge ? "  ·  " + demo.badge : ""}`} step={position} total={lessons.length}>
             <View style={{ gap: 14 }}>
               <Text accessibilityRole="header" style={styles.title}>{lesson.title}</Text>
               {visible && notice}
@@ -303,7 +390,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
               {done && <>
                 <Text>{lesson.lesson}</Text>
                 <Pressable accessibilityRole="button" style={styles.back} onPress={() =>
-                  router.push({ pathname: "/journal", params: { studioNote: "night-studio-" + lesson.id } })}>
+                  { markResumeWorkspace(); router.push({ pathname: "/journal", params: { studioNote: "night-studio-" + lesson.id } }); }}>
                   <Ionicons name="book-outline" size={20} color={tokens.accent} />
                   <Text style={{ color: tokens.accent }}>Open it in your journal</Text>
                 </Pressable>
@@ -316,45 +403,21 @@ function NightStudioBody({ owner }: { owner: string | null }) {
           </StudyStage>
         );
       })}
-    </View>
-  );
-}
-
-function Picker({ chosen, done, onSave }: { chosen: InterestId[]; done: string[]; onSave: (ids: InterestId[]) => void }) {
-  const tokens = useStudioPalette();
-  const [pick, setPick] = useState<InterestId[]>(chosen.slice(0, 3));
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const ink = { color: tokens.text };
-  return (
-    <View style={{ gap: 10 }}>
-      <Text style={ink}>Pick three for tonight. A bench you already finished opens the next lesson. The lesson files in your journal.</Text>
-      <TextInput accessibilityLabel="Search benches" value={query} onChangeText={setQuery} placeholder="Search benches" placeholderTextColor={tokens.text} style={[styles.input, { color: tokens.text, borderColor: tokens.border }]} />
-      {GROUPS.map((group) => {
-        const items = INTERESTS.filter((item) => item.group === group && (!needle || `${item.label} ${item.line} ${item.group}`.toLowerCase().includes(needle)));
-        if (!items.length) return null;
-        return (
-          <View key={group} style={{ gap: 8 }}>
-            <Text style={[styles.kicker, ink]}>{group.toUpperCase()}</Text>
-            {items.map((item) => {
-              const on = pick.includes(item.id);
-              const full = pick.length >= 3 && !on;
-              const finished = challengesFor(item.id).filter((challenge) => done.includes(challenge.id)).length;
-              return (
-                <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: on, disabled: full }} disabled={full} onPress={() => setPick((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id])} style={[styles.card, { borderColor: on ? tokens.accent : tokens.border, backgroundColor: tokens.card, opacity: full ? 0.4 : 1 }]}>
-                  <Text style={[styles.heading, ink]}>{item.label}</Text>
-                  <Text style={ink}>{item.line}</Text>
-                  <Text style={{ color: tokens.accent }}>{finished >= 3 ? "All three lessons filed" : `Next lesson ${finished + 1} of 3`}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        );
-      })}
-      <Text style={ink}>{pick.length} of 3 tonight</Text>
-      <Pressable accessibilityRole="button" disabled={pick.length !== 3} onPress={() => onSave(pick)} style={[styles.primary, { backgroundColor: tokens.accent, opacity: pick.length === 3 ? 1 : 0.4 }]}>
-        <Text style={styles.primaryText}>Open tonight’s three</Text>
-      </Pressable>
+      {entered && tourStep !== null && current === null ? (
+        <NovaStudioTour
+          step={tourStep}
+          onSkip={finishTour}
+          onNext={() => tourStep >= NIGHT_STUDIO_TOUR_STEPS.length - 1 ? finishTour() : setTourStep(tourStep + 1)}
+        />
+      ) : null}
+      <DemoPaywallModal
+        visible={paywall}
+        expired={demo.expired}
+        storefrontCountry={demo.storefrontCountry}
+        accountToken={owner}
+        onClose={() => setPaywall(false)}
+        onPurchased={() => { void demo.refresh(); }}
+      />
     </View>
   );
 }
@@ -750,21 +813,21 @@ async function playKey(key: number) {
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 18, paddingBottom: 48, gap: 12, maxWidth: 720, alignSelf: "center", width: "100%" },
+  page: { padding: 22, paddingBottom: 48, gap: 14, maxWidth: 720, alignSelf: "center", width: "100%" },
   back: { minHeight: BACK_TAP_TARGET, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
   between: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   answer: { minHeight: 44, borderWidth: 1, borderRadius: 14, padding: 12 },
   adjust: { width: 50, minHeight: 48, borderRadius: 15, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  title: { fontSize: 32, lineHeight: 38, fontWeight: "900", letterSpacing: -0.6 },
+  title: { fontSize: 32, lineHeight: 38, fontWeight: "800", letterSpacing: -0.6 },
   heading: { fontSize: 20, lineHeight: 26, fontWeight: "800" },
   kicker: { fontSize: 12, lineHeight: 18, fontWeight: "800", letterSpacing: 1.3 },
   body: { fontSize: 16, lineHeight: 24 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  card: { borderWidth: 1, borderRadius: 20, padding: 16, gap: 8 },
+  card: { borderWidth: 1, borderRadius: 20, padding: 18, gap: 8 },
   input: { borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 16 },
   primary: { minHeight: 48, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  primaryText: { fontWeight: "700", color: "#071018" },
+  primaryText: { fontWeight: "800", color: "#070709" },
   stop: { flex: 1, minHeight: 48, justifyContent: "flex-end", padding: 4, borderWidth: 1, borderRadius: 10 },
   key: { minWidth: 64, minHeight: 64, borderWidth: 1, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  portrait: { height: 220, width: "100%", backgroundColor: "#182230", borderRadius: 22, overflow: "hidden" },
+  portrait: { height: 220, width: "100%", backgroundColor: "#161820", borderRadius: 22, overflow: "hidden" },
 });

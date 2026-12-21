@@ -19,14 +19,16 @@ type Props = {
   step?: number;
   total?: number;
   subtitle?: string;
+  appearance?: "studio";
 };
 
 /** Keep the way out pinned while the activity can scroll above the keyboard. */
-export function StudyStage({ title, exitLabel, onExit, onExpand, inactive = false, step, total, scrollKey = step, subtitle, children }: Props) {
+export function StudyStage({ title, exitLabel, onExit, onExpand, inactive = false, step, total, scrollKey = step, subtitle, appearance, children }: Props) {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
   const fullscreen = !onExpand;
   const scroll = useRef<ScrollView>(null);
+  const studio = appearance === "studio";
   // Scroll without re-mounting exercises, so local input and media state survive.
   useLayoutEffect(() => {
     scroll.current?.scrollTo({ y: 0, animated: false });
@@ -34,10 +36,14 @@ export function StudyStage({ title, exitLabel, onExit, onExpand, inactive = fals
   useImmersiveMode(fullscreen && !inactive, onExit);
   const progress = step !== undefined && total && total > 0
     ? Math.min(1, Math.max(0, step / total)) : null;
-  const accent = tokens.id === "theme:default" ? "#4FE1D1" : tokens.accent;
+  const accent = studio ? "#D4AF37" : tokens.id === "theme:default" ? "#4FE1D1" : tokens.accent;
+  const text = studio ? "#F7F1DE" : tokens.text;
+  const card = studio ? "#161820" : tokens.card;
+  const border = studio ? "rgba(212,175,55,0.28)" : tokens.border;
+  const muted = studio ? "#C8C2B0" : tokens.cardText;
   return (
     <LinearGradient
-      colors={tokens.id === "theme:default" ? ["#0D1936", "#082435", "#06131F"] : tokens.gradient}
+      colors={studio ? ["#070709", "#0E0F14", "#070709"] : tokens.id === "theme:default" ? ["#0D1936", "#082435", "#06131F"] : tokens.gradient}
       style={[s.root, inactive && { display: "none" }, {
         paddingTop: fullscreen ? topSafePadding(insets.top) : 8,
         paddingLeft: insets.left,
@@ -45,14 +51,14 @@ export function StudyStage({ title, exitLabel, onExit, onExpand, inactive = fals
       }]}
     >
       <View style={s.controls}>
-        <Text accessibilityRole="header" style={[s.title, { color: tokens.text }]}>{title}</Text>
+        <Text accessibilityRole="header" style={[s.title, { color: text }]}>{title}</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={onExpand ? "Enter full screen" : exitLabel}
           onPress={onExpand ?? onExit}
-          style={[s.close, { backgroundColor: tokens.card, borderColor: tokens.border }]}
+          style={[s.close, { backgroundColor: card, borderColor: border }]}
         >
-          <Ionicons name={onExpand ? "expand-outline" : "close"} size={23} color={tokens.text} />
+          <Ionicons name={onExpand ? "expand-outline" : "close"} size={23} color={text} />
         </Pressable>
       </View>
       <ScrollView
@@ -63,13 +69,13 @@ export function StudyStage({ title, exitLabel, onExit, onExpand, inactive = fals
         keyboardDismissMode="on-drag"
         contentContainerStyle={[s.body, { paddingBottom: fullscreen ? insets.bottom + 24 : 24 }]}
       >
-        {subtitle ? <Text style={[s.subtitle, { color: tokens.cardText }]}>{subtitle}</Text> : null}
+        {subtitle ? <Text style={[s.subtitle, { color: muted }]}>{subtitle}</Text> : null}
         {progress !== null ? (
           <View
             accessibilityRole="progressbar"
             accessibilityLabel={title}
             accessibilityValue={{ min: 0, now: step, max: total }}
-            style={[s.track, { backgroundColor: tokens.border }]}
+            style={[s.track, { backgroundColor: border }]}
           >
             <View style={[s.fill, { backgroundColor: accent, width: `${progress * 100}%` }]} />
           </View>

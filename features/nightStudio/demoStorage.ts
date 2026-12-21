@@ -1,0 +1,57 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { withStorageLock } from "../storage/withStorageLock";
+import { emptyDemoClock, persistElapsed, type DemoClock } from "./demoTimer";
+import { readInstallId } from "./installKey";
+
+export function demoStorageKey(installId: string, owner: string | null): string {
+  const who = owner ? "account/" + encodeURIComponent(owner) : "guest";
+  return "@nova/night-studio/demo/v1/" + encodeURIComponent(installId) + "/" + who;
+}
+
+export function entitlementStorageKey(owner: string | null): string {
+  return "@nova/night-studio/entitlement/v1/" + (owner ? "account/" + encodeURIComponent(owner) : "guest");
+}
+
+function asClock(value: unknown): DemoClock {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return emptyDemoClock();
+  const record = value as Partial<DemoClock>;
+  return {
+    started: record.started === true,
+    startedAt: typeof record.startedAt === "number" && Number.isFinite(record.startedAt) ? record.startedAt : null,
+    elapsedSeconds: typeof record.elapsedSeconds === "number" && Number.isFinite(record.elapsedSeconds)
+      ? Math.max(0, Math.floor(record.elapsedSeconds))
+      : 0,
+    topicId: typeof record.topicId === "string" ? record.topicId : null,
+    lessonId: typeof record.lessonId === "string" ? record.lessonId : null,
+  };
+}
+
+export async function readDemoClock(owner: string | null, now = Date.now()): Promise<DemoClock> {
+  const key = demoStorageKey(await readInstallId(), owner);
+  const raw = await AsyncStorage.getItem(key);
+  if (!raw) return emptyDemoClock();
+  try {
+    return persistElapsed(asClock(JSON.parse(raw)), now);
+  } catch {
+    return emptyDemoClock();
+  }
+}
+
+export async function writeDemoClock(owner: string | null, clock: DemoClock, now = Date.now()): Promise<DemoClock> {
+  const key = demoStorageKey(await readInstallId(), owner);
+  return withStorageLock(key, async () => {
+    const next = persistElapsed(clock, now);
+    await AsyncStorage.setItem(key, JSON.stringify(next));
+    return next;
+  });
+}
+
+export async function readLocalEntitlement(owner: string | null): Promise<boolean> {
+  return (await AsyncStorage.getItem(entitlementStorageKey(owner))) === "active";
+}
+
+export async function writeLocalEntitlement(owner: string | null, active: boolean): Promise<void> {
+  const key = entitlementStorageKey(owner);
+  if (active) await AsyncStorage.setItem(key, "active");
+  else await AsyncStorage.removeItem(key);
+}

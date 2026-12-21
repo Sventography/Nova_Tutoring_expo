@@ -78,7 +78,10 @@ async function clearOwnerData(owner: string) {
   const owned = keys.filter(key => exact.has(key) || prefixes.some(prefix => key.startsWith(prefix)) ||
     (key.startsWith("@achieve/") && key.endsWith(".user." + owner)));
   await Promise.all([
-    withStorageLock(studioKey(owner), () => AsyncStorage.removeItem(studioKey(owner))), clearAdventureOwner(owner),
+    withStorageLock(studioKey(owner), () => AsyncStorage.removeItem(studioKey(owner))),
+    AsyncStorage.removeItem("@nova/night-studio/tour/v1/account/" + encodeURIComponent(owner)),
+    AsyncStorage.removeItem("@nova/night-studio/entitlement/v1/account/" + encodeURIComponent(owner)),
+    clearAdventureOwner(owner),
     clearJournalOwner(owner), clearLearningHistoryOwner(owner), clearArgOwner(owner), clearPersistedIdentity(owner),
     clearOwnerContentCache(owner),
     // An in-flight first save might not be present in getAllKeys yet.
