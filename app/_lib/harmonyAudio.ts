@@ -1,9 +1,16 @@
 // Original synthesized teaching tones. No recorded music or remote audio.
-export const TONE_SAMPLE_RATE = 16000;
-export const TONE_SECONDS = 0.8;
+// 44.1 kHz physical-modeling WAVs: piano hammer + inharmonic partials, guitar
+// Karplus-Strong pluck with body resonance. Buffers are cached so a repeated
+// tap never resynthesizes.
+export const TONE_SAMPLE_RATE = 44100;
+export const TONE_SECONDS = 2.0;
+export const TONE_ASSET_BYTES = 0;
+
+const toneCache = new Map<string, Uint8Array>();
+
 export function harmonyWave(keys: readonly number[]): Uint8Array {
  if(keys.length<1||keys.length>3||new Set(keys).size!==keys.length||!keys.every(k=>Number.isInteger(k)&&k>=0&&k<=12))throw new Error("Invalid tone keys");
- return teachingWave(keys.map(k => 60 + k), "keyboard");
+ return cachedWave("keyboard:" + keys.join(","), keys.map(k => 60 + k), "keyboard");
 }
 
 // Open strings, ordered low to high, in standard tuning.
@@ -18,34 +25,207 @@ export function midiFrequency(note:number):number {
 }
 export function guitarWave(note:number):Uint8Array {
  if(!GUITAR_STRINGS.some(string=>string.midi===note))throw new Error("Invalid open string");
- return teachingWave([note], "guitar");
+ return cachedWave("guitar:" + note, [note], "guitar");
 }
-function teachingWave(notes: readonly number[], instrument:TeachingInstrument): Uint8Array {
- const samples=Math.round(TONE_SAMPLE_RATE*TONE_SECONDS);
- const bytes=new Uint8Array(44+samples*2);
- const view=new DataView(bytes.buffer);
- const tag=(at:number,s:string)=>{for(let i=0;i<s.length;i++)bytes[at+i]=s.charCodeAt(i);};
- tag(0,"RIFF");view.setUint32(4,bytes.length-8,true);tag(8,"WAVE");
- tag(12,"fmt ");view.setUint32(16,16,true);view.setUint16(20,1,true);
- view.setUint16(22,1,true);view.setUint32(24,TONE_SAMPLE_RATE,true);
- view.setUint32(28,TONE_SAMPLE_RATE*2,true);view.setUint16(32,2,true);view.setUint16(34,16,true);
- tag(36,"data");view.setUint32(40,samples*2,true);
- const frequencies=notes.map(midiFrequency);
- for(let i=0;i<samples;i++){
-  const t=i/TONE_SAMPLE_RATE;
-  const attack=Math.min(1,t/(instrument==="guitar"?0.005:0.025));
-  const release=Math.min(1,(samples-1-i)/(TONE_SAMPLE_RATE*0.10));
-  const value=frequencies.reduce((sum,f)=>{
-   const phase=2*Math.PI*f*t;
-   const fundamental=Math.sin(phase);
-   return sum+(instrument==="guitar"
-    ? (fundamental+0.38*Math.sin(2*phase)*Math.exp(-5*t)+0.19*Math.sin(3*phase)*Math.exp(-9*t))*Math.exp(-4*t)
-    : fundamental);
-  },0)/frequencies.length;
-  view.setInt16(44+i*2,Math.round(32767*0.18*attack*release*value),true);
+
+export function cachedTeachingTones(): number {
+ return toneCache.size;
+}
+
+function cachedWave(key: string, notes: readonly number[], instrument: TeachingInstrument): Uint8Array {
+ const hit = toneCache.get(key);
+ if (hit) return hit;
+ const bytes = teachingWave(notes, instrument);
+ toneCache.set(key, bytes);
+ return bytes;
+}
+
+function mulberry32(seed: number): () => number {
+ let state = seed >>> 0;
+ return () => {
+  state = (state + 0x6d2b79f5) | 0;
+  let t = Math.imul(state ^ (state >>> 15), 1 | state);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+ };
+}
+
+function writeWav(pcm: Float32Array): Uint8Array {
+ const bytes = new Uint8Array(44 + pcm.length * 2);
+ const view = new DataView(bytes.buffer);
+ const tag = (at: number, s: string) => { for (let i = 0; i < s.length; i++) bytes[at + i] = s.charCodeAt(i); };
+ tag(0, "RIFF"); view.setUint32(4, bytes.length - 8, true); tag(8, "WAVE");
+ tag(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+ view.setUint16(22, 1, true); view.setUint32(24, TONE_SAMPLE_RATE, true);
+ view.setUint32(28, TONE_SAMPLE_RATE * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+ tag(36, "data"); view.setUint32(40, pcm.length * 2, true);
+ pcm[0] = 0;
+ pcm[pcm.length - 1] = 0;
+ for (let i = 0; i < pcm.length; i++) {
+  const sample = Math.max(-1, Math.min(1, pcm[i]));
+  view.setInt16(44 + i * 2, Math.round(sample * 32767), true);
  }
  return bytes;
 }
+
+function pianoTone(midi: number, samples: number): Float32Array {
+ const freq = midiFrequency(midi);
+ const out = new Float32Array(samples);
+ const random = mulberry32(0x51a0 + midi * 17);
+ const B = 0.00012 + 0.00028 * Math.max(0, (midi - 48) / 36);
+ const partials = Math.min(18, Math.max(8, Math.floor(TONE_SAMPLE_RATE / (2.15 * freq))));
+ const amp: number[] = [];
+ const omega: number[] = [];
+ const decay: number[] = [];
+ for (let n = 1; n <= partials; n++) {
+  const stretch = Math.sqrt(1 + B * n * n);
+  const partialHz = n * freq * stretch;
+  if (partialHz >= TONE_SAMPLE_RATE * 0.46) break;
+  const hammer = n === 1 ? 1 : (0.92 / Math.pow(n, 0.88)) * Math.exp(-0.018 * n);
+  amp.push(hammer);
+  omega.push(2 * Math.PI * partialHz / TONE_SAMPLE_RATE);
+  decay.push(Math.exp(-(0.42 + 0.22 * n + freq / 2400) / TONE_SAMPLE_RATE));
+ }
+ const phase = new Float64Array(amp.length);
+ const level = Float64Array.from(amp);
+ const body = [
+  { w: 2 * Math.PI * 98 / TONE_SAMPLE_RATE, r: 0.972, g: 0.028 },
+  { w: 2 * Math.PI * 196 / TONE_SAMPLE_RATE, r: 0.968, g: 0.022 },
+  { w: 2 * Math.PI * 312 / TONE_SAMPLE_RATE, r: 0.964, g: 0.016 },
+  { w: 2 * Math.PI * 440 / TONE_SAMPLE_RATE, r: 0.960, g: 0.012 },
+ ];
+ const y1 = [0, 0, 0, 0];
+ const y2 = [0, 0, 0, 0];
+ let low = 0;
+ const attack = Math.max(1, Math.floor(TONE_SAMPLE_RATE * 0.004));
+ const release = Math.floor(TONE_SAMPLE_RATE * 0.22);
+ for (let i = 0; i < samples; i++) {
+  const t = i / TONE_SAMPLE_RATE;
+  let dry = 0;
+  for (let p = 0; p < amp.length; p++) {
+   dry += level[p] * Math.sin(phase[p]);
+   phase[p] += omega[p];
+   level[p] *= decay[p];
+  }
+  if (i < TONE_SAMPLE_RATE * 0.014) {
+   dry += (random() * 2 - 1) * Math.exp(-t * 180) * 0.55;
+  }
+  let reson = 0;
+  for (let b = 0; b < body.length; b++) {
+   const next = dry + 2 * body[b].r * Math.cos(body[b].w) * y1[b] - body[b].r * body[b].r * y2[b];
+   y2[b] = y1[b];
+   y1[b] = next;
+   reson += body[b].g * (1 - body[b].r) * next;
+  }
+  const mixed = dry + reson;
+  const cutoff = 2800 + 8200 * Math.exp(-0.7 * t);
+  const alpha = 1 - Math.exp((-2 * Math.PI * cutoff) / TONE_SAMPLE_RATE);
+  low += alpha * (mixed - low);
+  const warm = low * 0.28 + mixed * 0.72;
+  const envAttack = Math.min(1, i / attack);
+  const envDecay = 0.42 + 0.58 * Math.exp(-1.35 * t);
+  const envRelease = i > samples - release ? (samples - 1 - i) / release : 1;
+  out[i] = warm * envAttack * envDecay * envRelease;
+ }
+ return out;
+}
+
+function guitarTone(midi: number, samples: number): Float32Array {
+ const freq = midiFrequency(midi);
+ const period = TONE_SAMPLE_RATE / freq;
+ const length = Math.max(8, Math.ceil(period));
+ const random = mulberry32(0x67e1 + midi * 29);
+ const delay = new Float32Array(length);
+ const brightness = Math.min(0.92, 0.28 + (midi - 38) / 70);
+ let previous = 0;
+ const smooth = 1 - brightness;
+ for (let i = 0; i < length; i++) {
+  const noise = random() * 2 - 1;
+  previous = previous * smooth + noise * brightness;
+  const hann = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (length - 1));
+  delay[i] = previous * hann;
+ }
+ delay[0] = (delay[0] + 0.9) * 0.5;
+ const pick = Math.max(1, Math.floor(length / 6));
+ for (let i = length - 1; i >= pick; i--) delay[i] -= 0.38 * delay[i - pick];
+
+ const out = new Float32Array(samples);
+ let write = 0;
+ const loss = 0.9968 - Math.max(0, midi - 52) * 0.00004;
+ let allpass = 0;
+ const stiffness = 0.18 + Math.max(0, 64 - midi) * 0.004;
+ for (let i = 0; i < samples; i++) {
+  let read = write - period;
+  read %= length;
+  if (read < 0) read += length;
+  const index = Math.floor(read);
+  const fraction = read - index;
+  const nextIndex = index + 1 === length ? 0 : index + 1;
+  const delayed = delay[index] * (1 - fraction) + delay[nextIndex] * fraction;
+  const dispersed = stiffness * delayed + allpass - stiffness * allpass;
+  allpass = delayed;
+  const sample = dispersed * loss;
+  delay[write] = sample;
+  out[i] = sample;
+  write += 1;
+  if (write === length) write = 0;
+ }
+
+ const body = [
+  { w: 2 * Math.PI * 110 / TONE_SAMPLE_RATE, r: 0.988, g: 0.08 },
+  { w: 2 * Math.PI * 214 / TONE_SAMPLE_RATE, r: 0.984, g: 0.055 },
+  { w: 2 * Math.PI * 330 / TONE_SAMPLE_RATE, r: 0.980, g: 0.035 },
+ ];
+ const y1 = [0, 0, 0];
+ const y2 = [0, 0, 0];
+ let low = 0;
+ const attack = Math.max(1, Math.floor(TONE_SAMPLE_RATE * 0.002));
+ const release = Math.floor(TONE_SAMPLE_RATE * 0.16);
+ for (let i = 0; i < samples; i++) {
+  const t = i / TONE_SAMPLE_RATE;
+  let reson = 0;
+  for (let b = 0; b < body.length; b++) {
+   const next = out[i] + 2 * body[b].r * Math.cos(body[b].w) * y1[b] - body[b].r * body[b].r * y2[b];
+   y2[b] = y1[b];
+   y1[b] = next;
+   reson += body[b].g * (1 - body[b].r) * next;
+  }
+  const mixed = out[i] + reson;
+  const cutoff = 1200 + 4800 * Math.exp(-1.6 * t) * brightness;
+  const alpha = 1 - Math.exp((-2 * Math.PI * cutoff) / TONE_SAMPLE_RATE);
+  low += alpha * (mixed - low);
+  const envAttack = Math.min(1, i / attack);
+  const envRelease = i > samples - release ? (samples - 1 - i) / release : 1;
+  out[i] = (low * 0.74 + mixed * 0.26) * envAttack * envRelease * Math.exp(-0.42 * t);
+ }
+ if (samples > 8) {
+  const click = Math.min(samples, Math.floor(TONE_SAMPLE_RATE * 0.006));
+  for (let i = 0; i < click; i++) {
+   out[i] += (random() * 2 - 1) * (1 - i / click) * 0.18;
+  }
+ }
+ return out;
+}
+
+function teachingWave(notes: readonly number[], instrument: TeachingInstrument): Uint8Array {
+ const samples = Math.round(TONE_SAMPLE_RATE * TONE_SECONDS);
+ const mix = new Float32Array(samples);
+ for (const note of notes) {
+  const voice = instrument === "guitar" ? guitarTone(note, samples) : pianoTone(note, samples);
+  for (let i = 0; i < samples; i++) mix[i] += voice[i];
+ }
+ const scale = 1 / notes.length;
+ let peak = 0;
+ for (let i = 0; i < samples; i++) {
+  mix[i] *= scale;
+  const value = Math.abs(mix[i]);
+  if (value > peak) peak = value;
+ }
+ const gain = peak > 0 ? 0.18 / peak : 0;
+ for (let i = 0; i < samples; i++) mix[i] *= gain;
+ return writeWav(mix);
+}
+
 export function waveBase64(bytes: Uint8Array): string {
  const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
  let result="";
@@ -89,7 +269,7 @@ export function guitarVoicing(tuning: GuitarTuning, chord: readonly number[] | n
 
 export function pluckWave(midi: number): Uint8Array {
   if (!Number.isInteger(midi) || midi < 38 || midi > 76) throw new Error("Invalid guitar pitch");
-  return teachingWave([midi], "guitar");
+  return cachedWave("pluck:" + midi, [midi], "guitar");
 }
 
 export const WHITE_KEYS = [0, 2, 4, 5, 7, 9, 11, 12] as const;

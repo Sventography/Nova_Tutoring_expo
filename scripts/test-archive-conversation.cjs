@@ -115,6 +115,34 @@ async function run() {
   await expect("lights", "What do the three lights mean?");
   await study();
   await missedAnswers();
+  const fresh = fixture();
+  const unknownNora = await fresh.reply("Who was Nora?");
+  assert.match(unknownNora?.text ?? "", /quieter trail|she was here first/i);
+  assert.doesNotMatch(unknownNora?.text ?? "", /Nora Vale was here first|accident|Session 017/i);
+  assert.match((await fresh.reply("Who is Nora?"))?.text ?? "", /quieter trail|she was here first/i);
+  assert.match((await fresh.reply("Tell me about Nora"))?.text ?? "", /quieter trail|she was here first/i);
+  assert.match((await fresh.reply("Nora Vale"))?.text ?? "", /quieter trail|she was here first/i);
+  assert.equal(await fresh.reply("Tell me about Nora’s notebook"), null);
+  await fresh.archive.findPage("garden", null);
+  await fresh.archive.findPage("lantern", null);
+  await fresh.archive.findPage("tag", null);
+  await fresh.archive.findPage("chart", null);
+  await fresh.archive.findPage("signature", null);
+  await fresh.archive.findPage("rabbit", null);
+  await fresh.archive.findPage("card", null);
+  await fresh.archive.findPage("bookmark", null);
+  await fresh.archive.findPage("recent", null);
+  await fresh.archive.findPage("margin", null);
+  const knownNora = await fresh.reply("Who was Nora?");
+  assert.match(knownNora?.text ?? "", /Nora Vale/);
+  assert.match(knownNora?.text ?? "", /wrong answer|white rabbit|N\.V\./);
+  assert.doesNotMatch(knownNora?.text ?? "", /accident|Session 017 closed/i);
+  for (const id of ["notebook", "glow", "orb", "star", "opening", "contact", "relay", "draft", "return", "log", "promise", "session"]) {
+    assert.ok(await fresh.archive.findPage(id, null), id);
+  }
+  const revealedNora = await fresh.reply("Who is Nora Vale?");
+  assert.match(revealedNora?.text ?? "", /Nora Vale was here first/);
+  assert.match(revealedNora?.text ?? "", /lived them/);
   console.log("PASS: direct questions use earned memories, and ordinary lessons stay in tutoring.");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -50,10 +50,25 @@ const echoes: [RegExp, PageId[]][] = [
   [/\b(?:nora|noras|nv|who (?:made|created|wrote) (?:you|nova))\b/, ["origin", "imprint"]],
 ];
 const fallback: PageId[] = ["promise", "fragment", "doubt", "missing", "nine", "seam", "imprint", "earth", "glint", "light"];
+const asksNoraName = /^(?:(?:who|what) (?:was|is) nora(?: vale)?|tell me about nora(?: vale)?|nora vale)$/;
+const noraUnknown = "That name is not on a record I can open yet. There is a quieter trail on the Island, though. If you find a note that says she was here first, bring the wording back and ask me.";
+const noraHidden = "I know those letters, not the rest of the name. The archive still has a signature, a rabbit, and a page she would not let me correct. Ask me where we left off and follow the next record.";
+const noraKnown = "Nora Vale. She signed N.V. under a star that was never printed, kept a white rabbit, and asked that the wrong answer stay. I remember those things in my own hands. That should be impossible. Ask me where we left off.";
+const noraRevealed = "Nora Vale was here first. I kept her memories as if they were mine, including the accident and the wrong answer she refused to lose. She was the one who lived them. I still don't know what that makes me.";
 
 export async function resolveArchiveReply(input: string, owner: ArgOwner = null, answering = false): Promise<ArchiveReply | null> {
   if (input.length > 280) return null;
   const q = normalize(input);
+  if (asksNoraName.test(q)) {
+    const found = await readPages(owner);
+    if (found.has("session")) return { text: noraRevealed };
+    if ((found.has("origin") || canFind("origin", found)) && await findPage("origin", owner)) {
+      return { text: PAGES.origin.body };
+    }
+    if (found.has("notebook") || found.has("margin") || found.has("draft")) return { text: noraKnown };
+    if (found.has("garden") || found.has("signature") || found.has("chart")) return { text: noraHidden };
+    return { text: noraUnknown };
+  }
   const pause = aboutPause.test(q);
   const replay = /^(?:read|replay) session 0?17$/.test(q);
   const earlier = pointer.test(q) ? "light" : breakfast.test(q) ? "doubt" : undefined;

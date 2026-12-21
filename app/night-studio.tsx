@@ -260,6 +260,25 @@ function NightStudioBody({ owner }: { owner: string | null }) {
               <Text>Tap a fret, strum a chord, and guess major or minor by ear.</Text>
             </LinearGradient>
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Learn to Sing. Match notes with your voice and get pitch coaching."
+            testID="night-studio-singing"
+            onPress={() => router.push("/singing-coach")}
+          >
+            <LinearGradient
+              colors={tokens.id === "theme:default" ? ["#143956", "#0D2C39"] : tokens.gradient}
+              start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+              style={[styles.card, { borderColor: tokens.border }]}
+            >
+              <View style={styles.between}>
+                <Text style={[styles.kicker, { color: tokens.gold }]}>MUSIC</Text>
+                <Ionicons name="mic" size={20} color={tokens.gold} />
+              </View>
+              <Text style={styles.heading}>Learn to Sing</Text>
+              <Text>Hear a target note, sing it back, and get pitch coaching.</Text>
+            </LinearGradient>
+          </Pressable>
           {save && picking && <Picker chosen={save.tonight} done={save.done} onSave={ids => void chooseTonight(ids)} />}
           {owner && save && save.done.map(reward)}
         </ScrollView>

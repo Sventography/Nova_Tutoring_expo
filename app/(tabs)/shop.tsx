@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   View,
   Text,
   ScrollView,
+  SectionList,
   Pressable,
   Image,
   LayoutAnimation,
@@ -941,6 +942,7 @@ function Section({
         </Text>
       </View>
 
+      {children ? (
       <View
         style={{
           flexDirection: "row",
@@ -951,8 +953,113 @@ function Section({
       >
         {children}
       </View>
+      ) : null}
     </View>
   );
+}
+
+type ShopRowCard =
+  | { kind: "catalog"; item: CatalogItem; color: string; equipable?: "theme" | "cursor" }
+  | { kind: "companion"; item: any }
+  | { kind: "block"; id: string };
+
+type ShopCatalogRowModel = {
+  key: string;
+  cards: ShopRowCard[];
+};
+
+const ShopCatalogRow = React.memo(function ShopCatalogRow({
+  row,
+  revision,
+  apiRef,
+}: {
+  row: ShopCatalogRowModel;
+  revision: string;
+  apiRef: React.MutableRefObject<{
+    renderCatalog: (
+      it: CatalogItem,
+      color: string,
+      equipable: "theme" | "cursor" | undefined,
+      onOpenDetail: ((item: any) => void) | undefined,
+      tokensArg: any
+    ) => React.ReactNode;
+    renderCompanion: (it: any) => React.ReactNode;
+    renderBlock: (id: string) => React.ReactNode;
+    tokens: any;
+    onOpenDetail: (item: any) => void;
+  }>;
+}) {
+  void revision;
+  const api = apiRef.current;
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "space-between",
+        rowGap: 12,
+        marginBottom: 12,
+      }}
+    >
+      {row.cards.map((card) => {
+        if (card.kind === "block") {
+          return <View key={card.id} style={{ width: "100%" }}>{api.renderBlock(card.id)}</View>;
+        }
+        if (card.kind === "companion") {
+          return <React.Fragment key={card.item.id}>{api.renderCompanion(card.item)}</React.Fragment>;
+        }
+        return (
+          <React.Fragment key={card.item.id}>
+            {api.renderCatalog(card.item, card.color, card.equipable, api.onOpenDetail, api.tokens)}
+          </React.Fragment>
+        );
+      })}
+    </View>
+  );
+});
+
+function packShopRows(
+  items: CatalogItem[],
+  sectionKey: string,
+  color: string,
+  equipable: "theme" | "cursor" | undefined,
+  isWide: (item: CatalogItem) => boolean,
+): ShopCatalogRowModel[] {
+  const rows: ShopCatalogRowModel[] = [];
+  let pending: ShopRowCard | null = null;
+  const flushPending = () => {
+    if (!pending || pending.kind !== "catalog") return;
+    rows.push({ key: sectionKey + ":" + pending.item.id, cards: [pending] });
+    pending = null;
+  };
+  for (const item of items) {
+    const card: ShopRowCard = { kind: "catalog", item, color, equipable };
+    if (isWide(item)) {
+      flushPending();
+      rows.push({ key: sectionKey + ":" + item.id, cards: [card] });
+      continue;
+    }
+    if (!pending) {
+      pending = card;
+    } else if (pending.kind === "catalog") {
+      rows.push({
+        key: sectionKey + ":" + pending.item.id + ":" + item.id,
+        cards: [pending, card],
+      });
+      pending = null;
+    }
+  }
+  flushPending();
+  return rows;
+}
+
+function packCompanionRows(items: any[]): ShopCatalogRowModel[] {
+  const rows: ShopCatalogRowModel[] = [];
+  for (let i = 0; i < items.length; i += 2) {
+    const slice = items.slice(i, i + 2).map((item) => ({ kind: "companion" as const, item }));
+    rows.push({ key: "companions:" + slice.map((card) => card.item.id).join(":"), cards: slice });
+  }
+  return rows;
 }
 
 function Card({
@@ -2540,15 +2647,19 @@ function ShopCatalog() {
 
   const [detailItem, setDetailItem] = useState<any | null>(null);
 
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<SectionList<ShopCatalogRowModel> | null>(null);
   const sizeCtl = useSelectedSizes();
   const sizeMap = useRef(sizeCtl.map);
   sizeMap.current = sizeCtl.map;
   const { width: shopWidth } = useWindowDimensions();
-
-  const themeSectionY = useRef<number>(0);
-  const cursorSectionY = useRef<number>(0);
-  const coinPacksSectionY = useRef<number>(0);
+  const shopApiRef = useRef({
+    renderCatalog: (() => null) as any,
+    renderCompanion: (() => null) as any,
+    renderBlock: (() => null) as any,
+    tokens: null as any,
+    onOpenDetail: ((_item: any) => {}) as (item: any) => void,
+  });
+  const sectionIndexRef = useRef<Record<string, number>>({});
 
   const themePulse = useRef(new Animated.Value(0)).current;
   const cursorPulse = useRef(new Animated.Value(0)).current;
@@ -2661,8 +2772,11 @@ function ShopCatalog() {
 
   const panResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        Math.abs(gesture.dx) > 4 || Math.abs(gesture.dy) > 4,
+      onPanResponderTerminationRequest: () => true,
+      onShouldBlockNativeResponder: () => false,
       onPanResponderGrant: (evt) => {
         const touches = (evt.nativeEvent as any).touches || [];
         if (touches.length === 2) {
@@ -2755,17 +2869,27 @@ function ShopCatalog() {
     ]).start();
   };
 
-  const scrollTo = (y: number, meta?: { section?: "themes" | "cursors" }) => {
-    track("shop_scroll_to_section", { y, ...meta });
-    scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+  const scrollToSection = (sectionKey: string, meta?: { section?: "themes" | "cursors" }) => {
+    const sectionIndex = sectionIndexRef.current[sectionKey] ?? 0;
+    track("shop_scroll_to_section", { section: sectionKey, ...meta });
+    scrollRef.current?.scrollToLocation({
+      sectionIndex,
+      itemIndex: 0,
+      animated: true,
+      viewOffset: 12,
+    });
     if (meta?.section) runPulse(meta.section);
   };
 
+  const scrollTo = (y: number, meta?: { section?: "themes" | "cursors" }) => {
+    if (meta?.section === "themes") return scrollToSection("theme", meta);
+    if (meta?.section === "cursors") return scrollToSection("cursor", meta);
+    track("shop_scroll_to_section", { y, ...meta });
+    scrollToSection("theme", meta);
+  };
+
   const scrollToCoinPacks = () => {
-    scrollRef.current?.scrollTo({
-      y: Math.max(0, coinPacksSectionY.current - 12),
-      animated: true,
-    });
+    scrollToSection("coin_pack");
   };
 
   useEffect(() => {
@@ -3992,9 +4116,9 @@ function ShopCatalog() {
     });
 
     if (kindGuess === "theme")
-      return scrollTo(themeSectionY.current, { section: "themes" });
+      return scrollToSection("theme", { section: "themes" });
     if (kindGuess === "cursor")
-      return scrollTo(cursorSectionY.current, { section: "cursors" });
+      return scrollToSection("cursor", { section: "cursors" });
 
     const it = catalog.find((x) => canonId(x.id) === cid);
     if (it?.priceUSD) {
@@ -5156,23 +5280,436 @@ function ShopCatalog() {
     ? "rgba(15,23,42,0.95)"
     : "rgba(255,255,255,0.95)";
 
-  return (
-    <LinearGradient
-      colors={tokens.gradient as any}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={{ flex: 1 }}
-    >
-      <ScrollView
-        ref={scrollRef}
-        style={{ flex: 1, backgroundColor: "transparent" }}
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingBottom: 32,
-          paddingTop: 0,
-          marginTop: 16,
+  const renderCompanionCard = (it: any) => {
+            const cid = canonId(it.id);
+
+            const owned =
+              isOwnedAny(it.id) ||
+              (ownedCompanionIds || []).some(
+                (ownedId: string) => canonId(ownedId) === cid
+              );
+
+            const isEquipped =
+              equippedCompanionId && canonId(equippedCompanionId) === cid;
+
+            const src = it.image;
+            const priceCoins = it.coinPrice ?? 25000;
+            const priceUSD = getCompanionUsdPrice(it);
+
+            const effectType = getCompanionEffect(it.id);
+            const isLegendary =
+              effectType === "legend_fire" ||
+              effectType === "legend_lightning" ||
+              effectType === "legend_bubbles" ||
+              effectType === "legend_sparkles" ||
+              effectType === "legend_spiral" ||
+              effectType === "shield";
+
+            const isWhiteLegend = isWhiteLegendId(cid);
+            const abilityShort = getCompanionAbilityShort(it.id);
+
+            const legendaryPalette = getLegendaryPalette(cid);
+            const baseBorderColor = isLegendary
+              ? legendaryPalette.primary
+              : CATEGORY_BORDER.tangibles;
+            const equippedBorderColor = "#FACC15";
+            const borderColor = isEquipped ? equippedBorderColor : baseBorderColor;
+
+            const legendImageOpacity = 1;
+            const legendTextColor = isLegendary
+              ? legendaryPalette.accent
+              : (tokens.text as any);
+
+            if (owned && !isLegendary) return null;
+
+            const comingSoon = isComingSoon(it);
+
+            return (
+              <Card
+                key={it.id}
+                color={borderColor}
+                comingSoon={comingSoon}
+                legendary={isLegendary}
+                legendaryPalette={legendaryPalette}
+              >
+                {isLegendary ? (
+                  <LegendaryBadge
+                    palette={legendaryPalette}
+                    compact
+                  />
+                ) : null}
+                {src ? (
+                  <Pressable
+                    onPress={() => setDetailItem(it)}
+                    onLongPress={() => setDetailItem(it)}
+                    delayLongPress={180}
+                    style={{
+                      width: "100%",
+                      height: isLegendary ? 138 : 110,
+                      borderRadius: isLegendary ? 14 : 10,
+                      overflow: "hidden",
+                      borderWidth: isLegendary ? 2 : 1,
+                      borderColor,
+                      marginBottom: 8,
+                      backgroundColor:
+                        isLegendary
+                          ? legendaryPalette.dark
+                          : isLegendary && isWhiteLegend
+                          ? "#000"
+                          : tokens.isDark
+                          ? "rgba(15,23,42,0.98)"
+                          : "rgba(255,255,255,0.95)",
+                    }}
+                  >
+                    {isLegendary ? (
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={[
+                          legendaryPalette.glow,
+                          "rgba(2,6,23,0.15)",
+                          `${legendaryPalette.secondary}22`,
+                        ]}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          right: 0,
+                          bottom: 0,
+                          left: 0,
+                        }}
+                      />
+                    ) : null}
+
+                    <Image
+                      source={src}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        opacity: legendImageOpacity,
+                        transform: [
+                          { scale: isLegendary ? 1.08 : 1 },
+                        ],
+                      }}
+                      resizeMode="contain"
+                    />
+                  </Pressable>
+                ) : null}
+
+                <Text
+                  style={{
+                    color: legendTextColor,
+                    fontSize: isLegendary ? 16 : 14,
+                    fontWeight: isLegendary ? "900" : "700",
+                    textAlign: "center",
+                    letterSpacing: isLegendary ? 0.5 : 0,
+                    textShadowColor: isLegendary
+                      ? legendaryPalette.primary
+                      : "transparent",
+                    textShadowRadius: isLegendary ? 9 : 0,
+                  }}
+                >
+                  {it.title}
+                </Text>
+
+                {it.desc ? (
+                  <Text
+                    style={{
+                      color: legendTextColor,
+                      fontSize: 12,
+                      lineHeight: 16,
+                      textAlign: "center",
+                      marginTop: 8,
+                      paddingHorizontal: 6,
+                    }}
+                    numberOfLines={3}
+                  >
+                    {it.desc}
+                  </Text>
+                ) : null}
+
+                {abilityShort && (
+                  isLegendary ? (
+                    <LinearGradient
+                      colors={[
+                        `${legendaryPalette.primary}2E`,
+                        `${legendaryPalette.secondary}1F`,
+                      ]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={{
+                        marginTop: 8,
+                        borderRadius: 11,
+                        borderWidth: 1,
+                        borderColor: `${legendaryPalette.primary}AA`,
+                        paddingHorizontal: 8,
+                        paddingVertical: 8,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: legendaryPalette.secondary,
+                          fontSize: 9,
+                          fontWeight: "900",
+                          letterSpacing: 0.9,
+                          textAlign: "center",
+                          marginBottom: 3,
+                        }}
+                      >
+                        LEGENDARY ABILITY
+                      </Text>
+                      <Text
+                        style={{
+                          color: legendaryPalette.accent,
+                          fontSize: 11,
+                          lineHeight: 15,
+                          fontWeight: "800",
+                          textAlign: "center",
+                        }}
+                        numberOfLines={3}
+                      >
+                        {abilityShort}
+                      </Text>
+                    </LinearGradient>
+                  ) : (
+                    <Text
+                      style={{
+                        color: legendTextColor,
+                        fontSize: 11,
+                        fontWeight: "700",
+                        marginTop: 6,
+                        textAlign: "center",
+                      }}
+                      numberOfLines={2}
+                    >
+                      Ability: {abilityShort}
+                    </Text>
+                  )
+                )}
+
+                <View style={{ height: 8 }} />
+
+                {isLegendary ? (
+                  owned ? (
+                    <Pressable
+                      onPress={() => setDetailItem(it)}
+                      style={({ pressed }) => ({
+                        alignItems: "center",
+                        paddingVertical: 10,
+                        paddingHorizontal: 10,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: isEquipped
+                          ? "#FACC15"
+                          : legendaryPalette.primary,
+                        backgroundColor: pressed
+                          ? legendaryPalette.glow
+                          : "rgba(255,255,255,0.04)",
+                      })}
+                    >
+                      <Text
+                        style={{
+                          color: isEquipped
+                            ? "#FDE68A"
+                            : legendaryPalette.accent,
+                          fontWeight: "900",
+                          fontSize: 11,
+                          textAlign: "center",
+                        }}
+                      >
+                        {isEquipped
+                          ? "EQUIPPED"
+                          : "OWNED · TAP TO EQUIP"}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={() =>
+                        moneyBuy(
+                          {
+                            ...it,
+                            category: "companions",
+                            priceUSD,
+                          },
+                          {}
+                        )
+                      }
+                      style={({ pressed }) => ({
+                        alignItems: "center",
+                        paddingVertical: 11,
+                        paddingHorizontal: 10,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: legendaryPalette.primary,
+                        backgroundColor: pressed
+                          ? legendaryPalette.glow
+                          : "rgba(255,255,255,0.04)",
+                      })}
+                    >
+                      <Text
+                        style={{
+                          color: legendaryPalette.accent,
+                          fontWeight: "900",
+                          fontSize: 12,
+                          textAlign: "center",
+                        }}
+                      >
+                        UNLOCK · ${priceUSD.toFixed(2)}
+                      </Text>
+                    </Pressable>
+                  )
+                ) : (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                      columnGap: 8,
+                    }}
+                  >
+                    <Pressable
+                      onPress={() =>
+                        buyWithCoins(
+                          { ...it, category: "companions", priceCoins },
+                          {}
+                        )
+                      }
+                      style={({ pressed }) => ({
+                        flex: 1,
+                        alignItems: "center",
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor,
+                        backgroundColor: pressed
+                          ? "rgba(56,189,248,0.20)"
+                          : "rgba(56,189,248,0.10)",
+                      })}
+                    >
+                      <Text
+                        style={{
+                          color: borderColor,
+                          fontWeight: "800",
+                          fontSize: 12,
+                        }}
+                      >
+                        {priceCoins.toLocaleString()} coins
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() =>
+                        moneyBuy(
+                          { ...it, category: "companions", priceUSD },
+                          {}
+                        )
+                      }
+                      style={({ pressed }) => ({
+                        flex: 1,
+                        alignItems: "center",
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor,
+                        backgroundColor: pressed
+                          ? "rgba(56,189,248,0.16)"
+                          : "transparent",
+                      })}
+                    >
+                      <Text
+                        style={{
+                          color: borderColor,
+                          fontWeight: "800",
+                          fontSize: 12,
+                        }}
+                      >
+                        ${priceUSD.toFixed(2)}
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
+              </Card>
+            );
+  };
+
+  const isWideShopCard = (it: CatalogItem) => shopWidth < 740 && !!spinFor(it);
+  const visibleCompanions = COMPANIONS.filter((it: any) => {
+    const cid = canonId(it.id);
+    const effectType = getCompanionEffect(it.id);
+    const isLegendary =
+      effectType === "legend_fire" ||
+      effectType === "legend_lightning" ||
+      effectType === "legend_bubbles" ||
+      effectType === "legend_sparkles" ||
+      effectType === "legend_spiral" ||
+      effectType === "shield";
+    const owned =
+      isOwnedAny(it.id) ||
+      (ownedCompanionIds || []).some((ownedId: string) => canonId(ownedId) === cid);
+    return !(owned && !isLegendary);
+  });
+  const catalogSections = [
+    { key: "clothing", title: "Clothing", data: packShopRows(groups.clothing, "clothing", CATEGORY_BORDER.clothing, undefined, isWideShopCard) },
+    { key: "tangibles", title: "Tangibles", data: packShopRows(groups.tangibles, "tangibles", CATEGORY_BORDER.tangibles, undefined, isWideShopCard) },
+    { key: "companions", title: "Companions", data: packCompanionRows(visibleCompanions) },
+    { key: "theme", title: "Themes", pulseAnim: themePulse, data: packShopRows(groups.theme, "theme", CATEGORY_BORDER.theme, "theme", isWideShopCard) },
+    { key: "cursor", title: "Cursors", pulseAnim: cursorPulse, data: packShopRows(groups.cursor, "cursor", CATEGORY_BORDER.cursor, "cursor", isWideShopCard) },
+    { key: "ai-plans", title: "", data: [{ key: "ai-plans", cards: [{ kind: "block" as const, id: "ai-plans" }] }] },
+    { key: "ask_personality", title: "Nova AI Experiences", data: packShopRows(groups.ask_personality, "ask_personality", CATEGORY_BORDER.ask_personality, undefined, isWideShopCard) },
+    { key: "coin_pack", title: "Coin Packs", data: packShopRows(groups.coin_pack, "coin_pack", CATEGORY_BORDER.coin_pack, undefined, isWideShopCard) },
+    { key: "plushies", title: "Plushies", data: packShopRows(groups.plushies, "plushies", CATEGORY_BORDER.plushies, undefined, isWideShopCard) },
+  ];
+  catalogSections.forEach((section, index) => {
+    sectionIndexRef.current[section.key] = index;
+  });
+  const listRevision = [
+    shopWidth,
+    merchCheckoutEnabled,
+    themeId,
+    cursorId,
+    coins,
+    equippedCompanionId,
+    (ownedCompanionIds || []).join(","),
+    JSON.stringify(sizeCtl.map),
+    oneTimeIapEnabled,
+  ].join("|");
+  shopApiRef.current = {
+    renderCatalog: renderItem,
+    renderCompanion: renderCompanionCard,
+    renderBlock: (id: string) => id === "ai-plans" ? (
+      <NovaAiPlansSection
+        storeProductsById={aiSubscriptionProductsById}
+        pendingProductId={pendingAiSubscriptionProductId}
+        isAuthenticated={isAuthenticated}
+        onSelectPlan={(plan) => {
+          void buyAiSubscription(plan);
         }}
-      >
+      />
+    ) : null,
+    tokens,
+    onOpenDetail: setDetailItem,
+  };
+  const renderCatalogRow = useCallback(({ item }: { item: ShopCatalogRowModel }) => (
+    <ShopCatalogRow row={item} revision={listRevision} apiRef={shopApiRef} />
+  ), [listRevision]);
+  const shopAiIntro = (
+        <View style={{ marginBottom: 8 }}>
+          <Text
+            style={{
+              color: tokens.text as any,
+              fontSize: 13,
+              lineHeight: 19,
+              fontWeight: "700",
+              opacity: 0.88,
+            }}
+          >
+            These are complete conversation experiences—not just
+            different wording. Tap Preview to compare how each Nova
+            explains, structures, and continues the same lesson.
+          </Text>
+        </View>
+  );
+  const shopListHeader = (
+      <View>
         <View
           data-shop-top-header
           style={{
@@ -5760,498 +6297,54 @@ function ShopCatalog() {
             onBuy={quickBuy}
           />
         </View>
+      </View>
+  );
 
-        <Section title="Clothing">
-          {groups.clothing.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.clothing,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
+  return (
+    <LinearGradient
+      colors={tokens.gradient as any}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={{ flex: 1 }}
+    >
 
-        <Section title="Tangibles">
-          {groups.tangibles.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.tangibles,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
-
-        <Section title="Companions">
-          {COMPANIONS.map((it: any) => {
-            const cid = canonId(it.id);
-
-            const owned =
-              isOwnedAny(it.id) ||
-              (ownedCompanionIds || []).some(
-                (ownedId: string) => canonId(ownedId) === cid
-              );
-
-            const isEquipped =
-              equippedCompanionId && canonId(equippedCompanionId) === cid;
-
-            const src = it.image;
-            const priceCoins = it.coinPrice ?? 25000;
-            const priceUSD = getCompanionUsdPrice(it);
-
-            const effectType = getCompanionEffect(it.id);
-            const isLegendary =
-              effectType === "legend_fire" ||
-              effectType === "legend_lightning" ||
-              effectType === "legend_bubbles" ||
-              effectType === "legend_sparkles" ||
-              effectType === "legend_spiral" ||
-              effectType === "shield";
-
-            const isWhiteLegend = isWhiteLegendId(cid);
-            const abilityShort = getCompanionAbilityShort(it.id);
-
-            const legendaryPalette = getLegendaryPalette(cid);
-            const baseBorderColor = isLegendary
-              ? legendaryPalette.primary
-              : CATEGORY_BORDER.tangibles;
-            const equippedBorderColor = "#FACC15";
-            const borderColor = isEquipped ? equippedBorderColor : baseBorderColor;
-
-            const legendImageOpacity = 1;
-            const legendTextColor = isLegendary
-              ? legendaryPalette.accent
-              : (tokens.text as any);
-
-            if (owned && !isLegendary) return null;
-
-            const comingSoon = isComingSoon(it);
-
-            return (
-              <Card
-                key={it.id}
-                color={borderColor}
-                comingSoon={comingSoon}
-                legendary={isLegendary}
-                legendaryPalette={legendaryPalette}
-              >
-                {isLegendary ? (
-                  <LegendaryBadge
-                    palette={legendaryPalette}
-                    compact
-                  />
-                ) : null}
-                {src ? (
-                  <Pressable
-                    onPress={() => setDetailItem(it)}
-                    onLongPress={() => setDetailItem(it)}
-                    delayLongPress={180}
-                    style={{
-                      width: "100%",
-                      height: isLegendary ? 138 : 110,
-                      borderRadius: isLegendary ? 14 : 10,
-                      overflow: "hidden",
-                      borderWidth: isLegendary ? 2 : 1,
-                      borderColor,
-                      marginBottom: 8,
-                      backgroundColor:
-                        isLegendary
-                          ? legendaryPalette.dark
-                          : isLegendary && isWhiteLegend
-                          ? "#000"
-                          : tokens.isDark
-                          ? "rgba(15,23,42,0.98)"
-                          : "rgba(255,255,255,0.95)",
-                    }}
-                  >
-                    {isLegendary ? (
-                      <LinearGradient
-                        pointerEvents="none"
-                        colors={[
-                          legendaryPalette.glow,
-                          "rgba(2,6,23,0.15)",
-                          `${legendaryPalette.secondary}22`,
-                        ]}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={{
-                          position: "absolute",
-                          top: 0,
-                          right: 0,
-                          bottom: 0,
-                          left: 0,
-                        }}
-                      />
-                    ) : null}
-
-                    <Image
-                      source={src}
-                      style={{
-                        width: "100%",
-                        height: "100%",
-                        opacity: legendImageOpacity,
-                        transform: [
-                          { scale: isLegendary ? 1.08 : 1 },
-                        ],
-                      }}
-                      resizeMode="contain"
-                    />
-                  </Pressable>
-                ) : null}
-
-                <Text
-                  style={{
-                    color: legendTextColor,
-                    fontSize: isLegendary ? 16 : 14,
-                    fontWeight: isLegendary ? "900" : "700",
-                    textAlign: "center",
-                    letterSpacing: isLegendary ? 0.5 : 0,
-                    textShadowColor: isLegendary
-                      ? legendaryPalette.primary
-                      : "transparent",
-                    textShadowRadius: isLegendary ? 9 : 0,
-                  }}
-                >
-                  {it.title}
-                </Text>
-
-                {it.desc ? (
-                  <Text
-                    style={{
-                      color: legendTextColor,
-                      fontSize: 12,
-                      lineHeight: 16,
-                      textAlign: "center",
-                      marginTop: 8,
-                      paddingHorizontal: 6,
-                    }}
-                    numberOfLines={3}
-                  >
-                    {it.desc}
-                  </Text>
-                ) : null}
-
-                {abilityShort && (
-                  isLegendary ? (
-                    <LinearGradient
-                      colors={[
-                        `${legendaryPalette.primary}2E`,
-                        `${legendaryPalette.secondary}1F`,
-                      ]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={{
-                        marginTop: 8,
-                        borderRadius: 11,
-                        borderWidth: 1,
-                        borderColor: `${legendaryPalette.primary}AA`,
-                        paddingHorizontal: 8,
-                        paddingVertical: 8,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: legendaryPalette.secondary,
-                          fontSize: 9,
-                          fontWeight: "900",
-                          letterSpacing: 0.9,
-                          textAlign: "center",
-                          marginBottom: 3,
-                        }}
-                      >
-                        LEGENDARY ABILITY
-                      </Text>
-                      <Text
-                        style={{
-                          color: legendaryPalette.accent,
-                          fontSize: 11,
-                          lineHeight: 15,
-                          fontWeight: "800",
-                          textAlign: "center",
-                        }}
-                        numberOfLines={3}
-                      >
-                        {abilityShort}
-                      </Text>
-                    </LinearGradient>
-                  ) : (
-                    <Text
-                      style={{
-                        color: legendTextColor,
-                        fontSize: 11,
-                        fontWeight: "700",
-                        marginTop: 6,
-                        textAlign: "center",
-                      }}
-                      numberOfLines={2}
-                    >
-                      Ability: {abilityShort}
-                    </Text>
-                  )
-                )}
-
-                <View style={{ height: 8 }} />
-
-                {isLegendary ? (
-                  owned ? (
-                    <Pressable
-                      onPress={() => setDetailItem(it)}
-                      style={({ pressed }) => ({
-                        alignItems: "center",
-                        paddingVertical: 10,
-                        paddingHorizontal: 10,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor: isEquipped
-                          ? "#FACC15"
-                          : legendaryPalette.primary,
-                        backgroundColor: pressed
-                          ? legendaryPalette.glow
-                          : "rgba(255,255,255,0.04)",
-                      })}
-                    >
-                      <Text
-                        style={{
-                          color: isEquipped
-                            ? "#FDE68A"
-                            : legendaryPalette.accent,
-                          fontWeight: "900",
-                          fontSize: 11,
-                          textAlign: "center",
-                        }}
-                      >
-                        {isEquipped
-                          ? "EQUIPPED"
-                          : "OWNED · TAP TO EQUIP"}
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      onPress={() =>
-                        moneyBuy(
-                          {
-                            ...it,
-                            category: "companions",
-                            priceUSD,
-                          },
-                          {}
-                        )
-                      }
-                      style={({ pressed }) => ({
-                        alignItems: "center",
-                        paddingVertical: 11,
-                        paddingHorizontal: 10,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor: legendaryPalette.primary,
-                        backgroundColor: pressed
-                          ? legendaryPalette.glow
-                          : "rgba(255,255,255,0.04)",
-                      })}
-                    >
-                      <Text
-                        style={{
-                          color: legendaryPalette.accent,
-                          fontWeight: "900",
-                          fontSize: 12,
-                          textAlign: "center",
-                        }}
-                      >
-                        UNLOCK · ${priceUSD.toFixed(2)}
-                      </Text>
-                    </Pressable>
-                  )
-                ) : (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      justifyContent: "space-between",
-                      columnGap: 8,
-                    }}
-                  >
-                    <Pressable
-                      onPress={() =>
-                        buyWithCoins(
-                          { ...it, category: "companions", priceCoins },
-                          {}
-                        )
-                      }
-                      style={({ pressed }) => ({
-                        flex: 1,
-                        alignItems: "center",
-                        paddingVertical: 10,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor,
-                        backgroundColor: pressed
-                          ? "rgba(56,189,248,0.20)"
-                          : "rgba(56,189,248,0.10)",
-                      })}
-                    >
-                      <Text
-                        style={{
-                          color: borderColor,
-                          fontWeight: "800",
-                          fontSize: 12,
-                        }}
-                      >
-                        {priceCoins.toLocaleString()} coins
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() =>
-                        moneyBuy(
-                          { ...it, category: "companions", priceUSD },
-                          {}
-                        )
-                      }
-                      style={({ pressed }) => ({
-                        flex: 1,
-                        alignItems: "center",
-                        paddingVertical: 10,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor,
-                        backgroundColor: pressed
-                          ? "rgba(56,189,248,0.16)"
-                          : "transparent",
-                      })}
-                    >
-                      <Text
-                        style={{
-                          color: borderColor,
-                          fontWeight: "800",
-                          fontSize: 12,
-                        }}
-                      >
-                        ${priceUSD.toFixed(2)}
-                      </Text>
-                    </Pressable>
-                  </View>
-                )}
-              </Card>
-            );
-          })}
-        </Section>
-
-        <View
-          onLayout={(e) => {
-            themeSectionY.current = e.nativeEvent.layout.y;
-          }}
-        >
-          <Section title="Themes" pulseAnim={themePulse}>
-            {groups.theme.map((it) =>
-              renderItem(
-                it,
-                CATEGORY_BORDER.theme,
-                "theme",
-                setDetailItem,
-                tokens
-              )
-            )}
-          </Section>
-        </View>
-
-        <View
-          onLayout={(e) => {
-            cursorSectionY.current = e.nativeEvent.layout.y;
-          }}
-        >
-          <Section title="Cursors" pulseAnim={cursorPulse}>
-            {groups.cursor.map((it) =>
-              renderItem(
-                it,
-                CATEGORY_BORDER.cursor,
-                "cursor",
-                setDetailItem,
-                tokens
-              )
-            )}
-          </Section>
-        </View>
-
-        <NovaAiPlansSection
-          storeProductsById={
-            aiSubscriptionProductsById
-          }
-          pendingProductId={
-            pendingAiSubscriptionProductId
-          }
-          isAuthenticated={
-            isAuthenticated
-          }
-          onSelectPlan={(plan) =>
-            void buyAiSubscription(
-              plan
-            )
-          }
-        />
-
-        <View style={{ marginBottom: 8 }}>
-          <Text
-            style={{
-              color: tokens.text as any,
-              fontSize: 13,
-              lineHeight: 19,
-              fontWeight: "700",
-              opacity: 0.88,
-            }}
-          >
-            These are complete conversation experiences—not just
-            different wording. Tap Preview to compare how each Nova
-            explains, structures, and continues the same lesson.
-          </Text>
-        </View>
-
-        <Section title="Nova AI Experiences">
-          {groups.ask_personality.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.ask_personality,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
-
-        <View
-          onLayout={(e) => {
-            coinPacksSectionY.current = e.nativeEvent.layout.y;
-          }}
-        >
-          <Section title="Coin Packs">
-            <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
-              {NOVA_COIN_COPY}{oneTimeIapEnabled ? "" : ` ${ONE_TIME_UNAVAILABLE_COPY}`}
-            </Text>
-            {groups.coin_pack.map((it) =>
-              renderItem(
-                it,
-                CATEGORY_BORDER.coin_pack,
-                undefined,
-                setDetailItem,
-                tokens
-              )
-            )}
-          </Section>
-        </View>
-
-        <Section title="Plushies">
-          {groups.plushies.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.plushies,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
-      </ScrollView>
+      <SectionList
+        ref={scrollRef}
+        style={{ flex: 1, backgroundColor: "transparent" }}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingBottom: 32,
+          paddingTop: 0,
+          marginTop: 16,
+        }}
+        sections={catalogSections}
+        extraData={listRevision}
+        keyExtractor={(item) => item.key}
+        initialNumToRender={6}
+        maxToRenderPerBatch={4}
+        windowSize={5}
+        updateCellsBatchingPeriod={40}
+        removeClippedSubviews={Platform.OS !== "web"}
+        stickySectionHeadersEnabled={false}
+        onScrollToIndexFailed={() => {}}
+        ListHeaderComponent={shopListHeader}
+        renderSectionHeader={({ section }) => (
+          <View>
+            {section.key === "ask_personality" ? shopAiIntro : null}
+            {section.key === "coin_pack" ? (
+              <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
+                {NOVA_COIN_COPY}{oneTimeIapEnabled ? "" : ` ${ONE_TIME_UNAVAILABLE_COPY}`}
+              </Text>
+            ) : null}
+            {section.title ? (
+              <Section title={section.title} pulseAnim={section.pulseAnim}>
+                {null}
+              </Section>
+            ) : null}
+          </View>
+        )}
+        renderItem={renderCatalogRow}
+      />
 
       <ItemDetailModal
         key={session?.user?.id ?? "guest"}
