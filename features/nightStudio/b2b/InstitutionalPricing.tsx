@@ -302,11 +302,6 @@ export default function InstitutionalPricing() {
         <View style={[styles.tierGrid, wide ? styles.tierGridWide : mid ? styles.tierGridMid : null]}>
           {SEAT_TIERS.map((tier) => (
             <View key={tier.id} style={[styles.tierCard, tier.featured && styles.tierCardFeatured, wide && styles.tierCardWide]}>
-              {tier.featured ? (
-                <View style={styles.featuredBadge}>
-                  <Text style={styles.featuredBadgeText}>MOST POPULAR FOR SCHOOLS</Text>
-                </View>
-              ) : null}
               <Text style={styles.tierSeats}>{tier.label}</Text>
               <Text style={[styles.tierSegment, tier.featured && styles.tierSegmentFeatured]}>{tier.segment}</Text>
               <Text style={[styles.tierPrice, tier.featured && styles.heroGold]}>
@@ -716,8 +711,6 @@ const styles = StyleSheet.create({
   tierCard: { backgroundColor: C.surface, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 18, gap: 6 },
   tierCardWide: { flex: 1 },
   tierCardFeatured: { borderColor: C.gold, borderWidth: 2, backgroundColor: C.surface2 },
-  featuredBadge: { alignSelf: "flex-start", backgroundColor: C.gold, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
-  featuredBadgeText: { color: C.goldText, fontSize: 10, fontWeight: "800" },
   tierSeats: { color: "#FFFFFF", fontSize: 18, fontWeight: "800" },
   tierSegment: { color: C.muted, fontSize: 13, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: C.border },
   tierSegmentFeatured: { color: C.goldSoft },

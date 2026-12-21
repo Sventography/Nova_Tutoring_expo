@@ -19,10 +19,16 @@ export const ORGANIZATION_TYPES = [
 ] as const;
 
 export const BILLING_METHODS = ["Direct Invoice", "ACH", "Purchase Order (PO)"] as const;
+export const BILLING_METHOD_VALUES = {
+  "Direct Invoice": "invoice",
+  ACH: "ach",
+  "Purchase Order (PO)": "po",
+} as const;
 export const REQUEST_TYPES = ["quote", "purchase"] as const;
 
 export type OrganizationType = (typeof ORGANIZATION_TYPES)[number];
 export type BillingMethod = (typeof BILLING_METHODS)[number];
+export type BillingMethodValue = (typeof BILLING_METHOD_VALUES)[BillingMethod];
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export type ShippingAddress = {
@@ -63,12 +69,12 @@ export type QuoteRequestPayload = {
   studentSeats: number;
   teacherAdminSeats: number;
   print: { softcover: number; hardcover: number; kits: number };
-  billingMethod: BillingMethod;
+  billingMethod: BillingMethodValue;
   poNumber: string;
   contactName: string;
   contactEmail: string;
   contactPhone: string;
-  shipping: ShippingAddress | null;
+  shippingAddress: ShippingAddress | null;
   notes: string;
   requestType: RequestType;
   consent: true;
@@ -210,12 +216,12 @@ export function validateQuoteForm(values: QuoteFormValues): {
         hardcover: print.hardcover ?? 0,
         kits: print.kits ?? 0,
       },
-      billingMethod: values.billingMethod as BillingMethod,
+      billingMethod: BILLING_METHOD_VALUES[values.billingMethod as BillingMethod],
       poNumber: values.poNumber.trim(),
       contactName: values.contactName.trim(),
       contactEmail: values.contactEmail.trim(),
       contactPhone: values.contactPhone.trim(),
-      shipping: printQty > 0
+      shippingAddress: printQty > 0
         ? {
             line1: values.shipping.line1.trim(),
             line2: values.shipping.line2.trim(),

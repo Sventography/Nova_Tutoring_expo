@@ -37,7 +37,7 @@ export const SEAT_TIERS: SeatTier[] = [
   {
     id: "10-49",
     label: "10–49 Seats",
-    segment: "Studio / Small Center",
+    segment: "Studio / Tutoring Center",
     minSeats: 10,
     maxSeats: 49,
     unitCents: 1800,

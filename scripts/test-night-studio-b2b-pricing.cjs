@@ -143,6 +143,39 @@ assert.equal(accepted.ok, true, JSON.stringify(accepted.errors || {}));
 assert.equal(accepted.payload.print.softcover, 5);
 assert.equal(accepted.quote.line2[0].confirmedOnQuote, true);
 assert.equal(accepted.payload.teacherAdminSeats, 6);
+assert.equal(accepted.payload.billingMethod, "invoice");
+assert.equal(accepted.payload.shippingAddress.line1, "100 Studio Way");
+assert.equal(Object.hasOwn(accepted.payload, "shipping"), false);
+
+const serializedInvoice = JSON.parse(JSON.stringify(accepted.payload));
+assert.equal(serializedInvoice.billingMethod, "invoice");
+assert.deepEqual(serializedInvoice.shippingAddress, {
+  line1: "100 Studio Way",
+  line2: "",
+  city: "Austin",
+  state: "TX",
+  zip: "78701",
+  country: "United States",
+});
+assert.equal(Object.hasOwn(serializedInvoice, "shipping"), false);
+
+for (const [label, value] of [
+  ["Direct Invoice", "invoice"],
+  ["ACH", "ach"],
+  ["Purchase Order (PO)", "po"],
+]) {
+  const mapped = quotes.validateQuoteForm({
+    ...validForm,
+    billingMethod: label,
+    poNumber: value === "po" ? "PO-100" : "",
+  });
+  assert.equal(mapped.ok, true, JSON.stringify(mapped.errors || {}));
+  const body = JSON.parse(JSON.stringify(mapped.payload));
+  assert.equal(body.billingMethod, value);
+  assert.equal(["invoice", "ach", "po"].includes(body.billingMethod), true);
+  assert.equal(body.shippingAddress.city, "Austin");
+  assert.equal(Object.hasOwn(body, "shipping"), false);
+}
 
 const underMin = quotes.validateQuoteForm({ ...validForm, studentSeats: "9", softcover: "0" });
 assert.equal(underMin.ok, false);
@@ -180,6 +213,10 @@ assert.match(page, /confirmed on quote|SMALL_PRINT_NOTE/);
 assert.match(page, /\/api\/b2b\/quote-request|submitQuoteRequest/);
 assert.doesNotMatch(page, /\bSSO\b|FERPA|COPPA|voice-minute|Instant Checkout|Credit \/ Debit Card|0% Apple/i);
 assert.doesNotMatch(page, /\$19\.99|consumer web price/i);
+assert.doesNotMatch(page, /MOST POPULAR FOR SCHOOLS/);
+assert.match(page, /Direct Invoice/);
+assert.match(page, /Purchase Order \(PO\)/);
+assert.equal(pricing.SEAT_TIERS[0].segment, "Studio / Tutoring Center");
 
 const manifest = require("expo-router/build/routes-manifest").createRoutesManifest(
   [
@@ -195,4 +232,24 @@ assert.equal(pages.includes("/night-studio"), true);
 assert.equal(pages.includes("/night-studio/institutional"), true);
 assert.equal(pages.includes("/b2b-pricing"), true);
 
-console.log("night studio b2b pricing tests passed");
+(async () => {
+  let posted = null;
+  const result = await quotes.submitQuoteRequest(accepted.payload, async (url, init) => {
+    posted = { url: String(url), body: JSON.parse(String(init.body)) };
+    return {
+      status: 201,
+      ok: true,
+      text: async () => JSON.stringify({ requestId: "b2b_contract", status: "received" }),
+    };
+  });
+  assert.equal(result.ok, true);
+  assert.match(posted.url, /\/api\/b2b\/quote-request$/);
+  assert.equal(posted.body.billingMethod, "invoice");
+  assert.equal(posted.body.shippingAddress.zip, "78701");
+  assert.equal(Object.hasOwn(posted.body, "shipping"), false);
+  assert.equal(["Direct Invoice", "ACH", "Purchase Order (PO)"].includes(posted.body.billingMethod), false);
+  console.log("night studio b2b pricing tests passed");
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
