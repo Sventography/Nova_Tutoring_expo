@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
   PanResponder,
@@ -179,6 +179,23 @@ export default function PaintingDrawingStudio({ onBack }: { onBack: () => void }
   const values = valueScale(direction);
   const lesson = mediumById(medium);
   const scored = scoreArtworkRubric(rubric);
+  const photoUrlRef = useRef<string | null>(null);
+
+  function revokePhotoUrl(uri: string | null) {
+    if (uri && uri.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      URL.revokeObjectURL(uri);
+    }
+  }
+
+  function replacePhoto(next: string | null) {
+    if (photoUrlRef.current && photoUrlRef.current !== next) revokePhotoUrl(photoUrlRef.current);
+    photoUrlRef.current = next && next.startsWith("blob:") ? next : null;
+    setPhoto(next);
+  }
+
+  useEffect(() => {
+    return () => revokePhotoUrl(photoUrlRef.current);
+  }, []);
 
   async function pickArtwork() {
     if (Platform.OS === "web") {
@@ -190,7 +207,7 @@ export default function PaintingDrawingStudio({ onBack }: { onBack: () => void }
       input.onchange = () => {
         const file = input.files?.[0];
         if (!file) return;
-        setPhoto(URL.createObjectURL(file));
+        replacePhoto(URL.createObjectURL(file));
       };
       input.click();
       return;
@@ -201,7 +218,7 @@ export default function PaintingDrawingStudio({ onBack }: { onBack: () => void }
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.6 });
-    if (!result.canceled) setPhoto(result.assets[0]?.uri ?? null);
+    if (!result.canceled) replacePhoto(result.assets[0]?.uri ?? null);
   }
 
   async function runCritique() {

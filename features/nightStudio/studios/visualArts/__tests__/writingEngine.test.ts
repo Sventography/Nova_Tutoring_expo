@@ -40,6 +40,28 @@ CUT TO:`);
     expect(formatScreenplayElement("parenthetical", "whisper")).toBe("(whisper)");
     expect(parseScreenplayLine("FADE OUT.", "action")).toBe("transition");
   });
+
+  it("round-trips formatScreenplayElement cleanly through formatScreenplay", () => {
+    const samples: Array<{ element: "slugline" | "action" | "character" | "parenthetical" | "dialogue" | "transition"; raw: string }> = [
+      { element: "slugline", raw: "ext. harbor - dawn" },
+      { element: "action", raw: "Mara lifts the canvas." },
+      { element: "character", raw: "mara" },
+      { element: "parenthetical", raw: "whisper" },
+      { element: "dialogue", raw: "Hold the lamp higher." },
+      { element: "transition", raw: "cut to" },
+    ];
+    for (const sample of samples) {
+      const formatted = formatScreenplayElement(sample.element, sample.raw);
+      const page =
+        sample.element === "dialogue"
+          ? formatScreenplay(`MARA\n${formatted}`)
+          : formatScreenplay(formatted);
+      const last = page[page.length - 1];
+      expect(last.element).toBe(sample.element);
+      expect(last.formatted).toBe(formatted);
+      expect(formatScreenplayElement(last.element, last.formatted)).toBe(formatted);
+    }
+  });
 });
 
 describe("writingEngine runtime estimation and dialogue-to-action ratio", () => {

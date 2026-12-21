@@ -1,24 +1,14 @@
 import React, { Suspense, lazy, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet } from "react-native";
 import { VISUAL_ARTS_STUDIO_MODULES, type VisualArtsStudioId } from "./registry";
-import { Card, StudioText } from "./studioUi";
+import { Card, NightStudioVisualArtsHubSkeleton, StudioText } from "./studioUi";
 import { VISUAL_ARTS_THEME as T } from "./theme";
 
 const PaintingDrawingStudio = lazy(() => import("./PaintingDrawingStudio"));
 const CinematographyStudio = lazy(() => import("./CinematographyStudio"));
 const ScreenwritingStudio = lazy(() => import("./ScreenwritingStudio"));
 
-export function NightStudioVisualArtsHubSkeleton() {
-  return (
-    <View style={styles.screen} accessibilityLabel="Loading Visual Arts studios">
-      <View style={styles.skelTitle} />
-      <View style={styles.skelLine} />
-      <View style={styles.skelCard} />
-      <View style={styles.skelCard} />
-      <View style={styles.skelCard} />
-    </View>
-  );
-}
+export { NightStudioVisualArtsHubSkeleton };
 
 function HubBody() {
   const [open, setOpen] = useState<VisualArtsStudioId | null>(null);
@@ -81,15 +71,4 @@ export default function NightStudioVisualArtsHub() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: T.bg },
   content: { padding: 16, gap: 12, paddingBottom: 40 },
-  skelTitle: { height: 28, margin: 16, borderRadius: 8, backgroundColor: T.surface, borderWidth: 1, borderColor: T.gold },
-  skelLine: { height: 16, marginHorizontal: 16, borderRadius: 8, backgroundColor: T.border },
-  skelCard: {
-    height: 110,
-    marginHorizontal: 16,
-    marginTop: 12,
-    borderRadius: 14,
-    backgroundColor: T.surface,
-    borderWidth: 1,
-    borderColor: T.border,
-  },
 });

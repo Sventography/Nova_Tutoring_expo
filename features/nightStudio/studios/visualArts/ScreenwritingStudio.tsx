@@ -9,6 +9,7 @@ import {
   dialogueToActionRatio,
   estimateRuntime,
   formatScreenplay,
+  formatScreenplayElement,
   lineByLineFeedback,
   moveBeat,
   pacingBalance,
@@ -77,17 +78,8 @@ export default function ScreenwritingStudio({ onBack }: { onBack: () => void }) 
 
   function appendLine() {
     if (!line.trim()) return;
-    const prefix =
-      element === "slugline"
-        ? line
-        : element === "character"
-          ? line
-          : element === "parenthetical"
-            ? line
-            : element === "transition"
-              ? line
-              : line;
-    setDraft((prev) => `${prev.trim()}\n${prefix}`);
+    const formatted = formatScreenplayElement(element, line);
+    setDraft((prev) => `${prev.trim()}\n${formatted}`);
     setLine("");
   }
 

@@ -199,6 +199,18 @@ export function PanSlider({
   );
 }
 
+export function NightStudioVisualArtsHubSkeleton() {
+  return (
+    <View style={styles.skelScreen} accessibilityLabel="Loading Visual Arts studios">
+      <View style={styles.skelTitle} />
+      <View style={styles.skelLine} />
+      <View style={styles.skelCard} />
+      <View style={styles.skelCard} />
+      <View style={styles.skelCard} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   text: { color: T.text, fontSize: 15, lineHeight: 22 },
   muted: { color: T.muted },
@@ -251,5 +263,17 @@ const styles = StyleSheet.create({
     backgroundColor: T.goldBright,
     borderWidth: 2,
     borderColor: T.ink,
+  },
+  skelScreen: { flex: 1, backgroundColor: T.bg },
+  skelTitle: { height: 28, margin: 16, borderRadius: 8, backgroundColor: T.surface, borderWidth: 1, borderColor: T.gold },
+  skelLine: { height: 16, marginHorizontal: 16, borderRadius: 8, backgroundColor: T.border },
+  skelCard: {
+    height: 110,
+    marginHorizontal: 16,
+    marginTop: 12,
+    borderRadius: 14,
+    backgroundColor: T.surface,
+    borderWidth: 1,
+    borderColor: T.border,
   },
 });
