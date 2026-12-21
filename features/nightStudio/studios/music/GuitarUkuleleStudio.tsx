@@ -23,7 +23,7 @@ import {
   type InstrumentId,
 } from "./fretboardEngine";
 import { NIGHT_GOLD } from "./palette";
-import { speakCoachLine } from "./speakCoach";
+import { speakCoachLine, stopCoachSpeech } from "./speakCoach";
 import { Chip, CoachPanel, GoldButton, StudioCard } from "./studioChrome";
 
 type Mode = "neck" | "strum" | "switch";
@@ -154,6 +154,10 @@ export default function GuitarUkuleleStudio({
     setProgressionId(progressionsFor(instrument)[0].id);
     setSelected(null);
   }, [instrument]);
+
+  useEffect(() => () => {
+    stopCoachSpeech();
+  }, []);
 
   useEffect(() => {
     if (!running) return;

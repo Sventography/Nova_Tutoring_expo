@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Text as SvgText } from "react-native-svg";
 import type { SubscriptionTier } from "../types";
@@ -25,6 +25,7 @@ import {
   type PianoChordId,
   type PianoScaleId,
 } from "./pianoEngine";
+import { speakCoachLine, stopCoachSpeech } from "./speakCoach";
 import { Chip, CoachPanel, GoldButton, StudioCard } from "./studioChrome";
 
 type Mode = "keys" | "explore" | "sight" | "ear" | "rhythm";
@@ -71,7 +72,7 @@ function Keyboard({
   const keys = pianoKeys(low, high);
   const whites = keys.filter((midi) => !isBlackKey(midi));
   return (
-    <View style={styles.keyboard} accessibilityLabel="Playable piano keyboard">
+    <View style={[styles.keyboard, { width: whites.length * 28 }]} accessibilityLabel="Playable piano keyboard">
       {whites.map((midi) => {
         const on = highlights.has(midi) || active === midi;
         return (
@@ -98,7 +99,7 @@ function Keyboard({
               onPress={() => onPress(midi)}
               style={[styles.blackKey, { left: whitesBefore * 28 - 10 }, on ? styles.blackKeyOn : null]}
             >
-              {labels ? <Text style={styles.blackLabel}>{noteName(midi)}</Text> : null}
+              {labels ? <Text style={[styles.blackLabel, on ? styles.keyLabelOn : null]}>{noteName(midi)}</Text> : null}
             </Pressable>
           );
         })}
@@ -133,6 +134,7 @@ export default function PianoStudio({
   const [rhythmStart, setRhythmStart] = useState<number | null>(null);
   const [voiceOn, setVoiceOn] = useState(false);
   const [seed, setSeed] = useState(7);
+  const scaleTimers = useRef<Array<ReturnType<typeof setTimeout>>>([]);
 
   const low = Math.max(PIANO_LOW_MIDI, PIANO_LOW_MIDI + octaveShift * 12);
   const high = Math.min(PIANO_HIGH_MIDI, PIANO_HIGH_MIDI + octaveShift * 12);
@@ -142,6 +144,16 @@ export default function PianoStudio({
     if (mode === "explore") return new Set([...scaleNotes(root, scale), ...chordSet]);
     return new Set<number>();
   }, [mode, sightMidi, root, scale, chordSet]);
+
+  const clearScaleTimers = () => {
+    scaleTimers.current.forEach((timer) => clearTimeout(timer));
+    scaleTimers.current = [];
+  };
+
+  useEffect(() => () => {
+    clearScaleTimers();
+    stopCoachSpeech();
+  }, []);
 
   async function pressKey(midi: number) {
     setActive(midi);
@@ -153,6 +165,13 @@ export default function PianoStudio({
       const nextSeed = seed + 17;
       setSeed(nextSeed);
       setSightMidi(nextSightNote(clef, sightMidi, nextSeed));
+      if (voiceOn) {
+        void speakCoachLine(
+          result.correct ? "Yes. That key matches the staff note." : "Not that key. Read the staff note again, then tap.",
+          subscriptionTier,
+          voiceOn,
+        );
+      }
     }
   }
 
@@ -200,6 +219,11 @@ export default function PianoStudio({
     mode === "explore" ? "scale" : mode === "sight" ? "sight" : mode === "ear" ? "ear" : mode === "rhythm" ? "rhythm" : "chord",
     mode === "rhythm" ? `Grade: ${rhythm.grade}` : `${noteName(root)} ${scale}`,
   );
+  const coachBody = mode === "sight" ? "Read the gold note, name it, then tap the matching key." : "Keep a quiet hand and listen for even tone.";
+
+  useEffect(() => {
+    if (voiceOn) void speakCoachLine(coachBody, subscriptionTier, voiceOn);
+  }, [coachBody, subscriptionTier, voiceOn]);
 
   return (
     <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
@@ -219,7 +243,9 @@ export default function PianoStudio({
           <Chip label="Octave +" selected={false} onPress={() => setOctaveShift((value) => Math.min(1, value + 1))} />
           <Chip label={labels ? "Labels on" : "Labels off"} selected={labels} onPress={() => setLabels((value) => !value)} />
         </View>
-        <Keyboard low={low} high={high} highlights={highlights} labels={labels} active={active} onPress={(midi) => void pressKey(midi)} />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <Keyboard low={low} high={high} highlights={highlights} labels={labels} active={active} onPress={(midi) => void pressKey(midi)} />
+        </ScrollView>
         <Text style={styles.secondary}>Gold keys are the current teaching highlight. Playback no-ops safely if audio is unavailable.</Text>
       </StudioCard>
 
@@ -233,9 +259,12 @@ export default function PianoStudio({
           </View>
           <Text style={styles.ivory}>{scaleNotes(root, scale).map(noteName).join(" · ")}</Text>
           <GoldButton label="Play Scale" tone="ghost" onPress={() => {
+            clearScaleTimers();
             scaleNotes(root, scale).forEach((midi, index) => {
-              setTimeout(() => void playMidi(midi, 280), index * 300);
+              const timer = setTimeout(() => void playMidi(midi, 280), index * 300);
+              scaleTimers.current.push(timer);
             });
+            if (voiceOn) void speakCoachLine(`Listen to ${noteName(root)} ${scale}, then play it back slowly.`, subscriptionTier, voiceOn);
           }} />
           <Text style={styles.kicker}>CHORDS</Text>
           <View style={styles.wrap}>
@@ -287,7 +316,11 @@ export default function PianoStudio({
                 key={item}
                 label={item}
                 selected={false}
-                onPress={() => setEarFeedback(item === earAnswer ? `Yes. That was ${earAnswer}.` : `Not yet. Listen again for ${earAnswer}.`)}
+                onPress={() => {
+                  const next = item === earAnswer ? `Yes. That was ${earAnswer}.` : `Not yet. Listen again for ${earAnswer}.`;
+                  setEarFeedback(next);
+                  if (voiceOn) void speakCoachLine(next, subscriptionTier, voiceOn);
+                }}
               />
             ))}
           </View>
@@ -305,7 +338,7 @@ export default function PianoStudio({
 
       <CoachPanel
         title="Piano coach"
-        body={mode === "sight" ? "Read the gold note, name it, then tap the matching key." : "Keep a quiet hand and listen for even tone."}
+        body={coachBody}
         tips={tips}
         tier={subscriptionTier}
         voiceOn={voiceOn}

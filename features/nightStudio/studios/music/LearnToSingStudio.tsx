@@ -128,6 +128,11 @@ export default function LearnToSingStudio({
   const sessionRef = useRef<MicSession | null>(null);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAt = useRef(0);
+  const simHzRef = useRef(simHz);
+
+  useEffect(() => {
+    simHzRef.current = simHz;
+  }, [simHz]);
 
   const spec = vocalRangeById(range);
   const exercise = warmupById(exerciseId);
@@ -168,7 +173,7 @@ export default function LearnToSingStudio({
     tickRef.current = setInterval(() => {
       const elapsed = Date.now() - startedAt.current;
       const wobble = Math.sin(elapsed / 280) * 8;
-      const hz = simHz * Math.pow(2, wobble / 1200);
+      const hz = simHzRef.current * Math.pow(2, wobble / 1200);
       const pcm = syntheticSinePcm(hz, 16000, 2048);
       const detected = detectPitchHz(pcm, 16000) || hz;
       setLiveHz(detected);
