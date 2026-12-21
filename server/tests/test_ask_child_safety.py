@@ -358,6 +358,17 @@ class AskChildSafetyRouteTests(unittest.TestCase):
             },
         )
 
+    def test_safety_screen_runs_without_reserving_a_question(self):
+        clean = self.client.post("/api/ask/safety", json={"question": SAFE_QUESTION})
+        self.assertEqual(clean.status_code, 200, clean.json)
+        self.assertEqual(clean.json["blocked"], False)
+        blocked = self.client.post("/api/ask/safety", json={"question": PROFANE_QUESTION})
+        self.assertEqual(blocked.status_code, 200, blocked.json)
+        self.assertEqual(blocked.json["blocked"], True)
+        self.assertEqual(blocked.json["answer"], QUESTION_REDIRECT)
+        self.reserve.assert_not_called()
+        self.finalize.assert_not_called()
+
     def test_clean_replies_pass_with_a_child_safe_system_rule(self):
         for path in ("/ask", "/api/ask"):
             response = self.ask(path=path)

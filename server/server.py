@@ -3573,6 +3573,35 @@ def ask_api():
   return _ask_logic()
 
 
+@app.post("/api/ask/safety")
+def ask_safety():
+  # Screen a typed question without reserving a tutoring credit. Ask uses this
+  # before any local archive or clue matcher so a story reply cannot skip the
+  # live child-safety filter.
+  if not request.is_json:
+    return jsonify(ok=False, error="Ask safety accepts text only."), 415
+  body = request.get_json(silent=True)
+  if not isinstance(body, dict) or set(body) - {"question"}:
+    return jsonify(ok=False, error="Ask safety accepts a question only."), 400
+  question = body.get("question") or ""
+  if not isinstance(question, str):
+    return jsonify(ok=False, error="Ask accepts text questions only."), 400
+  question = question.strip()
+  if not question:
+    return jsonify(ok=False, error="missing question"), 400
+  if len(question) > 12_000:
+    question = question[:12_000]
+  if not child_safety_enabled():
+    return jsonify(ok=True, blocked=False)
+  verdict = screen_question(openai_client, question, SafetyClock())
+  blocked = _question_block(verdict)
+  if blocked is None:
+    return jsonify(ok=True, blocked=False)
+  outcome, answer, error_code = blocked
+  log_safety_decision("question", outcome, verdict)
+  return jsonify(ok=True, blocked=True, answer=answer, unchecked=outcome == "unchecked", code=error_code)
+
+
 @app.post("/api/discovery/feedback")
 def discovery_feedback():
   # The learner's draft is not screened. Only the model's feedback is checked.

@@ -1,4 +1,5 @@
 // app/(tabs)/flashcards.tsx
+import { PaperFold } from "../components/PaperFold";
 import React, { useCallback, useMemo, useState } from "react";
 import {
   View,
@@ -85,6 +86,7 @@ const TopicChip = React.memo(function TopicChip({
 
 const CardRow = React.memo(function CardRow({
   c,
+  position = -1,
   saved,
   onSave,
   onOpen,
@@ -92,6 +94,7 @@ const CardRow = React.memo(function CardRow({
   icon = "book",
 }: {
   c: Card;
+  position?: number;
   saved: boolean;
   onSave: (card: Card) => void;
   onOpen?: () => void;
@@ -164,6 +167,9 @@ const CardRow = React.memo(function CardRow({
           />
         </Pressable>
       </View>
+      {studying && flip && position === 2 && <PaperFold id="card" />}
+      {studying && flip && position === 0 && <PaperFold id="kitchen" />}
+      {studying && flip && position === 2 && <PaperFold id="after" />}
     </View>
   );
 });
@@ -340,6 +346,7 @@ export default function Flashcards() {
         >
           <CardRow
             key={position}
+            position={position}
             icon={topic.discipline === "music" ? "musical-notes" : subjects[topic.subject]}
             c={current}
             initiallyRevealed={revealOnOpen}

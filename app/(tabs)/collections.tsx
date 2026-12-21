@@ -1,4 +1,5 @@
 // app/(tabs)/collections.tsx
+import { PaperFold } from "../components/PaperFold";
 import React, { useMemo, useRef, useState } from "react";
 import {
   View,
@@ -778,6 +779,9 @@ function OwnedCollectionsTab() {
         clearButtonMode="while-editing"
       />
 
+      {/^(?:button|button the rabbit)$/i.test(query.trim()) && <PaperFold id="bookmark" />}
+      {/^(?:frame[ .#-]*)?(?:0?17|seventeen)$/i.test(query.trim()) && <PaperFold id="contact" />}
+
       {/* Sets (horizontal) */}
       <FlatList
         horizontal
@@ -982,6 +986,7 @@ function OwnedCollectionsTab() {
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
       <View style={S.wrap}>
         <FlatList
+          keyboardShouldPersistTaps="handled"
           data={cards}
           keyExtractor={(c, i) =>
             `${c?.id ?? "k"}-${i}`

@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { CONTACT_SHEET, LANTERN_SOURCE, RELAY_TRANSCRIPT } from "./_lib/archiveArtifacts";
+import { findPage, readPages } from "./_lib/hiddenArchive";
 import { getArchiveFlags, getArgDiscoveryState, markArchiveFlag } from "./utils/argState";
 
 function channelLink(raw: string | undefined, channel: "instagram" | "discord"): string | null {
@@ -52,13 +53,18 @@ function ArchiveFieldNotesBody({ owner }: { owner: string | null }) {
   const [state, setState] = useState<"loading" | "open" | "sealed" | "error">("loading");
   useFocusEffect(useCallback(() => {
     let active = true;
-    void Promise.all([getArgDiscoveryState(owner), getArchiveFlags(owner)]).then(async ([discovery, flags]) => {
+      void Promise.all([getArgDiscoveryState(owner), getArchiveFlags(owner), readPages(owner)]).then(async ([discovery, flags, pages]) => {
       if (!active) return;
-      if (!discovery.libraryNotebookDiscovered || !flags.copyUnlocked) {
+      const notebookReady = discovery.libraryNotebookDiscovered || pages.has("notebook");
+      const copyReady = flags.copyUnlocked || pages.has("opening");
+      if (!notebookReady || !copyReady) {
         setState("sealed");
         return;
       }
+      await markArchiveFlag("copyUnlocked", owner);
       await markArchiveFlag("copyRead", owner);
+      await findPage("contact", owner);
+      await findPage("relay", owner);
       if (active) setState("open");
     }).catch(() => { if (active) setState("error"); });
     return () => { active = false; };

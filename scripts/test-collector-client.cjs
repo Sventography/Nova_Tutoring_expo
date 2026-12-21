@@ -141,6 +141,7 @@ function certificate({enabled = true, platform = 'web', browser = true,
     };
     if (name === '../_lib/screenChrome') return screenChrome;
     if (name === '../_lib/collectorClient') return mockedApi;
+    if (name === '../components/PaperFold') return { InlineTrace: () => null };
     throw Error('Unexpected certificate import: ' + name);
   }};
   if (browser) sandbox.window = {

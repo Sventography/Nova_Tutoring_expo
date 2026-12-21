@@ -333,7 +333,7 @@ export default function CompanionDock({
           }),
         Gesture.Pan()
           .maxPointers(1)
-          .minDistance(8)
+          .minDistance(12)
           .onBegin(() => {
             startX.value = x.value;
             startY.value = y.value;
@@ -362,14 +362,14 @@ export default function CompanionDock({
             );
           }),
         Gesture.LongPress()
-          .minDuration(560)
-          .maxDistance(8)
+          .minDuration(480)
+          .maxDistance(14)
           .onStart(() => {
             runOnJS(fireLong)();
           }),
         Gesture.Tap()
-          .maxDuration(560)
-          .maxDistance(8)
+          .maxDuration(480)
+          .maxDistance(14)
           .onEnd((_event, success) => {
             if (success) runOnJS(fireTap)();
           })
@@ -424,7 +424,11 @@ export default function CompanionDock({
         style={[styles.mover, { width: baseWidth, height: baseHeight }, moveStyle]}
       >
         <GestureDetector gesture={gesture}>
-          <Animated.View collapsable={false} style={StyleSheet.absoluteFill}>
+          <Animated.View
+            collapsable={false}
+            accessibilityRole="button"
+            style={[StyleSheet.absoluteFill, styles.hit]}
+          >
             {children}
           </Animated.View>
         </GestureDetector>
@@ -449,5 +453,9 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     transformOrigin: "left top",
+  },
+  hit: {
+    minWidth: 44,
+    minHeight: 44,
   },
 });

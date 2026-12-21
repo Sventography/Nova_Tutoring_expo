@@ -94,6 +94,10 @@ const canonMap: Record<
   starry_night: "theme:starry",
 
   "theme:pink": "theme:pink",
+  "theme:pink-dawn": "theme:pink",
+  theme_pink: "theme:pink",
+  pink: "theme:pink",
+  pink_dawn: "theme:pink",
   "theme:dark": "theme:dark",
   "theme:mint": "theme:mint",
   "theme:glitter": "theme:glitter",
@@ -240,7 +244,7 @@ export const THEMES: Record<
     border: "#1EE3FF",
     accent: "#00C8FF",
     gradient: [
-      "#00E5FF",
+      "#05343C",
       "#00121A",
     ],
     barStyle: "light-content",
@@ -280,7 +284,7 @@ export const THEMES: Record<
     card: "#FFE6EF",
     cardText: "#2A0F18",
     border: "#FF87B0",
-    accent: "#FF4FA0",
+    accent: "#B01060",
     gradient: [
       "#FFD1E1",
       "#FFFFFF",
@@ -326,7 +330,7 @@ export const THEMES: Record<
     card: "#E3FBF3",
     cardText: "#06231B",
     border: "#9EF6D0",
-    accent: "#3ED3A2",
+    accent: "#0B6B4A",
     gradient: [
       "#C9FFE9",
       "#FFFFFF",
@@ -415,7 +419,7 @@ export const THEMES: Record<
     card: "#E9EEF5",
     cardText: "#0D1B2A",
     border: "#A7B7C9",
-    accent: "#5C7A99",
+    accent: "#34506C",
     gradient: [
       "#FFFFFF",
       "#E9EEF5",
@@ -535,8 +539,13 @@ export function ThemeProvider({
       for (const sku of Object.keys(
         purchases
       )) {
+        const rawSku = String(sku)
+          .trim()
+          .toLowerCase();
         if (
-          !sku.startsWith("theme:")
+          !rawSku.startsWith("theme:") &&
+          !rawSku.startsWith("theme_") &&
+          !(rawSku in canonMap)
         ) {
           continue;
         }

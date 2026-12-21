@@ -5,6 +5,7 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BACK_TAP_TARGET, topSafePadding } from "../_lib/screenChrome";
+import { InlineTrace } from "../components/PaperFold";
 import { useUser } from "../context/UserContext";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import {
@@ -197,6 +198,7 @@ export default function CollectorCertificate() {
               onPress={() => router.push("/(tabs)/ask")}>
               <Text style={styles.buttonLabel}>Open Ask Nova</Text>
             </TouchableOpacity>
+            <InlineTrace id="lantern" />
           </>
         ) : null}
         {verified ? (

@@ -6,6 +6,7 @@ import Svg,{Rect,Polygon,Line,Circle,Path} from "react-native-svg";
 import {useTheme} from "../context/ThemeContext";
 import {useRouter} from "expo-router";
 import HarmonyPlayback from "./HarmonyPlayback";
+import DiscoverGuitarNeck from "./DiscoverGuitarNeck";
 import OrbitLab from "./OrbitLab";
 import { PortraitExample } from "../../features/lightingLab/PortraitExamples";
 import LightingLab from "../../features/lightingLab/LightingLab";
@@ -137,6 +138,7 @@ function HarmonyLab(){
  return <View style={s.panel}>
    <Text style={[s.title,{color:tokens.text}]}>Build a chord</Text>
    <HarmonyPlayback/>
+   <DiscoverGuitarNeck/>
    <Text style={{color:tokens.text}}>The third is three semitones above the root in a minor chord and four in a major chord. The fifth is seven semitones above the root in both. Tempo and context also shape what you feel.</Text>
    <Pressable accessibilityRole="button" accessibilityLabel="Learn to Sing" onPress={()=>router.push("/singing-coach" as never)} style={[s.button,{borderColor:tokens.border,backgroundColor:tokens.bg}]}>
      <Text style={{color:tokens.text,fontWeight:"700"}}>Learn to Sing</Text>

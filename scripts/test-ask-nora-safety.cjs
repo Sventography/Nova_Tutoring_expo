@@ -14,7 +14,8 @@ const sendBody = ask.slice(sendStart, sendEnd);
 assert.match(ask, /import \{ isHardBlocked \} from "\.\.\/_lib\/childSafetyText"/);
 assert.ok(sendBody.includes("const blockedBySafety = isHardBlocked(trimmed);"));
 assert.ok(sendBody.indexOf("isHardBlocked(trimmed)") < sendBody.indexOf("resolveArchiveReply("));
-assert.ok(sendBody.indexOf("isHardBlocked(trimmed)") < sendBody.indexOf("resolveLocalArgReply("));
+assert.ok(sendBody.indexOf("isHardBlocked(trimmed)") < sendBody.indexOf("wantsFieldNotes("));
+assert.ok(sendBody.indexOf("isHardBlocked(trimmed)") < sendBody.indexOf("screenTypedAskQuestion("));
 assert.ok(sendBody.includes("if (!blockedBySafety)"));
 assert.ok(sendBody.includes("if (!blockedBySafety && /^archive\\s*:/i.test(trimmed))"));
 
