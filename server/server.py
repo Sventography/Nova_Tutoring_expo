@@ -77,6 +77,7 @@ from merch_checkout import (
   merch_checkout_configuration_status,
   register_merch_checkout_routes,
 )
+from b2b_quote_routes import register_b2b_quote_routes
 
 # -------------------------------------------------
 # Optional deps (Stripe, dotenv, OpenAI)
@@ -559,6 +560,12 @@ register_merch_checkout_routes(
     or "https://nove-tutoring-backend.onrender.com",
   extract_bearer_token=_extract_bearer_token,
   verify_access_token=_verify_supabase_access_token,
+)
+
+register_b2b_quote_routes(
+  app,
+  supabase_url=SUPABASE_URL,
+  service_role_key=SUPABASE_SERVICE_ROLE_KEY,
 )
 
 
