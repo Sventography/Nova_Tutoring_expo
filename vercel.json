@@ -14,6 +14,13 @@
   },
   "outputDirectory": "dist",
   "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/b2b-pricing",
+      "destination": "/night-studio/institutional",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/quiz/:topic((?!index$)[a-zA-Z0-9_-]+)",
