@@ -206,6 +206,7 @@ class NightStudioBillingTests(unittest.TestCase):
         self.assertEqual(entitlement.json["source"], "apple")
         self.assertEqual({item["source"] for item in entitlement.json["sources"]}, {"stripe", "apple"})
         self.assertTrue(entitlement.json["proBadge"])
+        self.assertTrue(entitlement.json["subscribed"])
 
         portal = self.client.post("/api/night-studio/portal-session", headers=self.auth_headers())
         self.assertEqual(portal.status_code, 200)
@@ -260,6 +261,7 @@ class NightStudioBillingTests(unittest.TestCase):
         )
         self.assertEqual(merged.status_code, 200)
         self.assertEqual(merged.json["demoSecondsUsed"], 60)
+        self.assertFalse(merged.json["subscribed"])
 
         capped = self.client.post(
             "/api/night-studio/demo/heartbeat",
@@ -360,6 +362,84 @@ class NightStudioBillingTests(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(bad.status_code, 400)
+
+    def test_guest_device_key_and_install_id_fallback_on_status_and_heartbeat(self):
+        self.token = None
+        install_id = "aabbccddeeff00112233445566778899"
+        started = self.client.post(
+            "/api/night-studio/demo/heartbeat",
+            json={"elapsed_seconds": 12, "install_id": install_id, "started": True},
+        )
+        self.assertEqual(started.status_code, 200)
+        self.assertEqual(started.json["demoSecondsUsed"], 12)
+        self.assertFalse(started.json.get("subscribed", False))
+
+        status = self.client.get(
+            "/api/night-studio/demo/status",
+            query_string={"install_id": install_id},
+        )
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json["demoSecondsUsed"], 12)
+        self.assertEqual(status.json["remainingSeconds"], 588)
+        self.assertFalse(status.json["subscribed"])
+
+        canonical = self.client.post(
+            "/api/night-studio/demo/heartbeat",
+            json={"elapsed_seconds": 8, "device_key": install_id},
+        )
+        self.assertEqual(canonical.status_code, 200)
+        self.assertEqual(canonical.json["demoSecondsUsed"], 20)
+
+        header_status = self.client.get(
+            "/api/night-studio/demo/status",
+            headers={"X-Night-Studio-Device-Key": install_id},
+        )
+        self.assertEqual(header_status.json["demoSecondsUsed"], 20)
+
+        zero = self.client.post(
+            "/api/night-studio/demo/heartbeat",
+            json={"elapsed_seconds": 0, "install_id": install_id},
+        )
+        self.assertEqual(zero.status_code, 200)
+        self.assertEqual(zero.json["demoSecondsUsed"], 20)
+
+        too_big = self.client.post(
+            "/api/night-studio/demo/heartbeat",
+            json={"elapsed_seconds": 61, "install_id": install_id},
+        )
+        self.assertEqual(too_big.status_code, 400)
+
+    def test_demo_status_reports_subscribed_unlock_from_entitlements(self):
+        self.token = None
+        guest = self.client.get(
+            "/api/night-studio/demo/status",
+            query_string={"device_key": DEVICE_KEY},
+        )
+        self.assertEqual(guest.status_code, 200)
+        self.assertFalse(guest.json["subscribed"])
+
+        self.token = "fixture-token"
+        locked = self.client.get("/api/night-studio/demo/status", headers=self.auth_headers())
+        self.assertEqual(locked.status_code, 200)
+        self.assertFalse(locked.json["subscribed"])
+        entitlement = self.client.get("/api/night-studio/entitlement", headers=self.auth_headers())
+        self.assertEqual(entitlement.json["tier"], "none")
+        self.assertFalse(entitlement.json["subscribed"])
+
+        self.store.entitlements.append({
+            "user_id": OWNER,
+            "source": "stripe",
+            "tier": "premium",
+            "billing_period": "annual",
+            "status": "active",
+            "pro_badge": False,
+            "stripe_customer_id": "cus_fixture",
+        })
+        unlocked = self.client.get("/api/night-studio/demo/status", headers=self.auth_headers())
+        self.assertTrue(unlocked.json["subscribed"])
+        entitlement = self.client.get("/api/night-studio/entitlement", headers=self.auth_headers())
+        self.assertEqual(entitlement.json["tier"], "premium")
+        self.assertTrue(entitlement.json["subscribed"])
 
     def test_peer_cannot_read_another_users_entitlement_through_auth_identity(self):
         self.store.entitlements.append({

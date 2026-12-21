@@ -51,12 +51,32 @@ assert.deepEqual(
   ],
 );
 assert.equal(catalog.NIGHT_STUDIO_INSTITUTIONAL_PATH, "/night-studio/institutional");
+assert.equal(
+  catalog.NIGHT_STUDIO_PLAN_GUIDANCE,
+  "Annual Premium is the preferred choice for most users, while Pro Annual is built for serious learners and creators honing their craft.",
+);
+assert.deepEqual(
+  catalog.NIGHT_STUDIO_PLANS.map((plan) => [plan.tier, plan.caps]),
+  [
+    ["standard", "10 sessions"],
+    ["premium", "20 sessions + 60 voice min"],
+    ["pro", "50 sessions + 150 voice min"],
+    ["standard", "10 sessions"],
+    ["premium", "20 sessions + 60 voice min"],
+    ["pro", "50 sessions + 150 voice min"],
+  ],
+);
+assert.ok(catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "pro_monthly").perks.includes("3 Day-1 Pro perks"));
+assert.ok(catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "pro_annual").perks.includes("3 Day-1 Pro perks"));
 
 assert.match(pricing, /#070709/);
 assert.match(pricing, /#0E0F14/);
 assert.match(pricing, /#D4AF37/);
 assert.match(pricing, /#F3D37A/);
 assert.match(pricing, /Preferred/);
+assert.match(pricing, /NIGHT_STUDIO_PLAN_GUIDANCE/);
+assert.match(pricing, /plan\.caps/);
+assert.match(pricing, /3 Day-1 Pro perks|plan\.perks/);
 assert.match(pricing, /Schools, Studios & Teams/);
 assert.match(pricing, /Manage Subscription/);
 assert.match(pricing, /textDecorationLine: "line-through"/);

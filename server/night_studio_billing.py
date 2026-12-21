@@ -247,8 +247,12 @@ def register_night_studio_routes(
             return hashed
         raw = _text(
             source.get("device_key")
+            or source.get("install_id")
+            or source.get("installId")
             or request.headers.get("X-Night-Studio-Device-Key")
             or request.args.get("device_key")
+            or request.args.get("install_id")
+            or request.args.get("installId")
         )
         if not raw:
             return None
@@ -641,6 +645,7 @@ def register_night_studio_routes(
             "proBadge": unified["proBadge"],
             "sources": unified["sources"],
             "remainingDemoSeconds": max(0, remaining),
+            "subscribed": unified["tier"] in {"standard", "premium", "pro"},
         }
         response = jsonify(payload)
         response.headers["Cache-Control"] = "no-store"
@@ -666,16 +671,20 @@ def register_night_studio_routes(
     def night_studio_demo_status():
         if not db.ready:
             return storage_error()
+        subscribed = False
         try:
             user_id, device_hash, _ = demo_identity()
             used = merged_demo_seconds(user_id, device_hash)
             if user_id and device_hash:
                 write_demo(user_id=user_id, device_key_hash=device_hash, used=used)
+            if user_id:
+                unified = unify_entitlements(entitlement_rows(user_id))
+                subscribed = unified["tier"] in {"standard", "premium", "pro"}
         except ValueError as error:
             return jsonify(ok=False, error=str(error)), 400
         except Exception:
             return storage_error()
-        return jsonify(ok=True, **_demo_payload(used))
+        return jsonify(ok=True, subscribed=subscribed, **_demo_payload(used))
 
     @app.post("/api/night-studio/demo/heartbeat")
     def night_studio_demo_heartbeat():

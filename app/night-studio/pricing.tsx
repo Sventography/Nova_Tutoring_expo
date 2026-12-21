@@ -12,6 +12,7 @@ import { useUser } from "../context/UserContext";
 import {
   NIGHT_STUDIO_INSTITUTIONAL_PATH,
   NIGHT_STUDIO_PACKS,
+  NIGHT_STUDIO_PLAN_GUIDANCE,
   NIGHT_STUDIO_PLANS,
   type NightStudioBillingPeriod,
 } from "../_lib/nightStudioConsumerPlans";
@@ -125,6 +126,7 @@ export default function NightStudioPricingScreen() {
         <Text style={styles.lede}>
           Choose a monthly or annual Night Studio plan. Web prices are lower than the matching in-app prices.
         </Text>
+        <Text style={styles.guidance}>{NIGHT_STUDIO_PLAN_GUIDANCE}</Text>
         <View style={styles.toggle} accessibilityRole="tablist">
           {(["monthly", "annual"] as const).map((value) => {
             const selected = period === value;
@@ -162,6 +164,10 @@ export default function NightStudioPricingScreen() {
             {plan.combinedAnnualSavings ? (
               <Text style={styles.combined}>{plan.combinedAnnualSavings}</Text>
             ) : null}
+            <Text style={styles.caps}>{plan.caps}</Text>
+            {plan.perks.filter((perk) => !plan.caps.includes(perk)).map((perk) => (
+              <Text key={perk} style={styles.perk}>{perk}</Text>
+            ))}
             <Text style={styles.blurb}>{plan.blurb}</Text>
             <Pressable
               accessibilityRole="button"
@@ -231,6 +237,9 @@ const styles = StyleSheet.create({
   kicker: { color: COLORS.gold, fontSize: 13, letterSpacing: 2.4, fontWeight: "800" },
   title: { color: COLORS.text, fontSize: 36, lineHeight: 42, fontWeight: "800" },
   lede: { color: COLORS.muted, fontSize: 17, lineHeight: 26, maxWidth: 640 },
+  guidance: { color: COLORS.text, fontSize: 16, lineHeight: 24, maxWidth: 720 },
+  caps: { color: COLORS.goldSoft, fontSize: 15, lineHeight: 22, fontWeight: "700" },
+  perk: { color: COLORS.muted, fontSize: 15, lineHeight: 22 },
   toggle: {
     flexDirection: "row",
     alignSelf: "flex-start",
