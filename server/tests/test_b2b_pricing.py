@@ -39,6 +39,7 @@ class B2BPricingTests(unittest.TestCase):
                 self.assertIsNone(result["shipping"]["cents"])
                 self.assertEqual(result["shipping"]["mode"], "pass_through")
                 self.assertIn("Pass-through", result["shipping"]["note"])
+                self.assertEqual(result["shipping"]["label"], result["shipping"]["note"])
                 self.assertEqual(result["excludes"], ["shipping", "tax"])
                 self.assertEqual(result["currency"], "USD")
 

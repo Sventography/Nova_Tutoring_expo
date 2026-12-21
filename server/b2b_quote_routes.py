@@ -42,8 +42,17 @@ ORGANIZATION_TYPES = {
 }
 
 BILLING_METHODS = {"invoice", "ach", "po"}
+BILLING_ALIASES = {
+    "invoice": "invoice",
+    "direct invoice": "invoice",
+    "ach": "ach",
+    "po": "po",
+    "purchase order": "po",
+    "purchase order (po)": "po",
+}
 REQUEST_TYPES = {"quote", "purchase"}
 SHIPPING_FIELDS = ("line1", "city", "state", "zip", "country")
+IP_RE = re.compile(r"^[0-9a-fA-F:.]+$")
 
 
 class StorageUnavailable(RuntimeError):
@@ -84,9 +93,28 @@ def _admin_notify_email() -> str:
     return ""
 
 
+def _peer_ip() -> str:
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None) if client is not None else None
+    return str(host or request.remote_addr or "").strip()
+
+
+def _valid_ip(value: str) -> bool:
+    return bool(value) and len(value) <= 64 and bool(IP_RE.fullmatch(value))
+
+
 def _client_ip() -> str:
-    forwarded = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    return forwarded or (request.remote_addr or "unknown")
+    """Identify the caller without trusting a spoofable leftmost X-Forwarded-For hop.
+
+    Proxies append the connecting address, so the rightmost hop is the one the
+    nearest proxy observed. Fall back to the direct peer when the header is
+    missing or unusable.
+    """
+    hops = [part.strip() for part in (request.headers.get("X-Forwarded-For") or "").split(",") if part.strip()]
+    if hops and _valid_ip(hops[-1]):
+        return hops[-1]
+    peer = _peer_ip()
+    return peer if _valid_ip(peer) else (peer or "unknown")
 
 
 def _text(value: Any, field: str, *, minimum: int, maximum: int, required: bool) -> str | None:
@@ -181,7 +209,12 @@ def validate_quote_request(payload: dict) -> dict[str, Any]:
     contact_email = _email(payload.get("contactEmail") or payload.get("email"))
     contact_phone = _text(payload.get("contactPhone"), "contactPhone", minimum=1, maximum=32, required=False)
     contact_role = _text(payload.get("contactRole"), "contactRole", minimum=1, maximum=80, required=False)
-    billing_method = _choice(payload.get("billingMethod"), "billingMethod", BILLING_METHODS)
+    billing_method = _choice(
+        payload.get("billingMethod"),
+        "billingMethod",
+        BILLING_METHODS,
+        BILLING_ALIASES,
+    )
     po_number = _text(payload.get("poNumber"), "poNumber", minimum=1, maximum=64, required=billing_method == "po")
     notes = _text(payload.get("notes"), "notes", minimum=1, maximum=2000, required=False)
     request_type = "quote"
@@ -191,7 +224,10 @@ def validate_quote_request(payload: dict) -> dict[str, Any]:
 
     quote = compute_quote(payload)
     print_qty = sum(line["qty"] for line in quote["line2"])
-    shipping = _shipping_address(payload.get("shippingAddress"), required=print_qty > 0)
+    shipping_payload = payload.get("shippingAddress")
+    if shipping_payload in (None, ""):
+        shipping_payload = payload.get("shipping")
+    shipping = _shipping_address(shipping_payload, required=print_qty > 0)
 
     return {
         "organization_name": organization_name,

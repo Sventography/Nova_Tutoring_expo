@@ -75,6 +75,8 @@ class B2BQuoteRouteTests(unittest.TestCase):
         self.assertEqual(body["line2"][0]["totalCents"], 100000)
         self.assertEqual(body["estimatedTotalCents"], 220000)
         self.assertIsNone(body["shippingCents"])
+        self.assertEqual(body["shipping"]["label"], body["shipping"]["note"])
+        self.assertIn("Pass-through", body["shipping"]["label"])
         self.mailer.assert_not_called()
         self.assertEqual(self.store.rows, [])
 
@@ -215,6 +217,99 @@ class B2BQuoteRouteTests(unittest.TestCase):
         self.assertEqual(on.status_code, 201)
         mailer.assert_called_once()
         self.assertEqual(mailer.call_args.args[0], "staff@example.invalid")
+
+    def test_canonical_and_web_form_payloads_with_print_succeed(self):
+        shipping = {
+            "line1": "1 School Way",
+            "line2": "Room 12",
+            "city": "Austin",
+            "state": "TX",
+            "zip": "78701",
+            "country": "US",
+        }
+        print_items = {"softcover": 5, "hardcover": 0, "kits": 2}
+
+        quote = self.client.post(
+            "/api/b2b/quote",
+            json={"studentSeats": 10, "print": print_items},
+        )
+        self.assertEqual(quote.status_code, 200)
+        self.assertNotEqual(quote.status_code, 422)
+
+        for method in ("invoice", "ach", "po"):
+            with self.subTest(contract="canonical", billingMethod=method):
+                payload = valid_request(
+                    billingMethod=method,
+                    poNumber="PO-100" if method == "po" else "",
+                    print=print_items,
+                    shippingAddress=shipping,
+                )
+                response = self.client.post("/api/b2b/quote-request", json=payload)
+                self.assertEqual(response.status_code, 201)
+                self.assertNotEqual(response.status_code, 422)
+                self.assertEqual(self.store.rows[-1]["billing_method"], method)
+                self.assertEqual(self.store.rows[-1]["shipping_address"]["line1"], "1 School Way")
+
+        web_form_methods = (
+            ("Direct Invoice", "invoice"),
+            ("ACH", "ach"),
+            ("Purchase Order (PO)", "po"),
+        )
+        for label, canonical in web_form_methods:
+            with self.subTest(contract="web-form", billingMethod=label):
+                payload = {
+                    "organizationName": "North High School",
+                    "organizationType": "School / District / University",
+                    "studentSeats": 12,
+                    "teacherAdminSeats": 2,
+                    "print": print_items,
+                    "billingMethod": label,
+                    "poNumber": "PO-200" if canonical == "po" else "",
+                    "contactName": "Alex Rivera",
+                    "contactEmail": "alex@example.invalid",
+                    "contactPhone": "",
+                    "shipping": {**shipping, "country": "United States"},
+                    "notes": "",
+                    "requestType": "quote",
+                    "consent": True,
+                    "website": "",
+                    "src": "night-studio-institutional",
+                }
+                response = self.client.post("/api/b2b/quote-request", json=payload)
+                self.assertEqual(response.status_code, 201)
+                self.assertNotEqual(response.status_code, 422)
+                stored = self.store.rows[-1]
+                self.assertEqual(stored["billing_method"], canonical)
+                self.assertEqual(stored["organization_type"], "school")
+                self.assertEqual(stored["print_softcover"], 5)
+                self.assertEqual(stored["print_kits"], 2)
+                self.assertEqual(stored["shipping_address"]["country"], "United States")
+                self.assertTrue(response.get_json()["quote"]["line2"][0]["confirmedOnQuote"])
+
+    def test_spoofed_forwarded_for_cannot_bypass_rate_limit(self):
+        limiter = MemoryRateLimiter(limit=1, window_seconds=600)
+        app = Flask(__name__)
+        app.testing = True
+        register_b2b_quote_routes(app, store=FakeStore(), mailer=self.mailer, rate_limiter=limiter)
+        client = app.test_client()
+        first = client.post(
+            "/api/b2b/quote-request",
+            json=valid_request(),
+            headers={"X-Forwarded-For": "1.1.1.1, 9.9.9.9"},
+        )
+        spoofed = client.post(
+            "/api/b2b/quote-request",
+            json=valid_request(),
+            headers={"X-Forwarded-For": "8.8.8.8, 9.9.9.9"},
+        )
+        other = client.post(
+            "/api/b2b/quote-request",
+            json=valid_request(),
+            headers={"X-Forwarded-For": "8.8.8.8, 4.4.4.4"},
+        )
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(spoofed.status_code, 429)
+        self.assertEqual(other.status_code, 201)
 
     def test_rate_limit_returns_429(self):
         limiter = MemoryRateLimiter(limit=2, window_seconds=600)

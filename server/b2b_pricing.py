@@ -199,6 +199,7 @@ def compute_quote(payload: dict | None) -> dict[str, Any]:
         "shipping": {
             "mode": "pass_through",
             "cents": None,
+            "label": SHIPPING_NOTE,
             "note": SHIPPING_NOTE,
         },
         "shippingCents": None,
