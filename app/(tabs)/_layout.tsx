@@ -3041,6 +3041,15 @@ function InnerTabsLayout() {
           options={{ title: "DISCOVER", tabBarIcon: ({ color, size }) => <Ionicons name="compass-outline" color={color} size={size} /> }}
         />
         <Tabs.Screen
+          name="night-studio"
+          options={{
+            title: "NIGHT STUDIO",
+            tabBarIcon: ({ color, size }) => (
+              <Ionicons name="moon" color={color} size={size} />
+            ),
+          }}
+        />
+        <Tabs.Screen
           name="ask"
           options={{
             title: "ASK",

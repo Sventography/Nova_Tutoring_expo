@@ -7,7 +7,7 @@ import Portrait from "../features/lightingLab/Portrait";
 import { REMBRANDT, lightingPattern } from "../features/lightingLab/model";
 import { Audio } from "expo-av";
 import * as FileSystem from "expo-file-system/legacy";
-import { useRouter } from "expo-router";
+import { useRouter, useSegments } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { useCoins } from "./context/CoinsContext";
@@ -57,6 +57,7 @@ export default function NightStudioScreen() {
 function NightStudioBody({ owner }: { owner: string | null }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const insideTabLayout = (useSegments() as readonly string[]).includes("(tabs)");
   const tokens = useStudioPalette();
   const { coins, refreshCoins } = useCoins();
   const key = studioKey(owner);
@@ -203,7 +204,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
-          contentContainerStyle={[styles.page, { paddingTop: topSafePadding(insets.top, 18), paddingBottom: insets.bottom + 32 }]}
+          contentContainerStyle={[styles.page, { paddingTop: insideTabLayout ? 18 : topSafePadding(insets.top, 18), paddingBottom: insets.bottom + 32 }]}
           style={{ marginLeft: insets.left, marginRight: insets.right }}
         >
           <View style={styles.between}>
