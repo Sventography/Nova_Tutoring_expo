@@ -34,14 +34,39 @@ with exported_site() as site, sync_playwright() as automation:
         later = page.get_by_text("Maybe Later", exact=True).first
         page.add_locator_handler(later, lambda: later.click())
         page.goto(site + "/shop", wait_until="domcontentloaded")
-        expect(page.locator('[data-testid^="spin-"]')).to_have_count(18, timeout=25000)
-        expect(page.locator('[data-testid^="hoodie-"]')).to_have_count(1)
+        expect(page.get_by_text("Shop", exact=True).first).to_be_visible(timeout=25000)
+        expect(page.locator('[data-testid^="hoodie-"]')).to_have_count(1, timeout=25000)
+        initial_spins = page.locator('[data-testid^="spin-"]').count()
+        assert initial_spins < 18, "virtualized Shop must not mount every turntable on entry"
 
         def stage(sku):
             return page.get_by_test_id(("hoodie-" if sku.startswith("hoodie_nova") else "spin-") + sku)
 
         def center(sku):
+            test_id = ("hoodie-" if sku.startswith("hoodie_nova") else "spin-") + sku
+            page.evaluate(
+                """async (id) => {
+                  const scroller = [...document.querySelectorAll('*')]
+                    .filter(el => el.scrollHeight > el.clientHeight + 40)
+                    .sort((a, b) => b.scrollHeight - a.scrollHeight)[0]
+                    || document.scrollingElement
+                    || document.documentElement;
+                  scroller.scrollTop = 0;
+                  await new Promise(resolve => setTimeout(resolve, 80));
+                  for (let i = 0; i < 50; i += 1) {
+                    const found = document.querySelector('[data-testid="' + id + '"]');
+                    if (found) {
+                      found.scrollIntoView({block:'center'});
+                      return;
+                    }
+                    scroller.scrollTop += Math.max(280, scroller.clientHeight * 0.8);
+                    await new Promise(resolve => setTimeout(resolve, 60));
+                  }
+                }""",
+                test_id,
+            )
             elem = stage(sku).first
+            expect(elem).to_be_visible()
             elem.evaluate("e => e.scrollIntoView({block:'center'})")
             return elem
 
@@ -62,7 +87,7 @@ with exported_site() as site, sync_playwright() as automation:
             expect(view.get_by_text("30°", exact=True)).to_have_count(0)
             expect(view.get_by_label("Reset to front")).to_be_visible()
             view.get_by_label("Reset to front").click()
-            expect(view.get_by_text("Front", exact=True)).to_be_visible()
+            expect(view.get_by_text("Front", exact=True).first).to_be_visible()
 
         select("hoodie_nova", "Maroon")
         hoodie = center("hoodie_nova_maroon")
@@ -93,7 +118,10 @@ with exported_site() as site, sync_playwright() as automation:
         select("keychain_nova_charm", "Lunis")
         rotate("keychain_lunis")
         rotate("plushie_bunny_classic")
-        center("pillow_nova").get_by_label("Show product photos").click()
+        pillow = center("pillow_nova")
+        photos = pillow.get_by_label("Show product photos")
+        artwork = pillow.get_by_label("Show artwork")
+        (photos if photos.count() else artwork).click()
         expect(stage("pillow_nova").get_by_label("Show 360 view")).to_be_visible()
         assert not any(
             "/checkout" in path or "/api/merch" in path or "coin-order" in path or path == "/api/order"

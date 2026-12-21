@@ -1,0 +1,20 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const source = fs.readFileSync(path.join(__dirname, "..", "components/merch/MerchSpin.tsx"), "utf8");
+assert.doesNotMatch(source, /width:\s*side\s*\*\s*6/);
+assert.doesNotMatch(source, /height:\s*side\s*\*\s*6/);
+assert.match(source, /const ATLAS_SIZE = 960/);
+assert.match(source, /width: ATLAS_SIZE, height: ATLAS_SIZE/);
+assert.match(source, /transformOrigin: "top left"/);
+assert.match(source, /onStartShouldSetPanResponder: \(\) => false/);
+assert.match(source, /Math\.abs\(dx\) > 8 && Math\.abs\(dx\) > 1\.5 \* Math\.abs\(dy\)/);
+assert.match(source, /onPanResponderTerminationRequest: \(\) => true/);
+assert.match(source, /touchAction: "pan-y"/);
+assert.match(source, /if \(next === current\.current\) return;/);
+assert.match(source, /let active: \(\(\) => void\) \| null = null/);
+assert.match(source, /IntersectionObserver/);
+assert.doesNotMatch(source, /resizeMethod="scale"/);
+console.log("PASS MerchSpin caps atlas layout, drives frames without per-pixel renders, and yields vertical scroll.");

@@ -1,4 +1,4 @@
-import { bytesToHex, hashesMatch, hexToBytes, pbkdf2Sha256 } from "./crypto";
+import { bytesToHex, hashesMatch, hexToBytes, pbkdf2Sha256, pbkdf2Sha256Async } from "./crypto";
 
 export const PIN_ITERATIONS = 20000;
 export const PIN_BYTES = 32;
@@ -33,18 +33,38 @@ export function hashPin(pin: string, saltHex: string, iterations: number): strin
   return bytesToHex(pbkdf2Sha256(pin, hexToBytes(saltHex), iterations, PIN_BYTES));
 }
 
-export function createPinRecord(accountId: string, pin: string, confirm: string, now = new Date(), iterations = PIN_ITERATIONS): PinRecord {
+export async function hashPinAsync(pin: string, saltHex: string, iterations: number): Promise<string> {
+  return bytesToHex(await pbkdf2Sha256Async(pin, hexToBytes(saltHex), iterations, PIN_BYTES));
+}
+
+function pinRecordDraft(accountId: string, pin: string, confirm: string, now: Date, iterations: number): { pinSalt: string; iterations: number } {
   if (!accountId || accountId === "guest" || accountId === "local") throw new Error("Sign in before setting a PIN.");
   const problem = pinProblem(pin);
   if (problem) throw new Error(problem);
   if (pin !== confirm) throw new Error("Those PINs do not match.");
   if (!Number.isInteger(iterations) || iterations < 1000 || iterations > 2000000) throw new Error("PIN iterations are invalid.");
-  const pinSalt = bytesToHex(randomBytes(16));
+  return { pinSalt: bytesToHex(randomBytes(16)), iterations };
+}
+
+export function createPinRecord(accountId: string, pin: string, confirm: string, now = new Date(), iterations = PIN_ITERATIONS): PinRecord {
+  const draft = pinRecordDraft(accountId, pin, confirm, now, iterations);
   return {
     accountId,
-    pinHash: hashPin(pin, pinSalt, iterations),
-    pinSalt,
-    pinIterations: iterations,
+    pinHash: hashPin(pin, draft.pinSalt, draft.iterations),
+    pinSalt: draft.pinSalt,
+    pinIterations: draft.iterations,
+    updatedAt: now.toISOString(),
+    synced: false,
+  };
+}
+
+export async function createPinRecordAsync(accountId: string, pin: string, confirm: string, now = new Date(), iterations = PIN_ITERATIONS): Promise<PinRecord> {
+  const draft = pinRecordDraft(accountId, pin, confirm, now, iterations);
+  return {
+    accountId,
+    pinHash: await hashPinAsync(pin, draft.pinSalt, draft.iterations),
+    pinSalt: draft.pinSalt,
+    pinIterations: draft.iterations,
     updatedAt: now.toISOString(),
     synced: false,
   };
@@ -54,6 +74,15 @@ export function pinMatches(record: PinRecord, pin: string): boolean {
   if (pinProblem(pin) || record.pinIterations < 1000) return false;
   try {
     return hashesMatch(hashPin(pin, record.pinSalt, record.pinIterations), record.pinHash);
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyPinAsync(record: PinRecord, pin: string): Promise<boolean> {
+  if (pinProblem(pin) || record.pinIterations < 1000) return false;
+  try {
+    return hashesMatch(await hashPinAsync(pin, record.pinSalt, record.pinIterations), record.pinHash);
   } catch {
     return false;
   }
