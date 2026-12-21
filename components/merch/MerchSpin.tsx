@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Image, PanResponder, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { Animated, Image, PanResponder, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { variantsFor } from "../../features/commerce/merchVariants";
 import { hoodiePhotos } from "./hoodiePhotos";
 import { HoodieViews } from "./HoodieViews";
@@ -24,6 +24,8 @@ export const teeViews: Readonly<Record<string, { front: number; back: number }>>
 };
 
 const FRAMES = 36;
+const ATLAS_SIZE = 960;
+const FRAME_SIZE = 160;
 const wrap = (n: number) => (n % FRAMES + FRAMES) % FRAMES;
 const navy = "#10213b", aqua = "#55ece2", ice = "#f1f5f9";
 type GalleryProps = {
@@ -44,33 +46,75 @@ function Turntable({ sku, compact, photo, showPhoto, togglePhoto }: Omit<Gallery
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [width, setWidth] = useState(0);
+  const [onScreen, setOnScreen] = useState(true);
   const current = useRef(0);
   const start = useRef(0);
   const span = useRef(260);
+  const stageRef = useRef<View>(null);
+  const atlasX = useRef(new Animated.Value(0)).current;
+  const atlasY = useRef(new Animated.Value(0)).current;
+  const sideRef = useRef(1);
+  const placeAtlas = React.useCallback((value: number, side: number) => {
+    const col = value % 6;
+    const row = Math.floor(value / 6);
+    atlasX.setValue(-col * FRAME_SIZE);
+    atlasY.setValue(-row * FRAME_SIZE);
+    sideRef.current = side;
+  }, [atlasX, atlasY]);
   const clear = React.useCallback(() => {
     current.current = 0;
     setReady(false);
     setFrame(0);
-  }, []);
+    placeAtlas(0, sideRef.current);
+  }, [placeAtlas]);
   React.useEffect(() => () => { if (active === clear) active = null; }, [clear]);
+  React.useEffect(() => {
+    if (Platform.OS !== "web" || typeof IntersectionObserver === "undefined") return;
+    const node = stageRef.current as unknown as Element | null;
+    if (!node || typeof (node as any).nodeType !== "number") return;
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.some(entry => entry.isIntersecting && entry.intersectionRatio > 0);
+      setOnScreen(visible);
+      if (!visible && active === clear) {
+        active = null;
+        clear();
+      }
+    }, { root: null, threshold: 0.01 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [clear, sku]);
   const turn = React.useCallback((value: number) => {
     if (active !== clear) {
       active?.();
       active = clear;
     }
     const next = wrap(value);
+    if (next === current.current && ready) {
+      placeAtlas(next, sideRef.current);
+      return;
+    }
     current.current = next;
+    placeAtlas(next, sideRef.current);
     setFrame(next);
-  }, [clear]);
+  }, [clear, placeAtlas, ready]);
   const drag = React.useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onStartShouldSetPanResponderCapture: () => false,
     onMoveShouldSetPanResponder: (_, {dx, dy}) =>
-      Math.abs(dx) > 5 && Math.abs(dx) > 1.35 * Math.abs(dy),
+      Math.abs(dx) > 8 && Math.abs(dx) > 1.5 * Math.abs(dy),
+    onMoveShouldSetPanResponderCapture: () => false,
     onPanResponderGrant: () => { start.current = current.current; },
-    onPanResponderMove: (_, {dx}) => turn(start.current + Math.round(dx * FRAMES / span.current)),
+    onPanResponderMove: (_, {dx}) => {
+      const next = wrap(start.current + Math.round(dx * FRAMES / span.current));
+      if (next === current.current) return;
+      turn(next);
+    },
     onPanResponderTerminationRequest: () => true,
+    onShouldBlockNativeResponder: () => false,
   }), [turn]);
   const height = compact ? 226 : 300;
   const side = Math.max(1, Math.floor(Math.min(width || height, height)));
+  sideRef.current = side;
   span.current = Math.max(185, side * 1.23);
   const data = spins[sku];
   if (!data) return <>{photo}</>;
@@ -85,8 +129,10 @@ function Turntable({ sku, compact, photo, showPhoto, togglePhoto }: Omit<Gallery
   const shown = failed ? 0 : frame;
   const words = shown === 0 ? "Front" : shown === 18 ? "Back" :
     shown === 9 || shown === 27 ? "Side" : shown * 10 + "°";
+  const atlasScale = side / FRAME_SIZE;
+  const showAtlas = onScreen && (frame !== 0 || ready) && !failed;
   return (
-    <View style={styles.stage} testID={"spin-" + sku}>
+    <View ref={stageRef} style={styles.stage} testID={"spin-" + sku} collapsable={false}>
       {photoMode ? photo : (
         <View
           onLayout={e => setWidth(e.nativeEvent.layout.width)}
@@ -100,13 +146,29 @@ function Turntable({ sku, compact, photo, showPhoto, togglePhoto }: Omit<Gallery
         >
           <View style={{width:side,height:side,overflow:"hidden"}} pointerEvents="none">
             <Image source={data.poster} fadeDuration={0} style={{width:side,height:side}} accessible={false} />
-            {(frame !== 0 || ready) && !failed && (
-              <Image source={data.atlas} resizeMethod="scale" resizeMode="stretch" fadeDuration={0}
-                onLoad={() => setReady(true)} onError={() => { clear(); setFailed(true); }}
-                accessible={false}
-                style={{position:"absolute", width:side*6, height:side*6, top:0, left:0,
-                  opacity:ready ? 1 : 0,
-                  transform:[{translateX: -(frame%6)*side},{translateY: -Math.floor(frame/6)*side}]}} />
+            {showAtlas && (
+              <Animated.View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  width: ATLAS_SIZE,
+                  height: ATLAS_SIZE,
+                  top: 0,
+                  left: 0,
+                  opacity: ready ? 1 : 0,
+                  transformOrigin: "top left",
+                  transform: [
+                    { scale: atlasScale },
+                    { translateX: atlasX },
+                    { translateY: atlasY },
+                  ],
+                }}
+              >
+                <Image source={data.atlas} resizeMethod="resize" resizeMode="stretch" fadeDuration={0}
+                  onLoad={() => setReady(true)} onError={() => { clear(); setFailed(true); }}
+                  accessible={false}
+                  style={{width: ATLAS_SIZE, height: ATLAS_SIZE}} />
+              </Animated.View>
             )}
           </View>
           {!failed && <Text style={styles.badge}>360°</Text>}

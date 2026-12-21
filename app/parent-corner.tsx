@@ -1,8 +1,10 @@
 import "react-native-get-random-values";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { memo, useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,12 +22,12 @@ import { useUser } from "./context/UserContext";
 import { supabase, verifyAccountPassword } from "./lib/supabase";
 import { parentCornerPinKey } from "../features/parentCorner/activity";
 import {
-  createPinRecord,
+  createPinRecordAsync,
   parsePinRecord,
   pinGate,
-  pinMatches,
   reconcilePin,
   resetPinAllowed,
+  verifyPinAsync,
   type PinRecord,
   type RemotePinView,
 } from "../features/parentCorner/pin";
@@ -84,6 +86,63 @@ export default function ParentCornerScreen() {
   const owner = session?.user?.is_anonymous ? "guest" : session?.user?.id ?? "guest";
   return <ParentGate key={owner} />;
 }
+
+const SummaryCard = memo(function SummaryCard({
+  summary: week,
+  ink,
+  card,
+  muted,
+}: {
+  summary: WeeklySummary;
+  ink: { color: string };
+  card: object[];
+  muted: string;
+}) {
+  return (
+    <View>
+      <Text style={[S.section, ink]}>{formatWeekRange(week)}</Text>
+      <View style={card}>
+        <Text style={[S.kicker, { color: muted }]}>Time spent</Text>
+        <Text style={[S.stat, ink]}>{formatDuration(week.totalDurationSeconds)}</Text>
+      </View>
+      <View style={card}>
+        <Text style={[S.kicker, { color: muted }]}>Streak</Text>
+        <Text style={[S.stat, ink]}>{week.streak.current} {week.streak.current === 1 ? "day" : "days"}</Text>
+        <Text style={[S.body, { color: muted }]}>
+          {week.streak.daysThisWeek} {week.streak.daysThisWeek === 1 ? "day" : "days"} this week
+          {week.streak.best ? ` · best ${week.streak.best}` : ""}
+        </Text>
+      </View>
+      <View style={card}>
+        <Text style={[S.section, ink]}>Practiced</Text>
+        {week.practiced.length === 0 ? <Text style={[S.body, { color: muted }]}>Nothing recorded for this week yet.</Text> : null}
+        {week.practiced.map(row => (
+          <View key={row.kind} style={S.row}>
+            <View style={{ flex: 1 }}>
+              <Text style={[S.rowTitle, ink]}>{row.label}</Text>
+              {row.topics.length ? <Text style={[S.body, { color: muted }]}>{row.topics.join(", ")}</Text> : null}
+            </View>
+            <Text style={[S.body, ink]}>{row.sessions} · {formatDuration(row.durationSeconds)}</Text>
+          </View>
+        ))}
+      </View>
+      <View style={card}>
+        <Text style={[S.section, ink]}>Needs another look</Text>
+        {week.quizAverage !== null ? <Text style={[S.body, { color: muted }]}>Quiz average this week: {week.quizAverage}%</Text> : null}
+        {week.struggled.length === 0 ? <Text style={[S.body, { color: muted }]}>No missed topics recorded this week.</Text> : null}
+        {week.struggled.map(item => (
+          <View key={`${item.topic}:${item.question ?? ""}`} style={S.row}>
+            <View style={{ flex: 1 }}>
+              <Text style={[S.rowTitle, ink]}>{item.topic}</Text>
+              {item.question ? <Text style={[S.body, { color: muted }]}>{item.question}</Text> : null}
+            </View>
+            <Text style={[S.body, ink]}>{item.misses}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+});
 
 function ParentGate() {
   const router = useRouter();
@@ -170,7 +229,7 @@ function ParentGate() {
     setMessage("");
     try {
       if (!email || !password) throw new Error("Enter the account password to set up Parent Corner.");
-      const created = createPinRecord(accountId, pin.trim(), confirm.trim());
+      const created = await createPinRecordAsync(accountId, pin.trim(), confirm.trim());
       const { data, error } = await verifyAccountPassword(email, password);
       setPassword("");
       if (error || data.user?.id !== accountId) throw new Error("Could not verify this account. Check the password and connection.");
@@ -200,16 +259,21 @@ function ParentGate() {
     }
   }
 
-  function onUnlock() {
+  async function onUnlock() {
     if (!record || busy || resetOpen) return;
-    if (!pinMatches(record, pin.trim())) {
-      setMessage("That PIN does not match.");
-      setPin("");
-      return;
-    }
+    setBusy(true);
     setMessage("");
-    setPin("");
-    setUnlocked(true);
+    try {
+      if (!(await verifyPinAsync(record, pin.trim()))) {
+        setMessage("That PIN does not match.");
+        setPin("");
+        return;
+      }
+      setPin("");
+      setUnlocked(true);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function onReset() {
@@ -255,7 +319,11 @@ function ParentGate() {
   const card = [S.card, { borderColor: tokens.border, backgroundColor: tokens.card }];
 
   return (
-    <View style={{ flex: 1, backgroundColor: tokens.bg || tokens.gradient?.[0] || "#000", paddingTop: topSafePadding(insets.top, 12) }}>
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: tokens.bg || tokens.gradient?.[0] || "#000", paddingTop: topSafePadding(insets.top, 12) }}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={Platform.OS === "ios" ? 12 : 0}
+    >
     <Pressable
       accessibilityRole="button"
       accessibilityLabel="Back"
@@ -270,6 +338,8 @@ function ParentGate() {
       contentContainerStyle={S.page}
       contentInsetAdjustmentBehavior="never"
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      nestedScrollEnabled
     >
       <Text style={[S.title, { color: tokens.accent }]}>Parent Corner</Text>
       <Text style={[S.lead, ink]}>Weekly progress for this account. A PIN keeps it private on a shared device.</Text>
@@ -298,12 +368,12 @@ function ParentGate() {
         <View style={card}>
           <Text style={[S.section, ink]}>Create your Parent Corner PIN</Text>
           <Text style={[S.body, ink]}>{email ? "Parents, enter your account password and choose a private PIN. Type the PIN twice to confirm." : "Sign in with an email and password to set up Parent Corner."}</Text>
-          <TextInput value={password} onChangeText={setPassword} secureTextEntry placeholder="Account password" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} autoCapitalize="none" />
+          <TextInput value={password} onChangeText={setPassword} secureTextEntry placeholder="Account password" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} autoCapitalize="none" editable={!busy} />
           <Text style={[S.body, { color: tokens.cardText }]}>Choose 4 to 6 digits. You will enter them to open this summary.</Text>
-          <TextInput value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={6} placeholder="PIN" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} />
-          <TextInput value={confirm} onChangeText={setConfirm} keyboardType="number-pad" secureTextEntry maxLength={6} placeholder="Confirm PIN" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} />
-          <Pressable style={[S.button, { borderColor: tokens.accent }]} onPress={onCreatePin} disabled={busy || !email}>
-            <Text style={[S.buttonText, ink]}>{busy ? "Saving…" : "Save PIN"}</Text>
+          <TextInput value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={6} placeholder="PIN" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} editable={!busy} />
+          <TextInput value={confirm} onChangeText={setConfirm} keyboardType="number-pad" secureTextEntry maxLength={6} placeholder="Confirm PIN" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} editable={!busy} />
+          <Pressable style={[S.button, { borderColor: tokens.accent, opacity: busy ? 0.7 : 1 }]} onPress={() => void onCreatePin()} disabled={busy || !email}>
+            {busy ? <ActivityIndicator color={tokens.accent} /> : <Text style={[S.buttonText, ink]}>Save PIN</Text>}
           </Pressable>
         </View>
       ) : null}
@@ -313,9 +383,9 @@ function ParentGate() {
           {!resetOpen && <>
           <Text style={[S.section, ink]}>Enter PIN</Text>
           <Text style={[S.body, ink]}>This account already has a PIN. If you don’t remember creating it, use Forgot PIN below.</Text>
-          <TextInput value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={6} placeholder="PIN" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} />
-          <Pressable style={[S.button, { borderColor: tokens.accent }]} onPress={onUnlock}>
-            <Text style={[S.buttonText, ink]}>Unlock</Text>
+          <TextInput value={pin} onChangeText={setPin} keyboardType="number-pad" secureTextEntry maxLength={6} placeholder="PIN" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} editable={!busy} />
+          <Pressable style={[S.button, { borderColor: tokens.accent, opacity: busy ? 0.7 : 1 }]} onPress={() => void onUnlock()} disabled={busy}>
+            {busy ? <ActivityIndicator color={tokens.accent} /> : <Text style={[S.buttonText, ink]}>Unlock</Text>}
           </Pressable>
           </>}
           <Pressable disabled={busy} onPress={() => { setResetOpen(open => !open); setMessage(""); setPassword(""); setPin(""); }}>
@@ -324,7 +394,7 @@ function ParentGate() {
           {resetOpen ? (
             <View>
               <Text style={[S.body, { color: tokens.cardText }]}>This reset stays with the signed-in account. It checks the account password, then clears the PIN.</Text>
-              <TextInput value={password} onChangeText={setPassword} secureTextEntry placeholder="Account password" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} autoCapitalize="none" />
+              <TextInput value={password} onChangeText={setPassword} secureTextEntry placeholder="Account password" placeholderTextColor={tokens.cardText} style={[S.input, { color: tokens.text, borderColor: tokens.border }]} autoCapitalize="none" editable={!busy} />
               <Pressable style={[S.button, { borderColor: tokens.accent }]} onPress={onReset} disabled={busy}>
                 <Text style={[S.buttonText, ink]}>{busy ? "Checking…" : "Reset PIN"}</Text>
               </Pressable>
@@ -336,62 +406,15 @@ function ParentGate() {
       {message ? <Text style={[S.message, ink]}>{message}</Text> : null}
 
       {ready && loaded && gate === "unlocked" && !summary && !summaryError ? <ActivityIndicator color={tokens.accent} /> : null}
-      {ready && loaded && gate === "unlocked" && summary ? <SummaryCard summary={summary} /> : null}
+      {ready && loaded && gate === "unlocked" && summary ? <SummaryCard summary={summary} ink={ink} card={card} muted={tokens.cardText} /> : null}
       {ready && loaded && gate === "unlocked" && summaryError ? <Text style={[S.body, ink]}>{summaryError}</Text> : null}
     </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
-
-  function SummaryCard({ summary: week }: { summary: WeeklySummary }) {
-    return (
-      <View>
-        <Text style={[S.section, ink]}>{formatWeekRange(week)}</Text>
-        <View style={card}>
-          <Text style={[S.kicker, { color: tokens.cardText }]}>Time spent</Text>
-          <Text style={[S.stat, ink]}>{formatDuration(week.totalDurationSeconds)}</Text>
-        </View>
-        <View style={card}>
-          <Text style={[S.kicker, { color: tokens.cardText }]}>Streak</Text>
-          <Text style={[S.stat, ink]}>{week.streak.current} {week.streak.current === 1 ? "day" : "days"}</Text>
-          <Text style={[S.body, { color: tokens.cardText }]}>
-            {week.streak.daysThisWeek} {week.streak.daysThisWeek === 1 ? "day" : "days"} this week
-            {week.streak.best ? ` · best ${week.streak.best}` : ""}
-          </Text>
-        </View>
-        <View style={card}>
-          <Text style={[S.section, ink]}>Practiced</Text>
-          {week.practiced.length === 0 ? <Text style={[S.body, { color: tokens.cardText }]}>Nothing recorded for this week yet.</Text> : null}
-          {week.practiced.map(row => (
-            <View key={row.kind} style={S.row}>
-              <View style={{ flex: 1 }}>
-                <Text style={[S.rowTitle, ink]}>{row.label}</Text>
-                {row.topics.length ? <Text style={[S.body, { color: tokens.cardText }]}>{row.topics.join(", ")}</Text> : null}
-              </View>
-              <Text style={[S.body, ink]}>{row.sessions} · {formatDuration(row.durationSeconds)}</Text>
-            </View>
-          ))}
-        </View>
-        <View style={card}>
-          <Text style={[S.section, ink]}>Needs another look</Text>
-          {week.quizAverage !== null ? <Text style={[S.body, { color: tokens.cardText }]}>Quiz average this week: {week.quizAverage}%</Text> : null}
-          {week.struggled.length === 0 ? <Text style={[S.body, { color: tokens.cardText }]}>No missed topics recorded this week.</Text> : null}
-          {week.struggled.map(item => (
-            <View key={`${item.topic}:${item.question ?? ""}`} style={S.row}>
-              <View style={{ flex: 1 }}>
-                <Text style={[S.rowTitle, ink]}>{item.topic}</Text>
-                {item.question ? <Text style={[S.body, { color: tokens.cardText }]}>{item.question}</Text> : null}
-              </View>
-              <Text style={[S.body, ink]}>{item.misses}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-    );
-  }
 }
 
 const S = StyleSheet.create({
-  page: { padding: 20, paddingBottom: 48, gap: 12 },
+  page: { padding: 20, paddingBottom: 48, gap: 12, flexGrow: 1 },
   back: { alignSelf: "flex-start", minHeight: BACK_TAP_TARGET, justifyContent: "center", paddingHorizontal: 20 },
   title: { fontSize: 28, fontWeight: "800" },
   lead: { fontSize: 16, lineHeight: 22 },

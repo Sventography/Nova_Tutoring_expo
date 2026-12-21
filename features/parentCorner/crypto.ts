@@ -1,5 +1,7 @@
 // PIN material stays hashed. SHA-256 and PBKDF2 are implemented here so a
 // short PIN is stretched the same way in Hermes and in the Node test runner.
+// The JS path reuses buffers across PBKDF2 iterations so a 20,000-round PIN
+// check does not allocate tens of thousands of typed arrays on the UI thread.
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -12,27 +14,51 @@ const K = new Uint32Array([
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
+const ASYNC_CHUNK = 400;
+
 function rotr(x: number, n: number) {
   return (x >>> n) | (x << (32 - n));
 }
 
-export function sha256(message: Uint8Array): Uint8Array {
+type ShaWorkspace = {
+  w: Uint32Array;
+  padded: Uint8Array;
+  view: DataView;
+};
+
+function createShaWorkspace(): ShaWorkspace {
+  const padded = new Uint8Array(256);
+  return { w: new Uint32Array(64), padded, view: new DataView(padded.buffer) };
+}
+
+function ensurePad(workspace: ShaWorkspace, length: number) {
+  if (workspace.padded.length >= length) return;
+  let size = workspace.padded.length;
+  while (size < length) size *= 2;
+  workspace.padded = new Uint8Array(size);
+  workspace.view = new DataView(workspace.padded.buffer);
+}
+
+function sha256Into(message: Uint8Array, out: Uint8Array, workspace: ShaWorkspace): void {
   const bitLength = message.length * 8;
   const withOne = message.length + 1;
   const zeroPad = (64 - ((withOne + 8) % 64)) % 64;
-  const padded = new Uint8Array(withOne + zeroPad + 8);
+  const paddedLength = withOne + zeroPad + 8;
+  ensurePad(workspace, paddedLength);
+  const padded = workspace.padded;
+  padded.fill(0, 0, paddedLength);
   padded.set(message);
   padded[message.length] = 0x80;
-  const view = new DataView(padded.buffer);
+  const view = workspace.view;
   const high = Math.floor(bitLength / 0x100000000);
-  view.setUint32(padded.length - 8, high);
-  view.setUint32(padded.length - 4, bitLength >>> 0);
+  view.setUint32(paddedLength - 8, high);
+  view.setUint32(paddedLength - 4, bitLength >>> 0);
 
   let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
   let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
-  const w = new Uint32Array(64);
+  const w = workspace.w;
 
-  for (let offset = 0; offset < padded.length; offset += 64) {
+  for (let offset = 0; offset < paddedLength; offset += 64) {
     for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4);
     for (let i = 16; i < 64; i += 1) {
       const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
@@ -53,51 +79,196 @@ export function sha256(message: Uint8Array): Uint8Array {
     h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
   }
 
+  const hashed = new DataView(out.buffer, out.byteOffset, 32);
+  hashed.setUint32(0, h0);
+  hashed.setUint32(4, h1);
+  hashed.setUint32(8, h2);
+  hashed.setUint32(12, h3);
+  hashed.setUint32(16, h4);
+  hashed.setUint32(20, h5);
+  hashed.setUint32(24, h6);
+  hashed.setUint32(28, h7);
+}
+
+export function sha256(message: Uint8Array): Uint8Array {
   const out = new Uint8Array(32);
-  const hashed = new DataView(out.buffer);
-  [h0, h1, h2, h3, h4, h5, h6, h7].forEach((word, index) => hashed.setUint32(index * 4, word));
+  sha256Into(message, out, createShaWorkspace());
   return out;
 }
 
-function hmacSha256(key: Uint8Array, message: Uint8Array): Uint8Array {
-  const block = 64;
-  let normalized = key;
-  if (normalized.length > block) normalized = sha256(normalized);
-  if (normalized.length < block) {
-    const padded = new Uint8Array(block);
-    padded.set(normalized);
-    normalized = padded;
-  }
-  const outer = new Uint8Array(block + 32);
-  const inner = new Uint8Array(block + message.length);
-  for (let i = 0; i < block; i += 1) {
-    outer[i] = normalized[i] ^ 0x5c;
-    inner[i] = normalized[i] ^ 0x36;
-  }
-  inner.set(message, block);
-  outer.set(sha256(inner), block);
-  return sha256(outer);
+type HmacWorkspace = {
+  sha: ShaWorkspace;
+  keyBlock: Uint8Array;
+  ipad: Uint8Array;
+  opad: Uint8Array;
+  inner: Uint8Array;
+  innerHash: Uint8Array;
+  outer: Uint8Array;
+};
+
+function createHmacWorkspace(): HmacWorkspace {
+  return {
+    sha: createShaWorkspace(),
+    keyBlock: new Uint8Array(64),
+    ipad: new Uint8Array(64),
+    opad: new Uint8Array(64),
+    inner: new Uint8Array(96),
+    innerHash: new Uint8Array(32),
+    outer: new Uint8Array(96),
+  };
 }
 
-export function pbkdf2Sha256(password: string, salt: Uint8Array, iterations: number, bytes: number): Uint8Array {
+function prepareHmacKey(key: Uint8Array, workspace: HmacWorkspace): void {
+  workspace.keyBlock.fill(0);
+  if (key.length > 64) {
+    sha256Into(key, workspace.innerHash, workspace.sha);
+    workspace.keyBlock.set(workspace.innerHash);
+  } else {
+    workspace.keyBlock.set(key);
+  }
+  for (let i = 0; i < 64; i += 1) {
+    workspace.ipad[i] = workspace.keyBlock[i] ^ 0x36;
+    workspace.opad[i] = workspace.keyBlock[i] ^ 0x5c;
+  }
+}
+
+function hmacSha256Into(message: Uint8Array, out: Uint8Array, workspace: HmacWorkspace): void {
+  const innerLength = 64 + message.length;
+  if (workspace.inner.length < innerLength) workspace.inner = new Uint8Array(innerLength);
+  workspace.inner.set(workspace.ipad);
+  workspace.inner.set(message, 64);
+  sha256Into(workspace.inner.subarray(0, innerLength), workspace.innerHash, workspace.sha);
+  workspace.outer.set(workspace.opad);
+  workspace.outer.set(workspace.innerHash, 64);
+  sha256Into(workspace.outer, out, workspace.sha);
+}
+
+function hmacSha256(key: Uint8Array, message: Uint8Array): Uint8Array {
+  const workspace = createHmacWorkspace();
+  prepareHmacKey(key, workspace);
+  const out = new Uint8Array(32);
+  hmacSha256Into(message, out, workspace);
+  return out;
+}
+
+function validatePbkdf2(iterations: number, bytes: number) {
   if (!Number.isInteger(iterations) || iterations < 1) throw new Error("PIN iterations are invalid.");
   if (!Number.isInteger(bytes) || bytes < 1 || bytes > 64) throw new Error("PIN length is invalid.");
+}
+
+function pbkdf2Sha256Js(
+  password: string,
+  salt: Uint8Array,
+  iterations: number,
+  bytes: number,
+  yieldEvery = 0,
+): Uint8Array | Promise<Uint8Array> {
+  validatePbkdf2(iterations, bytes);
   const passwordBytes = new TextEncoder().encode(password);
   const blocks = Math.ceil(bytes / 32);
   const out = new Uint8Array(blocks * 32);
-  for (let blockIndex = 1; blockIndex <= blocks; blockIndex += 1) {
-    const first = new Uint8Array(salt.length + 4);
-    first.set(salt);
-    new DataView(first.buffer).setUint32(salt.length, blockIndex);
-    let u = hmacSha256(passwordBytes, first);
-    const t = new Uint8Array(u);
-    for (let i = 1; i < iterations; i += 1) {
-      u = hmacSha256(passwordBytes, u);
-      for (let j = 0; j < u.length; j += 1) t[j] ^= u[j];
+  const hmac = createHmacWorkspace();
+  prepareHmacKey(passwordBytes, hmac);
+  const first = new Uint8Array(salt.length + 4);
+  first.set(salt);
+  const blockView = new DataView(first.buffer);
+  const u = new Uint8Array(32);
+  const t = new Uint8Array(32);
+
+  const runBlock = (blockIndex: number, startIteration: number): number => {
+    if (startIteration === 0) {
+      blockView.setUint32(salt.length, blockIndex);
+      hmacSha256Into(first, u, hmac);
+      t.set(u);
+      startIteration = 1;
     }
-    out.set(t, (blockIndex - 1) * 32);
+    const limit = yieldEvery > 0 ? Math.min(iterations, startIteration + yieldEvery) : iterations;
+    for (let i = startIteration; i < limit; i += 1) {
+      hmacSha256Into(u, u, hmac);
+      for (let j = 0; j < 32; j += 1) t[j] ^= u[j];
+    }
+    if (limit >= iterations) out.set(t, (blockIndex - 1) * 32);
+    return limit;
+  };
+
+  if (yieldEvery <= 0) {
+    for (let blockIndex = 1; blockIndex <= blocks; blockIndex += 1) runBlock(blockIndex, 0);
+    return out.slice(0, bytes);
   }
-  return out.slice(0, bytes);
+
+  return (async () => {
+    for (let blockIndex = 1; blockIndex <= blocks; blockIndex += 1) {
+      let done = 0;
+      while (done < iterations) {
+        done = runBlock(blockIndex, done);
+        if (done < iterations) await yieldToEventLoop();
+      }
+    }
+    return out.slice(0, bytes);
+  })();
+}
+
+export function pbkdf2Sha256(password: string, salt: Uint8Array, iterations: number, bytes: number): Uint8Array {
+  return pbkdf2Sha256Js(password, salt, iterations, bytes, 0) as Uint8Array;
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function webCryptoSubtle(): SubtleCrypto | null {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.importKey !== "function" || typeof subtle.deriveBits !== "function") return null;
+  return subtle;
+}
+
+async function pbkdf2Sha256WebCrypto(
+  password: string,
+  salt: Uint8Array,
+  iterations: number,
+  bytes: number,
+): Promise<Uint8Array> {
+  const subtle = webCryptoSubtle();
+  if (!subtle) throw new Error("WebCrypto is unavailable.");
+  const key = await subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations },
+    key,
+    bytes * 8,
+  );
+  return new Uint8Array(bits);
+}
+
+export async function pbkdf2Sha256JsAsync(
+  password: string,
+  salt: Uint8Array,
+  iterations: number,
+  bytes: number,
+): Promise<Uint8Array> {
+  return pbkdf2Sha256Js(password, salt, iterations, bytes, ASYNC_CHUNK) as Promise<Uint8Array>;
+}
+
+export async function pbkdf2Sha256Async(
+  password: string,
+  salt: Uint8Array,
+  iterations: number,
+  bytes: number,
+): Promise<Uint8Array> {
+  validatePbkdf2(iterations, bytes);
+  if (webCryptoSubtle()) {
+    try {
+      return await pbkdf2Sha256WebCrypto(password, salt, iterations, bytes);
+    } catch {
+      // Fall through to the chunked JS implementation used by Hermes.
+    }
+  }
+  return pbkdf2Sha256JsAsync(password, salt, iterations, bytes);
 }
 
 export function bytesToHex(bytes: Uint8Array): string {
