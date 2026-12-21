@@ -318,7 +318,7 @@ export function lookupConstellation(idOrName: string) {
 }
 
 export function constellationsForSeason(season: Season) {
-  return CONSTELLATIONS.filter((item) => item.season === season || (season !== "southern" && item.hemisphere === "both" && item.season === season));
+  return CONSTELLATIONS.filter((item) => item.season === season);
 }
 
 export function lookupStar(constellationId: string, starId: string) {

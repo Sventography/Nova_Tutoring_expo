@@ -120,6 +120,8 @@ assert.ok(orion.stars.some((star) => star.name === "Betelgeuse"));
 assert.equal(astro.lookupConstellation("southern-cross").name, "Southern Cross");
 assert.equal(astro.lookupConstellation("nope"), null);
 assert.ok(astro.CONSTELLATIONS.length >= 7);
+assert.ok(astro.constellationsForSeason("winter").every((item) => item.season === "winter"));
+assert.equal(astro.constellationsForSeason("winter").some((item) => item.id === "orion"), true);
 assert.equal(astro.eclipseState(0, 0).solarEclipse, true);
 assert.equal(astro.eclipseState(astro.SYNODIC_MONTH_DAYS / 2, 0).lunarEclipse, true);
 assert.equal(astro.gradeAstronomyQuiz("kepler", 1).correct, true);
@@ -182,11 +184,14 @@ const astroUi = fs.readFileSync(path.join(studioDir, "AstronomyStudio.tsx"), "ut
 assert.match(astroUi, /Kepler/);
 assert.match(astroUi, /Lunar phase/);
 assert.match(astroUi, /Bortle/);
+assert.match(astroUi, /solvedQuizzes/);
 
 const anatomyUi = fs.readFileSync(path.join(studioDir, "AnatomyBiologyStudio.tsx"), "utf8");
 assert.match(anatomyUi, /Eukaryotic cell explorer/);
 assert.match(anatomyUi, /AI Biology Coach/);
 assert.match(anatomyUi, /Active-recall/);
+assert.match(anatomyUi, /focus === "cell"/);
+assert.match(anatomyUi, /solvedCases/);
 
 const forbidden = [
   "app/night-studio.tsx",

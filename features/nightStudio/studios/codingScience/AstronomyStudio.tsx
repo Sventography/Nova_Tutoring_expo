@@ -35,6 +35,7 @@ export default function AstronomyStudio({ onBack }: { onBack?: () => void }) {
   const [quizId, setQuizId] = useState(ASTRONOMY_QUIZZES[0].id);
   const [choice, setChoice] = useState<number | null>(null);
   const [xp, setXp] = useState(0);
+  const [solvedQuizzes, setSolvedQuizzes] = useState<string[]>([]);
   const [quizNote, setQuizNote] = useState("Choose an answer. The explanation appears immediately.");
 
   const visible = useMemo(() => {
@@ -208,7 +209,10 @@ export default function AstronomyStudio({ onBack }: { onBack?: () => void }) {
               const graded = gradeAstronomyQuiz(quiz.id, index);
               setChoice(index);
               setQuizNote(graded.explanation);
-              if (graded.correct) setXp((value) => value + graded.xp);
+              if (graded.correct && !solvedQuizzes.includes(quiz.id)) {
+                setSolvedQuizzes((ids) => (ids.includes(quiz.id) ? ids : [...ids, quiz.id]));
+                setXp((value) => value + graded.xp);
+              }
             }}
             style={[s.button, choice === index ? s.buttonSelected : s.buttonIdle]}
           >

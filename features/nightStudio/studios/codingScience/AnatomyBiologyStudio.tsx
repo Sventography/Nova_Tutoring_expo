@@ -22,10 +22,12 @@ export default function AnatomyBiologyStudio({ onBack }: { onBack?: () => void }
   const [layer, setLayer] = useState<BodyLayer>("skeletal");
   const [structureId, setStructureId] = useState("skull");
   const [organelleId, setOrganelleId] = useState("nucleus");
+  const [focus, setFocus] = useState<"body" | "cell">("body");
   const [caseId, setCaseId] = useState(DIAGNOSTIC_CASES[0].id);
   const [steps, setSteps] = useState(1);
   const [diagNote, setDiagNote] = useState("Read the clues, then choose. Reasoning unlocks one step at a time.");
   const [points, setPoints] = useState(0);
+  const [solvedCases, setSolvedCases] = useState<string[]>([]);
   const [leitner, setLeitner] = useState(emptyLeitner());
   const [recallText, setRecallText] = useState("");
   const [recallNote, setRecallNote] = useState("Active recall: answer from memory, then check.");
@@ -42,6 +44,19 @@ export default function AnatomyBiologyStudio({ onBack }: { onBack?: () => void }
     const list = structuresForLayer(next);
     setLayer(next);
     setStructureId(list[0]?.id ?? "skull");
+    setFocus("body");
+    setCoachNote(undefined);
+  }
+
+  function selectStructure(id: string) {
+    setStructureId(id);
+    setFocus("body");
+    setCoachNote(undefined);
+  }
+
+  function selectOrganelle(id: string) {
+    setOrganelleId(id);
+    setFocus("cell");
     setCoachNote(undefined);
   }
 
@@ -72,17 +87,14 @@ export default function AnatomyBiologyStudio({ onBack }: { onBack?: () => void }
               cy={item.y}
               r={item.id === structure?.id ? 3.2 : 2.4}
               fill={item.id === structure?.id ? T.goldHighlight : T.gold}
-              onPress={() => {
-                setStructureId(item.id);
-                setCoachNote(undefined);
-              }}
+              onPress={() => selectStructure(item.id)}
             />
           ))}
           {structure ? <SvgText x={4} y={96} fill={T.ivory} fontSize="4">{structure.name}</SvgText> : null}
         </Svg>
         <ChipRow>
           {structures.map((item) => (
-            <GoldButton key={item.id} title={item.name} selected={item.id === structure?.id} onPress={() => setStructureId(item.id)} />
+            <GoldButton key={item.id} title={item.name} selected={item.id === structure?.id} onPress={() => selectStructure(item.id)} />
           ))}
         </ChipRow>
         {structure ? (
@@ -105,15 +117,15 @@ export default function AnatomyBiologyStudio({ onBack }: { onBack?: () => void }
               key={item.id}
               cx={item.x}
               cy={item.y}
-              r={item.id === organelle.id ? 3.4 : 2.5}
-              fill={item.id === organelle.id ? T.goldHighlight : T.ivory}
-              onPress={() => setOrganelleId(item.id)}
+              r={item.id === organelle.id && focus === "cell" ? 3.4 : 2.5}
+              fill={item.id === organelle.id && focus === "cell" ? T.goldHighlight : T.ivory}
+              onPress={() => selectOrganelle(item.id)}
             />
           ))}
         </Svg>
         <ChipRow>
           {ORGANELLES.map((item) => (
-            <GoldButton key={item.id} title={item.name} selected={item.id === organelle.id} onPress={() => setOrganelleId(item.id)} />
+            <GoldButton key={item.id} title={item.name} selected={focus === "cell" && item.id === organelle.id} onPress={() => selectOrganelle(item.id)} />
           ))}
         </ChipRow>
         <Text style={s.body}>{organelle.structure}</Text>
@@ -152,7 +164,10 @@ export default function AnatomyBiologyStudio({ onBack }: { onBack?: () => void }
               const graded = scoreDiagnostic(diagnostic.id, index, steps);
               setDiagNote(`${graded.explanation} ${graded.reasoning.join(" ")}`);
               setCoachNote(graded.explanation);
-              if (graded.correct) setPoints((value) => value + graded.points);
+              if (graded.correct && !solvedCases.includes(diagnostic.id)) {
+                setSolvedCases((ids) => (ids.includes(diagnostic.id) ? ids : [...ids, diagnostic.id]));
+                setPoints((value) => value + graded.points);
+              }
             }}
             style={[s.button, s.buttonIdle]}
           >
@@ -205,7 +220,7 @@ export default function AnatomyBiologyStudio({ onBack }: { onBack?: () => void }
         <Text style={s.subhead}>AI Biology Coach</Text>
         <Text accessibilityLiveRegion="polite" style={s.body}>
           {biologyCoach(
-            organelleId
+            focus === "cell"
               ? { kind: "organelle", id: organelleId }
               : structure
                 ? { kind: "structure", id: structure.id }
