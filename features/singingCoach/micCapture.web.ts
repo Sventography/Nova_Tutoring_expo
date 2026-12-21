@@ -20,6 +20,8 @@ type MediaStreamLike = {
 
 type AudioContextLike = {
   sampleRate: number;
+  state?: string;
+  resume?: () => Promise<void>;
   createMediaStreamSource: (stream: MediaStreamLike) => { connect: (node: AnalyserLike) => void };
   createAnalyser: () => AnalyserLike;
   close: () => Promise<void>;
@@ -65,6 +67,7 @@ export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSes
   }
 
   const context = new AudioContextCtor();
+  if (context.state === "suspended") await context.resume?.();
   const analyser = context.createAnalyser();
   analyser.fftSize = 2048;
   context.createMediaStreamSource(stream).connect(analyser);

@@ -128,7 +128,7 @@ export function analyzeVocalAttempt(samples: readonly VocalSample[]): VocalAttem
       voicedFrames: 0,
       coachSummary: {
         whatWentWell: "The microphone stayed ready, and you can try again whenever you want.",
-        diagnosis: "I could not hear a clear sung pitch. Room noise and silence are ignored on purpose.",
+        diagnosis: "No voice was detected on this take. Silence and room noise are ignored on purpose.",
         tips: [
           "Sing a little closer to the microphone, on an easy 'ah' or hum.",
           "Play the reference note, match it in your head, then sing.",

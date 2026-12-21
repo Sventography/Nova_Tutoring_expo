@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle } from "react-native-svg";
 import { BACK_TAP_TARGET, topSafePadding } from "../../app/_lib/screenChrome";
@@ -68,6 +68,8 @@ export default function SingingCoach({ onBack }: { onBack: () => void }) {
   const sessionRef = useRef<MicSession | null>(null);
   const startedAt = useRef(0);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startingRef = useRef(false);
+  const listeningRef = useRef(false);
 
   const exercise = exerciseById(exerciseId);
   const notes = useMemo(() => exercise.notesFor(range), [exercise, range]);
@@ -99,21 +101,36 @@ export default function SingingCoach({ onBack }: { onBack: () => void }) {
     setStatus(next.source === "ai" ? "Your teacher used the measured pitch numbers, then added a coaching note." : "Here is your pitch coach feedback.");
   }, [exercise.title, session?.access_token]);
 
-  const stopTake = useCallback(async () => {
+  const releaseMicSession = useCallback(async () => {
     clearTick();
+    listeningRef.current = false;
     setListening(false);
     const active = sessionRef.current;
     sessionRef.current = null;
     if (active) await active.stop().catch(() => {});
     await stopReferenceTone().catch(() => {});
+  }, []);
+
+  const stopTake = useCallback(async () => {
+    if (!listeningRef.current && !sessionRef.current) return;
+    await releaseMicSession();
     await finishTake(samplesRef.current, false);
-  }, [finishTake]);
+  }, [finishTake, releaseMicSession]);
 
   useEffect(() => () => {
     clearTick();
     void sessionRef.current?.stop();
     void stopReferenceTone();
   }, []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "background" || state === "inactive") {
+        if (listeningRef.current || sessionRef.current) void stopTake();
+      }
+    });
+    return () => sub.remove();
+  }, [stopTake]);
 
   async function playReference() {
     setStatus("Listen, then match this pitch.");
@@ -125,26 +142,29 @@ export default function SingingCoach({ onBack }: { onBack: () => void }) {
   }
 
   async function startTake() {
+    if (startingRef.current || listeningRef.current || sessionRef.current) return;
+    startingRef.current = true;
     setFeedback(null);
     setSessionCents(null);
     samplesRef.current = [];
     setLive(null);
     setHoldProgress(0);
-    const access = await requestSingingMicAccess();
-    setMicState(access);
-    if (access !== "granted") {
-      setStatus(access === "denied"
-        ? "Microphone permission is off. You can still try a demo take."
-        : "This device has no microphone available. Try a demo take to see the coach.");
-      return;
-    }
     try {
+      const access = await requestSingingMicAccess();
+      setMicState(access);
+      if (access !== "granted") {
+        setStatus(access === "denied"
+          ? "Microphone permission is off. You can still try a demo take."
+          : "This device has no microphone available. Try a demo take to see the coach.");
+        return;
+      }
       startedAt.current = Date.now();
       sessionRef.current = await startMicSession((reading, timeMs) => {
         const targetMidi = targetMidiAtTime(timeMs, notes);
         samplesRef.current.push({ timeMs, reading, targetMidi });
         setLive(reading);
       });
+      listeningRef.current = true;
       setListening(true);
       setStatus("Sing the target note and hold it in the green zone.");
       tickRef.current = setInterval(() => {
@@ -153,16 +173,20 @@ export default function SingingCoach({ onBack }: { onBack: () => void }) {
         if (elapsed >= durationMs) void stopTake();
       }, 80);
     } catch (error) {
+      await releaseMicSession();
       const message = error instanceof Error ? error.message : "Microphone is unavailable.";
       setMicState(message.includes("declined") ? "denied" : "unavailable");
       setStatus(message + " Try a demo take to see the full feedback flow.");
+    } finally {
+      startingRef.current = false;
     }
   }
 
   async function runDemoTake() {
+    if (startingRef.current) return;
+    await releaseMicSession();
     setFeedback(null);
     setSessionCents(null);
-    setListening(false);
     const samples = buildDemoSamples(notes);
     samplesRef.current = samples;
     setLive(samples[samples.length - 1]?.reading ?? null);

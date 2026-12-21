@@ -20,6 +20,9 @@ export type TeacherFeedbackInput = {
 const ASK_DISCLOSURE = "ask-openai-v1";
 
 function metricsLine(analysis: VocalAttemptAnalysis): string {
+  if (!analysis.voicedFrames) {
+    return "No voice detected · silent take · stability 0";
+  }
   const cents = analysis.averageCentsOffset;
   const direction = cents === 0 ? "on pitch" : cents < 0 ? `${Math.abs(cents)} cents flat` : `${cents} cents sharp`;
   return `${analysis.accuracyPct}% in tune · ${direction} · ${analysis.pitchTendency} · stability ${analysis.stabilityScore}`;

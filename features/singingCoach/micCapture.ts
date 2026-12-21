@@ -1,6 +1,7 @@
 import { Audio } from "expo-av";
 import * as FileSystem from "expo-file-system/legacy";
 import { enablePlaybackAudio, enableRecordingAudio, requestMicrophoneAccess } from "../../app/_lib/askVoice";
+import { cleanupFailedMicStart } from "./micCleanup";
 import { detectPitch, type PitchReading } from "./pitchDetector";
 import { base64ToBytes, parseWavPcm } from "./wavPcm";
 
@@ -80,10 +81,24 @@ export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSes
     throw new Error(access === "denied" ? "Microphone permission was declined." : "Microphone is unavailable.");
   }
 
-  await enableRecordingAudio();
-  const recording = new Audio.Recording();
-  await recording.prepareToRecordAsync(PCM_RECORDING);
-  await recording.startAsync();
+  let recording: Audio.Recording | null = null;
+  try {
+    await enableRecordingAudio();
+    recording = new Audio.Recording();
+    await recording.prepareToRecordAsync(PCM_RECORDING);
+    await recording.startAsync();
+  } catch (error) {
+    await cleanupFailedMicStart(
+      recording,
+      async (uri) => {
+        await FileSystem.deleteAsync(uri, { idempotent: true });
+      },
+      () => enablePlaybackAudio(),
+    );
+    throw error;
+  }
+  if (!recording) throw new Error("Microphone did not start");
+  const activeRecording = recording;
   const startedAt = Date.now();
   let cursor = 0;
   let closed = false;
@@ -91,7 +106,7 @@ export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSes
 
   const poll = async () => {
     if (closed) return;
-    const pcm = await readRecordingPcm(recording.getURI());
+    const pcm = await readRecordingPcm(activeRecording.getURI());
     if (!pcm) return;
     cursor = emitWindows(pcm.samples, pcm.sampleRate, cursor, startedAt, onPitch);
   };
@@ -105,13 +120,13 @@ export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSes
       closed = true;
       if (timer) clearInterval(timer);
       try {
-        await recording.stopAndUnloadAsync();
+        await activeRecording.stopAndUnloadAsync();
       } catch {
         // A short or interrupted take can still leave a file to inspect.
       }
-      const pcm = await readRecordingPcm(recording.getURI());
+      const pcm = await readRecordingPcm(activeRecording.getURI());
       if (pcm) emitWindows(pcm.samples, pcm.sampleRate, cursor, startedAt, onPitch);
-      const uri = recording.getURI();
+      const uri = activeRecording.getURI();
       if (uri) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
       await enablePlaybackAudio().catch(() => {});
     },

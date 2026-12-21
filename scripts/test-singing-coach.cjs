@@ -56,6 +56,7 @@ const teacher = load(path.join(root, "features/singingCoach/teacherFeedback.ts")
 const exercises = load(path.join(root, "features/singingCoach/exercises.ts"));
 const demo = load(path.join(root, "features/singingCoach/demoTake.ts"));
 const wav = load(path.join(root, "features/singingCoach/wavPcm.ts"));
+const cleanup = load(path.join(root, "features/singingCoach/micCleanup.ts"));
 
 const sampleRate = 16000;
 const frameSize = 2048;
@@ -131,6 +132,11 @@ const silentAttempt = analysis.analyzeVocalAttempt([
 ]);
 assert.equal(silentAttempt.voicedFrames, 0);
 assert.equal(silentAttempt.accuracyPct, 0);
+assert.match(silentAttempt.coachSummary.diagnosis, /No voice was detected|silent/i);
+const silentFeedback = teacher.buildLocalTeacherFeedback("Match the Note", silentAttempt);
+assert.doesNotMatch(silentFeedback.metricsLine, /on pitch/);
+assert.doesNotMatch(silentFeedback.metricsLine, /pitchy/);
+assert.match(silentFeedback.metricsLine, /No voice detected|silent take/i);
 
 const drift = [
   ...voicedSamples(440, 69, 10).map((sample, index) => ({ ...sample, timeMs: index * 40 })),
@@ -179,4 +185,74 @@ assert.equal(appJson.expo.ios.buildNumber, "114");
 assert.match(config, /NSMicrophoneUsageDescription/);
 assert.match(config, /buildNumber:\s*"114"/);
 
-console.log("singing coach checks passed");
+function pcmWav({ sampleRate = 16000, samples, dataSize = null }) {
+  const bytes = new Uint8Array(44 + samples.length * 2);
+  const view = new DataView(bytes.buffer);
+  const tag = (at, text) => { for (let i = 0; i < text.length; i++) bytes[at + i] = text.charCodeAt(i); };
+  tag(0, "RIFF"); view.setUint32(4, bytes.length - 8, true); tag(8, "WAVE");
+  tag(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  tag(36, "data"); view.setUint32(40, dataSize == null ? samples.length * 2 : dataSize, true);
+  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i], true);
+  return bytes;
+}
+
+const liveChunk = new Int16Array(8);
+for (let i = 0; i < liveChunk.length; i++) liveChunk[i] = 1000 + i;
+const openWav = wav.parseWavPcm(pcmWav({ samples: liveChunk, dataSize: 0 }));
+assert.ok(openWav, "iOS live WAV with data size 0 should still parse");
+assert.equal(openWav.sampleRate, 16000);
+assert.equal(openWav.samples.length, liveChunk.length);
+assert.ok(Math.abs(openWav.samples[0] - 1000 / 32768) < 1e-6);
+
+async function testStartupCleanup() {
+  const calls = [];
+  const recording = {
+    uri: "file://tmp/singing-failed.wav",
+    async stopAndUnloadAsync() { calls.push("unload"); },
+    getURI() { return this.uri; },
+  };
+  await cleanup.cleanupFailedMicStart(
+    recording,
+    async (uri) => { calls.push("delete:" + uri); },
+    async () => { calls.push("playback"); },
+  );
+  assert.deepEqual(calls, ["unload", "delete:file://tmp/singing-failed.wav", "playback"]);
+
+  const prepareFailCalls = [];
+  await cleanup.cleanupFailedMicStart(
+    {
+      async stopAndUnloadAsync() { prepareFailCalls.push("unload"); throw new Error("not prepared"); },
+      getURI() { return null; },
+    },
+    async () => { prepareFailCalls.push("delete"); },
+    async () => { prepareFailCalls.push("playback"); },
+  );
+  assert.deepEqual(prepareFailCalls, ["unload", "playback"]);
+
+  const enableFailCalls = [];
+  await cleanup.cleanupFailedMicStart(
+    null,
+    async () => { enableFailCalls.push("delete"); },
+    async () => { enableFailCalls.push("playback"); },
+  );
+  assert.deepEqual(enableFailCalls, ["playback"]);
+}
+
+const micSource = fs.readFileSync(path.join(root, "features/singingCoach/micCapture.ts"), "utf8");
+assert.match(micSource, /try \{[\s\S]*enableRecordingAudio\(\);[\s\S]*prepareToRecordAsync[\s\S]*startAsync/);
+assert.match(micSource, /cleanupFailedMicStart/);
+assert.match(screen, /AppState/);
+assert.match(screen, /startingRef/);
+assert.match(screen, /releaseMicSession/);
+const webMic = fs.readFileSync(path.join(root, "features/singingCoach/micCapture.web.ts"), "utf8");
+assert.match(webMic, /suspended/);
+assert.match(webMic, /resume/);
+
+testStartupCleanup().then(() => {
+  console.log("singing coach checks passed");
+}).catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -21,6 +21,7 @@ export function parseWavPcm(bytes: Uint8Array): WavPcm | null {
   let bits = 16;
   let dataOffset = -1;
   let dataSize = 0;
+  let blockAlign = 2;
   while (offset + 8 <= bytes.length) {
     const chunk = ascii(bytes, offset, 4);
     const size = view.getUint32(offset + 4, true);
@@ -30,15 +31,20 @@ export function parseWavPcm(bytes: Uint8Array): WavPcm | null {
       channels = view.getUint16(start + 2, true) || 1;
       sampleRate = view.getUint32(start + 4, true);
       bits = view.getUint16(start + 14, true) || 16;
+      blockAlign = view.getUint16(start + 12, true) || channels * Math.max(1, bits / 8);
       if (format !== 1) return null;
     } else if (chunk === "data") {
       dataOffset = start;
-      dataSize = Math.min(size, bytes.length - start);
+      const remaining = Math.max(0, bytes.length - start);
+      // iOS often leaves the data chunk size at 0 while the WAV is still open.
+      dataSize = size === 0 ? remaining : Math.min(size, remaining);
       break;
     }
     offset = start + size + (size % 2);
   }
   if (dataOffset < 0 || !(sampleRate > 0) || bits !== 16) return null;
+  const align = Math.max(1, blockAlign);
+  dataSize -= dataSize % align;
   const frameCount = Math.floor(dataSize / (2 * channels));
   const samples = new Float32Array(frameCount);
   for (let i = 0; i < frameCount; i++) {
