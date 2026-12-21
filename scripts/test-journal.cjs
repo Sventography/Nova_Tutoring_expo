@@ -90,13 +90,17 @@ const supabase = {
   }
 };
 const cache = new Map();
+let reviewOffset = 0;
+class Clock extends Date {
+  static now() { return Date.now() + reviewOffset; }
+}
 function load(filename) {
   if(cache.has(filename))return cache.get(filename);
   const m = {};
   const source=fs.readFileSync(filename,'utf8');
   const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
   assert.equal(compiled.diagnostics.length,0,filename);
-  new Function('exports','require',compiled.outputText)(m,name=>{
+  new Function('Date','exports','require',compiled.outputText)(Clock,m,name=>{
     if(name==='react-native-get-random-values') return {};
     if(name==='@react-native-async-storage/async-storage')return {default:storage};
     if(name==='../lib/supabase')return {supabase};
@@ -584,66 +588,106 @@ async function failFinalLocalWrite() {
 }
 
 (async()=>{
-  const found=async()=>model.recoveredNotes(await args.getArgDiscoveryState(),await args.getArchiveFlags());
-  assert.deepEqual(await found(),[]);
-  await args.markArchiveFlag('glowDescriptionRead');
-  assert.deepEqual((await found()).map(n=>n.id),['glow-description']);
-  assert.match((await found())[0].body,/Some halos endure/);
-  assert.equal(model.recoveredHeading(await found()),'Retained Notes');
-  await args.markArchiveFlag('pencilTraceRead');
-  await args.markArchiveFlag('introduced');
-  await args.markEntryNoteDiscovered();
-  assert.equal((await found()).at(-1).id,'garden');
-  await args.markTelescopeClueUnlocked();
-  assert.equal((await found()).at(-1).id,'garden','unlock is not discovery');
-  await args.markSeventeenthStarDiscovered();
-  assert.equal((await found()).at(-1).id,'chart');
-  await args.markNvDiscovered();
-  await args.markWhiteRabbitClueUnlocked();
-  await args.markWhiteRabbitDiscovered();
-  await args.markFocusPracticeUnlocked();
-  await args.markFocusPracticeNoteDiscovered();
-  await args.markLibraryNotebookUnlocked();
-  await args.markLibraryNotebookDiscovered();
-  await args.markLanternCopyDiscovered();
-  await args.markLanternFolderDiscovered();
-  await args.markArchiveFlag('copyUnlocked');
-  assert.equal((await found()).at(-1).id,'folder');
-  assert.ok(!(await found()).some(n=>n.id==='draft'));
-  await args.markArchiveFlag('copyRead');
-  assert.equal((await found()).at(-1).id,'source');
-  await args.markArchiveFlag('draftRestored');
-  assert.equal((await found()).at(-1).id,'draft');
-  assert.equal(model.recoveredHeading(await found()),'Retained Notes');
-  await args.markArgAct1Complete();
-  await args.markArchiveFlag('completed');
-  assert.equal((await found()).at(-1).id,'session');
-  assert.equal(model.recoveredHeading(await found()),'Nora’s Notes');
-  assert.equal(new Set((await found()).map(n=>n.id)).size,(await found()).length);
-  assert.deepEqual(await found(),await found(),'reopening does not duplicate recovered records');
+  const paper=load(path.join(root,'app/_lib/hiddenArchive.ts'));
+  const {PAGES}=load(path.join(root,'app/_lib/archiveArtifacts.ts'));
+  const conversation=load(path.join(root,'app/_lib/archiveConversation.ts'));
+  const found=async (scope=null)=>model.recoveredNotes(await args.getArgDiscoveryState(scope),await args.getArchiveFlags(scope));
+  const ids=async scope=>(await found(scope)).map(n=>n.id);
 
-  // Completing the story as a guest cannot expose clues in a new account.
-  assert.deepEqual(model.recoveredNotes(await args.getArgDiscoveryState('a'),await args.getArchiveFlags('a')),[]);
-  await args.markArchiveFlag('glowDescriptionRead','a');
-  await args.markEntryNoteDiscovered('a');
-  await args.markTelescopeClueUnlocked('a');
-  await args.markSeventeenthStarDiscovered('a');
-  const aClues=model.recoveredNotes(await args.getArgDiscoveryState('a'),await args.getArchiveFlags('a'));
-  assert.deepEqual(aClues.map(n=>n.id),['glow-description','garden','chart']);
-  assert.equal(model.recoveredHeading(aClues),'Retained Notes');
-  assert.deepEqual(model.recoveredNotes(await args.getArgDiscoveryState('b'),await args.getArchiveFlags('b')),[]);
+  // Previously earned discoveries survive the switch to individual pages.
+  const legacy='legacy';
+  await args.markArchiveFlag('glowDescriptionRead',legacy);
+  assert.deepEqual(await ids(legacy),['glow']);
+  assert.match((await found(legacy))[0].body,/Some halos endure/);
+  await args.markArchiveFlag('pencilTraceRead',legacy);
+  await args.markArchiveFlag('introduced',legacy);
+  await args.markEntryNoteDiscovered(legacy);
+  await args.markTelescopeClueUnlocked(legacy);
+  assert.deepEqual(await ids(legacy),['glow','pencil','garden'],'unlock is not discovery');
+  await args.markSeventeenthStarDiscovered(legacy);
+  assert.equal((await ids(legacy)).at(-1),'chart');
+  await args.markNvDiscovered(legacy);
+  await args.markWhiteRabbitClueUnlocked(legacy);
+  await args.markWhiteRabbitDiscovered(legacy);
+  await args.markFocusPracticeUnlocked(legacy);
+  await args.markFocusPracticeNoteDiscovered(legacy);
+  await args.markLibraryNotebookUnlocked(legacy);
+  await args.markLibraryNotebookDiscovered(legacy);
+  await args.markLanternCopyDiscovered(legacy);
+  await args.markLanternFolderDiscovered(legacy);
+  await args.markArchiveFlag('copyUnlocked',legacy);
+  assert.equal((await ids(legacy)).at(-1),'opening');
+  assert.ok(!(await ids(legacy)).includes('draft'));
+  await args.markArchiveFlag('copyRead',legacy);
+  assert.deepEqual((await ids(legacy)).slice(-2),['contact','relay']);
+  await args.markArchiveFlag('draftRestored',legacy);
+  assert.equal((await ids(legacy)).at(-1),'draft');
+  await args.markArgAct1Complete(legacy);
+  assert.ok(!(await ids(legacy)).includes('session'));
+  await args.markArchiveFlag('completed',legacy);
+  assert.equal((await ids(legacy)).at(-1),'session');
+
+  // The Journal reads the persisted papers directly. Study notes stay separate.
+  assert.deepEqual(await found(),[]);
+  assert.equal(await args.canImportGuestDiscoveries('b'),false);
+  assert.equal(await paper.findPage('tag',null),false);
+  const changes=[];
+  const unsubscribe=paper.onPaperChanged(scope=>changes.push(scope));
+  const write=storage.setItem;
+  storage.setItem=async()=>{ throw Error('Disk unavailable'); };
+  try {
+    await assert.rejects(paper.findPage('garden',null),/Disk unavailable/);
+    assert.deepEqual(await found(),[]);
+    assert.deepEqual(changes,[],'a failed write cannot announce a discovery');
+  } finally {
+    storage.setItem=write;
+  }
+  const open=async id=>{
+    // Move forward past each fictional review date, without changing the system clock.
+    reviewOffset += ({card:1, contact:2, log:4}[id] ?? 0) * 86400000;
+    assert.equal(await paper.findPage(id,null),true,id);
+    const copies=(await found()).filter(n=>n.id===id);
+    assert.deepEqual(copies,[{id,...PAGES[id]}],id+' is saved automatically and exactly once');
+  };
+  await open('garden');
+  await open('garden');
+  assert.equal(await paper.findPage('tag',null),false,'a single page cannot unlock the chart');
+  assert.deepEqual(changes,[null],'rereading and locked finds do not post duplicate discoveries');
+  unsubscribe();
+  for (const id of ['lantern','tag','chart','signature','rabbit','card','bookmark','recent','margin','notebook','glow','orb']) await open(id);
+  assert.equal(await paper.findPage('opening',null),false,'one light is still missing');
+  await open('star');
+  assert.equal((await conversation.resolveArchiveReply('She was here first',null))?.text,PAGES.opening.body);
+  assert.ok((await ids()).includes('opening'),'Ask replies are saved too');
+  await open('relay');
+  assert.equal(await paper.findPage('draft',null),false,'the frame is still missing');
+  await open('contact');
+  assert.equal((await conversation.resolveArchiveReply('Unerased first draft',null))?.text,PAGES.draft.body);
+  for (const id of ['return','log']) await open(id);
+  assert.equal(await paper.findPage('session',null),false,'the promise precedes the ending');
+  await open('promise');
+  await open('session');
+  const guestClues=await found();
+  assert.deepEqual(await found(),guestClues);
+  assert.equal(new Set(guestClues.map(n=>n.id)).size,guestClues.length);
+  assert.deepEqual((await store.loadJournalLocal(null)).notes,[]);
+  assert.deepEqual(await found('a'),[]);
+  assert.deepEqual(await found('b'),[]);
+
+  // A fresh account cannot use anyone else's pages to satisfy prerequisites.
+  assert.equal(await paper.findPage('chart','a'),false);
+  assert.equal(await conversation.resolveArchiveReply('Who signed the chart?','a'),null);
+  for (const id of ['garden','lantern','tag','chart']) assert.equal(await paper.findPage(id,'a'),true);
+  assert.equal((await conversation.resolveArchiveReply('Who signed the chart?','a'))?.text,PAGES.imprint.body);
+  assert.ok((await ids('a')).includes('imprint'));
+  assert.equal(await conversation.resolveArchiveReply('Who signed the chart?','b'),null);
   assert.equal(await args.markNvDiscovered('b'),false);
-  // Old unowned progress must never be inherited by a new account.
   values.set(args.ARG_ENTRY_NOTE_DISCOVERED_KEY,'1');
   assert.equal((await args.getArgDiscoveryState('b')).entryNoteDiscovered,false);
-  assert.equal(model.recoveredHeading(await found()),'Nora’s Notes');
-  const conversation=load(path.join(root,'app/_lib/archiveConversation.ts'));
-  assert.equal(await conversation.resolveArchiveReply('Read the telescope observation',false,false,'b'),null);
-  assert.match((await conversation.resolveArchiveReply('Who signed the chart?',false,false,'a'))?.text??'',/^N\.V\./);
-  assert.equal((await args.getArgDiscoveryState('b')).nvDiscovered,false);
+  assert.deepEqual(await found('b'),[],'unowned legacy data stays private');
   await args.clearArgOwner('a');
-  assert.deepEqual(model.recoveredNotes(await args.getArgDiscoveryState('a'),await args.getArchiveFlags('a')),[]);
-  assert.equal(model.recoveredHeading(await found()),'Nora’s Notes');
+  assert.deepEqual(await found('a'),[]);
+  assert.deepEqual(await found(),guestClues);
 
   // Explicit local import: no transfer to another account, no duplicate credit or note upload.
   assert.equal(await args.canImportGuestDiscoveries('b'),true);
@@ -651,14 +695,12 @@ async function failFinalLocalWrite() {
   assert.deepEqual(await rewards.completeArchive('https://example.invalid','fixture-token'),{status:'closed'});
   const callsBeforeImport=calls;
   assert.equal(await args.importGuestDiscoveries('b'),true);
-  const imported=model.recoveredNotes(await args.getArgDiscoveryState('b'),await args.getArchiveFlags('b'));
-  assert.deepEqual(imported.map(n=>n.id),(await found()).map(n=>n.id));
-  assert.equal(model.recoveredHeading(imported),'Nora’s Notes');
+  assert.deepEqual(await found('b'),guestClues);
   assert.equal(await args.importGuestDiscoveries('b'),false);
   assert.equal(await args.importGuestDiscoveries('a'),false);
   assert.equal(calls,callsBeforeImport,'import cannot call database reward RPC or upload notes');
-  assert.deepEqual(model.recoveredNotes(await args.getArgDiscoveryState('a'),await args.getArchiveFlags('a')),[]);
-  assert.equal(model.recoveredHeading(await found()),'Nora’s Notes','guest record remains intact');
+  assert.deepEqual(await found('a'),[]);
+  assert.deepEqual(await found(),guestClues,'guest record remains intact');
 
   const note={...model.makeJournalNote('Biology','<script>bad</script>','science'),id:'same-id'};
   const guest={...note,title:'Guest'};

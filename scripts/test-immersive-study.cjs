@@ -59,6 +59,7 @@ const fixture = async (t, file, segments = ["(tabs)"]) => {
     connectivity: { subscribeConnectivity: noOp },
     cards20: { getTwentyCardsById: () => cards },
     flashcards: { getTopics: () => topics, getCardsById: id => id === "math" ? cards : [], toQA: c => c },
+    PaperFold: { PaperFold: () => null, PageText: () => null, InlineTrace: () => null },
     quiz: { buildQuiz: () => cards.map(c => ({ question: c.front, answer: c.back, choices: ["One", "Two"] })) },
     topicTaxonomy: { classifyTopic: empty }, useQuizCoinEconomy: { useQuizCoinEconomy: empty },
     useVerifiedQuizSession: { useVerifiedQuizSession: empty },

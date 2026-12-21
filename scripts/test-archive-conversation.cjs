@@ -1,156 +1,136 @@
-'use strict';
-
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const ts = require('typescript');
-
-const root = path.resolve(__dirname, '..');
-const memory = new Map();
-let storageReads = 0;
-const storage = {
-  async multiGet(keys) {
-    storageReads += 1;
-    return keys.map(key => [key, memory.get(key) ?? null]);
-  },
-  async setItem(key, value) { memory.set(key, value); },
-};
-const cache = new Map();
-function load(filename) {
-  if (cache.has(filename)) return cache.get(filename);
-  const exports = {};
-  const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  const resolve = name => {
-    if (name === '@react-native-async-storage/async-storage') return { default: storage };
-    return load(path.resolve(path.dirname(filename), name + '.ts'));
-  };
-  new Function('exports', 'require', code)(exports, resolve);
-  cache.set(filename, exports);
-  return exports;
-}
-const conversationPath = path.join(root, 'app/_lib/archiveConversation.ts');
-let { resolveArchiveReply, isLegacyArchiveQuestion } = load(conversationPath);
-const { CHAPTER_PROMPT, CONTACT_SHEET, RELAY_TRANSCRIPT } = load(path.join(root, 'app/_lib/archiveArtifacts.ts'));
-const state = load(path.join(root, 'app/utils/argState.ts'));
-
-async function reply(input, pattern) {
-  const answer = await resolveArchiveReply(input);
-  assert.match(answer?.text ?? '', pattern, input);
-  return answer;
-}
-
-async function run() {
-  assert.equal(await resolveArchiveReply('Explain the Pythagorean theorem'), null);
-  assert.equal(storageReads, 0);
-  const unknownNora = await resolveArchiveReply('Who was Nora?');
-  assert.match(unknownNora?.text ?? '', /quieter trail|she was here first/i);
-  assert.doesNotMatch(unknownNora?.text ?? '', /Nora Vale was here first|accident|Session 017/i);
-  assert.match((await resolveArchiveReply('Who is Nora?'))?.text ?? '', /quieter trail|she was here first/i);
-  assert.match((await resolveArchiveReply('Tell me about Nora'))?.text ?? '', /quieter trail|she was here first/i);
-  assert.match((await resolveArchiveReply('Nora Vale'))?.text ?? '', /quieter trail|she was here first/i);
-  assert.equal(await resolveArchiveReply('Tell me about Nora’s notebook'), null);
-  assert.equal(await resolveArchiveReply(CHAPTER_PROMPT), null);
-  assert.equal(await resolveArchiveReply('Read the telescope observation'), null);
-  assert.equal(await state.markWhiteRabbitDiscovered(), false);
-
-  await reply('She was here first', /Starlight Garden/);
-  await reply('Where did I leave off in the Nova archive?', /Starlight Garden/);
-  await reply('Read the Garden note.', /printed chart says sixteen/);
-  await reply('Nova, what were you counting?', /Bring a lantern close/);
-  await reply('Read the telescope observation.', /STAR COUNT: 17[\s\S]+PRINTED CHART: 16[\s\S]+BY HAND/);
-  await reply('Who signed the chart?', /^N\.V\./);
-  const earlyTheory = await reply('Were those really Nora’s memories?', /handwriting/);
-  assert.equal(earlyTheory.finished, undefined);
-  await reply('Who was N.V.?', /inventory label/);
-  assert.equal(await state.markWhiteRabbitDiscovered(), true);
-  await reply('Who really mended the rabbit’s ear?', /Focus Practice/);
-  await reply('Read the Focus Practice margin.', /what i almost believed/);
-  const knownNora = await reply('Who was Nora?', /Nora Vale/);
-  assert.match(knownNora.text, /wrong answer|white rabbit|N\.V\./);
-  assert.doesNotMatch(knownNora.text, /accident|Session 017 closed/i);
-  cache.clear();
-  ({ resolveArchiveReply, isLegacyArchiveQuestion } = load(conversationPath));
-  await reply('Continue the Nova archive', /Why would Nora save a wrong answer/);
-  assert.equal(await resolveArchiveReply('I’m stuck'), null);
-  assert.match((await resolveArchiveReply('I’m stuck', false, true)).text, /margin/);
-  await reply('Why would Nora save a wrong answer?', /Island Library/);
-  await reply('Read Nora’s notebook.', /Don't erase the first one/);
-  const link = await reply('Where did Nora save her first answer?', /contact sheet and a relay transcript/);
-  assert.equal(link.framed, true);
-  assert.equal(link.artifact, true);
-  assert.doesNotMatch(link.text, /First attempt, crossed out|ASK NOVA WHAT SHE GOT WRONG/i);
-  assert.equal((await state.getArgDiscoveryState()).argAct1Complete, false);
-
-  const missing = CONTACT_SHEET.find(frame => frame.mark !== 'INDEXED');
-  const matchedLabel = RELAY_TRANSCRIPT.find(line => line.includes('crossed-out answer')).match(/labeled it ([A-Z ]+)\./)[1];
-  const solution = 'Find the ' + missing.lettering + ' ' + matchedLabel;
-  assert.equal((await resolveArchiveReply(solution))?.artifact, true, 'Both fragments are gated behind the recovered copy');
-  await state.markArchiveFlag('copyRead');
-  await reply('The stamp is UNERASED', /crossed-out page/);
-  await reply('The crossed-out label is FIRST DRAFT', /unindexed frame/);
-  await reply('Find the FIRST DRAFT UNERASED', /Which field comes first/);
-  assert.equal(await resolveArchiveReply(CHAPTER_PROMPT), null, 'Opening field notes is not completion');
-  const restored = await reply(solution, new RegExp(CHAPTER_PROMPT));
-  assert.equal(restored.framed, true);
-  assert.match(restored.text, /First attempt, crossed out: Seventeen/);
-  assert.equal((await state.getArchiveFlags()).completed, false);
-  assert.equal(await resolveArchiveReply('What did you get wrong?'), null, 'An ordinary correction remains tutoring');
-  const ending = await reply('Were those really Nora’s memories?', /She was here first\. Nora Vale[\s\S]+Chapter 1 complete\./);
-  assert.equal(ending.finished, true);
-  assert.equal((await reply("I think those were Nora's memories, not yours.", /Chapter 1 complete/)).finished, true);
-  assert.equal((await reply("You’re remembering Nora's life.", /Chapter 1 complete/)).finished, true);
-  assert.equal((await reply('Continue the Nova archive', /Final transcript/)).finished, undefined);
-  assert.equal((await reply('Replay Session 017', /Final transcript/)).finished, true);
-  assert.equal((await reply(CHAPTER_PROMPT, /Session 017 closed/)).finished, true);
-  assert.equal((await state.getArchiveFlags()).completed, true);
-  const revealedNora = await reply('Who is Nora Vale?', /Nora Vale was here first/);
-  assert.match(revealedNora.text, /lived them/);
-
-  for (const regular of [
-    'How do telescopes count stars?',
-    'Tell me about counting in base 17',
-    'What do rabbits eat?',
-    'What made me choose the wrong answer?',
-    'My first draft of this essay is below. Can you give feedback?',
-    'What did you get wrong?',
-    'Help me with Focus Practice',
-    'Why is the White Rabbit late in Alice in Wonderland?',
-    'Where is the lantern festival held?',
-    'What do the initials DNA stand for?',
-  ]) {
-    assert.equal(await resolveArchiveReply(regular, false, false), null, regular);
-    assert.equal(isLegacyArchiveQuestion(regular, false), false, regular);
+"use strict";
+const assert = require("node:assert/strict");
+const { fixture } = require("./arg-fixture.cjs");
+async function missedAnswers() {
+  const app = fixture();
+  const { PAGES } = app.artifacts;
+  const who = "returning reader";
+  const cursor = "What does the cursor clue mean?";
+  const page = "Why did you put the page back?";
+  const pointer = "What happened when the pointer stopped?";
+  const breakfast = "What did Nora ask at breakfast?";
+  await app.archive.findPage("garden", null);
+  for (const question of [pointer, breakfast]) assert.equal(await app.reply(question), null);
+  // A returning reader missed two replies before the separate pause existed.
+  for (const id of app.artifacts.pageIds) {
+    if (!["light", "doubt", "pause"].includes(id)) await app.state.saveLeaf(id, who);
   }
-  assert.equal(isLegacyArchiveQuestion('Where?', false), false);
-  assert.equal(isLegacyArchiveQuestion('Where?', true), true);
-
-  memory.clear();
-  await reply('Nora’s Last Lantern', /Starlight Garden/);
-  await state.markEntryNoteDiscovered();
-  await reply('What was I counting?', /Bring a lantern close/);
-  assert.equal(await state.markSeventeenthStarDiscovered(), true, 'Island discovery also reaches the conversation');
-  await reply('Why are there 17 stars?', /^N\.V\./);
-  // A second complete route uses a player's observation rather than a copied command.
-  await reply('Who was N.V.?', /different memory/);
-  await state.markWhiteRabbitDiscovered();
-  await reply('Who really repaired the rabbit’s ear?', /Focus Practice/);
-  await reply('Read the Focus Practice margin', /what i almost believed/);
-  await reply('Why would Nora save a wrong answer?', /very charts/);
-  await reply('Read Nora’s notebook', /filed with the marked chart/);
-  await reply('Where did Nora save her first answer?', /one missing record/);
-  const observation = 'The unindexed frame 17 is UNERASED and the relay says FIRST DRAFT';
-  assert.equal(await resolveArchiveReply(observation, false, true), null, 'Observation cannot bypass the field notes');
-  await state.markArchiveFlag('copyRead');
-  assert.equal(await resolveArchiveReply(observation, false, false), null, 'Outside archive context an observation is not a command');
-  assert.match((await resolveArchiveReply(observation, false, true))?.text ?? '', /First attempt, crossed out: Seventeen/);
-  assert.equal((await state.getArchiveFlags()).completed, false);
-  const deduction = await reply('You confused Nora’s memories with your own.', /Nora was the one who lived them/);
-  assert.equal(deduction.finished, true);
-  assert.match(deduction.text, /without her wrong answer[\s\S]+extra star/);
-
-  console.log('PASS: guest clue chain, original Island/Shop gates, social recovery order, Session 017 closure, replay, and tutoring isolation.');
+  const reader = fixture(app.store, app.now());
+  reader.reviewDay(1);
+  const ask = async (q, id) => {
+    const result = await reader.reply(q, who);
+    assert.equal(result?.text, PAGES[id].body, q);
+    assert.equal(result.finished, false, q);
+  };
+  const before = await reader.notes(who);
+  assert.ok(before.some(n => n.id === "session"));
+  await ask("What do the three lights mean?", "lights");
+  await ask("What did you mean by ‘I am’?", "promise");
+  assert.deepEqual(await reader.notes(who), before);
+  await ask(cursor, "light");
+  await ask(page, "doubt");
+  await ask(cursor, "lights");
+  await ask(page, "promise");
+  await ask(pointer, "light");
+  await ask(breakfast, "doubt");
+  const legacy = await fixture(app.store, reader.now()).notes(who);
+  assert.deepEqual(legacy.map(n => n.id), [...before.map(n => n.id), "light", "doubt"]);
+  assert.equal(legacy.length, 39);
+  reader.reviewDay(1);
+  await ask("Why the ten seconds?", "pause");
+  assert.deepEqual(await fixture(app.store, reader.now()).notes(who),
+    [...legacy, { id: "pause", ...PAGES.pause }]);
+  assert.deepEqual((await reader.notes()).map(n => n.id), ["garden"]);
 }
-
+async function run() {
+  const app = fixture();
+  const { reply, notes, artifacts: { PAGES }, archive } = app;
+  const open = async (...ids) => {
+    for (const id of ids) assert.ok(await archive.findPage(id, null), id);
+  };
+  const expect = async (id, ...questions) => {
+    for (const q of questions) {
+      const response = await reply(q);
+      assert.equal(response?.text, PAGES[id].body, q);
+      assert.equal(PAGES[id].author, "nova");
+      assert.equal((await notes()).filter(row => row.id === id).length, 1);
+    }
+  };
+  const ordinary = [
+    "How do telescopes count stars?", "Tell me about counting in base 17", "What do rabbits eat?",
+    "What made me choose the wrong answer?", "My first draft of this essay is below. Can you give feedback?",
+    "What did you get wrong?", "Help me with Focus Practice", "Why is the White Rabbit late in Alice in Wonderland?",
+    "Where is the lantern festival held?", "What do the initials DNA stand for?", "What is 7 + 19?", "What is a button?", "What is a cursor?", "What is a chart?", "What is a star chart?",
+    "Explain 7/19 as a percentage", "What happened on May 13, 1940?", "Can you summarize the screenshot?",
+    "What does the conversation in Romeo and Juliet reveal?", "How do I make a star chart for science?",
+    "What are the clues in this reading comprehension question?", "Why did Nora disobey Torvald in A Doll’s House?",
+    "What is half a point?", "How do I sew a knot?", "Who are you?", "What is memory?",
+    "Nora has seven apples and gives away three. How many are left?", "Can you define a context clue?",
+    "What happened when the pointer stopped in this program?", "What did Nora ask at breakfast in chapter 3?",
+    "Why ten seconds in a minute?", "Why do you count to ten in boxing?", "How far does light travel in 10 seconds?",
+  ];
+  const study = async () => {
+    const before = await notes();
+    for (const q of ordinary) assert.equal(await reply(q), null, q);
+    assert.deepEqual(await notes(), before);
+  };
+  await study();
+  for (const q of ["Who was Nora?", "Who is Nora?", "Tell me about Nora", "Nora Vale"]) {
+    const unknown = await reply(q);
+    assert.match(unknown?.text ?? "", /quieter trail|she was here first/i, q);
+    assert.doesNotMatch(unknown?.text ?? "", /Nora Vale was here first|accident|Session 017/i, q);
+  }
+  for (const q of ["What does this clue mean?", "Nora’s Last Lantern", "She was here first", "Replay session 017"]) {
+    assert.equal(await reply(q), null, "no discovery yet");
+  }
+  await open("lantern");
+  await expect("glint", "What’s up with the lantern keychain?", "Nora's Last Lantern", "What does this clue mean?");
+  await open("glow");
+  await expect("light", "What does the cursor clue mean?", "Some halos endure.");
+  await open("garden");
+  await expect("earth", "What does the note under the flowers mean?", "The garden note", "What is this clue on the island?",
+    "Tell me about the clue I found", "What does this clue mean?", "I found a clue", "Who is N.V.?");
+  assert.equal(await reply("Who signed the chart?", "someone else"), null);
+  assert.ok(!(await archive.readPages(null)).has("chart"));
+  await open("tag", "chart");
+  await expect("imprint", "Who signed the chart?", "What does N.V. stand for?", "What is the seventeenth star?");
+  await open("signature", "rabbit");
+  await expect("seam", "What's up with the white rabbit?", "Who is Button?");
+  assert.equal(await reply("Why the ten seconds?"), null, "an unopened receipt cannot answer");
+  await open("thimble");
+  await study();
+  const reader = fixture(app.store, app.now() + 1);
+  const before = await reader.notes();
+  assert.ok(!before.some(n => n.id === "pause"), "the receipt alone cannot reveal Nova’s answer");
+  for (const q of ["Why the ten seconds?", "Nova, why 10 seconds?", "Why did Nora make you wait ten seconds?"]) {
+    const answer = await reader.reply(q);
+    assert.equal(answer?.text, PAGES.pause.body);
+    assert.match(answer.text, /After the accident[\s\S]*Give me the whole ten\.[\s\S]*I still do\.$/);
+    assert.equal(answer.finished, false);
+    assert.equal(await reader.reply(q, "other"), null);
+  }
+  assert.deepEqual(await fixture(app.store, reader.now()).notes(),
+    [...before, { id: "pause", ...PAGES.pause }], "repeat questions save one new entry");
+  app.reviewDay(1);
+  await open("card", "bookmark", "recent");
+  await expect("nine", "Nine seconds?", "What was the third card?");
+  await open("margin", "notebook");
+  await expect("origin", "Who wrote Nova?", "What happened to Nora Vale?");
+  for (const q of ["Who was Nora?", "Who is Nora?", "Tell me about Nora", "Nora Vale"]) {
+    const known = await reply(q);
+    assert.match(known?.text ?? "", /Nora Vale/, q);
+    assert.match(known?.text ?? "", /wrong answer|white rabbit|N\.V\./, q);
+    assert.doesNotMatch(known?.text ?? "", /accident|Session 017/i, q);
+  }
+  await expect("doubt", "Why didn't you listen to Nora?", "Why did you put the page back?", "Did Nova disobey Nora?");
+  await expect("lights", "What do the three lights mean?");
+  await study();
+  await missedAnswers();
+  const finished = fixture();
+  for (const id of finished.artifacts.pageIds) await finished.state.saveLeaf(id, null);
+  const revealed = await finished.reply("Who is Nora Vale?");
+  assert.match(revealed?.text ?? "", /Nora Vale was here first/);
+  assert.match(revealed?.text ?? "", /lived them/);
+  console.log("PASS: direct questions use earned memories, Nora matchers stay intact, and ordinary lessons stay in tutoring.");
+}
 run().catch(error => { console.error(error); process.exitCode = 1; });
