@@ -8,7 +8,10 @@ const {outputText,diagnostics}=ts.transpileModule(source,{compilerOptions:{modul
 assert.equal(diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);
 const mod={exports:{}};
 new Function('module','exports',outputText)(mod,mod.exports);
-const {harmonyWave,waveBase64,TONE_SAMPLE_RATE,TONE_SECONDS}=mod.exports;
+const {harmonyWave,waveBase64,TONE_SAMPLE_RATE,TONE_SECONDS,cachedTeachingTones,TONE_ASSET_BYTES}=mod.exports;
+assert.equal(TONE_SAMPLE_RATE,44100);
+assert.ok(TONE_SECONDS>=1.6 && TONE_SECONDS<=2.4);
+assert.equal(TONE_ASSET_BYTES,0);
 const keys=Array.from({length:13},(_,i)=>[i]);
 for(const root of [0,2,5])for(const third of [3,4])keys.push([root,root+third,root+7]);
 const waves=new Set();
@@ -34,6 +37,7 @@ for(const notes of keys){
  const encoded=waveBase64(bytes);
  assert.deepEqual(Buffer.from(encoded,'base64'),Buffer.from(bytes));
  assert.equal(waveBase64(harmonyWave(notes)),encoded);
+ assert.equal(harmonyWave(notes),harmonyWave(notes));
  waves.add(encoded);
 }
 assert.equal(waves.size,19);
@@ -46,6 +50,44 @@ console.log('Harmony audio waveform checks passed');
 
 // Every open guitar string is tuned to concert pitch and synthesized distinctly.
 const {guitarWave,GUITAR_STRINGS,midiFrequency}=mod.exports;
+function pitchHz(bytes, sampleRate) {
+ const view=new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+ const start=44+Math.floor(sampleRate*0.12)*2;
+ const length=Math.floor(sampleRate*0.18);
+ const samples=[];
+ for(let i=0;i<length;i++) samples.push(view.getInt16(start+i*2,true));
+ let bestLag=0, best=-Infinity;
+ const minLag=Math.floor(sampleRate/900);
+ const maxLag=Math.floor(sampleRate/70);
+ for(let lag=minLag; lag<=maxLag; lag++){
+  let sum=0;
+  for(let i=0;i<samples.length-lag;i+=2) sum+=samples[i]*samples[i+lag];
+  if(sum>best){best=sum; bestLag=lag;}
+ }
+ return sampleRate/bestLag;
+}
+function harmonicRichness(bytes, freq) {
+ const view=new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+ const start=Math.floor(TONE_SAMPLE_RATE*0.04);
+ const n=Math.floor(TONE_SAMPLE_RATE*0.22);
+ let ss=0, sc=0, cc=0, sx=0, cx=0, xx=0;
+ for(let i=0;i<n;i++){
+  const x=view.getInt16(44+(start+i)*2,true);
+  const s=Math.sin(2*Math.PI*freq*i/TONE_SAMPLE_RATE);
+  const c=Math.cos(2*Math.PI*freq*i/TONE_SAMPLE_RATE);
+  ss+=s*s; cc+=c*c; sc+=s*c; sx+=s*x; cx+=c*x; xx+=x*x;
+ }
+ const det=ss*cc-sc*sc;
+ const a=(sx*cc-cx*sc)/det;
+ const b=(cx*ss-sx*sc)/det;
+ let err=0;
+ for(let i=0;i<n;i++){
+  const x=view.getInt16(44+(start+i)*2,true);
+  const fitted=a*Math.sin(2*Math.PI*freq*i/TONE_SAMPLE_RATE)+b*Math.cos(2*Math.PI*freq*i/TONE_SAMPLE_RATE);
+  err+=(x-fitted)*(x-fitted);
+ }
+ return err / Math.max(1, xx);
+}
 assert.deepEqual(GUITAR_STRINGS.map(({name,midi})=>[name,midi]),[
  ['E2',40],['A2',45],['D3',50],['G3',55],['B3',59],['E4',64],
 ]);
@@ -55,11 +97,9 @@ for(const [index,{midi}] of GUITAR_STRINGS.entries()){
  assert.ok(Math.abs(midiFrequency(midi)-expected)<0.01);
  const wave=guitarWave(midi);
  const pcm=new DataView(wave.buffer);
- let crossings=0;
- for(let i=44+TONE_SAMPLE_RATE*0.1*2;i<44+TONE_SAMPLE_RATE*0.6*2;i+=2){
-  if(pcm.getInt16(i-2,true)<=0 && pcm.getInt16(i,true)>0)crossings++;
- }
- assert.ok(Math.abs(crossings/0.5-expected)<2.1);
+ const heard=pitchHz(wave, TONE_SAMPLE_RATE);
+ assert.ok(Math.abs(heard-expected)/expected<0.02, 'open string '+midi+' heard '+heard);
+ assert.ok(harmonicRichness(wave, expected)>0.08, 'guitar tone should keep pick and body energy');
  assert.equal(pcm.getInt16(44,true),0);
  assert.equal(pcm.getInt16(wave.length-2,true),0);
  guitarWaves.add(waveBase64(wave));
@@ -97,15 +137,20 @@ for (const [name, tuning] of Object.entries(TUNINGS)) {
   }
 }
 function assertPitch(bytes, midi) {
-  const pcm = new DataView(bytes.buffer);
-  let count = 0;
-  for(let i=44+TONE_SAMPLE_RATE*0.1*2;i<44+TONE_SAMPLE_RATE*0.6*2;i+=2){
-    if(pcm.getInt16(i-2,true)<=0 && pcm.getInt16(i,true)>0)count++;
-  }
-  assert.ok(Math.abs(count * 2 - midiFrequency(midi)) < 2.1, 'MIDI ' + midi);
+  const heard = pitchHz(bytes, TONE_SAMPLE_RATE);
+  assert.ok(Math.abs(heard - midiFrequency(midi)) / midiFrequency(midi) < 0.02, 'MIDI ' + midi + ' heard ' + heard);
 }
 for (const midi of played) assertPitch(pluckWave(midi), midi);
-for (let key=0;key<13;key++) assertPitch(harmonyWave([key]), key + 60);
+for (let key=0;key<13;key++) {
+  const wave = harmonyWave([key]);
+  assertPitch(wave, key + 60);
+  assert.ok(harmonicRichness(wave, midiFrequency(key + 60))>0.06, 'piano tone should keep hammer and partial energy');
+}
+assert.ok(cachedTeachingTones()>=19);
+const firstPiano = harmonyWave([0]);
+assert.equal(harmonyWave([0]), firstPiano);
+const firstPluck = pluckWave(40);
+assert.equal(pluckWave(40), firstPluck);
 for (const invalid of [37, 77, 52.2, NaN]) assert.throws(() => pluckWave(invalid));
 for (const invalid of [[0,5,7], [1,5,8], [0,4]]) assert.throws(() => guitarVoicing("Standard", invalid));
 assert.deepEqual(strumAcross(undefined, 0), [0]);

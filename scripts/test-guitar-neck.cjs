@@ -132,7 +132,9 @@ assert.equal(neck.earReward(null, false, 0), 0);
 assert.equal(neck.GUITAR_EAR_XP, 5);
 
 assert.equal(tone.GUITAR_ASSET_BYTES, 0);
-assert.ok(tone.guitarBufferBytes() < 1_000_000);
+assert.equal(tone.GUITAR_SAMPLE_RATE, 44100);
+assert.ok(tone.GUITAR_TONE_SECONDS >= 1.6 && tone.GUITAR_TONE_SECONDS <= 2.4);
+assert.ok(tone.guitarBufferBytes() < 1_200_000);
 assert.match(tone.GUITAR_TONE_SOURCE, /Karplus/);
 assert.match(tone.GUITAR_TONE_SOURCE, /1983/);
 const waves = new Set();
@@ -149,11 +151,13 @@ for (let index = 0; index < 6; index += 1) {
   const expected = tone.midiHz(tone.OPEN_STRING_MIDI[index]);
   assert.ok(Math.abs(hz - expected) / expected < 0.012, index + " heard " + hz.toFixed(2) + " expected " + expected.toFixed(2));
   const early = rms(wav, 0.01, 0.05);
-  const late = rms(wav, 0.55, 0.68);
+  const late = rms(wav, 1.45, 1.7);
   assert.ok(early > late * 1.4, index + " early " + early + " late " + late);
   waves.add(Buffer.from(wav).toString("base64"));
+  assert.equal(tone.synthesizeString(index), wav);
 }
 assert.equal(waves.size, 6);
+assert.equal(tone.cachedGuitarStrings(), 6);
 assert.throws(() => tone.synthesizeString(6));
 assert.throws(() => tone.midiHz(12.5));
 
@@ -200,7 +204,7 @@ function pitchHz(wav, sampleRate) {
 
 function rms(wav, fromSec, toSec) {
   const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
-  const sampleRate = 22050;
+  const sampleRate = tone.GUITAR_SAMPLE_RATE;
   const from = 44 + Math.floor(sampleRate * fromSec) * 2;
   const to = 44 + Math.floor(sampleRate * toSec) * 2;
   let sum = 0;

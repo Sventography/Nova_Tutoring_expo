@@ -6,10 +6,11 @@
 // original implementation: it bundles no recorded samples and adds no audio assets.
 //
 // Open strings are rendered once when the guitar screen opens, then fretted
-// notes are the same buffer played back faster. Nothing here is kept after exit.
+// notes are the same buffer played back faster. Repeated renders reuse the
+// cached WAV so a tap never resynthesizes.
 
-export const GUITAR_SAMPLE_RATE = 22050;
-export const GUITAR_TONE_SECONDS = 0.72;
+export const GUITAR_SAMPLE_RATE = 44100;
+export const GUITAR_TONE_SECONDS = 2.0;
 export const GUITAR_ASSET_BYTES = 0;
 export const OPEN_STRING_MIDI = [40, 45, 50, 55, 59, 64] as const;
 
@@ -17,8 +18,9 @@ export const GUITAR_TONE_SOURCE =
   "Original Karplus-Strong plucked-string synthesis (Karplus & Strong, Computer Music Journal, 1983; U.S. patent 4,649,783, expired 2004). No recorded samples.";
 
 const SEEDS = [101, 211, 307, 401, 503, 601];
-const BRIGHTNESS = [0.22, 0.34, 0.46, 0.58, 0.72, 0.86];
-const LOSS = [0.9925, 0.9935, 0.9945, 0.9955, 0.9964, 0.9972];
+const BRIGHTNESS = [0.28, 0.38, 0.48, 0.58, 0.70, 0.82];
+const LOSS = [0.9976, 0.9979, 0.9982, 0.9984, 0.9986, 0.9988];
+const stringCache: Array<Uint8Array | undefined> = [undefined, undefined, undefined, undefined, undefined, undefined];
 
 export function midiHz(midi: number): number {
   if (!Number.isInteger(midi) || midi < 0 || midi > 127) throw new Error("Invalid MIDI note");
@@ -28,6 +30,10 @@ export function midiHz(midi: number): number {
 export function guitarBufferBytes(): number {
   const samples = Math.floor(GUITAR_SAMPLE_RATE * GUITAR_TONE_SECONDS);
   return OPEN_STRING_MIDI.length * (44 + samples * 2);
+}
+
+export function cachedGuitarStrings(): number {
+  return stringCache.filter(Boolean).length;
 }
 
 function mulberry32(seed: number): () => number {
@@ -60,6 +66,8 @@ function renderPluck(frequency: number, seed: number, brightness: number, loss: 
   const samples = Math.floor(GUITAR_SAMPLE_RATE * GUITAR_TONE_SECONDS);
   const out = new Float32Array(samples);
   let write = 0;
+  let allpass = 0;
+  const stiffness = 0.22;
   for (let i = 0; i < samples; i += 1) {
     let read = write - period;
     read %= length;
@@ -68,24 +76,47 @@ function renderPluck(frequency: number, seed: number, brightness: number, loss: 
     const fraction = read - index;
     const nextIndex = index + 1 === length ? 0 : index + 1;
     const delayed = delay[index] * (1 - fraction) + delay[nextIndex] * fraction;
-    const sample = delayed * loss;
+    const dispersed = stiffness * delayed + allpass - stiffness * allpass;
+    allpass = delayed;
+    const sample = dispersed * loss;
     delay[write] = sample;
     out[i] = sample;
     write += 1;
     if (write === length) write = 0;
   }
 
-  const cutoff = 1400 + brightness * 5200;
-  const alpha = 1 - Math.exp((-2 * Math.PI * cutoff) / GUITAR_SAMPLE_RATE);
+  const body = [
+    { w: (2 * Math.PI * 98) / GUITAR_SAMPLE_RATE, r: 0.989, g: 0.075 },
+    { w: (2 * Math.PI * 196) / GUITAR_SAMPLE_RATE, r: 0.985, g: 0.05 },
+    { w: (2 * Math.PI * 312) / GUITAR_SAMPLE_RATE, r: 0.981, g: 0.032 },
+  ];
+  const y1 = [0, 0, 0];
+  const y2 = [0, 0, 0];
   let low = 0;
   for (let i = 0; i < samples; i += 1) {
-    low += alpha * (out[i] - low);
-    out[i] = low * 0.72 + out[i] * 0.28;
+    const t = i / GUITAR_SAMPLE_RATE;
+    let reson = 0;
+    for (let b = 0; b < body.length; b += 1) {
+      const next = out[i] + 2 * body[b].r * Math.cos(body[b].w) * y1[b] - body[b].r * body[b].r * y2[b];
+      y2[b] = y1[b];
+      y1[b] = next;
+      reson += body[b].g * (1 - body[b].r) * next;
+    }
+    const mixed = out[i] + reson;
+    const cutoff = 1100 + brightness * 4600 * Math.exp(-1.35 * t);
+    const alpha = 1 - Math.exp((-2 * Math.PI * cutoff) / GUITAR_SAMPLE_RATE);
+    low += alpha * (mixed - low);
+    out[i] = (low * 0.76 + mixed * 0.24) * Math.exp(-0.28 * t);
   }
 
-  const attack = Math.floor(GUITAR_SAMPLE_RATE * 0.002);
+  const click = Math.floor(GUITAR_SAMPLE_RATE * 0.005);
+  for (let i = 0; i < click; i += 1) {
+    out[i] += (random() * 2 - 1) * (1 - i / click) * 0.16;
+  }
+
+  const attack = Math.floor(GUITAR_SAMPLE_RATE * 0.0015);
   for (let i = 0; i < attack; i += 1) out[i] *= i / attack;
-  const release = Math.floor(GUITAR_SAMPLE_RATE * 0.045);
+  const release = Math.floor(GUITAR_SAMPLE_RATE * 0.18);
   for (let i = 0; i < release; i += 1) out[samples - 1 - i] *= i / release;
   out[0] = 0;
   out[samples - 1] = 0;
@@ -104,6 +135,8 @@ export function synthesizeString(index: number): Uint8Array {
   if (!Number.isInteger(index) || index < 0 || index >= OPEN_STRING_MIDI.length) {
     throw new Error("Invalid open string");
   }
+  const cached = stringCache[index];
+  if (cached) return cached;
   const pcm = renderPluck(midiHz(OPEN_STRING_MIDI[index]), SEEDS[index], BRIGHTNESS[index], LOSS[index]);
   const bytes = new Uint8Array(44 + pcm.length * 2);
   const view = new DataView(bytes.buffer);
@@ -127,6 +160,7 @@ export function synthesizeString(index: number): Uint8Array {
     const sample = Math.max(-1, Math.min(1, pcm[i]));
     view.setInt16(44 + i * 2, (sample * 32767) | 0, true);
   }
+  stringCache[index] = bytes;
   return bytes;
 }
 

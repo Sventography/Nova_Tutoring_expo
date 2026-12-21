@@ -30,6 +30,7 @@ const gallery = read("components/merch/productGallery.ts");
 const basic = ({ children }) => React.createElement("div", {}, children);
 const rn = {
   Text: basic, View: basic, Pressable: basic, Platform: { OS: "ios" },
+  Animated: { Value: class { setValue() {} }, View: basic },
   PanResponder: { create: () => ({ panHandlers: {} }) },
   StyleSheet: { create: s => s }, useWindowDimensions: () => ({ height: 812 }),
   Image: ({ source, resizeMode }) => React.createElement("span", {}, String(source) + " " + resizeMode),

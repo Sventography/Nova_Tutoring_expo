@@ -200,6 +200,19 @@ for (const key of [...ownerKeys, ...peerKeys]) disk.set(key, 'fixture');
 disk.set(ownerKeys[0], JSON.stringify(record));
 
 (async () => {
+  const salt = bytes('parent-corner-salt');
+  const syncHash = hex(crypto.pbkdf2Sha256('2468', salt, 1000, 32));
+  assert.equal(hex(await crypto.pbkdf2Sha256Async('2468', salt, 1000, 32)), syncHash);
+  assert.equal(hex(await crypto.pbkdf2Sha256JsAsync('2468', salt, 1000, 32)), syncHash);
+  assert.equal(syncHash, pbkdf2Sync('2468', 'parent-corner-salt', 1000, 32, 'sha256').toString('hex'));
+  const asyncRecord = await pin.createPinRecordAsync(owner, '2468', '2468', now, 1000);
+  assert.equal(await pin.hashPinAsync('2468', asyncRecord.pinSalt, asyncRecord.pinIterations), asyncRecord.pinHash);
+  assert.equal(pin.hashPin('2468', asyncRecord.pinSalt, asyncRecord.pinIterations), asyncRecord.pinHash);
+  assert.equal(await pin.verifyPinAsync(asyncRecord, '2468'), true);
+  assert.equal(await pin.verifyPinAsync(asyncRecord, '1357'), false);
+  assert.equal(await pin.verifyPinAsync(record, '1234'), true);
+  assert.equal(pin.pinMatches(asyncRecord, '2468'), true);
+
   await cleanDeletedAccount(owner);
   for (const key of ownerKeys) assert.equal(disk.has(key), false, key);
   for (const key of peerKeys) assert.equal(disk.get(key), 'fixture', key);

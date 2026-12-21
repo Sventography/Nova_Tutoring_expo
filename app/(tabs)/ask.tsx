@@ -31,6 +31,7 @@ import { commitJournalNote } from "../_lib/journalStorage";
 import { recordPractice } from "../../features/parentCorner/activityStore";
 import { showToast } from "../utils/toast";
 import { assistantMessageFromAsk } from "../_lib/askSafetyReply";
+import { isHardBlocked } from "../_lib/childSafetyText";
 
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -2218,8 +2219,11 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         }
         stopSpeaking();
         setSpeaking(false);
+        // Ask safety filters run before any archive or clue matcher. A blocked
+        // question skips the local story path and continues to the tutoring API.
+        const blockedBySafety = isHardBlocked(trimmed);
         // Explicit, free archive replies never enter the tutoring API or earn repeatable XP.
-        if (/^archive\s*:/i.test(trimmed)) {
+        if (!blockedBySafety && /^archive\s*:/i.test(trimmed)) {
           const evidence = trimmed.replace(/^archive\s*:/i, "").trim();
           if (!accountId || !accountToken || !archiveChallenge.current || !evidence) {
             setMessages(m => [...m, { ...userMsg, novaIntrusion: true }, {
@@ -2243,19 +2247,21 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         // record before calling the metered tutoring backend.
         let localReply: string | null = null;
         let archive: ArchiveReply | null = null;
-        try {
-          const followingArchive = lastMessage?.role === "assistant" && lastMessage.novaIntrusion === true;
-          archive = await resolveArchiveReply(trimmed, inArchiveEnding, followingArchive, archiveOwner);
-          if (!archive && isLegacyArchiveQuestion(trimmed, followingArchive)) {
-            localReply = await resolveLocalArgReply(trimmed, visibleMessages, archiveOwner);
+        if (!blockedBySafety) {
+          try {
+            const followingArchive = lastMessage?.role === "assistant" && lastMessage.novaIntrusion === true;
+            archive = await resolveArchiveReply(trimmed, inArchiveEnding, followingArchive, archiveOwner);
+            if (!archive && isLegacyArchiveQuestion(trimmed, followingArchive)) {
+              localReply = await resolveLocalArgReply(trimmed, visibleMessages, archiveOwner);
+            }
+            if (localReply) {
+              archive = localReply === ARG_ACT1_FINALE_REPLY
+                ? await openLanternFieldNotes(archiveOwner)
+                : { text: localReply };
+            }
+          } catch (storyError) {
+            console.warn("[Archive] story lookup failed", storyError);
           }
-          if (localReply) {
-            archive = localReply === ARG_ACT1_FINALE_REPLY
-              ? await openLanternFieldNotes(archiveOwner)
-              : { text: localReply };
-          }
-        } catch (storyError) {
-          console.warn("[Archive] story lookup failed", storyError);
         }
 
         if (archive) {

@@ -29,15 +29,15 @@ assert.equal(isComingLaterPlushie({ id: "pillow_character", category: "tangibles
 assert.equal(isComingLaterPlushie({ id: "hoodie_nova", category: "clothing" }), false);
 assert.equal(isComingLaterPlushie(null), false);
 
-const clothingAt = shop.indexOf('title="Clothing"');
-const coinsAt = shop.indexOf('title="Coin Packs"');
-const plushAt = shop.indexOf('title="Plushies"');
+const clothingAt = shop.indexOf('title: "Clothing"');
+const coinsAt = shop.indexOf('title: "Coin Packs"');
+const plushAt = shop.indexOf('title: "Plushies"');
 assert.ok(clothingAt >= 0 && coinsAt > clothingAt, "other shop sections keep their order");
 assert.ok(plushAt > coinsAt, "plushies render after every other shop section");
-assert.equal(shop.indexOf('title="Plushies"'), shop.lastIndexOf('title="Plushies"'));
+assert.equal(shop.indexOf('title: "Plushies"'), shop.lastIndexOf('title: "Plushies"'));
 assert.equal(shop.includes("scrollToEnd"), false, "coin jumps must not land on the trailing plushie section");
-assert.match(shop, /coinPacksSectionY\.current = e\.nativeEvent\.layout\.y/);
-assert.match(shop, /scrollTo\(\{\s*y: Math\.max\(0, coinPacksSectionY\.current - 12\),\s*animated: true,\s*\}\)/);
+assert.match(shop, /scrollToSection\("coin_pack"\)/);
+assert.match(shop, /key: "coin_pack", title: "Coin Packs"/);
 assert.match(shop, /COMING_SOON_PLUSHIE_LABEL/);
 assert.equal(shop.includes("accessibilityState={comingLater"), false);
 assert.equal(shop.includes("accessible={disabled"), false);

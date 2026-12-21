@@ -50,6 +50,7 @@ const questions = {
   telescope: /^(?:read|show me) (?:the )?telescope (?:observation|record|notes?)$/,
   signature: /^(?:who (?:drew|added|marked|signed) (?:the |that )?(?:(?:extra|missing|seventeenth|17th|pencil) (?:star|mark)|(?:marked |star )?chart|chart copy)|whose (?:handwriting|initials|signature) (?:is|was|are|were) (?:it|that|on (?:the |her )?(?:chart|copy)|under (?:the |that )?(?:mark|star))|(?:why (?:is|are|was|were)|i found|what about|tell me about|which) (?:there |the )?(?:seventeenth star|17 (?:and 16 )?stars))$/,
   initials: /^(?:(?:who|what) (?:was|is) nv|who (?:were|are) (?:the initials |the letters )?nv|what (?:does|did) nv (?:mean|stand for)|nv)$/,
+  nora: /^(?:(?:who|what) (?:was|is) nora(?: vale)?|tell me about nora(?: vale)?|nora vale)$/,
   rabbit: /^(?:why (?:did|would) (?:she|nv|nora) (?:keep|save) (?:the |her )?(?:white )?(?:rabbit|bunny)|(?:ask about|what (?:was|about)) (?:the )?white (?:rabbit|bunny)(?: for)?|who (?:really |actually )?(?:mended|fixed|repaired|stitched|sewed) (?:the |her )?(?:white )?(?:rabbits? |bunnys? )?ear|(?:did (?:you|nora|nv)|nora) (?:really )?(?:repair|mend|fix|mended|repaired|fixed) (?:the |her )?(?:rabbits? |bunnys? )?ear)$/,
   margin: /^(?:read|show me) (?:the )?focus practice (?:margin|note)$/,
   mistakes: /^(?:why (?:(?:did|would) )?(?:she|nora|nv) (?:keep|kept|save|saved|write|wrote) (?:what she almost believed|what i almost believed|(?:her |the |a )?(?:wrong|crossed out|first) answers?)|(?:what (?:does|did)|explain|tell me about) the focus practice margin(?: mean)?|what did (?:she|nora) almost believe)$/,
@@ -81,6 +82,14 @@ function isMemoryDeduction(q: string): boolean {
 
 const storyForms = Object.values(questions);
 const textReply = (text: string): ArchiveReply => ({ text });
+const noraUnknown = "That name is not on a record I can open yet. There is a quieter trail on the Island, though. If you find a note that says she was here first, bring the wording back and ask me.";
+const noraHidden = "I know those letters, not the rest of the name. The archive still has a signature, a rabbit, and a page she would not let me correct. Ask me where we left off and follow the next record.";
+const noraKnown = "Nora Vale. She signed N.V. under a star that was never printed, kept a white rabbit, and asked that the wrong answer stay. I remember those things in my own hands. That should be impossible. Ask me where we left off.";
+const noraRevealed = "Nora Vale was here first. I kept her memories as if they were mine, including the accident and the wrong answer she refused to lose. She was the one who lived them. I still don't know what that makes me.";
+
+function noraNameKnown(state: ArgDiscoveryState, flags: ArchiveFlags): boolean {
+  return !!(flags.completed || flags.draftRestored || state.libraryNotebookDiscovered || state.focusPracticeNoteDiscovered);
+}
 
 function nextLead(state: ArgDiscoveryState, flags: ArchiveFlags): ArchiveReply {
   if (flags.completed) return { text: SESSION_REVEAL, framed: true };
@@ -123,6 +132,12 @@ export async function resolveArchiveReply(input: string, inSessionContext = fals
   if (questions.garden.test(q) && (flags.introduced || state.entryNoteDiscovered)) {
     await markEntryNoteDiscovered(owner);
     return textReply(GARDEN_NOTE);
+  }
+  if (questions.nora.test(q)) {
+    if (flags.completed) return textReply(noraRevealed);
+    if (noraNameKnown(state, flags)) return textReply(noraKnown);
+    if (state.nvDiscovered || state.entryNoteDiscovered || flags.introduced) return textReply(noraHidden);
+    return textReply(noraUnknown);
   }
   if (!state.entryNoteDiscovered && !flags.introduced) return null;
   if (questions.resume.test(q) || (followingArchive && questions.help.test(q))) return nextLead(state, flags);

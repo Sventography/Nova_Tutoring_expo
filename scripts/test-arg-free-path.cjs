@@ -58,6 +58,7 @@ async function submit(input, transcriptLoaded = true) {
     voiceStarting: ref(false), sendLock: ref(false), heldVoiceRef: ref(null), recordingRef: ref(null),
     inArchiveEnding: false, lastMessage: null, archiveOwner: "fixture", visibleMessages: [],
     ARG_ACT1_FINALE_REPLY: "finale", resolveArchiveReply: async () => null,
+    isHardBlocked: () => false,
     isLegacyArchiveQuestion: text => text === clue,
     resolveLocalArgReply: async () => "A clue in the Shop.",
     deleteRecordingFile: noop, setVoiceRetryReady: noop, setUnansweredVoice: noop, setLoading: noop,
