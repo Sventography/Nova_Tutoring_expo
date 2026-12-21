@@ -83,6 +83,7 @@ const STUDY_TOOLS = [
   ["Brainteasers", "/brainteasers"],
   ["My Journal", "/journal"],
   ["Night Studio", "/night-studio"],
+  ["Learn to Sing", "/singing-coach"],
   ["My Island", "/island"],
 ] as const;
 
@@ -453,6 +454,17 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                 onPress={() => openDiscovery(current)}
               />
             </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Learn to Sing. Match notes with your voice and get pitch coaching."
+              onPress={() => router.push("/singing-coach" as never)}
+              style={[s.card, { backgroundColor: tokens.card, borderColor: tokens.border }]}
+            >
+              <Text style={[s.eyebrow, { color: tokens.accent }]}>MUSIC</Text>
+              <Text accessibilityRole="header" style={[s.heading, ink]}>Learn to Sing</Text>
+              <Text style={[s.body, muted]}>Sing into the microphone, match the target note, and get warm pitch coaching.</Text>
+            </Pressable>
 
             <View style={s.block}>
               <Text accessibilityRole="header" style={[s.heading, ink]}>Learn by doing</Text>

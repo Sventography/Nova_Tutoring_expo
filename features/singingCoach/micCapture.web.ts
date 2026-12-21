@@ -1,0 +1,91 @@
+import { detectPitch, type PitchReading } from "./pitchDetector";
+
+export type MicAccessState = "granted" | "denied" | "unavailable";
+
+export type LivePitchHandler = (reading: PitchReading, timeMs: number) => void;
+
+export type MicSession = {
+  stop: () => Promise<void>;
+};
+
+type BrowserMedia = {
+  mediaDevices?: {
+    getUserMedia?: (constraints: { audio: boolean }) => Promise<MediaStreamLike>;
+  };
+};
+
+type MediaStreamLike = {
+  getTracks: () => Array<{ stop: () => void }>;
+};
+
+type AudioContextLike = {
+  sampleRate: number;
+  state?: string;
+  resume?: () => Promise<void>;
+  createMediaStreamSource: (stream: MediaStreamLike) => { connect: (node: AnalyserLike) => void };
+  createAnalyser: () => AnalyserLike;
+  close: () => Promise<void>;
+};
+
+type AnalyserLike = {
+  fftSize: number;
+  getFloatTimeDomainData: (buffer: Float32Array) => void;
+};
+
+export async function requestSingingMicAccess(): Promise<MicAccessState> {
+  const media = (globalThis as typeof globalThis & { navigator?: BrowserMedia }).navigator?.mediaDevices;
+  if (!media?.getUserMedia) return "unavailable";
+  try {
+    const stream = await media.getUserMedia({ audio: true });
+    stream.getTracks().forEach((track) => track.stop());
+    return "granted";
+  } catch (error) {
+    const name = error && typeof error === "object" && "name" in error ? String((error as { name?: string }).name) : "";
+    if (name === "NotAllowedError" || name === "PermissionDeniedError") return "denied";
+    return "unavailable";
+  }
+}
+
+export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSession> {
+  const media = (globalThis as typeof globalThis & { navigator?: BrowserMedia }).navigator?.mediaDevices;
+  const AudioContextCtor = (globalThis as typeof globalThis & {
+    AudioContext?: new () => AudioContextLike;
+    webkitAudioContext?: new () => AudioContextLike;
+  }).AudioContext ?? (globalThis as typeof globalThis & { webkitAudioContext?: new () => AudioContextLike }).webkitAudioContext;
+  if (!media?.getUserMedia || !AudioContextCtor) {
+    throw new Error("Microphone is unavailable.");
+  }
+
+  let stream: MediaStreamLike;
+  try {
+    stream = await media.getUserMedia({ audio: true });
+  } catch (error) {
+    const name = error && typeof error === "object" && "name" in error ? String((error as { name?: string }).name) : "";
+    throw new Error(name === "NotAllowedError" || name === "PermissionDeniedError"
+      ? "Microphone permission was declined."
+      : "Microphone is unavailable.");
+  }
+
+  const context = new AudioContextCtor();
+  if (context.state === "suspended") await context.resume?.();
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 2048;
+  context.createMediaStreamSource(stream).connect(analyser);
+  const frame = new Float32Array(analyser.fftSize);
+  const startedAt = Date.now();
+  let closed = false;
+  const timer = setInterval(() => {
+    if (closed) return;
+    analyser.getFloatTimeDomainData(frame);
+    onPitch(detectPitch(frame, context.sampleRate), Date.now() - startedAt);
+  }, 50);
+
+  return {
+    async stop() {
+      closed = true;
+      clearInterval(timer);
+      stream.getTracks().forEach((track) => track.stop());
+      await context.close().catch(() => {});
+    },
+  };
+}
