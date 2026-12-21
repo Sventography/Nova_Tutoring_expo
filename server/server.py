@@ -78,6 +78,7 @@ from merch_checkout import (
   register_merch_checkout_routes,
 )
 from b2b_quote_routes import register_b2b_quote_routes
+from night_studio_billing import register_night_studio_routes
 
 # -------------------------------------------------
 # Optional deps (Stripe, dotenv, OpenAI)
@@ -147,6 +148,15 @@ MERCH_CHECKOUT_ENABLED = (
   .lower()
   in ("1", "true", "yes", "on")
 )
+NIGHT_STUDIO_STRIPE_WEBHOOK_SECRET = (
+  os.getenv("NIGHT_STUDIO_STRIPE_WEBHOOK_SECRET")
+  or os.getenv("STRIPE_WEBHOOK_SECRET")
+  or ""
+).strip()
+NIGHT_STUDIO_WEB_ORIGIN = (
+  os.getenv("NIGHT_STUDIO_WEB_ORIGIN")
+  or "https://nova-tutoring-expo-3.vercel.app"
+).strip()
 
 # Supabase
 _raw_supabase_url = (
@@ -566,6 +576,19 @@ register_b2b_quote_routes(
   app,
   supabase_url=SUPABASE_URL,
   service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+)
+
+register_night_studio_routes(
+  app,
+  supabase_url=SUPABASE_URL,
+  service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+  stripe_module=stripe,
+  stripe_secret_key=STRIPE_SECRET_KEY,
+  webhook_secret=NIGHT_STUDIO_STRIPE_WEBHOOK_SECRET,
+  extract_bearer_token=_extract_bearer_token,
+  verify_access_token=_verify_supabase_access_token,
+  public_origin=NIGHT_STUDIO_WEB_ORIGIN,
+  demo_hash_secret=GUEST_AI_HASH_SECRET or SUPABASE_SERVICE_ROLE_KEY,
 )
 
 
