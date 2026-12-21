@@ -31,6 +31,7 @@ import {
 } from "./_lib/nightCatalog";
 
 import { readStudio, studioKey, updateStudio, type StudioProgress } from "../features/nightStudio/progress";
+import { NightStudioB2BBanner } from "../features/nightStudio/NightStudioB2BBanner";
 import { celebrateExtra } from "../features/learning/coinCelebration";
 import { readRewardBalance } from "../features/learning/readRewardBalance";
 import { verifiedWalletRequest } from "../features/commerce/verifiedWalletRequest";
@@ -282,6 +283,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
           </Pressable>
           {save && picking && <Picker chosen={save.tonight} done={save.done} onSave={ids => void chooseTonight(ids)} />}
           {owner && save && save.done.map(reward)}
+          <NightStudioB2BBanner />
         </ScrollView>
       )}
       {save && opened.map(id => {
