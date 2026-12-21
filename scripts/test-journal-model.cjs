@@ -141,6 +141,9 @@ assert.equal(copy.title.length,160);
 assert.equal(copy.subject.length,80);
 assert.equal(m.buildJournalCopy('discovery','film-cut','Title','Body').id,copy.id);
 assert.equal(m.buildJournalCopy('discovery','y','   ','body').title,'Untitled note');
+const studioNote = { ...m.makeJournalNote('Portrait lighting', 'A saved Night Studio lesson stays readable.', 'Night Studio'), id: 'night-studio-photo-1' };
+assert.deepEqual(m.matchingNotes([studioNote], '').map(n => n.id), ['night-studio-photo-1']);
+assert.equal(m.noteText(studioNote).includes('saved Night Studio lesson'), true);
 console.log('PASS: clue prerequisites, matching paper and Journal ink, unique records, account keys, search, pinning, HTML escaping.');
 
 const formatted = m.noteHtml({title:'Study plan',body:'## Read <chapter>\n☑ First item\n☐ Second item'});

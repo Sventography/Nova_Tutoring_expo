@@ -1743,11 +1743,14 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         );
         await presentMeteredAsk(apiRes, trimmed, userMsg.id, askedAt);
       } catch (e: any) {
+        if (currentAccount.current !== accountId) return;
         setErrorCode(null);
-        setError(e?.message || "Something went wrong.");
+        const raw = typeof e?.message === "string" ? e.message.trim() : "";
+        const technical = !raw || /failed to fetch|network request failed|abort|timeout|econn|unexpected token|json/i.test(raw);
+        setError(technical ? "Nova could not answer that just now. Your question is still here. Try again." : raw);
       } finally {
         sendLock.current = false;
-        setLoading(false);
+        if (currentAccount.current === accountId) setLoading(false);
       }
     },
     [

@@ -311,7 +311,7 @@ function StepButton({
         opacity: disabled ? 0.5 : 1,
       }]}
     >
-      <Text style={{ color: primary ? "#071018" : tokens.text, fontWeight: "700", textAlign: "center", fontSize: 16 }}>{title}</Text>
+      <Text style={{ color: primary ? (tokens.isDark || tokens.id === "theme:default" ? "#071018" : "#FFFFFF") : tokens.text, fontWeight: "700", textAlign: "center", fontSize: 16 }}>{title}</Text>
     </Pressable>
   );
 }

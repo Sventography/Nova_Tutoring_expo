@@ -71,7 +71,7 @@ assert.match(collector, /accessibilityLabel="Back"/);
 assert.match(collector, /‹ Back/);
 
 const quiz = source("app/(tabs)/quiz/[topic].tsx");
-assert.match(quiz, /useSegments\(\)\.includes\("\(tabs\)"\)/);
+assert.match(quiz, /useSegments\(\) as readonly string\[\]\)\.includes\("\(tabs\)"\)/);
 assert.match(quiz, /router\.canGoBack\(\) \? router\.back\(\) : router\.replace\("\/\(tabs\)\/quiz"\)/);
 
 const discover = source("app/(tabs)/discover.tsx");

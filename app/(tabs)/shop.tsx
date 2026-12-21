@@ -569,6 +569,53 @@ const track = (event: string, props?: Record<string, any>) => {
   } catch {}
 };
 
+function CompanionPortrait({
+  source,
+  label,
+  textColor,
+}: {
+  source?: any;
+  label: string;
+  textColor: any;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [source]);
+  if (!source || failed) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          paddingHorizontal: 4,
+        }}
+      >
+        <Text
+          style={{
+            color: textColor,
+            fontSize: 11,
+            fontWeight: "700",
+            textAlign: "center",
+          }}
+          numberOfLines={2}
+        >
+          {label}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <Image
+      source={source}
+      style={{ width: "100%", height: "100%" }}
+      resizeMode="contain"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 const SHOP_PURCHASE_COMPLETED_EVENT = "shop:purchase_completed";
 
 function makeLocalPurchaseKey(source: string, sku: string) {
@@ -3862,7 +3909,7 @@ function ShopCatalog() {
   function unequipThemeImmediate(meta?: Record<string, any>) {
     const prev = themeId;
     if (typeof setThemeById === "function") {
-      setThemeById("theme:dark" as any);
+      setThemeById("theme:default" as any);
     }
     track("shop_unequip", { kind: "theme", id: prev, ...meta });
   }
@@ -5958,6 +6005,7 @@ function ShopCatalog() {
                       }
                       onLongPress={() => setDetailItem(it)}
                       delayLongPress={350}
+                      hitSlop={8}
                       accessibilityRole="button"
                       accessibilityLabel={`${
                         isActive ? "Unequip" : "Equip"
@@ -5983,34 +6031,11 @@ function ShopCatalog() {
                           : bubbleBg,
                       })}
                     >
-                      {it.image ? (
-                        <Image
-                          source={it.image}
-                          style={{ width: "100%", height: "100%" }}
-                          resizeMode="contain"
-                        />
-                      ) : (
-                        <View
-                          style={{
-                            flex: 1,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            paddingHorizontal: 4,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: tokens.text as any,
-                              fontSize: 11,
-                              fontWeight: "700",
-                              textAlign: "center",
-                            }}
-                            numberOfLines={2}
-                          >
-                            {it.title}
-                          </Text>
-                        </View>
-                      )}
+                      <CompanionPortrait
+                        source={it.image}
+                        label={it.shortLabel || it.title}
+                        textColor={tokens.text}
+                      />
                     </Pressable>
 
                     <Text
@@ -6147,6 +6172,7 @@ function ShopCatalog() {
                           setDetailItem(it)
                         }
                         delayLongPress={350}
+                        hitSlop={8}
                         accessibilityRole="button"
                         accessibilityLabel={`${
                           isActive
@@ -6205,29 +6231,11 @@ function ShopCatalog() {
                           }}
                         />
 
-                        {it.image ? (
-                          <Image
-                            source={it.image}
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                            }}
-                            resizeMode="contain"
-                          />
-                        ) : (
-                          <Text
-                            style={{
-                              color: palette.accent,
-                              fontWeight: "900",
-                              textAlign: "center",
-                              paddingHorizontal: 6,
-                            }}
-                            numberOfLines={2}
-                          >
-                            {it.shortLabel ||
-                              it.title}
-                          </Text>
-                        )}
+                        <CompanionPortrait
+                          source={it.image}
+                          label={it.shortLabel || it.title}
+                          textColor={palette.accent}
+                        />
                       </Pressable>
 
                       <Text

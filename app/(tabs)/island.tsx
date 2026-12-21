@@ -1581,6 +1581,14 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     setSceneInteracting,
   ] = useState(false);
 
+  useFocusEffect(
+    React.useCallback(() => {
+      return () => {
+        setSceneInteracting(false);
+      };
+    }, [])
+  );
+
   const gainAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {

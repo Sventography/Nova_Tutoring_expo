@@ -70,6 +70,7 @@ async function submit(input, transcriptLoaded = true, safety = { blocked: false 
     addIslandXp: reward, onAskQuestion: reward, syncArchiveReward: reward,
     callAskApi: async () => { state.calls++; }, presentMeteredAsk: reward,
     isOnline: () => true, accountToken: "fixture", activePersonality: "encouraging",
+    accountId: "fixture", currentAccount: ref("fixture"),
     recordTimer: ref(null), discardRecording: async () => {},
   };
   const mod = {exports: null};

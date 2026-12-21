@@ -10,6 +10,29 @@ export function quizRequestError(status: number, path: string) {
   return Error("The quiz service is unavailable. Retry to resume where you left off.");
 }
 
+const FRIENDLY_QUIZ_PREFIXES = [
+  "Nova ",
+  "Sign in",
+  "This server",
+  "The quiz service",
+  "Quiz could not",
+  "Answer could not",
+];
+
+/** Keep curated quiz copy, and hide transport or parser text from kids. */
+export function kidSafeQuizMessage(error: unknown, fallback: string) {
+  const message = error instanceof Error ? error.message.trim() : "";
+  if (!message) return fallback;
+  if (FRIENDLY_QUIZ_PREFIXES.some((prefix) => message.startsWith(prefix))) return message;
+  if (/account changed/i.test(message)) {
+    return "This quiz belongs to a different sign-in. Open Quiz again.";
+  }
+  if (/not configured/i.test(message)) {
+    return "The quiz service is unavailable. Retry to resume where you left off.";
+  }
+  return fallback;
+}
+
 const validTopic = (value: unknown): value is string =>
   typeof value === "string" && /^[a-z0-9_-]{1,100}$/.test(value);
 
