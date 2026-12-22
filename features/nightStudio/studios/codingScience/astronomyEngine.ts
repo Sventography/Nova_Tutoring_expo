@@ -312,6 +312,146 @@ export const ASTRONOMY_QUIZZES: AstronomyQuiz[] = [
   },
 ];
 
+export const SEASON_LABELS: Record<Season, string> = {
+  winter: "Winter",
+  spring: "Spring",
+  summer: "Summer",
+  autumn: "Fall",
+  southern: "Southern sky",
+};
+
+export function seasonLabel(season: Season) {
+  return SEASON_LABELS[season];
+}
+
+const QUIZ_CHIP_TOPICS = ["Orbits", "Phases", "Eclipses", "Belt stars", "Dark sky", "Escape speed"] as const;
+
+export function astronomyQuizChipLabel(index: number) {
+  const topic = QUIZ_CHIP_TOPICS[index];
+  return topic ? `${index + 1} · ${topic}` : String(index + 1);
+}
+
+export function keplerPlainReadout(semiMajorAxisAu: number) {
+  const period = keplerPeriodYears(semiMajorAxisAu);
+  const au = semiMajorAxisAu.toFixed(1);
+  const years = period.toFixed(1);
+  const unit = years === "1.0" ? "year" : "years";
+  return `At ${au} AU, a planet takes about ${years} Earth ${unit} to go around the Sun.`;
+}
+
+export function gravityPlainReadout(planetId: string, earthKg = 60) {
+  const gravity = compareGravity(planetId);
+  const felt = gravity.weightOnPlanet(earthKg);
+  if (planetId === "earth" || Math.abs(felt - earthKg) < 0.6) {
+    return `A person who weighs ${earthKg} kg on Earth would feel like ${earthKg} kg here.`;
+  }
+  return `A person who weighs ${earthKg} kg on Earth would feel about ${Math.round(felt)} kg here.`;
+}
+
+export function lunarPhaseReadout(day: number) {
+  const phase = lunarPhase(day);
+  const dayNumber = Math.max(1, Math.round(phase.day) || 1);
+  return `${phase.name} · ${Math.round(phase.illuminationPercent)}% lit · day ${dayNumber} of 30`;
+}
+
+export function eclipseTiltHint(nodeAlignment: number) {
+  if (Math.abs(nodeAlignment) <= 0.08) {
+    return "Tilt is near 0, so the Moon is lined up. A New Moon can make a solar eclipse, and a Full Moon can make a lunar eclipse.";
+  }
+  return "Eclipses happen when tilt is near 0 (0.08 or less) at New Moon for a solar eclipse, or Full Moon for a lunar eclipse.";
+}
+
+export function constellationConnectOrder(constellation: Constellation) {
+  return constellation.stars.map((star) => star.id);
+}
+
+export function gradeConnectStars(constellationId: string, tappedIds: string[]) {
+  const constellation = lookupConstellation(constellationId);
+  if (!constellation) throw new RangeError("Unknown constellation");
+  const order = constellationConnectOrder(constellation);
+  const matched = tappedIds.filter((id, index) => id === order[index]).length;
+  const complete = matched === order.length && tappedIds.length === order.length;
+  return {
+    order,
+    matched,
+    complete,
+    explanation: complete
+      ? `You lit every line in ${constellation.name}.`
+      : `Tap the next star in order. ${matched} of ${order.length} are lit.`,
+  };
+}
+
+export function orbitRacePair(leftId: string, rightId: string) {
+  const left = planetById(leftId);
+  const right = planetById(rightId);
+  if (!left || !right) throw new RangeError("Unknown planet");
+  const leftPeriod = keplerPeriodYears(left.semiMajorAxisAu);
+  const rightPeriod = keplerPeriodYears(right.semiMajorAxisAu);
+  const winner = leftPeriod === rightPeriod ? "tie" : leftPeriod > rightPeriod ? left.id : right.id;
+  return {
+    left,
+    right,
+    leftPeriod,
+    rightPeriod,
+    fartherId: winner,
+    prompt: `Which planet takes longer to go around the Sun: ${left.name} or ${right.name}?`,
+  };
+}
+
+export function gradeOrbitRace(leftId: string, rightId: string, pickedId: string) {
+  const race = orbitRacePair(leftId, rightId);
+  const correct = pickedId === race.fartherId;
+  const winner = planetById(race.fartherId);
+  return {
+    correct,
+    explanation: correct
+      ? `Yes. ${winner?.name} is farther out, so its year is longer.`
+      : `Not yet. The farther planet takes longer. That is ${winner?.name}.`,
+  };
+}
+
+export function guessWeightTarget(planetId: string, earthKg = 60) {
+  const gravity = compareGravity(planetId);
+  return {
+    planet: gravity.planet,
+    earthKg,
+    feltKg: Math.round(gravity.weightOnPlanet(earthKg)),
+    prompt: `A person who weighs ${earthKg} kg on Earth visits ${gravity.planet.name}. About how many kg would they feel like here?`,
+  };
+}
+
+export function gradeGuessWeight(planetId: string, guessKg: number, earthKg = 60) {
+  const target = guessWeightTarget(planetId, earthKg);
+  const correct = Math.abs(guessKg - target.feltKg) <= 3;
+  return {
+    correct,
+    feltKg: target.feltKg,
+    explanation: correct
+      ? gravityPlainReadout(planetId, earthKg)
+      : `Not yet. ${gravityPlainReadout(planetId, earthKg)}`,
+  };
+}
+
+export function phaseMatchTarget(day: number) {
+  const phase = lunarPhase(day);
+  return {
+    day: phase.day,
+    name: phase.name,
+    prompt: `Move the day slider until the Moon looks like a ${phase.name}.`,
+  };
+}
+
+export function gradePhaseMatch(day: number, targetName: string) {
+  const phase = lunarPhase(day);
+  const correct = phase.name === targetName;
+  return {
+    correct,
+    explanation: correct
+      ? `Yes. That is a ${phase.name}.`
+      : `Not yet. Keep sliding until you see a ${targetName}. Right now it is a ${phase.name}.`,
+  };
+}
+
 export function lookupConstellation(idOrName: string) {
   const needle = idOrName.trim().toLowerCase();
   return CONSTELLATIONS.find((item) => item.id === needle || item.name.toLowerCase() === needle) ?? null;
@@ -417,12 +557,12 @@ export function eclipseState(day: number, nodeAlignment: number) {
     solarEclipse: solar,
     lunarEclipse: lunar,
     explanation: solar
-      ? "New moon plus node alignment: the Moon's shadow can fall on Earth. That is a solar eclipse."
+      ? "New Moon plus a tilt near 0: the Moon's shadow can fall on Earth. That is a solar eclipse."
       : lunar
-        ? "Full moon plus node alignment: the Moon can pass through Earth's shadow. That is a lunar eclipse."
+        ? "Full Moon plus a tilt near 0: the Moon can pass through Earth's shadow. That is a lunar eclipse."
         : aligned
-          ? "The nodes are aligned, but the phase is not new or full, so no eclipse."
-          : "The Moon's orbit is tilted about 5 degrees. Most new and full moons miss the shadow line.",
+          ? "The tilt is near 0, but the phase is not New Moon or Full Moon, so no eclipse."
+          : "The Moon's orbit is tilted. Eclipses happen when tilt is near 0 (0.08 or less) at New Moon or Full Moon.",
   };
 }
 

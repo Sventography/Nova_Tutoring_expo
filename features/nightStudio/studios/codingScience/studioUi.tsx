@@ -59,6 +59,50 @@ export function ChipRow({ children }: { children: React.ReactNode }) {
   return <View style={styles.row}>{children}</View>;
 }
 
+export function Collapsible({
+  label,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <View style={{ gap: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={onToggle}
+        style={[styles.button, styles.buttonIdle, { alignSelf: "flex-start" }]}
+      >
+        <Text style={styles.buttonText}>{open ? `${label.replace(" ▾", "")} ▴` : label}</Text>
+      </Pressable>
+      {open ? <View style={{ gap: 8 }}>{children}</View> : null}
+    </View>
+  );
+}
+
+export function Dropdown({
+  label,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Collapsible label={label} open={open} onToggle={onToggle}>
+      {children}
+    </Collapsible>
+  );
+}
+
 export function StepSlider({
   label,
   value,

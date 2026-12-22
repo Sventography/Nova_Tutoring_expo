@@ -108,7 +108,12 @@ describe("cameraEngine challenge verification", () => {
     expect(clearChallengeResult({ ...selected, challengeResult: "Nice shot!" }).challengeResult).toBe("");
     expect(challengeFeedback(true, 0)).toBe("Nice shot!");
     expect(challengeFeedback(false, 1.2)).toMatch(/too bright/);
+    expect(challengeFeedback(false, 0.4)).toBe("Not yet. Adjust the camera settings and try again.");
+    expect(challengeFeedback(false, 0.46)).toMatch(/too bright/);
+    expect(challengeFeedback(false, -0.46)).toMatch(/too dark/);
     expect(exposurePlainStatus(0)).toMatch(/just right/);
+    expect(exposurePlainStatus(0.4)).toMatch(/just right/);
+    expect(exposurePlainStatus(0.46)).toMatch(/too bright/);
     expect(shotTypeLabel("ECU")).toBe("Extreme close-up");
     expect(shotTypeLabel("dutch")).toBe("Tilted");
     expect(shotTypeLabel("OTS")).toBe("Over the shoulder");

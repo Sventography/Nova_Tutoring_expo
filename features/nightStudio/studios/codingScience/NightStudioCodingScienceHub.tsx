@@ -16,6 +16,7 @@ function isCodingScienceStudioId(value: string | null | undefined): value is Cod
 
 export default function NightStudioCodingScienceHub({
   studioId = null,
+  subscriptionTier = "standard",
   onBack,
   hideBack = false,
 }: {
@@ -26,6 +27,7 @@ export default function NightStudioCodingScienceHub({
 } = {}) {
   const locked = isCodingScienceStudioId(studioId) ? studioId : null;
   const [open, setOpen] = useState<string | null>(locked);
+  const hideStudioBack = hideBack && Boolean(locked);
 
   useEffect(() => {
     if (locked) setOpen(locked);
@@ -44,21 +46,36 @@ export default function NightStudioCodingScienceHub({
   if (open === "coding-lab") {
     return (
       <Suspense fallback={<CodingScienceSkeleton />}>
-        <CodingLabStudio onBack={closeStudio} backLabel={backLabel} />
+        <CodingLabStudio
+          onBack={closeStudio}
+          backLabel={backLabel}
+          hideBack={hideStudioBack}
+          subscriptionTier={subscriptionTier}
+        />
       </Suspense>
     );
   }
   if (open === "astronomy") {
     return (
       <Suspense fallback={<CodingScienceSkeleton />}>
-        <AstronomyStudio onBack={closeStudio} backLabel={backLabel} />
+        <AstronomyStudio
+          onBack={closeStudio}
+          backLabel={backLabel}
+          hideBack={hideStudioBack}
+          subscriptionTier={subscriptionTier}
+        />
       </Suspense>
     );
   }
   if (open === "anatomy-biology") {
     return (
       <Suspense fallback={<CodingScienceSkeleton />}>
-        <AnatomyBiologyStudio onBack={closeStudio} backLabel={backLabel} />
+        <AnatomyBiologyStudio
+          onBack={closeStudio}
+          backLabel={backLabel}
+          hideBack={hideStudioBack}
+          subscriptionTier={subscriptionTier}
+        />
       </Suspense>
     );
   }
@@ -66,8 +83,8 @@ export default function NightStudioCodingScienceHub({
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.content}>
       {onBack && !hideBack ? <GoldButton title="Back to Night Studio" onPress={onBack} /> : null}
-      <StudioHeading>Coding & Science Studios</StudioHeading>
-      <StudioMuted>Wave 3 flagship labs. Each studio is interactive: run code, tap the sky, inspect a cell, then check your reasoning.</StudioMuted>
+      <StudioHeading>Coding & Science</StudioHeading>
+      <StudioMuted>Write and run code, explore the night sky, and look inside the human body and cells.</StudioMuted>
       {CODING_SCIENCE_STUDIO_MODULES.map((module) => (
         <StudioCard key={module.id}>
           <Text style={s.subhead}>{module.title}</Text>
