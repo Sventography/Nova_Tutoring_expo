@@ -14,6 +14,7 @@ type HubProps = {
   studioId?: "coding-lab" | "astronomy" | "anatomy-biology" | string | null;
   subscriptionTier?: "demo" | "standard" | "premium" | "pro";
   onBack?: () => void;
+  hideBack?: boolean;
 };
 
 export function NightStudioCodingScienceHub(props: HubProps) {

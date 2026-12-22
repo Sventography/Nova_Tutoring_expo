@@ -171,9 +171,14 @@ assert.match(index, /lazy\(/);
 assert.match(index, /CodingScienceSkeleton/);
 
 const codingUi = fs.readFileSync(path.join(studioDir, "CodingLabStudio.tsx"), "utf8");
-assert.match(codingUi, /Run \/ Print/);
-assert.match(codingUi, /Console \/ Live Output/);
-assert.match(codingUi, /AI Pair-Programming Coach/);
+assert.match(codingUi, /LessonFlowShell/);
+assert.match(codingUi, /"Run"/);
+assert.match(codingUi, /Check my answer/);
+assert.match(codingUi, /Coding Coach/);
+assert.match(codingUi, /Color preview/);
+assert.match(codingUi, /Show hint/);
+assert.match(codingUi, /Reset starter/);
+assert.doesNotMatch(codingUi, /AI Pair-Programming Coach/);
 assert.doesNotMatch(codingUi, /\beval\(|new Function/);
 
 const engineSrc = fs.readFileSync(path.join(studioDir, "codingLabEngine.ts"), "utf8");
@@ -181,17 +186,37 @@ assert.doesNotMatch(engineSrc, /\beval\(/);
 assert.doesNotMatch(engineSrc, /new Function/);
 
 const astroUi = fs.readFileSync(path.join(studioDir, "AstronomyStudio.tsx"), "utf8");
-assert.match(astroUi, /Kepler/);
-assert.match(astroUi, /Lunar phase/);
-assert.match(astroUi, /Bortle/);
+assert.match(astroUi, /LessonFlowShell/);
+assert.match(astroUi, /Constellations/);
+assert.match(astroUi, /Try a made-up orbit/);
+assert.match(astroUi, /Moon's orbit tilt/);
 assert.match(astroUi, /solvedQuizzes/);
+assert.doesNotMatch(astroUi, /kg-force/);
 
 const anatomyUi = fs.readFileSync(path.join(studioDir, "AnatomyBiologyStudio.tsx"), "utf8");
-assert.match(anatomyUi, /Eukaryotic cell explorer/);
-assert.match(anatomyUi, /AI Biology Coach/);
-assert.match(anatomyUi, /Active-recall/);
-assert.match(anatomyUi, /focus === "cell"/);
+assert.match(anatomyUi, /LessonFlowShell/);
+assert.match(anatomyUi, /Mystery Cases/);
+assert.match(anatomyUi, /Biology Coach/);
+assert.match(anatomyUi, /Memory Quiz/);
 assert.match(anatomyUi, /solvedCases/);
+assert.doesNotMatch(anatomyUi, /AI Biology Coach/);
+
+const hubUi = fs.readFileSync(path.join(studioDir, "NightStudioCodingScienceHub.tsx"), "utf8");
+assert.match(hubUi, /Coding & Science/);
+assert.match(hubUi, /subscriptionTier=\{subscriptionTier\}/);
+assert.match(hubUi, /hideBack=\{hideStudioBack\}/);
+
+const fewHints = anatomy.scoreDiagnostic("fatigue-lactate", 1, 0);
+const manyHints = anatomy.scoreDiagnostic("fatigue-lactate", 1, 3);
+assert.ok(fewHints.points > manyHints.points);
+assert.equal(anatomy.recallAnswersMatch("mitochondria", "Mitochondrion"), true);
+assert.equal(anatomy.recallAnswersMatch("the mitochondrion", "Mitochondrion"), true);
+
+let drafts = coding.emptyLanguageDrafts();
+drafts = coding.rememberLanguageDraft(drafts, "python", 'print("keep")');
+assert.equal(coding.languageDraftOrStarter(drafts, "python"), 'print("keep")');
+assert.equal(astro.gravityPlainReadout("earth").includes("kg-force"), false);
+assert.equal(astro.eclipseState(0, 0).solarEclipse, true);
 
 const tabSafe = [
   "app/(tabs)/_layout.tsx",
@@ -212,7 +237,10 @@ assert.doesNotMatch(nightStudio, /from ["'].*NightStudioCodingScienceHub["']/);
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const allowed = new Set([...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {}), "react", "react-native"]);
 for (const file of fs.readdirSync(studioDir)) {
-  const text = fs.readFileSync(path.join(studioDir, file), "utf8");
+  if (file.endsWith(".test.ts") || file.endsWith(".test.tsx")) continue;
+  const full = path.join(studioDir, file);
+  if (!fs.statSync(full).isFile()) continue;
+  const text = fs.readFileSync(full, "utf8");
   const imports = [...text.matchAll(/from ["']([^"']+)["']/g)].map((match) => match[1]);
   for (const spec of imports) {
     if (spec.startsWith(".")) continue;

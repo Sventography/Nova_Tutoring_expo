@@ -189,7 +189,7 @@ export function exposurePlainStatus(meter: number) {
 
 export function challengeFeedback(ok: boolean, meter: number) {
   if (ok) return "Nice shot!";
-  if (meter > 0.35) return "Not yet. Your photo is too bright…";
+  if (meter > 0.45) return "Not yet. Your photo is too bright…";
   if (meter < -0.45) return "Not yet. Your photo is too dark…";
   return "Not yet. Adjust the camera settings and try again.";
 }

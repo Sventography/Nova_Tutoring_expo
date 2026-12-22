@@ -112,16 +112,61 @@ const LESSONS: readonly NightStudioVideoLesson[] = [
     ["Run a tiny case", "Prove the idea with the smallest input."],
     ["Read the output", "The console tells you what actually happened."],
   ]),
+  lesson("coding-lab", "Write and run", "See what the code does", [
+    ["Pick a language", "Each language has its own way to show a result."],
+    ["Tap Run", "The Output box shows what the program printed."],
+    ["Keep your draft", "Switching languages saves the code you already wrote."],
+  ], "run"),
+  lesson("coding-lab", "Fix a bug", "Change one thing", [
+    ["Read the hint", "A short hint points at the line that needs work."],
+    ["Change one line", "Fix one thing, then run again."],
+    ["Check the answer", "The challenge passes when the output matches."],
+  ], "debug"),
+  lesson("coding-lab", "Earn challenge points", "Try it, then check", [
+    ["Pick a challenge", "The prompt sits under the Challenge menu."],
+    ["Use a hint if stuck", "Show hint stays hidden until you ask."],
+    ["Watch the streak", "A correct check adds points and grows the streak."],
+  ], "challenges"),
   lesson("astronomy", "Astronomy", "Read the sky", [
     ["Find a landmark", "Start from a bright star you already know."],
     ["Trace the pattern", "A constellation is a shape, not a single point."],
     ["Check the motion", "Planets and moons change place against the stars."],
   ]),
+  lesson("astronomy", "Connect the stars", "Tap the pattern", [
+    ["Pick a season", "Winter, Spring, Summer, Fall, or the Southern sky."],
+    ["Tap a star", "Star names sit under the map so they are easy to hit."],
+    ["Connect in order", "Each correct tap lights the next gold line."],
+  ], "constellations"),
+  lesson("astronomy", "Planets and years", "Farther means longer", [
+    ["Earth is 1 AU", "One trip around the Sun takes one Earth year."],
+    ["Farther is slower", "A larger orbit takes more than one year."],
+    ["Weight can change", "The same person can feel lighter or heavier on another world."],
+  ], "planets"),
+  lesson("astronomy", "Moon and eclipses", "Watch the lit face", [
+    ["Slide the day", "The Moon's lit part grows, then shrinks, over about 30 days."],
+    ["Name the phase", "A friendly readout tells the phase, light, and day."],
+    ["Watch the tilt", "Eclipses need tilt near 0 at New Moon or Full Moon."],
+  ], "moon"),
   lesson("anatomy-biology", "Anatomy & Biology", "Inspect the system", [
     ["Name the part", "Identify the structure before you explain it."],
     ["Follow the flow", "Trace what enters, what changes, and what leaves."],
     ["Connect the case", "A symptom points back to the system that failed."],
   ]),
+  lesson("anatomy-biology", "Look inside the body", "Tap a body part", [
+    ["Pick a layer", "Bones, Muscles, Heart & blood, and the other layers."],
+    ["Tap a part", "The summary tells what the part is and what it does."],
+    ["Hunt the part", "Read the clue, then tap the matching part on the map."],
+  ], "body"),
+  lesson("anatomy-biology", "Meet the cell", "Match the job", [
+    ["Open the cell map", "Each gold dot is a part with its own job."],
+    ["Read the summary", "Health note and How it connects stay behind a tap."],
+    ["Match the job", "Pick the cell part that does the named job."],
+  ], "cell"),
+  lesson("anatomy-biology", "Solve a mystery case", "Use clues, not spoilers", [
+    ["Read every clue", "The clues come first. Hints stay hidden until you ask."],
+    ["Fewer hints score more", "Solving with little help earns the bigger bonus."],
+    ["Review later", "Memory cards leave the due pile after you practice them."],
+  ], "cases"),
 ];
 
 function lesson(

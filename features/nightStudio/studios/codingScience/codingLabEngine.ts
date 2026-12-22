@@ -126,6 +126,45 @@ export function languageLabel(language: CodingLanguage) {
   }
 }
 
+export type LanguageDraftMap = Partial<Record<CodingLanguage, string>>;
+
+export function emptyLanguageDrafts(): LanguageDraftMap {
+  return {};
+}
+
+export function rememberLanguageDraft(
+  drafts: LanguageDraftMap,
+  language: CodingLanguage,
+  source: string,
+): LanguageDraftMap {
+  return { ...drafts, [language]: source };
+}
+
+export function languageDraftOrStarter(drafts: LanguageDraftMap, language: CodingLanguage): string {
+  const saved = drafts[language];
+  return typeof saved === "string" ? saved : starterProgram(language);
+}
+
+export function resetLanguageDraft(
+  drafts: LanguageDraftMap,
+  language: CodingLanguage,
+  starter = starterProgram(language),
+): { drafts: LanguageDraftMap; source: string } {
+  return { drafts: { ...drafts, [language]: starter }, source: starter };
+}
+
+export function firstChallengeId(language: CodingLanguage): string | null {
+  return challengesFor(language)[0]?.id ?? null;
+}
+
+export function challengeRequiredMessage() {
+  return "Pick a challenge first, then tap Check my answer.";
+}
+
+export function challengeChipLabel(item: Pick<CodingChallenge, "track" | "title">) {
+  return `${item.track === "debug" ? "Fix the bug" : "Try it"} · ${item.title}`;
+}
+
 export function starterProgram(language: CodingLanguage) {
   switch (language) {
     case "python":
@@ -1530,7 +1569,7 @@ export function applyScore(score: ScoreState, verdict: ChallengeVerdict, challen
 export function coachAdvice(language: CodingLanguage, source: string, last: RunResult | ChallengeVerdict | null) {
   const run = last == null ? null : "passed" in last ? last.run : last;
   if (run && !run.ok && run.error) {
-    return `Coach: line ${run.error.line} failed. ${run.error.explanation} Change only that line, then press Run / Print.`;
+    return `Coach: line ${run.error.line} failed. ${run.error.explanation} Change only that line, then press Run.`;
   }
   if (last && "passed" in last && !last.passed) {
     return `Coach: ${last.explanation}`;
@@ -1544,7 +1583,7 @@ export function coachAdvice(language: CodingLanguage, source: string, last: RunR
     return "Coach: a Python for header needs a colon, then an indented body.";
   }
   if ((language === "javascript" || language === "typescript") && /console\.log/.test(source) === false) {
-    return "Coach: JavaScript shows values with console.log(...). The studio will not run eval.";
+    return 'Coach: Tip: JavaScript shows things with console.log("like this").';
   }
   return "Coach: read the error to the end, change one thing, and run it again. If it got worse, undo that one thing.";
 }

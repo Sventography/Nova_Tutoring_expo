@@ -56,7 +56,28 @@ export type LeitnerState = {
   box: Record<string, number>;
   streak: number;
   xp: number;
+  reviewedIds: string[];
+  nextReviewAt: Record<string, number>;
 };
+
+export const BODY_LAYER_LABELS: Record<BodyLayer, string> = {
+  skeletal: "Bones",
+  muscular: "Muscles",
+  cardiovascular: "Heart & blood",
+  nervous: "Nerves & brain",
+  respiratory: "Breathing",
+  digestive: "Digestion",
+};
+
+export function bodyLayerLabel(layer: BodyLayer) {
+  return BODY_LAYER_LABELS[layer];
+}
+
+export function caseSafetyNote(caseId: string): string | null {
+  if (caseId === "chest-pain") return "This is for learning only. Real chest pain needs emergency help.";
+  if (caseId === "one-sided-weakness") return "This is for learning only. If you see these signs, call emergency services.";
+  return null;
+}
 
 export const BODY_STRUCTURES: BodyStructure[] = [
   { id: "skull", name: "Skull", layer: "skeletal", x: 50, y: 10, structure: "Fused cranial bones around the brain, with the mandible hinged below.", function: "Protects the brain and anchors the muscles of chewing and facial expression.", clinical: "A skull fracture can raise intracranial pressure. Helmets spread impact over a wider area.", pathways: "Cranial nerves leave through foramina; the spinal cord continues through the foramen magnum." },
@@ -203,37 +224,117 @@ export function scoreDiagnostic(caseId: string, choiceIndex: number, revealedSte
   if (!item) throw new RangeError("Unknown diagnostic case");
   const correct = choiceIndex === item.answer;
   const steps = Math.max(0, Math.min(item.reasoning.length, revealedSteps));
-  const reasoningBonus = correct ? steps * 2 : 0;
+  const extraHints = Math.max(0, steps - 1);
+  const hintBonus = Math.max(2, 8 - extraHints * 2);
   return {
     case: item,
     correct,
-    points: correct ? 14 + reasoningBonus : 0,
+    points: correct ? 14 + hintBonus : 0,
     reasoning: item.reasoning.slice(0, steps),
     explanation: correct
       ? item.reasoning[item.reasoning.length - 1]
-      : `The stronger match is ${item.choices[item.answer]}. ${item.reasoning[0]}`,
+      : "Not yet. Show the next hint and try again, or tap Show answer.",
+    fullExplanation: `The stronger match is ${item.choices[item.answer]}. ${item.reasoning[item.reasoning.length - 1]}`,
   };
 }
 
 export function emptyLeitner(): LeitnerState {
   const box: Record<string, number> = {};
-  for (const card of RECALL_CARDS) box[card.id] = 1;
-  return { box, streak: 0, xp: 0 };
+  const nextReviewAt: Record<string, number> = {};
+  for (const card of RECALL_CARDS) {
+    box[card.id] = 1;
+    nextReviewAt[card.id] = 0;
+  }
+  return { box, streak: 0, xp: 0, reviewedIds: [], nextReviewAt };
 }
 
-export function dueCards(state: LeitnerState) {
-  const lowest = Math.min(...RECALL_CARDS.map((card) => state.box[card.id] ?? 1));
-  return RECALL_CARDS.filter((card) => (state.box[card.id] ?? 1) === lowest);
+export function dueCards(state: LeitnerState, now = Date.now()) {
+  const reviewed = new Set(state.reviewedIds ?? []);
+  return RECALL_CARDS.filter((card) => {
+    if (reviewed.has(card.id)) return false;
+    const next = state.nextReviewAt?.[card.id];
+    if (typeof next === "number" && next > now) return false;
+    return true;
+  });
 }
 
-export function gradeRecall(state: LeitnerState, cardId: string, response: string) {
+export function resetLeitnerSession(state: LeitnerState): LeitnerState {
+  const nextReviewAt: Record<string, number> = {};
+  for (const card of RECALL_CARDS) nextReviewAt[card.id] = 0;
+  return { ...state, reviewedIds: [], nextReviewAt };
+}
+
+const RECALL_ALIASES: Record<string, string[]> = {
+  mitochondrion: ["mitochondria", "mitochondrion"],
+  mitochondria: ["mitochondria", "mitochondrion"],
+  alveoli: ["alveoli", "alveolus"],
+  alveolus: ["alveoli", "alveolus"],
+  nucleus: ["nucleus", "nuclei"],
+  nuclei: ["nucleus", "nuclei"],
+  ribosome: ["ribosome", "ribosomes"],
+  femur: ["femur", "femurs"],
+};
+
+export function normalizeRecallAnswer(value: string) {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/^(a|an|the)\s+/i, "")
+    .replace(/\s+/g, " ");
+}
+
+function levenshtein(a: string, b: string) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const rows = Array.from({ length: a.length + 1 }, (_, i) => i);
+  for (let j = 1; j <= b.length; j++) {
+    let prev = rows[0];
+    rows[0] = j;
+    for (let i = 1; i <= a.length; i++) {
+      const temp = rows[i];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      rows[i] = Math.min(rows[i] + 1, rows[i - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return rows[a.length];
+}
+
+function pluralStem(value: string) {
+  if (value.endsWith("ies") && value.length > 4) return `${value.slice(0, -3)}y`;
+  if (value.endsWith("ses") && value.length > 4) return value.slice(0, -2);
+  if (value.endsWith("s") && !value.endsWith("ss") && value.length > 3) return value.slice(0, -1);
+  return value;
+}
+
+export function recallAnswersMatch(response: string, answer: string) {
+  const given = normalizeRecallAnswer(response);
+  const target = normalizeRecallAnswer(answer);
+  if (!given) return false;
+  if (given === target) return true;
+  const givenAliases = new Set([given, pluralStem(given), ...(RECALL_ALIASES[given] ?? [])]);
+  const targetAliases = new Set([target, pluralStem(target), ...(RECALL_ALIASES[target] ?? [])]);
+  for (const item of givenAliases) {
+    if (targetAliases.has(item)) return true;
+  }
+  if (target.length >= 5 && levenshtein(given, target) <= 1) return true;
+  for (const alias of targetAliases) {
+    if (alias.length >= 5 && levenshtein(given, alias) <= 1) return true;
+  }
+  return false;
+}
+
+export function gradeRecall(state: LeitnerState, cardId: string, response: string, now = Date.now()) {
   const card = RECALL_CARDS.find((item) => item.id === cardId);
   if (!card) throw new RangeError("Unknown recall card");
-  const correct = response.trim().toLowerCase() === card.answer.toLowerCase();
+  const correct = recallAnswersMatch(response, card.answer);
   const current = state.box[cardId] ?? 1;
   const nextBox = correct ? Math.min(5, current + 1) : 1;
   const streak = correct ? state.streak + 1 : 0;
   const xp = correct ? 8 + Math.min(6, streak) : 0;
+  const delayMs = correct ? nextBox * 60_000 : 15_000;
+  const reviewedIds = [...new Set([...(state.reviewedIds ?? []), cardId])];
   return {
     card,
     correct,
@@ -244,8 +345,54 @@ export function gradeRecall(state: LeitnerState, cardId: string, response: strin
       box: { ...state.box, [cardId]: nextBox },
       streak,
       xp: state.xp + xp,
+      reviewedIds,
+      nextReviewAt: { ...(state.nextReviewAt ?? {}), [cardId]: now + delayMs },
     },
     xp,
+  };
+}
+
+export function bodyHuntPrompt(structureId: string) {
+  const structure = lookupStructure(structureId);
+  if (!structure) return null;
+  return {
+    id: structure.id,
+    prompt: `Find the ${structure.name}.`,
+    hint: structure.function,
+  };
+}
+
+export function gradeBodyHunt(targetId: string, pickedId: string) {
+  const target = lookupStructure(targetId);
+  const picked = lookupStructure(pickedId);
+  const correct = Boolean(target && picked && target.id === picked.id);
+  return {
+    correct,
+    explanation: correct
+      ? `Yes. That is the ${target?.name}.`
+      : `Not yet. Look for the ${target?.name ?? "named part"}.`,
+  };
+}
+
+export function cellMatchPrompt(organelleId: string) {
+  const organelle = lookupOrganelle(organelleId);
+  if (!organelle) return null;
+  return {
+    id: organelle.id,
+    prompt: `Which part ${organelle.function.charAt(0).toLowerCase()}${organelle.function.slice(1)}`,
+    answer: organelle.name,
+  };
+}
+
+export function gradeCellMatch(targetId: string, pickedId: string) {
+  const target = lookupOrganelle(targetId);
+  const picked = lookupOrganelle(pickedId);
+  const correct = Boolean(target && picked && target.id === picked.id);
+  return {
+    correct,
+    explanation: correct
+      ? `Yes. ${target?.name} does that job.`
+      : `Not yet. That job belongs to the ${target?.name ?? "named part"}.`,
   };
 }
 

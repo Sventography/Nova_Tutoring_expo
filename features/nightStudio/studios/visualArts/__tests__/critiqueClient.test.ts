@@ -42,5 +42,8 @@ describe("Wave 2 critique client", () => {
     expect(ai.source).toBe("ai");
     expect(critiqueMentorLabel(ai.source)).toBe("Mentor + Ask:");
     expect(nightStudioCritiqueBackendUrl({ EXPO_PUBLIC_BACKEND_URL: "https://backend.example/" })).toBe("https://backend.example");
+    const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "../critiqueClient.ts"), "utf8");
+    expect(source).toContain("process.env.EXPO_PUBLIC_BACKEND_URL");
+    expect(source).not.toContain("env.EXPO_PUBLIC_BACKEND_URL ||");
   });
 });

@@ -428,12 +428,18 @@ export default function PaintingDrawingStudio({
                 <GoldButton
                   label="Up"
                   disabled={index === 0}
-                  onPress={() => setLayerSteps((prev) => moveLayerStep(prev, index, index - 1))}
+                  onPress={() => {
+                    setLayerSteps((prev) => moveLayerStep(prev, index, index - 1));
+                    setLayerResult("");
+                  }}
                 />
                 <GoldButton
                   label="Down"
                   disabled={index === layerSteps.length - 1}
-                  onPress={() => setLayerSteps((prev) => moveLayerStep(prev, index, index + 1))}
+                  onPress={() => {
+                    setLayerSteps((prev) => moveLayerStep(prev, index, index + 1));
+                    setLayerResult("");
+                  }}
                 />
               </View>
             </View>

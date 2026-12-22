@@ -23,9 +23,13 @@ export function critiqueMentorLabel(source: CritiqueResult["source"]) {
 }
 
 export function nightStudioCritiqueBackendUrl(
-  env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
+  env?: Record<string, string | undefined>,
 ) {
-  const raw = String(env.EXPO_PUBLIC_BACKEND_URL || "https://nove-tutoring-backend.onrender.com").trim();
+  const raw = String(
+    env
+      ? (env.EXPO_PUBLIC_BACKEND_URL ?? "https://nove-tutoring-backend.onrender.com")
+      : (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_BACKEND_URL : "") || "https://nove-tutoring-backend.onrender.com",
+  ).trim();
   return raw.replace(/\/+$/, "") || null;
 }
 
