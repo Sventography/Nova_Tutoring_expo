@@ -117,6 +117,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [paywall, setPaywall] = useState(false);
   const [activeStudio, setActiveStudio] = useState<FlagshipStudioCard | null>(null);
+  const [deepLinkConsumed, setDeepLinkConsumed] = useState(false);
   const deepLinkHandled = useRef<string | null>(null);
   const filing = useRef(false);
   const active = useRef(false);
@@ -314,7 +315,8 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   useEffect(() => {
     if (!deepLink) return;
     setEntered(true);
-  }, [deepLink]);
+    setDeepLinkConsumed(false);
+  }, [deepLink, deepLinkKey]);
 
   useEffect(() => {
     if (!deepLink || !deepLinkKey || !demo.ready) return;
@@ -323,9 +325,11 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     setEntered(true);
     if (demo.expired) {
       setPaywall(true);
+      setDeepLinkConsumed(true);
       return;
     }
     openFlagshipStudio(deepLink);
+    setDeepLinkConsumed(true);
   }, [deepLink, deepLinkKey, demo.ready, demo.expired]);
 
   const picking = !save || save.tonight.length !== 3 || changing;
@@ -366,7 +370,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
           onBack={leaveStudio}
         />
       )}
-      {entered && current === null && activeStudio === null && (
+      {entered && current === null && activeStudio === null && !(deepLink && !deepLinkConsumed) && (
         <ScrollView
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets

@@ -117,6 +117,7 @@ describe("Night Studio QA regressions", () => {
 
   it("skips splash for deep links and guards Learn to Sing mic startup", () => {
     expect(screen).toContain("!entered && !deepLink && current === null && activeStudio === null");
+    expect(screen).toContain("!(deepLink && !deepLinkConsumed)");
     expect(screen).toContain("peekResumeWorkspace() || Boolean(deepLink)");
     expect(singing).toContain("mountedRef");
     expect(singing).toContain("listenGen");
