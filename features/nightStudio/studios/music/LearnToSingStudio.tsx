@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Polyline, Rect } from "react-native-svg";
-import { requestSingingMicAccess, startMicSession, type MicAccessState, type MicSession } from "../../../singingCoach/micCapture";
+import { peekSingingMicAccess, requestSingingMicAccess, startMicSession, type MicAccessState, type MicSession } from "../../../singingCoach/micCapture";
 import { playReferenceToneHz, stopReferenceTone } from "../../../singingCoach/referenceTone";
 import { LessonFlowShell } from "../../v2/LessonFlowShell";
 import type { SubscriptionTier } from "../types";
@@ -166,7 +166,7 @@ export default function LearnToSingStudio({
   }, [simHz]);
 
   useEffect(() => {
-    void requestSingingMicAccess().then((access) => {
+    void peekSingingMicAccess().then((access) => {
       if (mountedRef.current) setMicAccess(access);
     }).catch(() => {
       if (mountedRef.current) setMicAccess("unavailable");

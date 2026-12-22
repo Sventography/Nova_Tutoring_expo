@@ -159,7 +159,7 @@ export const GUITAR_CHORDS: readonly ChordShape[] = [
   guitarShape("g-f", "F", "barre", guitarNeckChordFrets("F", "major"), "Barre fret 1 with the index, then build an E-major shape.", [1, 3, 4, 2, 1, 1]),
   guitarShape("g-bm", "Bm", "barre", guitarNeckChordFrets("B", "minor"), "Barre fret 2, Am shape. Keep the barre close to the fret.", ["X", 1, 3, 4, 2, 1]),
   guitarShape("g-b", "B", "barre", guitarNeckChordFrets("B", "major"), "Barre fret 2, A-major shape.", ["X", 1, 3, 4, 4, 1]),
-  guitarShape("g-b7", "B7", "seventh", [-1, 2, 1, 2, 0, 2], "Compact B7. Mute the low E and keep the high strings ringing.", ["X", 1, 2, 3, "O", 4]),
+  guitarShape("g-b7", "B7", "seventh", [-1, 2, 1, 2, 0, 2], "Compact B7. Mute the low E and keep the high strings ringing.", ["X", 2, 1, 3, "O", 4]),
   guitarShape("g-e5", "E5", "power", [0, 2, 2, -1, -1, -1], "Root and fifth only. Let the low strings roar, mute the rest.", ["O", 1, 2, "X", "X", "X"]),
   guitarShape("g-a5", "A5", "power", [-1, 0, 2, 2, -1, -1], "A power chord. Two fingers, no third, so it is neither major nor minor.", ["X", "O", 1, 2, "X", "X"]),
   guitarShape("g-d5", "D5", "power", [-1, -1, 0, 2, 3, -1], "D power chord on the middle strings.", ["X", "X", "O", 1, 2, "X"]),

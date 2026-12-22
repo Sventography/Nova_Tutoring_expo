@@ -55,6 +55,8 @@ describe("Night Studio Wave 1 music studio upgrades", () => {
     expect(singing).toContain("playReferenceToneHz(hz)");
     expect(singing).toContain("showSimulator");
     expect(singing).toContain("CollapsiblePicker");
+    expect(singing).toContain("peekSingingMicAccess");
+    expect(singing).not.toMatch(/useEffect\(\(\) => \{\s*void requestSingingMicAccess/);
     expect(VOCAL_WARMUPS.map((item) => item.id)).not.toContain("major-pentascale");
     expect(SCALE_DRILLS.map((item) => item.id)).toEqual(["major-pentascale", "minor-pentascale", "major-octave"]);
   });
@@ -66,6 +68,8 @@ describe("Night Studio Wave 1 music studio upgrades", () => {
     expect(guitar).toContain("Check ${expectedChord} shape");
     expect(guitar).not.toContain("I played");
     expect(synth).toContain("synthToneWav");
+    expect(synth).toContain("synthChordWav");
+    expect(synth).toContain("nativePlayGen");
     expect(synth).toContain("expo-av");
   });
 
@@ -77,6 +81,8 @@ describe("Night Studio Wave 1 music studio upgrades", () => {
     expect(piano).toContain("Start Beat");
     expect(piano).toContain("playClick");
     expect(piano).toContain("metroOn");
+    expect(piano).toContain("setMetroOn((value) => !value)");
+    expect(piano).toContain("clearSightTimer");
     expect(piano).toContain("Beat ${metroPulse + 1}");
   });
 
@@ -87,6 +93,7 @@ describe("Night Studio Wave 1 music studio upgrades", () => {
     expect(hub).not.toContain('testID="night-studio-singing"');
     expect(hub).toContain("/guitar-neck");
     expect(hub).toContain("/singing-coach");
+    expect(hub).toContain("clearDeepLinkParams()");
     expect(hub).toContain("NightStudioB2BBanner");
     const header = read("features/nightStudio/NightStudioHeader.tsx");
     const stage = read("features/nightStudio/FlagshipStudioStage.tsx");

@@ -76,6 +76,7 @@ describe("fretboardEngine", () => {
     const b7 = chordByName("guitar", "B7");
     expect(b7?.id).toBe("g-b7");
     expect(b7?.frets).toEqual([-1, 2, 1, 2, 0, 2]);
+    expect(b7?.fingers).toEqual(["X", 2, 1, 3, "O", 4]);
     const needed = requiredChordTaps(b7!);
     expect(validateChordShape(b7!, needed)).toBe(true);
     expect(validateChordShape(b7!, needed.slice(0, 1))).toBe(false);

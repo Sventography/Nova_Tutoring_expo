@@ -146,6 +146,12 @@ export default function PianoStudio({
   const [voiceOn, setVoiceOn] = useState(false);
   const [seed, setSeed] = useState(7);
   const scaleTimers = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const sightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSightTimer = () => {
+    if (sightTimer.current) clearTimeout(sightTimer.current);
+    sightTimer.current = null;
+  };
 
   const lesson = PIANO_LESSONS.find((item) => item.id === lessonId) ?? PIANO_LESSONS[0];
   const video = musicLessonVideo("piano", lesson.id);
@@ -168,6 +174,7 @@ export default function PianoStudio({
 
   useEffect(() => () => {
     clearScaleTimers();
+    clearSightTimer();
     stopCoachSpeech();
   }, []);
 
@@ -195,9 +202,11 @@ export default function PianoStudio({
       setStreak(result.nextStreak);
       const nextSeed = seed + 17;
       setSeed(nextSeed);
-      setTimeout(() => {
+      clearSightTimer();
+      sightTimer.current = setTimeout(() => {
         setSightMidi(nextSightNote(clef, sightMidi, nextSeed));
         setSightRevealed(false);
+        sightTimer.current = null;
       }, 700);
       if (voiceOn) {
         void speakCoachLine(
@@ -373,7 +382,13 @@ export default function PianoStudio({
             <Text style={styles.gold}>{metroOn ? `Beat ${metroPulse + 1}` : "Pulse waiting"}</Text>
           </View>
           <View style={styles.wrap}>
-            <GoldButton label={metroOn ? "Beat running" : "Start Beat"} onPress={() => { setMetroOn(true); setRhythmErrors([]); }} />
+            <GoldButton
+              label={metroOn ? "Beat running" : "Start Beat"}
+              onPress={() => {
+                setMetroOn((value) => !value);
+                if (!metroOn) setRhythmErrors([]);
+              }}
+            />
             <GoldButton label="Tap Beat" tone="ghost" onPress={tapRhythm} />
           </View>
           <Text style={styles.gold}>Accuracy {rhythm.accuracyPct}% · {rhythm.grade} · avg {rhythm.averageErrorMs} ms</Text>

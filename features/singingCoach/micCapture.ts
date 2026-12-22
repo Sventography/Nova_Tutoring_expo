@@ -2,6 +2,7 @@ import { Audio } from "expo-av";
 import * as FileSystem from "expo-file-system/legacy";
 import { Platform } from "react-native";
 import { requestMicrophoneAccess } from "../../app/_lib/askVoice";
+import { startIosFlushedSession } from "./iosFlushedMic";
 import { cleanupFailedMicStart } from "./micCleanup";
 import { detectPitch, type PitchReading } from "./pitchDetector";
 import {
@@ -56,6 +57,17 @@ let startLock: Promise<void> = Promise.resolve();
 let activeSession: MicSession | null = null;
 let starting = false;
 
+export async function peekSingingMicAccess(): Promise<MicAccessState> {
+  try {
+    const current = await Audio.getPermissionsAsync();
+    if (current.granted) return "granted";
+    if (current.canAskAgain === false) return "denied";
+    return "unavailable";
+  } catch {
+    return "unavailable";
+  }
+}
+
 export async function requestSingingMicAccess(): Promise<MicAccessState> {
   return requestMicrophoneAccess();
 }
@@ -103,10 +115,6 @@ async function readRecordingPcm(uri: string | null) {
   }
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function withStartLock<T>(work: () => Promise<T>): Promise<T> {
   let release: () => void = () => {};
   const previous = startLock;
@@ -124,68 +132,36 @@ async function withStartLock<T>(work: () => Promise<T>): Promise<T> {
 async function prepareRecorder(): Promise<Audio.Recording> {
   await enablePlayAndRecordSpeaker();
   const recording = new Audio.Recording();
-  await recording.prepareToRecordAsync(PCM_RECORDING);
-  await recording.startAsync();
-  return recording;
+  try {
+    await recording.prepareToRecordAsync(PCM_RECORDING);
+    await recording.startAsync();
+    return recording;
+  } catch (error) {
+    await cleanupFailedMicStart(
+      recording,
+      async (uri) => {
+        await FileSystem.deleteAsync(uri, { idempotent: true });
+      },
+      () => restorePlaybackAfterMic(),
+    );
+    throw error;
+  }
 }
 
-/**
- * iOS AVAudioRecorder does not flush readable WAV samples mid-take.
- * Capture short flushed segments so YIN still sees live PCM.
- */
-async function startIosFlushedSession(onPitch: LivePitchHandler): Promise<MicSession> {
+async function startNativeIosSession(onPitch: LivePitchHandler): Promise<MicSession> {
   const startedAt = Date.now();
-  let closed = false;
-  let current: Audio.Recording | null = null;
-  let loop: Promise<void> | null = null;
-
-  const run = async () => {
-    while (!closed) {
-      let recording: Audio.Recording | null = null;
-      try {
-        recording = await prepareRecorder();
-        current = recording;
-        await delay(IOS_SEGMENT_MS);
-        if (closed) break;
-        await recording.stopAndUnloadAsync();
-        const uri = recording.getURI();
-        const pcm = await readRecordingPcm(uri);
-        if (pcm) emitLatestFrame(pcm.samples, pcm.sampleRate, startedAt, onPitch);
-        if (uri) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
-      } catch {
-        if (recording) {
-          try {
-            await recording.stopAndUnloadAsync();
-          } catch {
-            // A short segment can fail without ending the live session.
-          }
-        }
-        await delay(40);
-      } finally {
-        if (current === recording) current = null;
-      }
-    }
-  };
-
-  loop = run();
-
-  return {
-    async stop() {
-      closed = true;
-      const recording = current;
-      current = null;
-      if (recording) {
-        try {
-          await recording.stopAndUnloadAsync();
-        } catch {
-          // Interrupted segments still need cleanup.
-        }
-        const uri = recording.getURI();
-        if (uri) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
-      }
-      if (loop) await loop.catch(() => {});
+  return startIosFlushedSession({
+    prepareRecorder,
+    deleteFile: async (uri) => {
+      await FileSystem.deleteAsync(uri, { idempotent: true });
     },
-  };
+    restorePlayback: () => restorePlaybackAfterMic(),
+    segmentMs: IOS_SEGMENT_MS,
+    readSegment: async (uri) => {
+      const pcm = await readRecordingPcm(uri);
+      if (pcm) emitLatestFrame(pcm.samples, pcm.sampleRate, startedAt, onPitch);
+    },
+  });
 }
 
 async function startStreamingFileSession(onPitch: LivePitchHandler): Promise<MicSession> {
@@ -209,6 +185,7 @@ async function startStreamingFileSession(onPitch: LivePitchHandler): Promise<Mic
   let closed = false;
   let polling = false;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let stopping: Promise<void> | null = null;
 
   const poll = async () => {
     if (closed || polling) return;
@@ -228,22 +205,30 @@ async function startStreamingFileSession(onPitch: LivePitchHandler): Promise<Mic
 
   return {
     async stop() {
-      closed = true;
-      if (timer) clearInterval(timer);
-      try {
-        await activeRecording.stopAndUnloadAsync();
-      } catch {
-        // A short or interrupted take can still leave a file to inspect.
-      }
-      const pcm = await readRecordingPcm(activeRecording.getURI());
-      if (pcm) emitWindows(pcm.samples, pcm.sampleRate, cursor, startedAt, onPitch);
-      const uri = activeRecording.getURI();
-      if (uri) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+      if (stopping) return stopping;
+      stopping = (async () => {
+        closed = true;
+        if (timer) clearInterval(timer);
+        try {
+          await activeRecording.stopAndUnloadAsync();
+        } catch {
+          // A short or interrupted take can still leave a file to inspect.
+        }
+        const pcm = await readRecordingPcm(activeRecording.getURI());
+        if (pcm) emitWindows(pcm.samples, pcm.sampleRate, cursor, startedAt, onPitch);
+        const uri = activeRecording.getURI();
+        if (uri) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+      })();
+      return stopping;
     },
   };
 }
 
 export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSession> {
+  return startSingingMicSession(onPitch);
+}
+
+export async function startSingingMicSession(onPitch: LivePitchHandler): Promise<MicSession> {
   return withStartLock(async () => {
     if (starting) {
       throw new Error("Microphone is already starting.");
@@ -262,12 +247,15 @@ export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSes
       }
 
       const inner = Platform.OS === "ios"
-        ? await startIosFlushedSession(onPitch)
+        ? await startNativeIosSession(onPitch)
         : await startStreamingFileSession(onPitch);
 
       markMicSessionActive(true);
+      let stopped = false;
       const session: MicSession = {
         async stop() {
+          if (stopped) return;
+          stopped = true;
           if (activeSession === session) activeSession = null;
           await inner.stop();
           markMicSessionActive(false);
@@ -285,3 +273,5 @@ export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSes
 export function micCaptureUsesFlushedIosSegments(): boolean {
   return Platform.OS === "ios";
 }
+
+export { startIosFlushedSession };

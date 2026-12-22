@@ -32,6 +32,21 @@ type AnalyserLike = {
   getFloatTimeDomainData: (buffer: Float32Array) => void;
 };
 
+export async function peekSingingMicAccess(): Promise<MicAccessState> {
+  const permissions = (globalThis as typeof globalThis & {
+    navigator?: { permissions?: { query?: (desc: { name: string }) => Promise<{ state?: string }> } };
+  }).navigator?.permissions;
+  if (!permissions?.query) return "unavailable";
+  try {
+    const status = await permissions.query({ name: "microphone" });
+    if (status.state === "granted") return "granted";
+    if (status.state === "denied") return "denied";
+    return "unavailable";
+  } catch {
+    return "unavailable";
+  }
+}
+
 export async function requestSingingMicAccess(): Promise<MicAccessState> {
   const media = (globalThis as typeof globalThis & { navigator?: BrowserMedia }).navigator?.mediaDevices;
   if (!media?.getUserMedia) return "unavailable";

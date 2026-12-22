@@ -11,6 +11,9 @@
     "features/nightStudio/**/*.tsx",
     "features/nightStudio/studios/**/*.ts",
     "features/singingCoach/pitchDetector.ts",
+    "features/singingCoach/iosFlushedMic.ts",
+    "features/singingCoach/micCleanup.ts",
+    "features/singingCoach/micCapture.ts",
     "app/_lib/guitarNeck.ts"
   ]
 }

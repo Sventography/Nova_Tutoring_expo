@@ -27,10 +27,26 @@ type GainLike = {
   connect: (node: unknown) => void;
 };
 
+export type NativeSoundHandle = {
+  stopAsync?: () => Promise<unknown>;
+  unloadAsync: () => Promise<unknown>;
+  stopAndUnloadAsync?: () => Promise<unknown>;
+};
+
+export type NativeSynthRuntime = {
+  cacheDirectory: string | null;
+  writeFile: (uri: string, base64: string) => Promise<void>;
+  deleteFile: (uri: string) => Promise<void>;
+  createSound: (uri: string, volume: number) => Promise<NativeSoundHandle>;
+  preparePlayback?: () => Promise<void>;
+};
+
 let shared: AudioContextLike | null = null;
-let nativeSound: { stopAsync: () => Promise<unknown>; unloadAsync: () => Promise<unknown> } | null = null;
+let nativeSound: NativeSoundHandle | null = null;
 let nativeFile: string | null = null;
 let nativeCounter = 0;
+let nativePlayGen = 0;
+let nativeRuntimeOverride: NativeSynthRuntime | null = null;
 
 function audioContext(): AudioContextLike | null {
   const g = globalThis as typeof globalThis & {
@@ -63,11 +79,8 @@ function waveBase64(bytes: Uint8Array): string {
   return result;
 }
 
-/** 16-bit mono PCM WAV used as the native iOS/Android fallback when AudioContext is missing. */
-export function synthToneWav(frequencyHz: number, durationMs = 700, volume = 0.18, sampleRate = 16000): Uint8Array {
-  const samples = Math.max(1, Math.round(sampleRate * (durationMs / 1000)));
-  const bytes = new Uint8Array(44 + samples * 2);
-  const view = new DataView(bytes.buffer);
+function writeWavHeader(bytes: Uint8Array, sampleRate: number, samples: number): DataView {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (at: number, text: string) => {
     for (let i = 0; i < text.length; i++) bytes[at + i] = text.charCodeAt(i);
   };
@@ -84,55 +97,154 @@ export function synthToneWav(frequencyHz: number, durationMs = 700, volume = 0.1
   view.setUint16(34, 16, true);
   tag(36, "data");
   view.setUint32(40, samples * 2, true);
-  const amp = Math.max(0.02, Math.min(0.4, volume));
+  return view;
+}
+
+function envelope(index: number, samples: number, sampleRate: number): number {
+  const t = index / sampleRate;
+  const attack = Math.min(1, t / 0.012);
+  const release = Math.min(1, (samples - 1 - index) / (sampleRate * 0.04));
+  return attack * release;
+}
+
+/** 16-bit mono PCM WAV used as the native iOS/Android fallback when AudioContext is missing. */
+export function synthToneWav(frequencyHz: number, durationMs = 700, volume = 0.18, sampleRate = 16000): Uint8Array {
+  return synthChordWav([frequencyHz], durationMs, volume, sampleRate);
+}
+
+/** Mix chord frequencies into one mono 16-bit WAV with peak-safe amplitude. */
+export function synthChordWav(
+  freqsHz: readonly number[],
+  durationMs = 900,
+  volume = 0.18,
+  sampleRate = 16000,
+): Uint8Array {
+  const freqs = freqsHz.filter((hz) => hz > 0);
+  const samples = Math.max(1, Math.round(sampleRate * (durationMs / 1000)));
+  const bytes = new Uint8Array(44 + samples * 2);
+  const view = writeWavHeader(bytes, sampleRate, samples);
+  if (!freqs.length) return bytes;
+
+  const mixed = new Float32Array(samples);
+  let peak = 0;
   for (let i = 0; i < samples; i++) {
     const t = i / sampleRate;
-    const attack = Math.min(1, t / 0.012);
-    const release = Math.min(1, (samples - 1 - i) / (sampleRate * 0.04));
-    const value = Math.sin(2 * Math.PI * frequencyHz * t);
-    view.setInt16(44 + i * 2, Math.round(32767 * amp * attack * release * value), true);
+    let value = 0;
+    for (const frequencyHz of freqs) value += Math.sin(2 * Math.PI * frequencyHz * t);
+    value *= envelope(i, samples, sampleRate);
+    mixed[i] = value;
+    peak = Math.max(peak, Math.abs(value));
+  }
+
+  const amp = Math.max(0.02, Math.min(0.4, volume));
+  const scale = peak > 0 ? amp / peak : 0;
+  for (let i = 0; i < samples; i++) {
+    const clipped = Math.max(-1, Math.min(1, mixed[i] * scale));
+    view.setInt16(44 + i * 2, Math.round(32767 * clipped), true);
   }
   return bytes;
 }
 
-async function playNativeToneHz(frequencyHz: number, durationMs: number, volume: number): Promise<boolean> {
+async function unloadNativeSound(sound: NativeSoundHandle | null): Promise<void> {
+  if (!sound) return;
+  if (sound.stopAndUnloadAsync) {
+    await sound.stopAndUnloadAsync().catch(() => {});
+    return;
+  }
+  await sound.stopAsync?.().catch(() => {});
+  await sound.unloadAsync().catch(() => {});
+}
+
+async function defaultNativeRuntime(): Promise<NativeSynthRuntime> {
+  const { Audio } = await import("expo-av");
+  const FileSystem = await import("expo-file-system/legacy");
+  const session = await import("../../../singingCoach/playAndRecordSession");
+  return {
+    cacheDirectory: FileSystem.cacheDirectory,
+    writeFile: (uri, base64) => FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 }),
+    deleteFile: (uri) => FileSystem.deleteAsync(uri, { idempotent: true }),
+    createSound: async (uri, volume) => {
+      const sound = new Audio.Sound();
+      await sound.loadAsync({ uri }, { shouldPlay: true, volume });
+      return sound;
+    },
+    preparePlayback: async () => {
+      if (session.isMicSessionActive()) await session.enablePlayAndRecordSpeaker().catch(() => {});
+      else {
+        await Audio.setAudioModeAsync({
+          allowsRecordingIOS: false,
+          playsInSilentModeIOS: true,
+          playThroughEarpieceAndroid: false,
+        }).catch(() => {});
+      }
+    },
+  };
+}
+
+async function playNativeWav(bytes: Uint8Array, volume: number): Promise<boolean> {
+  const gen = ++nativePlayGen;
+  let file: string | null = null;
+  let sound: NativeSoundHandle | null = null;
   try {
-    const { Audio } = await import("expo-av");
-    const FileSystem = await import("expo-file-system/legacy");
-    const session = await import("../../../singingCoach/playAndRecordSession");
-    if (session.isMicSessionActive()) await session.enablePlayAndRecordSpeaker().catch(() => {});
-    else {
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        playsInSilentModeIOS: true,
-        playThroughEarpieceAndroid: false,
-      }).catch(() => {});
-    }
+    const runtime = nativeRuntimeOverride ?? await defaultNativeRuntime();
+    await runtime.preparePlayback?.();
+    if (gen !== nativePlayGen) return false;
+
     if (nativeSound) {
-      await nativeSound.stopAsync().catch(() => {});
-      await nativeSound.unloadAsync().catch(() => {});
+      const previous = nativeSound;
       nativeSound = null;
+      await unloadNativeSound(previous);
     }
     if (nativeFile) {
-      await FileSystem.deleteAsync(nativeFile, { idempotent: true }).catch(() => {});
+      const previousFile = nativeFile;
       nativeFile = null;
+      await runtime.deleteFile(previousFile).catch(() => {});
     }
-    const data = waveBase64(synthToneWav(frequencyHz, durationMs, volume));
-    if (!FileSystem.cacheDirectory) return false;
-    nativeFile = FileSystem.cacheDirectory + "nova-studio-tone-" + Date.now() + "-" + (++nativeCounter) + ".wav";
-    await FileSystem.writeAsStringAsync(nativeFile, data, { encoding: FileSystem.EncodingType.Base64 });
-    const sound = new Audio.Sound();
+    if (gen !== nativePlayGen) return false;
+    if (!runtime.cacheDirectory) return false;
+
+    file = runtime.cacheDirectory + "nova-studio-tone-" + Date.now() + "-" + (++nativeCounter) + ".wav";
+    await runtime.writeFile(file, waveBase64(bytes));
+    if (gen !== nativePlayGen) {
+      await runtime.deleteFile(file).catch(() => {});
+      return false;
+    }
+
+    sound = await runtime.createSound(file, Math.max(0.2, Math.min(1, volume * 4)));
+    if (gen !== nativePlayGen) {
+      await unloadNativeSound(sound);
+      await runtime.deleteFile(file).catch(() => {});
+      return false;
+    }
+
     nativeSound = sound;
-    await sound.loadAsync({ uri: nativeFile }, { shouldPlay: true, volume: Math.max(0.2, Math.min(1, volume * 4)) });
+    nativeFile = file;
     return true;
   } catch {
+    if (sound) await unloadNativeSound(sound);
+    if (file) {
+      const runtime = nativeRuntimeOverride;
+      if (runtime) await runtime.deleteFile(file).catch(() => {});
+      else {
+        try {
+          const FileSystem = await import("expo-file-system/legacy");
+          await FileSystem.deleteAsync(file, { idempotent: true });
+        } catch {
+          // Temp cleanup is best-effort after a failed native play.
+        }
+      }
+    }
     return false;
   }
 }
 
+async function playNativeToneHz(frequencyHz: number, durationMs: number, volume: number): Promise<boolean> {
+  return playNativeWav(synthToneWav(frequencyHz, durationMs, volume), volume);
+}
+
 export async function playToneHz(frequencyHz: number, durationMs = 700, volume = 0.12): Promise<boolean> {
   if (!(frequencyHz > 0) || !(durationMs > 0)) return false;
-  const context = audioContext();
+  const context = nativeRuntimeOverride ? null : audioContext();
   if (context) {
     try {
       if (context.state === "suspended") await context.resume?.();
@@ -164,8 +276,13 @@ export async function playMidi(midi: number, durationMs = 700): Promise<boolean>
 
 export async function playMidiChord(midis: readonly number[], durationMs = 900): Promise<boolean> {
   if (!midis.length) return false;
-  const results = await Promise.all(midis.map((midi) => playMidi(midi, durationMs)));
-  return results.some(Boolean);
+  const freqs = midis.map((midi) => 440 * Math.pow(2, (midi - 69) / 12));
+  const context = nativeRuntimeOverride ? null : audioContext();
+  if (context) {
+    const results = await Promise.all(midis.map((midi) => playMidi(midi, durationMs)));
+    return results.some(Boolean);
+  }
+  return playNativeWav(synthChordWav(freqs, durationMs), 0.16);
 }
 
 export async function playClick(accent = false): Promise<boolean> {
@@ -174,4 +291,15 @@ export async function playClick(accent = false): Promise<boolean> {
 
 export function audioSynthAvailable(): boolean {
   return true;
+}
+
+export function setNativeSynthRuntimeForTests(runtime: NativeSynthRuntime | null): void {
+  nativeRuntimeOverride = runtime;
+  nativePlayGen += 1;
+  nativeSound = null;
+  nativeFile = null;
+}
+
+export function nativePlayGeneration(): number {
+  return nativePlayGen;
 }

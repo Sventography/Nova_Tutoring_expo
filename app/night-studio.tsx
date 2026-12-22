@@ -336,10 +336,12 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     const legacy = [studioParam, topicParam, moduleParam].map((value) => value.trim().toLowerCase());
     if (legacy.includes("guitar-neck")) {
       openSession("/guitar-neck", "music", "guitar-neck");
+      clearDeepLinkParams();
       return;
     }
     if (legacy.includes("singing-coach")) {
       openSession("/singing-coach", "music", "singing-coach");
+      clearDeepLinkParams();
     }
   }, [studioParam, topicParam, moduleParam]);
 
