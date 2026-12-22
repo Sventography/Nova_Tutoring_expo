@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["jest", "react", "react-native", "expo-router"],
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "esModuleInterop": true
+  },
+  "include": [
+    "features/nightStudio/studios/**/*.ts",
+    "features/singingCoach/pitchDetector.ts",
+    "app/_lib/guitarNeck.ts"
+  ]
+}
