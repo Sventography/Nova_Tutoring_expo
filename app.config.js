@@ -75,7 +75,7 @@ export default ({ config }) => {
       ...(config.ios || {}),
       supportsTablet: true,
       bundleIdentifier: "com.sventography.novatutoring.ios",
-      buildNumber: "116",
+      buildNumber: "117",
       infoPlist: {
         ...(config.ios?.infoPlist || {}),
         ITSAppUsesNonExemptEncryption: false,
