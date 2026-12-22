@@ -88,6 +88,32 @@ export function ChipRow({
   );
 }
 
+export function Collapsible({
+  label,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <View style={styles.collapse}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={onToggle}
+        style={styles.collapseHead}
+      >
+        <Text style={styles.collapseLabel}>{open ? `${label.replace(" ▾", "")} ▴` : label}</Text>
+      </Pressable>
+      {open ? <View style={styles.collapseBody}>{children}</View> : null}
+    </View>
+  );
+}
+
 export function Card({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[styles.card, style]}>{children}</View>;
 }
@@ -231,6 +257,10 @@ const styles = StyleSheet.create({
   buttonText: { color: T.text, fontWeight: "600" },
   buttonTextSelected: { color: T.ink },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  collapse: { gap: 8 },
+  collapseHead: { minHeight: 44, justifyContent: "center" },
+  collapseLabel: { color: T.goldBright, fontWeight: "700" },
+  collapseBody: { gap: 8 },
   card: {
     backgroundColor: T.surface,
     borderColor: T.border,

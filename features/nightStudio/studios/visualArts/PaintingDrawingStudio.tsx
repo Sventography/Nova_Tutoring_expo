@@ -4,47 +4,70 @@ import {
   PanResponder,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
 } from "react-native";
 import Svg, { Circle, Line, Path, Rect } from "react-native-svg";
 import * as ImagePicker from "expo-image-picker";
+import { LessonFlowShell } from "../../v2/LessonFlowShell";
+import type { SubscriptionTier } from "../types";
 import {
   HARMONY_KINDS,
   LIGHT_DIRECTIONS,
+  LIGHT_DIRECTION_LABELS,
   MEDIUM_LESSONS,
-  MEDIUM_QUIZ,
+  RUBRIC_LABELS,
   VALUE_STEPS,
+  VALUE_STEP_LABELS,
   buildArtworkCritiquePrompt,
+  contrastPlainEnglish,
+  goldenSpiralCanvasPoints,
   gradeMediumQuiz,
   harmonyContrastReport,
+  harmonyKindLabel,
   harmonySwatches,
   hslToHex,
+  layerOrderIsCorrect,
   lightDirectionHint,
   mediumById,
+  mediumDisplayName,
+  mediumQuizFor,
+  moveLayerStep,
   scoreArtworkRubric,
   scoreComposition,
   scoreGoldenSpiral,
   scoreLeadingLines,
-  valueOrderIsValid,
+  shuffledLayering,
+  valueOrderHint,
   valueScale,
   type HarmonyKind,
   type LightDirection,
   type MediumId,
   type Point,
 } from "./artStudioEngine";
-import { requestStudioCritique } from "./critiqueClient";
-import { Card, ChipRow, GoldButton, Meter, PanSlider, StudioText } from "./studioUi";
+import { critiqueMentorLabel, requestStudioCritique } from "./critiqueClient";
+import { Card, ChipRow, Collapsible, GoldButton, Meter, PanSlider, StudioText } from "./studioUi";
 import { VISUAL_ARTS_THEME as T } from "./theme";
+import {
+  PAINTING_LESSONS,
+  nextVisualArtsLessonId,
+  visualArtsLessonVideo,
+} from "./visualArtsLessons";
 
 const TABS = [
   { id: "compose", label: "Composition" },
-  { id: "color", label: "Color & Value" },
+  { id: "color", label: "Color & Light" },
   { id: "medium", label: "Medium Lab" },
   { id: "critique", label: "Critique" },
 ];
+
+const LESSON_TAB: Record<string, string> = {
+  composition: "compose",
+  "color-light": "color",
+  medium: "medium",
+  critique: "critique",
+};
 
 function OverlayCanvas({
   focal,
@@ -88,12 +111,9 @@ function OverlayCanvas({
     [horizon, onFocal, onHorizon],
   );
 
-  const spiral = Array.from({ length: 36 }, (_, i) => {
-    const t = i / 35;
-    const angle = t * 3.2 * Math.PI * 2;
-    const radius = 8 + t * 78;
-    return `${i === 0 ? "M" : "L"} ${168 + Math.cos(angle) * radius} ${100 + Math.sin(angle) * radius * 0.72}`;
-  }).join(" ");
+  const spiral = goldenSpiralCanvasPoints(320, 200, 36)
+    .map((point, i) => `${i === 0 ? "M" : "L"} ${point.x} ${point.y}`)
+    .join(" ");
 
   return (
     <View
@@ -138,12 +158,12 @@ function ValueSphere({ direction }: { direction: LightDirection }) {
   const hx = direction === "right" ? 78 : direction === "left" ? 42 : direction === "rim" ? 86 : 60;
   const hy = direction === "top" ? 32 : 48;
   return (
-    <Svg width={140} height={140} accessibilityLabel={`Value sphere lit from ${direction}`}>
+    <Svg width={140} height={140} accessibilityLabel={`Value sphere lit ${LIGHT_DIRECTION_LABELS[direction]}`}>
       <Circle cx={70} cy={70} r={48} fill="#3A3428" />
-      <Circle cx={hx} cy={hy} r={16} fill="#F5D77F" opacity={0.9} />
-      <Circle cx={70} cy={78} r={28} fill="#2A241C" opacity={0.55} />
+      <Circle cx={hx} cy={hy} r={direction === "front" ? 22 : 16} fill="#F5D77F" opacity={0.9} />
+      <Circle cx={70} cy={78} r={28} fill="#2A241C" opacity={direction === "front" ? 0.28 : 0.55} />
       <Circle cx={direction === "left" ? 88 : 52} cy={86} r={10} fill="#8A7A55" opacity={scale.reflectedLight.value / 10} />
-      <Path d="M30 118 Q70 132 110 118" stroke="#09090B" strokeWidth={10} opacity={0.7} />
+      <Path d="M30 118 Q70 132 110 118" stroke="#09090B" strokeWidth={10} opacity={direction === "front" ? 0.35 : 0.7} />
     </Svg>
   );
 }
@@ -151,10 +171,15 @@ function ValueSphere({ direction }: { direction: LightDirection }) {
 export default function PaintingDrawingStudio({
   onBack,
   backLabel = "Back to Visual Arts",
+  hideBack = false,
+  subscriptionTier: _subscriptionTier = "standard",
 }: {
   onBack: () => void;
   backLabel?: string;
+  hideBack?: boolean;
+  subscriptionTier?: SubscriptionTier;
 }) {
+  const [lessonId, setLessonId] = useState(PAINTING_LESSONS[0].id);
   const [tab, setTab] = useState("compose");
   const [focal, setFocal] = useState<Point>({ x: 0.5, y: 0.5 });
   const [horizon, setHorizon] = useState(0.5);
@@ -162,6 +187,9 @@ export default function PaintingDrawingStudio({
   const [showThirds, setShowThirds] = useState(true);
   const [showSpiral, setShowSpiral] = useState(false);
   const [showLines, setShowLines] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [colorPane, setColorPane] = useState<"colors" | "light">("colors");
+  const [colorDetailsOpen, setColorDetailsOpen] = useState(false);
   const [hue, setHue] = useState(38);
   const [sat, setSat] = useState(62);
   const [lit, setLit] = useState(52);
@@ -170,22 +198,34 @@ export default function PaintingDrawingStudio({
   const [medium, setMedium] = useState<MediumId>("oil");
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [quiz, setQuiz] = useState<ReturnType<typeof gradeMediumQuiz> | null>(null);
+  const [layerSteps, setLayerSteps] = useState(() => shuffledLayering("oil", 3));
+  const [layerResult, setLayerResult] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
   const [title, setTitle] = useState("Night study");
   const [note, setNote] = useState("");
   const [rubric, setRubric] = useState({ composition: 3, value: 3, color: 3 });
   const [critique, setCritique] = useState("");
+  const [critiqueSource, setCritiqueSource] = useState<"local" | "ai">("local");
+  const [lineNotesOpen, setLineNotesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const lesson = PAINTING_LESSONS.find((item) => item.id === lessonId) ?? PAINTING_LESSONS[0];
+  const video = visualArtsLessonVideo("painting", lesson.id);
+  const nextId = nextVisualArtsLessonId(PAINTING_LESSONS, lesson.id);
   const composition = scoreComposition(focal, horizon);
   const spiralScore = scoreGoldenSpiral(focal);
   const lineScore = scoreLeadingLines(focal, vanishing);
   const swatches = harmonySwatches({ h: hue, s: sat, l: lit }, harmony);
   const contrastPairs = harmonyContrastReport(swatches);
   const values = valueScale(direction);
-  const lesson = mediumById(medium);
+  const mediumLesson = mediumById(medium);
+  const quizItems = mediumQuizFor(medium);
   const scored = scoreArtworkRubric(rubric);
   const photoUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setTab(LESSON_TAB[lesson.id] ?? "compose");
+  }, [lesson.id]);
 
   function revokePhotoUrl(uri: string | null) {
     if (uri && uri.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
@@ -202,6 +242,14 @@ export default function PaintingDrawingStudio({
   useEffect(() => {
     return () => revokePhotoUrl(photoUrlRef.current);
   }, []);
+
+  function chooseMedium(id: string) {
+    const next = id as MediumId;
+    setMedium(next);
+    setQuiz(null);
+    setLayerSteps(shuffledLayering(next, next.length + 5));
+    setLayerResult("");
+  }
 
   async function pickArtwork() {
     if (Platform.OS === "web") {
@@ -220,7 +268,8 @@ export default function PaintingDrawingStudio({
     }
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      setCritique("Photo access is needed to critique a picture from your library.");
+      setCritique("Photo access is needed to look at a picture from your library.");
+      setCritiqueSource("local");
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.6 });
@@ -230,28 +279,30 @@ export default function PaintingDrawingStudio({
   async function runCritique() {
     setBusy(true);
     const local = [
-      `Rubric ${scored.total}/${scored.max}.`,
+      `Score ${scored.total}/${scored.max}.`,
       ...scored.notes,
-      photo ? "A photo is attached for your own looking — critique stays on-device unless Ask is available." : "No photo yet. Score the study from memory or upload one.",
+      photo
+        ? "Your photo stays on this device so you can look at it while you read."
+        : "No photo yet. Score the study from memory or add one to look at.",
     ].join(" ");
     const prompt = buildArtworkCritiquePrompt({ title, rubric, compositionNote: note, medium });
     const result = await requestStudioCritique({ prompt, localBody: local });
-    setCritique(`${result.source === "ai" ? "Mentor + Ask" : "Studio mentor"}: ${result.body}`);
+    setCritiqueSource(result.source);
+    setCritique(result.body);
     setBusy(false);
   }
 
-  return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <GoldButton label={backLabel} onPress={onBack} />
-      <StudioText title>Painting & Drawing Studio</StudioText>
+  const practice = (
+    <View style={styles.practice}>
+      <StudioText title>Painting & Drawing</StudioText>
       <StudioText muted>
-        Place the subject, mix a harmony, light a sphere, then critique a study. Every control teaches a decision a painter actually makes.
+        Place your subject, mix colors that work together, learn light and shadow, then get feedback on your own art.
       </StudioText>
       <ChipRow options={TABS} value={tab} onChange={setTab} />
 
       {tab === "compose" ? (
         <Card>
-          <StudioText gold>Composition & Rule-of-Thirds Lab</StudioText>
+          <StudioText gold>Place the subject</StudioText>
           <StudioText muted>Drag the gold disc to move the subject. Drag near the bright line to raise or lower the horizon.</StudioText>
           <View style={styles.row}>
             <GoldButton label="Rule of thirds" selected={showThirds} onPress={() => setShowThirds((v) => !v)} />
@@ -268,98 +319,140 @@ export default function PaintingDrawingStudio({
             onFocal={setFocal}
             onHorizon={setHorizon}
           />
-          <Meter label="Rule of thirds" value={composition.thirds} hint="100 means the subject sits on a power point." />
-          <Meter label="Balance" value={composition.balance} />
-          <Meter label="Tension" value={composition.tension} hint="A little tension keeps the picture awake." />
-          <Meter label="Horizon" value={composition.horizon} />
-          {showSpiral ? <Meter label="Golden spiral" value={spiralScore} /> : null}
-          {showLines ? <Meter label="Leading lines" value={lineScore} /> : null}
-          <StudioText>Overall {composition.overall}. {composition.critique}</StudioText>
+          <StudioText gold>Overall {composition.overall}</StudioText>
+          <StudioText>{composition.critique}</StudioText>
+          <Collapsible label="See detailed scores ▾" open={detailsOpen} onToggle={() => setDetailsOpen((v) => !v)}>
+            <Meter label="Rule of thirds" value={composition.thirds} hint="100 means the subject sits on a power point." />
+            <Meter label="Balance" value={composition.balance} />
+            <Meter label="Tension" value={composition.tension} hint="A little tension keeps the picture awake." />
+            <Meter label="Horizon" value={composition.horizon} />
+            {showSpiral ? <Meter label="Golden spiral" value={spiralScore} /> : null}
+            {showLines ? <Meter label="Leading lines" value={lineScore} /> : null}
+          </Collapsible>
         </Card>
       ) : null}
 
       {tab === "color" ? (
         <Card>
-          <StudioText gold>Color-Harmony & Value / Lighting Studio</StudioText>
-          <PanSlider label="Hue" value={hue} min={0} max={360} onChange={setHue} />
-          <PanSlider label="Saturation" value={sat} min={8} max={100} onChange={setSat} />
-          <PanSlider label="Lightness" value={lit} min={12} max={88} onChange={setLit} />
+          <StudioText gold>Color and light</StudioText>
           <ChipRow
-            options={HARMONY_KINDS.map((id) => ({
-              id,
-              label:
-                id === "splitComplementary"
-                  ? "Split-comp"
-                  : id === "complementary"
-                    ? "Complementary"
-                    : id[0].toUpperCase() + id.slice(1),
-            }))}
-            value={harmony}
-            onChange={(id) => setHarmony(id as HarmonyKind)}
+            options={[
+              { id: "colors", label: "Colors" },
+              { id: "light", label: "Light & shadow" },
+            ]}
+            value={colorPane}
+            onChange={(id) => setColorPane(id as "colors" | "light")}
           />
-          <View style={styles.swatchRow}>
-            {swatches.map((swatch) => (
-              <View key={swatch.role} style={styles.swatchWrap}>
-                <View style={[styles.swatch, { backgroundColor: swatch.hex }]} />
-                <StudioText muted>{swatch.role}</StudioText>
-                <StudioText>{swatch.hex}</StudioText>
+          {colorPane === "colors" ? (
+            <>
+              <PanSlider label="Color" value={hue} min={0} max={360} onChange={setHue} />
+              <PanSlider label="Vividness" value={sat} min={8} max={100} onChange={setSat} />
+              <PanSlider label="Brightness" value={lit} min={12} max={88} onChange={setLit} />
+              <ChipRow
+                options={HARMONY_KINDS.map((id) => ({ id, label: harmonyKindLabel(id) }))}
+                value={harmony}
+                onChange={(id) => setHarmony(id as HarmonyKind)}
+              />
+              <View style={styles.swatchRow}>
+                {swatches.map((swatch) => (
+                  <View key={swatch.role} style={styles.swatchWrap}>
+                    <View style={[styles.swatch, { backgroundColor: swatch.hex }]} />
+                    <StudioText muted>{swatch.role}</StudioText>
+                  </View>
+                ))}
               </View>
-            ))}
-          </View>
-          <StudioText muted>Base {hslToHex({ h: hue, s: sat, l: lit })} · contrast checker</StudioText>
-          {contrastPairs.map((pair) => (
-            <StudioText key={`${pair.a}-${pair.b}`}>
-              {pair.a} vs {pair.b}: {pair.ratio.toFixed(2)} {pair.aa ? "AA pass" : "below AA — use as accent, not body text"}
-            </StudioText>
-          ))}
-          <StudioText gold>5-step Value & Key-Light Breakdown</StudioText>
-          <ChipRow
-            options={LIGHT_DIRECTIONS.map((id) => ({ id, label: id }))}
-            value={direction}
-            onChange={(id) => setDirection(id as LightDirection)}
-          />
-          <ValueSphere direction={direction} />
-          <StudioText>{lightDirectionHint(direction)}</StudioText>
-          {VALUE_STEPS.map((step) => (
-            <Meter
-              key={step}
-              label={step}
-              value={values[step].value}
-              max={10}
-              hint={values[step].note}
-            />
-          ))}
-          <StudioText muted>
-            {valueOrderIsValid(values)
-              ? "Value order holds: highlight > midtone > reflected light > core shadow > cast shadow."
-              : "Value order broke. Relight until the highlight stays the lightest note."}
-          </StudioText>
+              {contrastPairs.some((pair) => !pair.aa) ? (
+                <StudioText>{contrastPlainEnglish(false)}</StudioText>
+              ) : (
+                <StudioText muted>{contrastPlainEnglish(true)}</StudioText>
+              )}
+              <Collapsible label="Color details ▾" open={colorDetailsOpen} onToggle={() => setColorDetailsOpen((v) => !v)}>
+                <StudioText muted>Base {hslToHex({ h: hue, s: sat, l: lit })}</StudioText>
+                {swatches.map((swatch) => (
+                  <StudioText key={`${swatch.role}-hex`}>{swatch.role} {swatch.hex}</StudioText>
+                ))}
+                {contrastPairs.map((pair) => (
+                  <StudioText key={`${pair.a}-${pair.b}`}>
+                    {pair.a} vs {pair.b}: {pair.ratio.toFixed(2)}. {contrastPlainEnglish(pair.aa)}
+                  </StudioText>
+                ))}
+              </Collapsible>
+            </>
+          ) : (
+            <>
+              <ChipRow
+                options={LIGHT_DIRECTIONS.map((id) => ({ id, label: LIGHT_DIRECTION_LABELS[id] }))}
+                value={direction}
+                onChange={(id) => setDirection(id as LightDirection)}
+              />
+              <ValueSphere direction={direction} />
+              <StudioText>{lightDirectionHint(direction)}</StudioText>
+              {VALUE_STEPS.map((step) => (
+                <Meter
+                  key={step}
+                  label={VALUE_STEP_LABELS[step]}
+                  value={values[step].value}
+                  max={10}
+                  hint={values[step].note}
+                />
+              ))}
+              <StudioText muted>{valueOrderHint(direction, values)}</StudioText>
+            </>
+          )}
         </Card>
       ) : null}
 
       {tab === "medium" ? (
         <Card>
-          <StudioText gold>Brushstroke & Medium Technique Lab</StudioText>
+          <StudioText gold>Medium Lab</StudioText>
           <ChipRow
-            options={MEDIUM_LESSONS.map((item) => ({ id: item.id, label: item.name }))}
+            options={MEDIUM_LESSONS.map((item) => ({ id: item.id, label: mediumDisplayName(item.id) }))}
             value={medium}
-            onChange={(id) => setMedium(id as MediumId)}
+            onChange={chooseMedium}
           />
-          <StudioText>Layering order</StudioText>
-          {lesson.layering.map((step, i) => (
+          <StudioText>{mediumDisplayName(medium)}: layering order</StudioText>
+          {mediumLesson.layering.map((step, i) => (
             <StudioText key={step}>
               {i + 1}. {step}
             </StudioText>
           ))}
-          <StudioText muted>{lesson.drying}</StudioText>
-          <StudioText muted>{lesson.blending}</StudioText>
-          <StudioText>Watch for: {lesson.mistake}</StudioText>
-          <StudioText gold>Technique challenges</StudioText>
-          {MEDIUM_QUIZ.map((item) => (
+          <StudioText muted>{mediumLesson.drying}</StudioText>
+          <StudioText muted>{mediumLesson.blending}</StudioText>
+          <StudioText>Watch for: {mediumLesson.mistake}</StudioText>
+          <StudioText gold>Layer Order</StudioText>
+          <StudioText muted>Put the four steps in the order this medium wants.</StudioText>
+          {layerSteps.map((step, index) => (
+            <View key={`${step}-${index}`} style={styles.layerRow}>
+              <StudioText>{index + 1}. {step}</StudioText>
+              <View style={styles.row}>
+                <GoldButton
+                  label="Up"
+                  disabled={index === 0}
+                  onPress={() => setLayerSteps((prev) => moveLayerStep(prev, index, index - 1))}
+                />
+                <GoldButton
+                  label="Down"
+                  disabled={index === layerSteps.length - 1}
+                  onPress={() => setLayerSteps((prev) => moveLayerStep(prev, index, index + 1))}
+                />
+              </View>
+            </View>
+          ))}
+          <GoldButton
+            label="Check layer order"
+            onPress={() =>
+              setLayerResult(
+                layerOrderIsCorrect(medium, layerSteps)
+                  ? "Layer order holds. Nice work."
+                  : "Not yet. Match the numbered list above.",
+              )
+            }
+          />
+          {layerResult ? <StudioText>{layerResult}</StudioText> : null}
+          <StudioText gold>Quick check</StudioText>
+          {quizItems.map((item) => (
             <View key={item.id} style={styles.quiz}>
-              <StudioText>
-                {item.medium}: {item.prompt}
-              </StudioText>
+              <StudioText>{item.prompt}</StudioText>
               {item.choices.map((choice, index) => (
                 <GoldButton
                   key={choice}
@@ -370,7 +463,7 @@ export default function PaintingDrawingStudio({
               ))}
             </View>
           ))}
-          <GoldButton label="Check answers" onPress={() => setQuiz(gradeMediumQuiz(answers))} />
+          <GoldButton label="Check answers" onPress={() => setQuiz(gradeMediumQuiz(answers, medium))} />
           {quiz ? (
             <StudioText>
               Score {quiz.score}/{quiz.total}. {quiz.results.filter((r) => !r.correct).map((r) => r.teach).join(" ") || "Every rule held."}
@@ -381,10 +474,12 @@ export default function PaintingDrawingStudio({
 
       {tab === "critique" ? (
         <Card>
-          <StudioText gold>Artwork Critique Panel</StudioText>
-          <StudioText muted>Upload a study, score composition / value / color, then ask the mentor. Photos stay on this device.</StudioText>
-          <GoldButton label={photo ? "Replace photo" : "Upload artwork photo"} onPress={() => void pickArtwork()} />
-          {photo ? <Image source={{ uri: photo }} style={styles.photo} accessibilityLabel="Uploaded artwork" /> : null}
+          <StudioText gold>Look at your own art</StudioText>
+          <StudioText muted>
+            Add a photo if you want. It stays on this device so you can look at it while you read. Nothing is sent off this device.
+          </StudioText>
+          <GoldButton label={photo ? "Replace photo" : "Add artwork photo"} onPress={() => void pickArtwork()} />
+          {photo ? <Image source={{ uri: photo }} style={styles.photo} accessibilityLabel="Artwork photo on this device" /> : null}
           <TextInput
             value={title}
             onChangeText={setTitle}
@@ -402,7 +497,7 @@ export default function PaintingDrawingStudio({
           />
           {(["composition", "value", "color"] as const).map((key) => (
             <View key={key} style={styles.row}>
-              <StudioText>{key}</StudioText>
+              <StudioText>{RUBRIC_LABELS[key]}</StudioText>
               {[1, 2, 3, 4, 5].map((n) => (
                 <Pressable key={n} onPress={() => setRubric((prev) => ({ ...prev, [key]: n }))} style={[styles.score, rubric[key] === n ? styles.scoreOn : null]}>
                   <StudioText style={rubric[key] === n ? { color: T.ink } : undefined}>{n}</StudioText>
@@ -410,23 +505,67 @@ export default function PaintingDrawingStudio({
               ))}
             </View>
           ))}
-          <GoldButton label={busy ? "Reading…" : "Run critique"} disabled={busy} onPress={() => void runCritique()} />
-          {critique ? <StudioText>{critique}</StudioText> : null}
+          <GoldButton label={busy ? "Reading…" : "Get feedback"} disabled={busy} onPress={() => void runCritique()} />
+          {critique ? (
+            <>
+              <StudioText gold>{critiqueMentorLabel(critiqueSource)}</StudioText>
+              <StudioText>{critique.split("\n")[0]}</StudioText>
+              <Collapsible
+                label="See line-by-line tips ▾"
+                open={lineNotesOpen}
+                onToggle={() => setLineNotesOpen((v) => !v)}
+              >
+                {critique.split("\n").slice(1).filter(Boolean).map((line) => (
+                  <StudioText key={line}>{line}</StudioText>
+                ))}
+                {scored.notes.map((item) => (
+                  <StudioText key={item}>{item}</StudioText>
+                ))}
+              </Collapsible>
+            </>
+          ) : null}
         </Card>
       ) : null}
-    </ScrollView>
+    </View>
+  );
+
+  return (
+    <View style={styles.shell}>
+      {hideBack ? null : <GoldButton label={backLabel} onPress={onBack} />}
+    <LessonFlowShell
+      key={lesson.id}
+      title={lesson.title}
+      takeaways={lesson.takeaways}
+      videoUrl={video.videoUrl}
+      posterLabel={video.entry?.posterLabel}
+      captions={video.entry?.captions}
+      storyboard={video.entry?.storyboard}
+      missionPrompt={lesson.missionPrompt}
+      reviewQuestions={lesson.reviewQuestions}
+      watchAccessory={
+        <ChipRow
+          options={PAINTING_LESSONS.map((item) => ({ id: item.id, label: item.title }))}
+          value={lesson.id}
+          onChange={setLessonId}
+        />
+      }
+      onNextLesson={nextId ? () => setLessonId(nextId) : undefined}
+      renderPractice={() => practice}
+    />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: T.bg },
-  content: { padding: 16, gap: 12, paddingBottom: 48 },
+  shell: { flex: 1, backgroundColor: T.bg },
+  practice: { gap: 12 },
   canvas: { height: 220, borderRadius: 12, overflow: "hidden", borderWidth: 1, borderColor: T.border },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" },
   swatchRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   swatchWrap: { width: 92, gap: 4 },
   swatch: { height: 52, borderRadius: 8, borderWidth: 1, borderColor: T.border },
   quiz: { gap: 8, paddingVertical: 6 },
+  layerRow: { gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: T.border },
   photo: { width: "100%", height: 180, borderRadius: 10, backgroundColor: T.border },
   input: {
     minHeight: 44,

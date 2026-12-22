@@ -94,6 +94,55 @@ export function beatsFor(framework: BeatFrameworkId) {
   return BEAT_FRAMEWORKS[framework].beats.map((beat) => ({ ...beat }));
 }
 
+export type BeatOrderMap = Record<BeatFrameworkId, Beat[]>;
+
+export const BEAT_FRAMEWORK_IDS: BeatFrameworkId[] = ["threeAct", "saveTheCat", "heroJourney", "shortFilm5"];
+
+export function defaultBeatOrders(): BeatOrderMap {
+  return {
+    threeAct: beatsFor("threeAct"),
+    saveTheCat: beatsFor("saveTheCat"),
+    heroJourney: beatsFor("heroJourney"),
+    shortFilm5: beatsFor("shortFilm5"),
+  };
+}
+
+export function rememberBeatOrder(orders: BeatOrderMap, framework: BeatFrameworkId, beats: Beat[]): BeatOrderMap {
+  return { ...orders, [framework]: beats.map((beat) => ({ ...beat })) };
+}
+
+export function resetFrameworkBeats(orders: BeatOrderMap, framework: BeatFrameworkId): BeatOrderMap {
+  return { ...orders, [framework]: beatsFor(framework) };
+}
+
+export function actBalanceShares(actWeights: [number, number, number]) {
+  const total = actWeights[0] + actWeights[1] + actWeights[2] || 1;
+  return {
+    beginning: Math.round((actWeights[0] / total) * 100),
+    middle: Math.round((actWeights[1] / total) * 100),
+    end: Math.round((actWeights[2] / total) * 100),
+  };
+}
+
+export function shuffledBeats(framework: BeatFrameworkId, seed = 5): Beat[] {
+  const beats = beatsFor(framework);
+  let state = Math.max(1, Math.floor(seed));
+  for (let i = beats.length - 1; i > 0; i -= 1) {
+    state = (state * 16807) % 2147483647;
+    const j = state % (i + 1);
+    [beats[i], beats[j]] = [beats[j], beats[i]];
+  }
+  if (beats.every((beat, index) => beat.id === BEAT_FRAMEWORKS[framework].beats[index].id)) {
+    return moveBeat(beats, 0, beats.length - 1);
+  }
+  return beats;
+}
+
+export function beatOrderIsCorrect(framework: BeatFrameworkId, beats: readonly Beat[]) {
+  const expected = BEAT_FRAMEWORKS[framework].beats;
+  return beats.length === expected.length && beats.every((beat, index) => beat.id === expected[index].id);
+}
+
 export function moveBeat<T>(beats: T[], from: number, to: number): T[] {
   if (from < 0 || to < 0 || from >= beats.length || to >= beats.length || from === to) {
     return beats.slice();
@@ -289,6 +338,8 @@ export function characterArcScore(arc: CharacterArc) {
   return { filled, total: fields.length, score: clamp(Math.round((filled / fields.length) * 78 + distinct + changed), 0, 100), notes };
 }
 
+export const CLEAN_LINE_NOTE = "Clean. Keep the voice specific.";
+
 export function lineByLineFeedback(lines: FormattedLine[]) {
   return lines.map((line, index) => {
     const notes: string[] = [];
@@ -310,10 +361,32 @@ export function lineByLineFeedback(lines: FormattedLine[]) {
     if (line.element === "parenthetical" && line.formatted.length > 28) {
       notes.push("Parentheticals should be a wink, not a second script.");
     }
-    if (notes.length === 0) notes.push("Clean. Keep the voice specific.");
+    if (notes.length === 0) notes.push(CLEAN_LINE_NOTE);
     return { index, element: line.element, text: line.formatted, notes };
   });
 }
+
+export function suggestedLineTips(lines: FormattedLine[]) {
+  return lineByLineFeedback(lines).filter((item) => item.notes.some((note) => note !== CLEAN_LINE_NOTE));
+}
+
+export const SCREENPLAY_ELEMENT_LABELS: Record<ScreenplayElement, string> = {
+  slugline: "Scene heading",
+  action: "Action",
+  character: "Character",
+  parenthetical: "Actor note ( )",
+  dialogue: "Dialogue",
+  transition: "Transition",
+};
+
+export const SCREENPLAY_ELEMENT_HINTS: Record<ScreenplayElement, string> = {
+  slugline: "Where and when the scene happens, like INT. STUDIO - NIGHT.",
+  action: "What we see: a short picture of the moment.",
+  character: "Who is speaking, in capital letters.",
+  parenthetical: "A tiny acting note in parentheses, like (quiet).",
+  dialogue: "The words the character says out loud.",
+  transition: "How we leave the scene, like CUT TO:.",
+};
 
 export function buildCraftFeedbackPrompt(raw: string, arc: CharacterArc) {
   return [

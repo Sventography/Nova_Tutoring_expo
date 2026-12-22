@@ -17,6 +17,7 @@ function isVisualArtsStudioId(value: string | null | undefined): value is Visual
 
 function HubBody({
   studioId = null,
+  subscriptionTier = "standard",
   onBack,
   hideBack = false,
 }: {
@@ -28,6 +29,7 @@ function HubBody({
   const locked = isVisualArtsStudioId(studioId) ? studioId : null;
   const [open, setOpen] = useState<VisualArtsStudioId | null>(locked);
   const backLabel = locked ? "Back to Night Studio" : "Back to Visual Arts";
+  const hideStudioBack = hideBack && Boolean(locked);
 
   useEffect(() => {
     if (locked) setOpen(locked);
@@ -44,21 +46,36 @@ function HubBody({
   if (open === "painting") {
     return (
       <Suspense fallback={<NightStudioVisualArtsHubSkeleton />}>
-        <PaintingDrawingStudio onBack={closeStudio} backLabel={hideBack && locked ? "Back to Night Studio" : backLabel} />
+        <PaintingDrawingStudio
+          onBack={closeStudio}
+          backLabel={backLabel}
+          hideBack={hideStudioBack}
+          subscriptionTier={subscriptionTier}
+        />
       </Suspense>
     );
   }
   if (open === "cinematography") {
     return (
       <Suspense fallback={<NightStudioVisualArtsHubSkeleton />}>
-        <CinematographyStudio onBack={closeStudio} backLabel={backLabel} />
+        <CinematographyStudio
+          onBack={closeStudio}
+          backLabel={backLabel}
+          hideBack={hideStudioBack}
+          subscriptionTier={subscriptionTier}
+        />
       </Suspense>
     );
   }
   if (open === "screenwriting") {
     return (
       <Suspense fallback={<NightStudioVisualArtsHubSkeleton />}>
-        <ScreenwritingStudio onBack={closeStudio} backLabel={backLabel} />
+        <ScreenwritingStudio
+          onBack={closeStudio}
+          backLabel={backLabel}
+          hideBack={hideStudioBack}
+          subscriptionTier={subscriptionTier}
+        />
       </Suspense>
     );
   }
@@ -72,7 +89,7 @@ function HubBody({
       ) : null}
       <StudioText title>Visual Arts, Film & Storytelling</StudioText>
       <StudioText muted>
-        Night Studio Wave 2. Three flagship benches for seeing, lighting, and writing a scene. Open one and work with your hands.
+        Three hands-on studios for art, film, and storytelling. Pick one and start creating.
       </StudioText>
       {VISUAL_ARTS_STUDIO_MODULES.map((studio) => (
         <Pressable

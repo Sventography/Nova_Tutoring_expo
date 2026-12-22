@@ -10,6 +10,14 @@ import {
   motionBlurRating,
   noiseRating,
   verifyChallenge,
+  challengeById,
+  challengeFeedback,
+  clearChallengeResult,
+  exposurePlainStatus,
+  lightingRatioCopy,
+  sceneEvForChallenge,
+  selectExposureChallenge,
+  shotTypeLabel,
 } from "../cameraEngine";
 
 describe("cameraEngine EV math", () => {
@@ -85,5 +93,24 @@ describe("cameraEngine challenge verification", () => {
   it("computes key-to-fill ratio and mood", () => {
     expect(keyToFillRatio(4, 2).label).toBe("4:1");
     expect(lightingMood("chiaroscuro", 6, 2).contrast).toMatch(/dramatic|noir/);
+    expect(lightingRatioCopy(4, 2)).toBe("Main light is 4× brighter than the fill light · dramatic");
+  });
+
+  it("documents the portrait isolate shutter and updates challenge scene state immediately", () => {
+    const portrait = challengeById("portrait-bokeh");
+    expect(portrait.brief).toMatch(/1\/60/);
+    expect(portrait.check({ aperture: 2.8, shutter: 1 / 30, iso: 100, meter: 0 })).toBe(false);
+    expect(verifyChallenge("portrait-bokeh", { aperture: 2.8, shutter: 1 / 125, iso: 100 }).ok).toBe(true);
+    const selected = selectExposureChallenge("deep-landscape");
+    expect(selected.sceneEv).toBe(14);
+    expect(selected.sceneEv).toBe(sceneEvForChallenge("deep-landscape"));
+    expect(selected.challengeResult).toBe("");
+    expect(clearChallengeResult({ ...selected, challengeResult: "Nice shot!" }).challengeResult).toBe("");
+    expect(challengeFeedback(true, 0)).toBe("Nice shot!");
+    expect(challengeFeedback(false, 1.2)).toMatch(/too bright/);
+    expect(exposurePlainStatus(0)).toMatch(/just right/);
+    expect(shotTypeLabel("ECU")).toBe("Extreme close-up");
+    expect(shotTypeLabel("dutch")).toBe("Tilted");
+    expect(shotTypeLabel("OTS")).toBe("Over the shoulder");
   });
 });

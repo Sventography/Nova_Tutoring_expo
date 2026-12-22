@@ -25,6 +25,9 @@ describe("Night Studio v2 video catalog", () => {
     expect(nightStudioVideoBaseUrl(env)).toBe("https://cdn.example/night-studio");
     const url = resolveNightStudioVideoUrl(lessonVideoEntry("piano"), env);
     expect(url).toBe("https://cdn.example/night-studio/piano/piano.mp4");
+    expect(resolveNightStudioVideoUrl(lessonVideoEntry("painting", "composition"), env)).toBe(
+      "https://cdn.example/night-studio/painting/composition.mp4",
+    );
     expect(isRemoteHttpsMp4(url)).toBe(true);
     expect(shouldUseStoryboard(url, false)).toBe(false);
     expect(shouldUseStoryboard(url, true)).toBe(true);

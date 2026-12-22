@@ -29,6 +29,7 @@ export type LessonFlowShellProps = {
   reviewQuestions: LessonReviewQuestion[];
   children?: React.ReactNode;
   renderPractice?: () => React.ReactNode;
+  watchAccessory?: React.ReactNode;
   onReplayLesson?: () => void;
   onNextLesson?: () => void;
   onBackToStudio?: () => void;
@@ -45,6 +46,7 @@ export function LessonFlowShell({
   reviewQuestions,
   children,
   renderPractice,
+  watchAccessory,
   onReplayLesson,
   onNextLesson,
   onBackToStudio,
@@ -104,6 +106,7 @@ export function LessonFlowShell({
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {step === "Watch" ? (
           <View style={styles.beat} testID="night-studio-beat-watch">
+            {watchAccessory}
             <NightStudioVideoPlayer
               videoUrl={videoUrl}
               title={title}

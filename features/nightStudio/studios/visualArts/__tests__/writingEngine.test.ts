@@ -11,6 +11,13 @@ import {
   moveBeat,
   pacingBalance,
   parseScreenplayLine,
+  BEAT_FRAMEWORK_IDS,
+  CLEAN_LINE_NOTE,
+  beatOrderIsCorrect,
+  defaultBeatOrders,
+  rememberBeatOrder,
+  resetFrameworkBeats,
+  suggestedLineTips,
 } from "../writingEngine";
 
 describe("writingEngine screenplay element parsing/formatting", () => {
@@ -103,6 +110,26 @@ describe("writingEngine beat pacing balance", () => {
     const moved = moveBeat(beats, 0, 2);
     expect(moved[2].id).toBe(beats[0].id);
     expect(beats[0].id).toBe("hook");
+  });
+
+  it("preserves each framework beat order and filters clean line tips", () => {
+    expect(BEAT_FRAMEWORK_IDS).toEqual(["threeAct", "saveTheCat", "heroJourney", "shortFilm5"]);
+    let orders = defaultBeatOrders();
+    const moved = moveBeat(orders.threeAct, 0, 2);
+    orders = rememberBeatOrder(orders, "threeAct", moved);
+    expect(orders.threeAct[2].id).toBe("setup");
+    expect(orders.saveTheCat[0].id).toBe("opening");
+    expect(orders.heroJourney).toHaveLength(12);
+    expect(orders.shortFilm5).toHaveLength(5);
+    orders = resetFrameworkBeats(orders, "threeAct");
+    expect(beatOrderIsCorrect("threeAct", orders.threeAct)).toBe(true);
+    const page = formatScreenplay(`INT. STUDIO - NIGHT
+Mara lifts the canvas.
+MARA
+I feel angry.`);
+    const tips = suggestedLineTips(page);
+    expect(tips.every((item) => item.notes.every((note) => note !== CLEAN_LINE_NOTE))).toBe(true);
+    expect(tips.some((item) => item.notes.join(" ").toLowerCase().includes("feeling") || item.notes.join(" ").toLowerCase().includes("subtext"))).toBe(true);
   });
 
   it("scores a complete want-versus-need arc", () => {
