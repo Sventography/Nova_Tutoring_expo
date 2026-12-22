@@ -18,7 +18,13 @@ import {
 import { ChipRow, GoldButton, StudioCard, StudioHeading, StudioMuted, studioStyles as s } from "./studioUi";
 import { NIGHT_STUDIO_TOKENS as T } from "./tokens";
 
-export default function AnatomyBiologyStudio({ onBack }: { onBack?: () => void }) {
+export default function AnatomyBiologyStudio({
+  onBack,
+  backLabel = "Back to studios",
+}: {
+  onBack?: () => void;
+  backLabel?: string;
+}) {
   const [layer, setLayer] = useState<BodyLayer>("skeletal");
   const [structureId, setStructureId] = useState("skull");
   const [organelleId, setOrganelleId] = useState("nucleus");
@@ -62,7 +68,7 @@ export default function AnatomyBiologyStudio({ onBack }: { onBack?: () => void }
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.content}>
-      {onBack ? <GoldButton title="Back to studios" onPress={onBack} /> : null}
+      {onBack ? <GoldButton title={backLabel} onPress={onBack} /> : null}
       <StudioHeading>Anatomy & Biology Studio</StudioHeading>
       <StudioMuted>Switch a body layer or a cell organelle, tap to inspect, then work a diagnostic case and a spaced quiz.</StudioMuted>
 

@@ -37,24 +37,26 @@ export default function NightStudioCodingScienceHub({
     setOpen(null);
   }
 
+  const backLabel = locked ? "Back to Night Studio" : "Back to studios";
+
   if (open === "coding-lab") {
     return (
       <Suspense fallback={<CodingScienceSkeleton />}>
-        <CodingLabStudio onBack={closeStudio} />
+        <CodingLabStudio onBack={closeStudio} backLabel={backLabel} />
       </Suspense>
     );
   }
   if (open === "astronomy") {
     return (
       <Suspense fallback={<CodingScienceSkeleton />}>
-        <AstronomyStudio onBack={closeStudio} />
+        <AstronomyStudio onBack={closeStudio} backLabel={backLabel} />
       </Suspense>
     );
   }
   if (open === "anatomy-biology") {
     return (
       <Suspense fallback={<CodingScienceSkeleton />}>
-        <AnatomyBiologyStudio onBack={closeStudio} />
+        <AnatomyBiologyStudio onBack={closeStudio} backLabel={backLabel} />
       </Suspense>
     );
   }
