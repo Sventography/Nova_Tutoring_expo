@@ -26,10 +26,12 @@ export default function NightStudioMusicHub({
   subscriptionTier = "standard",
   studioId = null,
   onBack,
+  hideBack = false,
 }: {
   subscriptionTier?: SubscriptionTier;
   studioId?: NightStudioModuleId | string | null;
   onBack?: () => void;
+  hideBack?: boolean;
 }) {
   const locked = isMusicStudioId(studioId) ? studioId : null;
   const [active, setActive] = useState<NightStudioModuleId | null>(locked);
@@ -49,7 +51,9 @@ export default function NightStudioMusicHub({
   if (active) {
     return (
       <View style={styles.page}>
-        <GoldButton label={locked ? "Back to Night Studio" : "Back to Music studios"} onPress={closeStudio} />
+        {hideBack && locked ? null : (
+          <GoldButton label={locked ? "Back to Night Studio" : "Back to Music studios"} onPress={closeStudio} />
+        )}
         <Suspense fallback={<GoldFallback />}>
           {active === "learn-to-sing" ? <LearnToSingStudio subscriptionTier={subscriptionTier} /> : null}
           {active === "guitar-ukulele" ? <GuitarUkuleleStudio subscriptionTier={subscriptionTier} /> : null}
@@ -61,7 +65,7 @@ export default function NightStudioMusicHub({
 
   return (
     <View style={styles.page}>
-      {onBack ? <GoldButton label="Back to Night Studio" onPress={onBack} /> : null}
+      {onBack && !hideBack ? <GoldButton label="Back to Night Studio" onPress={onBack} /> : null}
       <Text accessibilityRole="header" style={styles.title}>Music & Performance</Text>
       <Text style={styles.secondary}>Wave 1 studios. Heavy labs load only when you open them.</Text>
       <View style={styles.wrap}>

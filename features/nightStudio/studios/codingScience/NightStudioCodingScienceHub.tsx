@@ -17,10 +17,12 @@ function isCodingScienceStudioId(value: string | null | undefined): value is Cod
 export default function NightStudioCodingScienceHub({
   studioId = null,
   onBack,
+  hideBack = false,
 }: {
   studioId?: CodingScienceStudioId | string | null;
   subscriptionTier?: SubscriptionTier;
   onBack?: () => void;
+  hideBack?: boolean;
 } = {}) {
   const locked = isCodingScienceStudioId(studioId) ? studioId : null;
   const [open, setOpen] = useState<string | null>(locked);
@@ -63,7 +65,7 @@ export default function NightStudioCodingScienceHub({
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.content}>
-      {onBack ? <GoldButton title="Back to Night Studio" onPress={onBack} /> : null}
+      {onBack && !hideBack ? <GoldButton title="Back to Night Studio" onPress={onBack} /> : null}
       <StudioHeading>Coding & Science Studios</StudioHeading>
       <StudioMuted>Wave 3 flagship labs. Each studio is interactive: run code, tap the sky, inspect a cell, then check your reasoning.</StudioMuted>
       {CODING_SCIENCE_STUDIO_MODULES.map((module) => (

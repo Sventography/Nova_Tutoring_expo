@@ -12,6 +12,7 @@ import { useUser } from "../context/UserContext";
 import {
   NIGHT_STUDIO_INSTITUTIONAL_PATH,
   NIGHT_STUDIO_PACKS,
+  NIGHT_STUDIO_INCLUDED_FOOTNOTE,
   NIGHT_STUDIO_PLAN_GUIDANCE,
   NIGHT_STUDIO_PLANS,
   type NightStudioBillingPeriod,
@@ -165,7 +166,7 @@ export default function NightStudioPricingScreen() {
               <Text style={styles.combined}>{plan.combinedAnnualSavings}</Text>
             ) : null}
             <Text style={styles.caps}>{plan.caps}</Text>
-            {plan.perks.filter((perk) => !plan.caps.includes(perk)).map((perk) => (
+            {plan.perks.map((perk) => (
               <Text key={perk} style={styles.perk}>{perk}</Text>
             ))}
             <Text style={styles.blurb}>{plan.blurb}</Text>
@@ -180,6 +181,11 @@ export default function NightStudioPricingScreen() {
             </Pressable>
           </View>
         ))}
+      </View>
+
+      <View style={styles.included}>
+        <Text style={styles.includedTitle}>What's included?</Text>
+        <Text style={styles.includedCopy}>{NIGHT_STUDIO_INCLUDED_FOOTNOTE}</Text>
       </View>
 
       <View style={styles.section}>
@@ -286,6 +292,9 @@ const styles = StyleSheet.create({
   save: { color: COLORS.goldSoft, fontSize: 15, lineHeight: 22, fontWeight: "700" },
   combined: { color: COLORS.text, fontSize: 15, lineHeight: 22 },
   blurb: { color: COLORS.muted, fontSize: 15, lineHeight: 22, marginBottom: 8 },
+  included: { gap: 6 },
+  includedTitle: { color: COLORS.goldSoft, fontSize: 15, lineHeight: 22, fontWeight: "800" },
+  includedCopy: { color: COLORS.muted, fontSize: 14, lineHeight: 21 },
   cta: {
     minHeight: 48,
     borderRadius: 14,

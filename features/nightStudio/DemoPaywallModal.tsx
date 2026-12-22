@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { NIGHT_STUDIO_PLAN_GUIDANCE, plansForPeriod, type NightStudioPeriod, type NightStudioPlan } from "./pricing";
+import { NIGHT_STUDIO_INCLUDED_FOOTNOTE, NIGHT_STUDIO_PLAN_GUIDANCE, plansForPeriod, type NightStudioPeriod, type NightStudioPlan } from "./pricing";
 import { b2bBannerCopy, shouldShowWebCheckout, webSavingsCopy } from "./storefront";
 import { nightStudioB2bUrl, nightStudioWebPricingUrl } from "./urls";
 import { createStoreSession, getStoreKit } from "../commerce/storeKit";
@@ -142,6 +142,10 @@ export function DemoPaywallModal({ visible, expired, storefrontCountry, accountT
                 </View>
               );
             })}
+            <View style={styles.included}>
+              <StudioText style={styles.includedTitle}>What's included?</StudioText>
+              <StudioText style={styles.includedCopy}>{NIGHT_STUDIO_INCLUDED_FOOTNOTE}</StudioText>
+            </View>
             {usStorefront ? (
               <Pressable
                 accessibilityRole="link"
@@ -176,7 +180,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, borderColor: T.border,
   },
   header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 18, paddingTop: 16, gap: 12 },
-  title: { flex: 1, fontSize: 24, lineHeight: 30, fontWeight: "800" },
+  title: { flex: 1, fontSize: 24, lineHeight: 30, fontWeight: "800", color: T.champagne },
   close: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   body: { padding: 18, gap: 12, paddingBottom: 36 },
   lead: { color: T.muted },
@@ -194,6 +198,9 @@ const styles = StyleSheet.create({
   badgeText: { color: T.ink, fontWeight: "800", fontSize: 12 },
   price: { color: T.champagne, fontSize: 22, lineHeight: 28, fontWeight: "800" },
   perk: { color: T.muted, fontSize: 14, lineHeight: 20 },
+  included: { gap: 4, paddingTop: 4 },
+  includedTitle: { color: T.champagne, fontWeight: "800", fontSize: 14 },
+  includedCopy: { color: T.muted, fontSize: 13, lineHeight: 19 },
   buy: { minHeight: 48, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: T.gold, marginTop: 4 },
   buyText: { color: T.ink, fontWeight: "800" },
   webLink: { paddingVertical: 8 },

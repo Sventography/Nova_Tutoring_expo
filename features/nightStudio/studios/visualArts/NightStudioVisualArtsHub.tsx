@@ -18,10 +18,12 @@ function isVisualArtsStudioId(value: string | null | undefined): value is Visual
 function HubBody({
   studioId = null,
   onBack,
+  hideBack = false,
 }: {
   studioId?: VisualArtsStudioId | string | null;
   subscriptionTier?: SubscriptionTier;
   onBack?: () => void;
+  hideBack?: boolean;
 }) {
   const locked = isVisualArtsStudioId(studioId) ? studioId : null;
   const [open, setOpen] = useState<VisualArtsStudioId | null>(locked);
@@ -42,7 +44,7 @@ function HubBody({
   if (open === "painting") {
     return (
       <Suspense fallback={<NightStudioVisualArtsHubSkeleton />}>
-        <PaintingDrawingStudio onBack={closeStudio} backLabel={backLabel} />
+        <PaintingDrawingStudio onBack={closeStudio} backLabel={hideBack && locked ? "Back to Night Studio" : backLabel} />
       </Suspense>
     );
   }
@@ -63,7 +65,7 @@ function HubBody({
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      {onBack ? (
+      {onBack && !hideBack ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Back to Night Studio" onPress={onBack}>
           <StudioText gold>Back to Night Studio</StudioText>
         </Pressable>
@@ -95,14 +97,16 @@ export default function NightStudioVisualArtsHub({
   studioId = null,
   subscriptionTier = "standard",
   onBack,
+  hideBack = false,
 }: {
   studioId?: VisualArtsStudioId | string | null;
   subscriptionTier?: SubscriptionTier;
   onBack?: () => void;
+  hideBack?: boolean;
 } = {}) {
   return (
     <Suspense fallback={<NightStudioVisualArtsHubSkeleton />}>
-      <HubBody studioId={studioId} subscriptionTier={subscriptionTier} onBack={onBack} />
+      <HubBody studioId={studioId} subscriptionTier={subscriptionTier} onBack={onBack} hideBack={hideBack} />
     </Suspense>
   );
 }
