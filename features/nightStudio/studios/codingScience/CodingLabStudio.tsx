@@ -27,7 +27,13 @@ const SPAN_COLOR = {
   punct: T.gold,
 } as const;
 
-export default function CodingLabStudio({ onBack }: { onBack?: () => void }) {
+export default function CodingLabStudio({
+  onBack,
+  backLabel = "Back to studios",
+}: {
+  onBack?: () => void;
+  backLabel?: string;
+}) {
   const [language, setLanguage] = useState<CodingLanguage>("python");
   const [source, setSource] = useState(starterProgram("python"));
   const [run, setRun] = useState<RunResult | null>(null);
@@ -62,7 +68,7 @@ export default function CodingLabStudio({ onBack }: { onBack?: () => void }) {
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.content}>
-      {onBack ? <GoldButton title="Back to studios" onPress={onBack} /> : null}
+      {onBack ? <GoldButton title={backLabel} onPress={onBack} /> : null}
       <StudioHeading>Multi-Language Coding Lab</StudioHeading>
       <StudioMuted>
         Write real starter code, press Run / Print, and read the console. Challenges award points and a streak. Wrong answers highlight the offending line in plain English.

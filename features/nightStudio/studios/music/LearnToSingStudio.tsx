@@ -129,6 +129,8 @@ export default function LearnToSingStudio({
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAt = useRef(0);
   const simHzRef = useRef(simHz);
+  const mountedRef = useRef(true);
+  const listenGen = useRef(0);
 
   useEffect(() => {
     simHzRef.current = simHz;
@@ -146,10 +148,13 @@ export default function LearnToSingStudio({
   const breath = BREATH_PATTERNS.find((item) => item.id === breathId) ?? BREATH_PATTERNS[0];
 
   const stopAll = useCallback(async () => {
+    listenGen.current += 1;
     if (tickRef.current) clearInterval(tickRef.current);
     tickRef.current = null;
-    setListening(false);
-    setSimulating(false);
+    if (mountedRef.current) {
+      setListening(false);
+      setSimulating(false);
+    }
     const session = sessionRef.current;
     sessionRef.current = null;
     if (session) await session.stop().catch(() => {});
@@ -157,8 +162,12 @@ export default function LearnToSingStudio({
     stopCoachSpeech();
   }, []);
 
-  useEffect(() => () => {
-    void stopAll();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      void stopAll();
+    };
   }, [stopAll]);
 
   const pushGraph = (hz: number, targetMidi: number) => {
@@ -187,9 +196,12 @@ export default function LearnToSingStudio({
 
   async function startListen() {
     await stopAll();
+    if (!mountedRef.current) return;
+    const gen = listenGen.current;
     setGraph([]);
     setHoldProgress(0);
     const access = await requestSingingMicAccess().catch(() => "unavailable" as const);
+    if (!mountedRef.current || gen !== listenGen.current) return;
     if (access !== "granted") {
       setStatus("Microphone unavailable or denied. The pitch simulator is running so you can still train the meter.");
       runSimulator(mode === "live" ? spec.tonicMidi : notes[0].midi);
@@ -197,13 +209,19 @@ export default function LearnToSingStudio({
     }
     try {
       startedAt.current = Date.now();
-      sessionRef.current = await startMicSession((reading) => {
+      const session = await startMicSession((reading) => {
+        if (!mountedRef.current || gen !== listenGen.current) return;
         const elapsed = Date.now() - startedAt.current;
         const current = mode === "live" ? spec.tonicMidi : targetNoteAtTime(elapsed, notes).midi;
         const hz = reading.frequencyHz;
         setLiveHz(hz);
         pushGraph(hz, current);
       });
+      if (!mountedRef.current || gen !== listenGen.current) {
+        await session.stop().catch(() => {});
+        return;
+      }
+      sessionRef.current = session;
       setListening(true);
       setStatus("Sing the gold target. The meter locks when you land inside ±15 cents.");
       tickRef.current = setInterval(() => {
@@ -214,6 +232,7 @@ export default function LearnToSingStudio({
         }
       }, 80);
     } catch {
+      if (!mountedRef.current || gen !== listenGen.current) return;
       setStatus("Mic start failed. Switching to the pitch simulator.");
       runSimulator(mode === "live" ? spec.tonicMidi : notes[0].midi);
     }

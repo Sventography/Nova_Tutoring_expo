@@ -148,7 +148,13 @@ function ValueSphere({ direction }: { direction: LightDirection }) {
   );
 }
 
-export default function PaintingDrawingStudio({ onBack }: { onBack: () => void }) {
+export default function PaintingDrawingStudio({
+  onBack,
+  backLabel = "Back to Visual Arts",
+}: {
+  onBack: () => void;
+  backLabel?: string;
+}) {
   const [tab, setTab] = useState("compose");
   const [focal, setFocal] = useState<Point>({ x: 0.5, y: 0.5 });
   const [horizon, setHorizon] = useState(0.5);
@@ -236,7 +242,7 @@ export default function PaintingDrawingStudio({ onBack }: { onBack: () => void }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <GoldButton label="Back to Visual Arts" onPress={onBack} />
+      <GoldButton label={backLabel} onPress={onBack} />
       <StudioText title>Painting & Drawing Studio</StudioText>
       <StudioText muted>
         Place the subject, mix a harmony, light a sphere, then critique a study. Every control teaches a decision a painter actually makes.

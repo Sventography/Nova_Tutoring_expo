@@ -1,8 +1,9 @@
-import React, { Suspense, lazy, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet } from "react-native";
 import { VISUAL_ARTS_STUDIO_MODULES, type VisualArtsStudioId } from "./registry";
 import { Card, NightStudioVisualArtsHubSkeleton, StudioText } from "./studioUi";
 import { VISUAL_ARTS_THEME as T } from "./theme";
+import type { SubscriptionTier } from "../types";
 
 const PaintingDrawingStudio = lazy(() => import("./PaintingDrawingStudio"));
 const CinematographyStudio = lazy(() => import("./CinematographyStudio"));
@@ -10,33 +11,63 @@ const ScreenwritingStudio = lazy(() => import("./ScreenwritingStudio"));
 
 export { NightStudioVisualArtsHubSkeleton };
 
-function HubBody() {
-  const [open, setOpen] = useState<VisualArtsStudioId | null>(null);
+function isVisualArtsStudioId(value: string | null | undefined): value is VisualArtsStudioId {
+  return value === "painting" || value === "cinematography" || value === "screenwriting";
+}
+
+function HubBody({
+  studioId = null,
+  onBack,
+}: {
+  studioId?: VisualArtsStudioId | string | null;
+  subscriptionTier?: SubscriptionTier;
+  onBack?: () => void;
+}) {
+  const locked = isVisualArtsStudioId(studioId) ? studioId : null;
+  const [open, setOpen] = useState<VisualArtsStudioId | null>(locked);
+  const backLabel = locked ? "Back to Night Studio" : "Back to Visual Arts";
+
+  useEffect(() => {
+    if (locked) setOpen(locked);
+  }, [locked]);
+
+  function closeStudio() {
+    if (locked && onBack) {
+      onBack();
+      return;
+    }
+    setOpen(null);
+  }
 
   if (open === "painting") {
     return (
       <Suspense fallback={<NightStudioVisualArtsHubSkeleton />}>
-        <PaintingDrawingStudio onBack={() => setOpen(null)} />
+        <PaintingDrawingStudio onBack={closeStudio} backLabel={backLabel} />
       </Suspense>
     );
   }
   if (open === "cinematography") {
     return (
       <Suspense fallback={<NightStudioVisualArtsHubSkeleton />}>
-        <CinematographyStudio onBack={() => setOpen(null)} />
+        <CinematographyStudio onBack={closeStudio} backLabel={backLabel} />
       </Suspense>
     );
   }
   if (open === "screenwriting") {
     return (
       <Suspense fallback={<NightStudioVisualArtsHubSkeleton />}>
-        <ScreenwritingStudio onBack={() => setOpen(null)} />
+        <ScreenwritingStudio onBack={closeStudio} backLabel={backLabel} />
       </Suspense>
     );
   }
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      {onBack ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to Night Studio" onPress={onBack}>
+          <StudioText gold>Back to Night Studio</StudioText>
+        </Pressable>
+      ) : null}
       <StudioText title>Visual Arts, Film & Storytelling</StudioText>
       <StudioText muted>
         Night Studio Wave 2. Three flagship benches for seeing, lighting, and writing a scene. Open one and work with your hands.
@@ -60,10 +91,18 @@ function HubBody() {
   );
 }
 
-export default function NightStudioVisualArtsHub() {
+export default function NightStudioVisualArtsHub({
+  studioId = null,
+  subscriptionTier = "standard",
+  onBack,
+}: {
+  studioId?: VisualArtsStudioId | string | null;
+  subscriptionTier?: SubscriptionTier;
+  onBack?: () => void;
+} = {}) {
   return (
     <Suspense fallback={<NightStudioVisualArtsHubSkeleton />}>
-      <HubBody />
+      <HubBody studioId={studioId} subscriptionTier={subscriptionTier} onBack={onBack} />
     </Suspense>
   );
 }

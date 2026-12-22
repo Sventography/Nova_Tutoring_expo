@@ -193,15 +193,21 @@ assert.match(anatomyUi, /Active-recall/);
 assert.match(anatomyUi, /focus === "cell"/);
 assert.match(anatomyUi, /solvedCases/);
 
-const forbidden = [
-  "app/night-studio.tsx",
+const tabSafe = [
   "app/(tabs)/_layout.tsx",
   "app/components/ScrollableTabBar.tsx",
 ];
-for (const file of forbidden) {
+for (const file of tabSafe) {
   const text = fs.readFileSync(path.join(root, file), "utf8");
   assert.doesNotMatch(text, /codingScience|NightStudioCodingScienceHub|CODING_SCIENCE_STUDIO_MODULES/);
 }
+
+const nightStudio = fs.readFileSync(path.join(root, "app/night-studio.tsx"), "utf8");
+const stage = fs.readFileSync(path.join(root, "features/nightStudio/FlagshipStudioStage.tsx"), "utf8");
+assert.match(nightStudio, /FlagshipStudioStage/);
+assert.match(stage, /lazy\(\(\) => import\("\.\/studios\/codingScience\/NightStudioCodingScienceHub"\)\)/);
+assert.match(stage, /studioId=\{studio\.id\}/);
+assert.doesNotMatch(nightStudio, /from ["'].*NightStudioCodingScienceHub["']/);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 const allowed = new Set([...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {}), "react", "react-native"]);

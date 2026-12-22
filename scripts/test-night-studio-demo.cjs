@@ -122,6 +122,19 @@ assert.equal(paid.subscribed, true);
 assert.equal(demo.demoBadgeLabel(idle, 0, false), "10-minute free demo");
 assert.equal(demo.formatDemoClock(125), "2:05");
 
+const paused = demo.pauseDemoClock(started, 10_000 + 90_000);
+assert.equal(paused.paused, true);
+assert.equal(paused.startedAt, null);
+assert.equal(demo.elapsedSeconds(paused, 10_000 + 400_000), 90);
+assert.equal(demo.isDemoExpired(paused, 10_000 + 900_000), false);
+const resumed = demo.resumeDemoClock(paused, 10_000 + 400_000);
+assert.equal(resumed.paused, false);
+assert.equal(demo.elapsedSeconds(resumed, 10_000 + 430_000), 120);
+const pausedMerge = demo.mergeServerDemoStatus(paused, { elapsedSeconds: 90, started: true }, 10_000 + 500_000);
+assert.equal(pausedMerge.clock.paused, true);
+assert.equal(pausedMerge.clock.startedAt, null);
+assert.equal(demo.elapsedSeconds(pausedMerge.clock, 10_000 + 800_000), 90);
+
 const screen = fs.readFileSync(path.join(root, "app/night-studio.tsx"), "utf8");
 const splash = fs.readFileSync(path.join(root, "features/nightStudio/NightStudioSplash.tsx"), "utf8");
 const tour = fs.readFileSync(path.join(root, "features/nightStudio/NovaStudioTour.tsx"), "utf8");

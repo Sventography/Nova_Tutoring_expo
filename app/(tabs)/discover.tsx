@@ -469,6 +469,18 @@ function DiscoverBody({ owner }: { owner: string | null }) {
               <Text style={[s.body, muted]}>Sing into the microphone, match the target note, and get warm pitch coaching.</Text>
             </Pressable>
 
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Coding Basics. Open the Multi-Language Coding Lab in Night Studio."
+              testID="discover-coding-basics"
+              onPress={() => router.push({ pathname: "/night-studio", params: { studio: "coding-lab", topic: "coding", module: "coding-lab", ts: String(Date.now()) } } as never)}
+              style={[s.card, { backgroundColor: tokens.card, borderColor: tokens.border }]}
+            >
+              <Text style={[s.eyebrow, { color: tokens.accent }]}>CODING</Text>
+              <Text accessibilityRole="header" style={[s.heading, ink]}>Coding Basics</Text>
+              <Text style={[s.body, muted]}>Read the error, change one thing, and run again in the Night Studio Multi-Language Coding Lab.</Text>
+            </Pressable>
+
             <View style={s.block}>
               <Text accessibilityRole="header" style={[s.heading, ink]}>Learn by doing</Text>
               <View style={s.quickRow}>

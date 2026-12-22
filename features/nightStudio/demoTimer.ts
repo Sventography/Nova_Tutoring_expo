@@ -9,6 +9,7 @@ export type DemoClock = {
   elapsedSeconds: number;
   topicId: string | null;
   lessonId: string | null;
+  paused: boolean;
 };
 
 export type DemoStatusPayload = {
@@ -79,6 +80,7 @@ export function emptyDemoClock(): DemoClock {
     elapsedSeconds: 0,
     topicId: null,
     lessonId: null,
+    paused: false,
   };
 }
 
@@ -101,12 +103,13 @@ export function startDemoClock(
     elapsedSeconds: 0,
     topicId,
     lessonId,
+    paused: false,
   };
 }
 
 export function elapsedSeconds(clock: DemoClock, now: number): number {
   const stored = Number.isFinite(clock.elapsedSeconds) ? Math.max(0, Math.floor(clock.elapsedSeconds)) : 0;
-  if (!clock.started || clock.startedAt == null || !Number.isFinite(now)) {
+  if (!clock.started || clock.paused === true || clock.startedAt == null || !Number.isFinite(now)) {
     return Math.min(DEMO_LIMIT_SECONDS, stored);
   }
   const wall = Math.max(0, Math.floor((now - clock.startedAt) / 1000));
@@ -126,6 +129,31 @@ export function persistElapsed(clock: DemoClock, now: number): DemoClock {
   return { ...clock, elapsedSeconds: elapsedSeconds(clock, now) };
 }
 
+export function isDemoClockRunning(clock: DemoClock): boolean {
+  return clock.started === true && clock.paused !== true && clock.startedAt != null && Number.isFinite(clock.startedAt);
+}
+
+/** Pause writes are only safe after a started clock is actually ticking. */
+export function canPersistDemoPause(clock: DemoClock): boolean {
+  return clock.started === true && isDemoClockRunning(clock);
+}
+
+/** Freeze elapsed time so browsing the hub does not spend the free demo. */
+export function pauseDemoClock(clock: DemoClock, now: number): DemoClock {
+  if (!clock.started) return clock;
+  const paused = persistElapsed(clock, now);
+  return { ...paused, startedAt: null, paused: true };
+}
+
+/** Resume a started clock after the learner re-enters a lesson or studio. */
+export function resumeDemoClock(clock: DemoClock, now: number): DemoClock {
+  if (!clock.started) return clock;
+  if (!Number.isFinite(now) || now <= 0) return clock;
+  if (isDemoClockRunning(clock)) return persistElapsed(clock, now);
+  const stored = Number.isFinite(clock.elapsedSeconds) ? Math.max(0, Math.floor(clock.elapsedSeconds)) : 0;
+  return { ...clock, startedAt: now - stored * 1000, paused: false };
+}
+
 export function mergeServerDemoStatus(
   clock: DemoClock,
   payload: DemoStatusPayload | null | undefined,
@@ -143,11 +171,11 @@ export function mergeServerDemoStatus(
       started: next.started || payload.started === true || remoteElapsed > 0,
       elapsedSeconds: Math.min(DEMO_LIMIT_SECONDS, Math.max(next.elapsedSeconds, Math.floor(remoteElapsed))),
     };
-    if (next.started && next.startedAt == null) {
-      next = { ...next, startedAt: now - next.elapsedSeconds * 1000 };
+    if (next.started && next.startedAt == null && next.paused !== true) {
+      next = { ...next, startedAt: now - next.elapsedSeconds * 1000, paused: false };
     }
   } else if (payload.started === true && !next.started) {
-    next = { ...next, started: true, startedAt: next.startedAt ?? now };
+    next = { ...next, started: true, startedAt: next.startedAt ?? now, paused: next.paused === true };
   }
   if (payload.expired === true) {
     next = { ...next, started: true, elapsedSeconds: DEMO_LIMIT_SECONDS };

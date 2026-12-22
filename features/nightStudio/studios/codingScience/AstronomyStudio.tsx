@@ -22,7 +22,13 @@ import { NIGHT_STUDIO_TOKENS as T } from "./tokens";
 
 const SEASONS: Season[] = ["winter", "spring", "summer", "autumn", "southern"];
 
-export default function AstronomyStudio({ onBack }: { onBack?: () => void }) {
+export default function AstronomyStudio({
+  onBack,
+  backLabel = "Back to studios",
+}: {
+  onBack?: () => void;
+  backLabel?: string;
+}) {
   const [season, setSeason] = useState<Season>("winter");
   const [constellationId, setConstellationId] = useState("orion");
   const [starId, setStarId] = useState<string | null>("alnilam");
@@ -53,7 +59,7 @@ export default function AstronomyStudio({ onBack }: { onBack?: () => void }) {
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.content}>
-      {onBack ? <GoldButton title="Back to studios" onPress={onBack} /> : null}
+      {onBack ? <GoldButton title={backLabel} onPress={onBack} /> : null}
       <StudioHeading>Astronomy Studio</StudioHeading>
       <StudioMuted>Tap a star, change the season, then test Kepler, gravity, and the Moon with the labs below.</StudioMuted>
 

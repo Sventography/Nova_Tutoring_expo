@@ -44,7 +44,13 @@ MARA
 The light is wrong again.
 She turns the easel toward the window.`;
 
-export default function ScreenwritingStudio({ onBack }: { onBack: () => void }) {
+export default function ScreenwritingStudio({
+  onBack,
+  backLabel = "Back to Visual Arts",
+}: {
+  onBack: () => void;
+  backLabel?: string;
+}) {
   const [tab, setTab] = useState("beats");
   const [framework, setFramework] = useState<BeatFrameworkId>("threeAct");
   const [beats, setBeats] = useState<Beat[]>(() => beatsFor("threeAct"));
@@ -94,7 +100,7 @@ export default function ScreenwritingStudio({ onBack }: { onBack: () => void }) 
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <GoldButton label="Back to Visual Arts" onPress={onBack} />
+      <GoldButton label={backLabel} onPress={onBack} />
       <StudioText title>Screenwriting & Creative Writing Studio</StudioText>
       <StudioText muted>
         Move beats until the pace holds, format a page the way a reader expects, then test whether the character actually changes.

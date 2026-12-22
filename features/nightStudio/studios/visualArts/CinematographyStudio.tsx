@@ -141,7 +141,13 @@ function LightingFloor({ setupId }: { setupId: LightingSetupId }) {
   );
 }
 
-export default function CinematographyStudio({ onBack }: { onBack: () => void }) {
+export default function CinematographyStudio({
+  onBack,
+  backLabel = "Back to Visual Arts",
+}: {
+  onBack: () => void;
+  backLabel?: string;
+}) {
   const [tab, setTab] = useState("exposure");
   const [aperture, setAperture] = useState<(typeof APERTURES)[number]>(2.8);
   const [shutter, setShutter] = useState<(typeof SHUTTERS)[number]>(1 / 60);
@@ -191,7 +197,7 @@ export default function CinematographyStudio({ onBack }: { onBack: () => void })
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <GoldButton label="Back to Visual Arts" onPress={onBack} />
+      <GoldButton label={backLabel} onPress={onBack} />
       <StudioText title>Cinematography & Photography Studio</StudioText>
       <StudioText muted>
         Link aperture, shutter, and ISO, light a face from a floorplan, then build a shot list that actually covers a scene.

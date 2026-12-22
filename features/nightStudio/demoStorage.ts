@@ -28,6 +28,7 @@ function asClock(value: unknown): DemoClock {
       : 0,
     topicId: typeof record.topicId === "string" ? record.topicId : null,
     lessonId: typeof record.lessonId === "string" ? record.lessonId : null,
+    paused: record.paused === true,
   };
 }
 
@@ -63,12 +64,52 @@ export async function writeAckedDemoSeconds(owner: string | null, seconds: numbe
   return next;
 }
 
-export async function readLocalEntitlement(owner: string | null): Promise<boolean> {
-  return (await AsyncStorage.getItem(entitlementStorageKey(owner))) === "active";
+export type NightStudioPaidTier = "standard" | "premium" | "pro";
+
+export function parsePaidTier(value: unknown): NightStudioPaidTier | null {
+  const tier = String(value || "").trim().toLowerCase();
+  if (tier === "standard" || tier === "premium" || tier === "pro") return tier;
+  return null;
 }
 
-export async function writeLocalEntitlement(owner: string | null, active: boolean): Promise<void> {
+const PAID_TIER_RANK: Record<NightStudioPaidTier, number> = {
+  standard: 1,
+  premium: 2,
+  pro: 3,
+};
+
+export function highestPaidTier(...values: unknown[]): NightStudioPaidTier | null {
+  let best: NightStudioPaidTier | null = null;
+  for (const value of values) {
+    const tier = parsePaidTier(value);
+    if (!tier) continue;
+    if (!best || PAID_TIER_RANK[tier] > PAID_TIER_RANK[best]) best = tier;
+  }
+  return best;
+}
+
+export async function readLocalEntitlement(owner: string | null): Promise<boolean> {
+  const raw = await AsyncStorage.getItem(entitlementStorageKey(owner));
+  return raw === "active" || parsePaidTier(raw) !== null || String(raw || "").startsWith("active:");
+}
+
+export async function readLocalEntitlementTier(owner: string | null): Promise<NightStudioPaidTier | null> {
+  const raw = await AsyncStorage.getItem(entitlementStorageKey(owner));
+  if (!raw) return null;
+  if (raw.startsWith("active:")) return parsePaidTier(raw.slice("active:".length));
+  return parsePaidTier(raw);
+}
+
+export async function writeLocalEntitlement(
+  owner: string | null,
+  active: boolean,
+  tier?: NightStudioPaidTier | null,
+): Promise<void> {
   const key = entitlementStorageKey(owner);
-  if (active) await AsyncStorage.setItem(key, "active");
-  else await AsyncStorage.removeItem(key);
+  if (!active) {
+    await AsyncStorage.removeItem(key);
+    return;
+  }
+  const paid = parsePaidTier(tier);
+  await AsyncStorage.setItem(key, paid ? "active:" + paid : "active");
 }

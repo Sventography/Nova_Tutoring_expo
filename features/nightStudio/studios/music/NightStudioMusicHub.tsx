@@ -1,8 +1,9 @@
-import React, { Suspense, lazy, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import type { NightStudioModuleId, SubscriptionTier } from "../types";
 import { MUSIC_STUDIO_MODULES } from "./registry";
 import { NIGHT_GOLD } from "./palette";
+import { GoldButton } from "./studioChrome";
 
 const LearnToSingStudio = lazy(() => import("./LearnToSingStudio"));
 const GuitarUkuleleStudio = lazy(() => import("./GuitarUkuleleStudio"));
@@ -17,15 +18,50 @@ function GoldFallback() {
   );
 }
 
+function isMusicStudioId(value: string | null | undefined): value is NightStudioModuleId {
+  return value === "learn-to-sing" || value === "guitar-ukulele" || value === "piano";
+}
+
 export default function NightStudioMusicHub({
   subscriptionTier = "standard",
+  studioId = null,
+  onBack,
 }: {
   subscriptionTier?: SubscriptionTier;
+  studioId?: NightStudioModuleId | string | null;
+  onBack?: () => void;
 }) {
-  const [active, setActive] = useState<NightStudioModuleId | null>(null);
+  const locked = isMusicStudioId(studioId) ? studioId : null;
+  const [active, setActive] = useState<NightStudioModuleId | null>(locked);
+
+  useEffect(() => {
+    if (locked) setActive(locked);
+  }, [locked]);
+
+  function closeStudio() {
+    if (locked && onBack) {
+      onBack();
+      return;
+    }
+    setActive(null);
+  }
+
+  if (active) {
+    return (
+      <View style={styles.page}>
+        <GoldButton label={locked ? "Back to Night Studio" : "Back to Music studios"} onPress={closeStudio} />
+        <Suspense fallback={<GoldFallback />}>
+          {active === "learn-to-sing" ? <LearnToSingStudio subscriptionTier={subscriptionTier} /> : null}
+          {active === "guitar-ukulele" ? <GuitarUkuleleStudio subscriptionTier={subscriptionTier} /> : null}
+          {active === "piano" ? <PianoStudio subscriptionTier={subscriptionTier} /> : null}
+        </Suspense>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.page}>
+      {onBack ? <GoldButton label="Back to Night Studio" onPress={onBack} /> : null}
       <Text accessibilityRole="header" style={styles.title}>Music & Performance</Text>
       <Text style={styles.secondary}>Wave 1 studios. Heavy labs load only when you open them.</Text>
       <View style={styles.wrap}>
@@ -43,11 +79,6 @@ export default function NightStudioMusicHub({
           </Pressable>
         ))}
       </View>
-      <Suspense fallback={<GoldFallback />}>
-        {active === "learn-to-sing" ? <LearnToSingStudio subscriptionTier={subscriptionTier} /> : null}
-        {active === "guitar-ukulele" ? <GuitarUkuleleStudio subscriptionTier={subscriptionTier} /> : null}
-        {active === "piano" ? <PianoStudio subscriptionTier={subscriptionTier} /> : null}
-      </Suspense>
     </View>
   );
 }
