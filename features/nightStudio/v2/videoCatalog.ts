@@ -104,9 +104,13 @@ function lesson(
 export const NIGHT_STUDIO_VIDEO_LESSONS: readonly NightStudioVideoLesson[] = LESSONS;
 
 export function nightStudioVideoBaseUrl(
-  env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
+  env?: Record<string, string | undefined>,
 ): string {
-  const raw = String(env[NIGHT_STUDIO_VIDEO_BASE_URL_ENV] ?? "").trim();
+  const raw = String(
+    env
+      ? (env.EXPO_PUBLIC_NIGHT_STUDIO_VIDEO_BASE_URL ?? "")
+      : (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_NIGHT_STUDIO_VIDEO_BASE_URL : "") ?? "",
+  ).trim();
   if (!raw) return "";
   if (!/^https:\/\//i.test(raw)) return "";
   return raw.replace(/\/+$/, "");

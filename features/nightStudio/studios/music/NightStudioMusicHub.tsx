@@ -54,11 +54,13 @@ export default function NightStudioMusicHub({
         {hideBack && locked ? null : (
           <GoldButton label={locked ? "Back to Night Studio" : "Back to Music studios"} onPress={closeStudio} />
         )}
-        <Suspense fallback={<GoldFallback />}>
-          {active === "learn-to-sing" ? <LearnToSingStudio subscriptionTier={subscriptionTier} /> : null}
-          {active === "guitar-ukulele" ? <GuitarUkuleleStudio subscriptionTier={subscriptionTier} /> : null}
-          {active === "piano" ? <PianoStudio subscriptionTier={subscriptionTier} /> : null}
-        </Suspense>
+        <View style={styles.studio}>
+          <Suspense fallback={<GoldFallback />}>
+            {active === "learn-to-sing" ? <LearnToSingStudio subscriptionTier={subscriptionTier} /> : null}
+            {active === "guitar-ukulele" ? <GuitarUkuleleStudio subscriptionTier={subscriptionTier} /> : null}
+            {active === "piano" ? <PianoStudio subscriptionTier={subscriptionTier} /> : null}
+          </Suspense>
+        </View>
       </View>
     );
   }
@@ -89,6 +91,7 @@ export default function NightStudioMusicHub({
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: NIGHT_GOLD.obsidian, padding: 16, gap: 12 },
+  studio: { flex: 1 },
   title: { color: NIGHT_GOLD.ivory, fontSize: 28, lineHeight: 34, fontWeight: "800" },
   secondary: { color: NIGHT_GOLD.secondary, fontSize: 14, lineHeight: 20 },
   gold: { color: NIGHT_GOLD.goldBright, fontSize: 13, fontWeight: "700" },

@@ -3,6 +3,10 @@ import * as FileSystem from "expo-file-system/legacy";
 import { Platform } from "react-native";
 import { enablePlaybackAudio } from "../../app/_lib/askVoice";
 import { midiToFrequency } from "./pitchDetector";
+import {
+  enablePlayAndRecordSpeaker,
+  isMicSessionActive,
+} from "./playAndRecordSession";
 
 const SAMPLE_RATE = 16000;
 
@@ -21,7 +25,7 @@ function waveBase64(bytes: Uint8Array): string {
 }
 
 /** Warm, vocal-friendly reference tone: fundamental plus a quiet octave. */
-export function referenceToneWav(midi: number, seconds = 1.15): Uint8Array {
+export function referenceToneWavHz(frequencyHz: number, seconds = 1.15): Uint8Array {
   const samples = Math.round(SAMPLE_RATE * seconds);
   const bytes = new Uint8Array(44 + samples * 2);
   const view = new DataView(bytes.buffer);
@@ -41,7 +45,7 @@ export function referenceToneWav(midi: number, seconds = 1.15): Uint8Array {
   view.setUint16(34, 16, true);
   tag(36, "data");
   view.setUint32(40, samples * 2, true);
-  const frequency = midiToFrequency(midi);
+  const frequency = frequencyHz > 0 ? frequencyHz : 440;
   for (let i = 0; i < samples; i++) {
     const t = i / SAMPLE_RATE;
     const attack = Math.min(1, t / 0.04);
@@ -51,6 +55,10 @@ export function referenceToneWav(midi: number, seconds = 1.15): Uint8Array {
     view.setInt16(44 + i * 2, Math.round(32767 * 0.2 * attack * release * value), true);
   }
   return bytes;
+}
+
+export function referenceToneWav(midi: number, seconds = 1.15): Uint8Array {
+  return referenceToneWavHz(midiToFrequency(midi), seconds);
 }
 
 let current: Audio.Sound | null = null;
@@ -69,10 +77,19 @@ export async function stopReferenceTone(): Promise<void> {
   if (file) await FileSystem.deleteAsync(file, { idempotent: true }).catch(() => {});
 }
 
-export async function playReferenceTone(midi: number): Promise<void> {
+async function prepareToneRoute(): Promise<void> {
+  if (Platform.OS === "web") return;
+  if (isMicSessionActive()) {
+    await enablePlayAndRecordSpeaker().catch(() => {});
+    return;
+  }
+  await enablePlaybackAudio().catch(() => {});
+}
+
+export async function playReferenceToneHz(frequencyHz: number): Promise<void> {
   await stopReferenceTone();
-  if (Platform.OS !== "web") await enablePlaybackAudio().catch(() => {});
-  const data = waveBase64(referenceToneWav(midi));
+  await prepareToneRoute();
+  const data = waveBase64(referenceToneWavHz(frequencyHz));
   let uri = "data:audio/wav;base64," + data;
   if (Platform.OS !== "web") {
     if (!FileSystem.cacheDirectory) throw new Error("Audio cache unavailable");
@@ -83,4 +100,8 @@ export async function playReferenceTone(midi: number): Promise<void> {
   const sound = new Audio.Sound();
   current = sound;
   await sound.loadAsync({ uri }, { shouldPlay: true, volume: 0.7 });
+}
+
+export async function playReferenceTone(midi: number): Promise<void> {
+  await playReferenceToneHz(midiToFrequency(midi));
 }

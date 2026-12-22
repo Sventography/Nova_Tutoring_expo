@@ -61,7 +61,7 @@ export function FlagshipStudioStage({
         <StudioText numberOfLines={1} style={styles.studioTitle}>{studio.title}</StudioText>
         {demoBadge ? (
           <View style={styles.pill} accessibilityRole="text" accessibilityLabel={demoBadge} testID="night-studio-demo-pill">
-            <StudioText style={styles.pillText}>{demoBadge}</StudioText>
+            <StudioText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={styles.pillText}>{demoBadge}</StudioText>
           </View>
         ) : (
           <View style={styles.pillSpacer} />
@@ -124,6 +124,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     maxWidth: 148,
+    flexShrink: 1,
   },
   pillText: { color: T.champagne, fontWeight: "700", fontSize: 12 },
   pillSpacer: { width: 8 },

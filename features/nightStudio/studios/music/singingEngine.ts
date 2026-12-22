@@ -224,6 +224,17 @@ export function centsFrequency(baseHz: number, cents: number): number {
   return baseHz * Math.pow(2, cents / 1200);
 }
 
+/** Simulator cents are always relative to the active exercise target, never a hardcoded tonic. */
+export function simulatorHzForTarget(targetMidi: number, cents: number): number {
+  return centsFrequency(midiToFrequency(targetMidi), cents);
+}
+
+export function simulatorCentsFromHz(hz: number, targetMidi: number): number {
+  const targetHz = midiToFrequency(targetMidi);
+  if (!(hz > 0) || !(targetHz > 0)) return 0;
+  return Math.round(1200 * Math.log2(hz / targetHz));
+}
+
 function note(midi: number, holdMs: number, label?: string): WarmupNote {
   return { midi, holdMs, label: label ?? noteNameFromMidi(midi) };
 }
@@ -265,6 +276,22 @@ export const VOCAL_WARMUPS: readonly WarmupExercise[] = [
     },
   },
   {
+    id: "major-arpeggio",
+    title: "Major Arpeggio",
+    kind: "arpeggio",
+    summary: "Leap Do-Mi-Sol-Do and land each chord tone cleanly.",
+    teach: "Think the chord before the leap. Arrive on the note, then hold.",
+    notesFor: (range) => {
+      const tonic = vocalRangeById(range).tonicMidi;
+      return [0, 4, 7, 12, 7, 4, 0].map((step, index) =>
+        note(tonic + step, index === 3 ? 1400 : 1100, `Arp ${noteNameFromMidi(tonic + step)}`),
+      );
+    },
+  },
+];
+
+export const SCALE_DRILLS: readonly WarmupExercise[] = [
+  {
     id: "major-pentascale",
     title: "5-Note Major Scale",
     kind: "major-scale",
@@ -282,24 +309,6 @@ export const VOCAL_WARMUPS: readonly WarmupExercise[] = [
     notesFor: (range) =>
       scaleNotes(vocalRangeById(range).tonicMidi, [0, 2, 3, 5, 7], 1200, ["Do", "Re", "Me", "Fa", "Sol"]),
   },
-  {
-    id: "major-arpeggio",
-    title: "Major Arpeggio",
-    kind: "arpeggio",
-    summary: "Leap Do-Mi-Sol-Do and land each chord tone cleanly.",
-    teach: "Think the chord before the leap. Arrive on the note, then hold.",
-    notesFor: (range) => {
-      const tonic = vocalRangeById(range).tonicMidi;
-      return [0, 4, 7, 12, 7, 4, 0].map((step, index) =>
-        note(tonic + step, index === 3 ? 1400 : 1100, `Arp ${noteNameFromMidi(tonic + step)}`),
-      );
-    },
-  },
-];
-
-export const SCALE_DRILLS: readonly WarmupExercise[] = [
-  VOCAL_WARMUPS[2],
-  VOCAL_WARMUPS[3],
   {
     id: "major-octave",
     title: "Major Octave Scale",

@@ -7,6 +7,36 @@ export function StudioCard({ children, style }: { children: React.ReactNode; sty
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
+export function CollapsiblePicker({
+  label,
+  value,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string;
+  value: string;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <View style={styles.picker}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={onToggle}
+        style={styles.pickerHead}
+      >
+        <Text style={styles.pickerKicker}>{label}</Text>
+        <Text style={styles.pickerValue}>{value}</Text>
+        <Text style={styles.pickerChevron}>{open ? "▴" : "▾"}</Text>
+      </Pressable>
+      {open ? <View style={styles.pickerBody}>{children}</View> : null}
+    </View>
+  );
+}
+
 export function Chip({
   label,
   selected,
@@ -125,6 +155,25 @@ const styles = StyleSheet.create({
   buttonText: { fontWeight: "800", fontSize: 15 },
   buttonTextGold: { color: NIGHT_GOLD.ink },
   buttonTextGhost: { color: NIGHT_GOLD.ivory },
+  picker: {
+    borderWidth: 1,
+    borderColor: NIGHT_GOLD.border,
+    backgroundColor: NIGHT_GOLD.elevated,
+    borderRadius: 16,
+    overflow: "hidden",
+  },
+  pickerHead: {
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  pickerKicker: { color: NIGHT_GOLD.gold, fontSize: 11, fontWeight: "800", letterSpacing: 1.1 },
+  pickerValue: { color: NIGHT_GOLD.ivory, fontWeight: "800", flex: 1 },
+  pickerChevron: { color: NIGHT_GOLD.goldBright, fontWeight: "800" },
+  pickerBody: { paddingHorizontal: 12, paddingBottom: 12, flexDirection: "row", flexWrap: "wrap", gap: 8 },
   kicker: { color: NIGHT_GOLD.gold, fontSize: 12, fontWeight: "800", letterSpacing: 1.2 },
   heading: { color: NIGHT_GOLD.ivory, fontSize: 20, lineHeight: 26, fontWeight: "800" },
   body: { color: NIGHT_GOLD.ivory, fontSize: 15, lineHeight: 22 },

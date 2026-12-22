@@ -5,8 +5,11 @@ import {
   hzToNoteInfo,
   midiInRange,
   midiToFrequency,
+  simulatorCentsFromHz,
+  simulatorHzForTarget,
   syntheticSinePcm,
   vocalRangeById,
+  warmupById,
 } from "./singingEngine";
 
 const SAMPLE_RATE = 16000;
@@ -63,5 +66,18 @@ describe("singingEngine", () => {
     expect(midiInRange(45, "baritone")).toBe(true);
     expect(vocalRangeById("baritone").tonicMidi).toBe(52);
     expect(midiToFrequency(69)).toBeCloseTo(440, 5);
+  });
+
+  test("simulator cents shift from the active exercise target.midi, not tonicMidi", () => {
+    const exercise = warmupById("major-pentascale");
+    const notes = exercise.notesFor("soprano");
+    const targetMidi = notes[2].midi;
+    const tonicMidi = vocalRangeById("soprano").tonicMidi;
+    expect(targetMidi).not.toBe(tonicMidi);
+    const shifted = simulatorHzForTarget(targetMidi, 20);
+    expect(shifted).toBeCloseTo(centsFrequency(midiToFrequency(targetMidi), 20), 8);
+    expect(shifted).not.toBeCloseTo(centsFrequency(midiToFrequency(tonicMidi), 20), 5);
+    expect(simulatorCentsFromHz(shifted, targetMidi)).toBe(20);
+    expect(simulatorHzForTarget(targetMidi, -8)).toBeCloseTo(centsFrequency(midiToFrequency(targetMidi), -8), 8);
   });
 });

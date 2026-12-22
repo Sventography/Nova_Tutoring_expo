@@ -46,7 +46,46 @@ export async function requestSingingMicAccess(): Promise<MicAccessState> {
   }
 }
 
+let startLock: Promise<void> = Promise.resolve();
+let activeSession: MicSession | null = null;
+let starting = false;
+
+async function withStartLock<T>(work: () => Promise<T>): Promise<T> {
+  let release: () => void = () => {};
+  const previous = startLock;
+  startLock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous.catch(() => {});
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
 export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSession> {
+  return withStartLock(() => startMicSessionUnlocked(onPitch));
+}
+
+async function startMicSessionUnlocked(onPitch: LivePitchHandler): Promise<MicSession> {
+  if (starting) throw new Error("Microphone is already starting.");
+  starting = true;
+  try {
+    if (activeSession) {
+      const previous = activeSession;
+      activeSession = null;
+      await previous.stop().catch(() => {});
+    }
+    const session = await openWebMicSession(onPitch);
+    activeSession = session;
+    return session;
+  } finally {
+    starting = false;
+  }
+}
+
+async function openWebMicSession(onPitch: LivePitchHandler): Promise<MicSession> {
   const media = (globalThis as typeof globalThis & { navigator?: BrowserMedia }).navigator?.mediaDevices;
   const AudioContextCtor = (globalThis as typeof globalThis & {
     AudioContext?: new () => AudioContextLike;
@@ -80,12 +119,14 @@ export async function startMicSession(onPitch: LivePitchHandler): Promise<MicSes
     onPitch(detectPitch(frame, context.sampleRate), Date.now() - startedAt);
   }, 50);
 
-  return {
+  const session: MicSession = {
     async stop() {
       closed = true;
       clearInterval(timer);
       stream.getTracks().forEach((track) => track.stop());
       await context.close().catch(() => {});
+      if (activeSession === session) activeSession = null;
     },
   };
+  return session;
 }

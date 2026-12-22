@@ -29,7 +29,6 @@ const PREMIUM_CAPS = "20 guided sessions + 60 min spoken coaching / month";
 const PRO_CAPS = "50 guided sessions + 150 min spoken coaching / month";
 
 const STANDARD_PERKS = [
-  "10 guided sessions / month",
   "Full lessons in all 9 Night Studio studios",
   "Written AI coaching",
 ];
@@ -51,8 +50,8 @@ const PRO_PERKS = [
 
 const STANDARD_BLURB = "Core Night Studio practice with written AI coaching, for one learner.";
 const PREMIUM_BLURB = "More studio time, plus spoken AI coaching that talks you through practice.";
-const PRO_MONTHLY_BLURB = "The most studio time and spoken coaching, plus the Pro Member badge and all three Pro perks.";
-const PRO_ANNUAL_BLURB = "Includes the Pro Member profile badge and all three Pro perks.";
+const PRO_MONTHLY_BLURB = "The most studio time and spoken coaching, plus the Pro Member badge, instructor review, and offline downloads.";
+const PRO_ANNUAL_BLURB = "Includes the Pro Member profile badge, a quarterly instructor review, and early access to new studios.";
 
 export type NightStudioPack = {
   id: string;

@@ -36,6 +36,7 @@ describe("NightStudioVideoPlayer", () => {
     expect(player).toContain("stopAsync");
     expect(player).toContain("pauseAsync");
     expect(player).toContain("AppState.addEventListener");
+    expect(player).toContain("useFocusEffect");
     expect(player).toMatch(/return \(\) => \{\s*sub\.remove\(\);\s*void unload\(\);/);
   });
 });

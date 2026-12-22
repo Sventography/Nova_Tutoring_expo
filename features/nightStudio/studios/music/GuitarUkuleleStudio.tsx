@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Rect, Text as SvgText } from "react-native-svg";
+import { LessonFlowShell } from "../../v2/LessonFlowShell";
 import type { SubscriptionTier } from "../types";
-import { playClick, playMidi } from "./audioSynth";
+import { playClick, playMidi, playMidiChord } from "./audioSynth";
 import {
   FRET_COUNT,
   GUITAR_TUNING,
@@ -12,31 +13,37 @@ import {
   clampBpm,
   inspectFret,
   localGuitarTips,
+  midiAt,
+  msPerBeat,
   nextRampBpm,
   patternById,
   progressionsFor,
+  scoreBeatSwitch,
   stringCount,
   strokeAtBeat,
   tapTempoBpm,
+  validateChordShape,
   STRUM_PATTERNS,
   type ChordShape,
+  type FretTap,
   type InstrumentId,
 } from "./fretboardEngine";
+import { GUITAR_LESSONS, musicLessonVideo, nextLessonId } from "./musicLessons";
 import { NIGHT_GOLD } from "./palette";
 import { speakCoachLine, stopCoachSpeech } from "./speakCoach";
 import { Chip, CoachPanel, GoldButton, StudioCard } from "./studioChrome";
-
-type Mode = "neck" | "strum" | "switch";
 
 function Fretboard({
   instrument,
   chord,
   selected,
+  verified,
   onInspect,
 }: {
   instrument: InstrumentId;
   chord: ChordShape | null;
   selected: { stringIndex: number; fret: number } | null;
+  verified: readonly FretTap[];
   onInspect: (stringIndex: number, fret: number) => void;
 }) {
   const strings = stringCount(instrument);
@@ -72,6 +79,7 @@ function Fretboard({
               const mark = chord?.frets[stringIndex];
               const finger = chord?.fingers[stringIndex];
               const active = selected?.stringIndex === stringIndex && selected.fret === fret;
+              const tapped = verified.some((tap) => tap.stringIndex === stringIndex && tap.fret === fret);
               const showFinger = chord && mark === fret && fret > 0;
               const muted = chord && mark === -1 && fret === 0;
               const openMark = chord && mark === 0 && fret === 0;
@@ -81,7 +89,7 @@ function Fretboard({
                     cx={x}
                     cy={y}
                     r={10}
-                    fill={active || showFinger ? NIGHT_GOLD.gold : "transparent"}
+                    fill={active || showFinger || tapped ? NIGHT_GOLD.gold : "transparent"}
                     onPress={() => onInspect(stringIndex, fret)}
                   />
                   {showFinger ? (
@@ -121,11 +129,12 @@ export default function GuitarUkuleleStudio({
 }: {
   subscriptionTier?: SubscriptionTier;
 }) {
+  const [lessonId, setLessonId] = useState(GUITAR_LESSONS[0].id);
   const [instrument, setInstrument] = useState<InstrumentId>("guitar");
-  const [mode, setMode] = useState<Mode>("neck");
   const [chordId, setChordId] = useState("g-g");
   const [inspect, setInspect] = useState("Tap a fret to inspect its note.");
   const [selected, setSelected] = useState<{ stringIndex: number; fret: number } | null>(null);
+  const [shapeTaps, setShapeTaps] = useState<FretTap[]>([]);
   const [patternId, setPatternId] = useState(STRUM_PATTERNS[0].id);
   const [bpm, setBpm] = useState(80);
   const [ramp, setRamp] = useState(false);
@@ -134,25 +143,34 @@ export default function GuitarUkuleleStudio({
   const [bars, setBars] = useState(0);
   const [progressionId, setProgressionId] = useState("g-c-d");
   const [switchCount, setSwitchCount] = useState(0);
+  const [beatHits, setBeatHits] = useState(0);
   const [best, setBest] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [drillOn, setDrillOn] = useState(false);
+  const [shapeStatus, setShapeStatus] = useState("Tap every gold fret in the shape.");
   const [voiceOn, setVoiceOn] = useState(false);
   const taps = useRef<number[]>([]);
   const currentChordIndex = useRef(0);
   const switchCountRef = useRef(0);
+  const drillStartedAt = useRef(0);
 
+  const lesson = GUITAR_LESSONS.find((item) => item.id === lessonId) ?? GUITAR_LESSONS[0];
+  const video = musicLessonVideo("guitar-ukulele", lesson.id);
   const chords = chordsFor(instrument);
   const chord = chords.find((item) => item.id === chordId) ?? chords[0];
   const pattern = patternById(patternId);
   const progressions = progressionsFor(instrument);
   const progression = progressions.find((item) => item.id === progressionId) ?? progressions[0];
   const stroke = strokeAtBeat(pattern, step);
+  const expectedChord = progression.chords[currentChordIndex.current % progression.chords.length];
+  const expectedShape = chordByName(instrument, expectedChord) ?? chord;
+  const mode = lesson.id === "strum" ? "strum" : lesson.id === "switch" ? "switch" : "neck";
 
   useEffect(() => {
     setChordId(chordsFor(instrument)[0].id);
     setProgressionId(progressionsFor(instrument)[0].id);
     setSelected(null);
+    setShapeTaps([]);
   }, [instrument]);
 
   useEffect(() => () => {
@@ -182,6 +200,10 @@ export default function GuitarUkuleleStudio({
 
   useEffect(() => {
     if (!drillOn) return;
+    const beatMs = msPerBeat(bpm);
+    const click = setInterval(() => {
+      void playClick(true);
+    }, beatMs);
     const timer = setInterval(() => {
       setSecondsLeft((value) => {
         if (value <= 1) {
@@ -192,16 +214,23 @@ export default function GuitarUkuleleStudio({
         return value - 1;
       });
     }, 1000);
-    return () => clearInterval(timer);
-  }, [drillOn]);
-
-  const expectedChord = progression.chords[currentChordIndex.current % progression.chords.length];
+    return () => {
+      clearInterval(timer);
+      clearInterval(click);
+    };
+  }, [drillOn, bpm]);
 
   function onInspect(stringIndex: number, fret: number) {
     const info = inspectFret(instrument, stringIndex, fret);
     setSelected({ stringIndex, fret });
     setInspect(`${info.openName} string, fret ${fret}: ${info.label}`);
     void playMidi(info.midi, 500);
+    if (mode === "switch") {
+      setShapeTaps((prev) => {
+        const exists = prev.some((tap) => tap.stringIndex === stringIndex && tap.fret === fret);
+        return exists ? prev : [...prev, { stringIndex, fret }];
+      });
+    }
   }
 
   function tapTempo() {
@@ -211,34 +240,54 @@ export default function GuitarUkuleleStudio({
     if (next) setBpm(next);
   }
 
-  function confirmSwitch() {
-    const chosen = chordByName(instrument, expectedChord);
-    if (chosen) setChordId(chosen.id);
+  async function playExpectedChord() {
+    const midis = expectedShape.frets
+      .map((fret, stringIndex) => (fret < 0 ? null : midiAt(instrument, stringIndex, fret)))
+      .filter((midi): midi is number => midi != null);
+    await playMidiChord(midis, 800);
+  }
+
+  function confirmShape() {
+    if (!validateChordShape(expectedShape, shapeTaps)) {
+      setShapeStatus(`Not yet. Tap every gold fret for ${expectedChord}.`);
+      return;
+    }
+    const elapsed = Date.now() - drillStartedAt.current;
+    const beat = scoreBeatSwitch(elapsed, msPerBeat(bpm));
     currentChordIndex.current += 1;
     switchCountRef.current += 1;
     setSwitchCount(switchCountRef.current);
-    if (voiceOn) void speakCoachLine(`Good. Next chord is ${progression.chords[currentChordIndex.current % progression.chords.length]}.`, subscriptionTier, voiceOn);
+    if (beat.onBeat) setBeatHits((value) => value + 1);
+    setShapeTaps([]);
+    setShapeStatus(
+      beat.onBeat
+        ? `Clean ${expectedChord} on the beat. Next: ${progression.chords[currentChordIndex.current % progression.chords.length]}.`
+        : `${expectedChord} shape matched. Land the next change closer to the click.`,
+    );
+    void playExpectedChord();
+    if (voiceOn) {
+      void speakCoachLine(`Good. Next chord is ${progression.chords[currentChordIndex.current % progression.chords.length]}.`, subscriptionTier, voiceOn);
+    }
   }
 
   const tips = useMemo(() => localGuitarTips(instrument, chord.name, switchCount), [instrument, chord.name, switchCount]);
+  const nextId = nextLessonId(GUITAR_LESSONS, lesson.id);
 
-  return (
-    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-      <Text accessibilityRole="header" style={styles.title}>Guitar & Ukulele Studio</Text>
-      <Text style={styles.secondary}>Inspect every fret, plant chord shapes, train strumming, and race clean chord changes.</Text>
-
+  const practice = (
+    <View style={styles.page}>
       <View style={styles.wrap}>
         <Chip label="Guitar EADGBE" selected={instrument === "guitar"} onPress={() => setInstrument("guitar")} />
         <Chip label="Ukulele GCEA" selected={instrument === "ukulele"} onPress={() => setInstrument("ukulele")} />
       </View>
-      <View style={styles.wrap}>
-        <Chip label="Fretboard" selected={mode === "neck"} onPress={() => setMode("neck")} />
-        <Chip label="Strum Trainer" selected={mode === "strum"} onPress={() => setMode("strum")} />
-        <Chip label="Chord Switches" selected={mode === "switch"} onPress={() => setMode("switch")} />
-      </View>
 
       <StudioCard>
-        <Fretboard instrument={instrument} chord={mode === "neck" ? chord : chordByName(instrument, expectedChord) ?? chord} selected={selected} onInspect={onInspect} />
+        <Fretboard
+          instrument={instrument}
+          chord={mode === "neck" ? chord : expectedShape}
+          selected={selected}
+          verified={shapeTaps}
+          onInspect={onInspect}
+        />
         <Text style={styles.ivory}>{inspect}</Text>
       </StudioCard>
 
@@ -251,6 +300,16 @@ export default function GuitarUkuleleStudio({
             ))}
           </View>
           <ChordDiagram chord={chord} />
+          <GoldButton
+            label={`Hear ${chord.name}`}
+            tone="ghost"
+            onPress={() => {
+              const midis = chord.frets
+                .map((fret, stringIndex) => (fret < 0 ? null : midiAt(instrument, stringIndex, fret)))
+                .filter((midi): midi is number => midi != null);
+              void playMidiChord(midis, 800);
+            }}
+          />
         </StudioCard>
       ) : null}
 
@@ -287,24 +346,40 @@ export default function GuitarUkuleleStudio({
           <Text style={styles.kicker}>60-SECOND SWITCH DRILL</Text>
           <View style={styles.wrap}>
             {progressions.map((item) => (
-              <Chip key={item.id} label={item.title} selected={progression.id === item.id} onPress={() => { setProgressionId(item.id); currentChordIndex.current = 0; }} />
+              <Chip
+                key={item.id}
+                label={item.title}
+                selected={progression.id === item.id}
+                onPress={() => {
+                  setProgressionId(item.id);
+                  currentChordIndex.current = 0;
+                  setShapeTaps([]);
+                }}
+              />
             ))}
           </View>
           <Text style={styles.target}>Play {expectedChord}</Text>
           <Text style={styles.body}>{progression.teach}</Text>
-          <Text style={styles.gold}>Switches {switchCount} · {secondsLeft}s left · best {best}</Text>
+          <Text style={styles.gold}>Switches {switchCount} · on-beat {beatHits} · {secondsLeft}s left · best {best}</Text>
+          <Text style={styles.secondary}>{shapeStatus}</Text>
           <View style={styles.wrap}>
             <GoldButton
               label={drillOn ? "Drill running" : "Start 60s Drill"}
               onPress={() => {
                 switchCountRef.current = 0;
                 setSwitchCount(0);
+                setBeatHits(0);
                 setSecondsLeft(60);
                 currentChordIndex.current = 0;
+                setShapeTaps([]);
+                drillStartedAt.current = Date.now();
                 setDrillOn(true);
+                setShapeStatus("Tap every gold fret, then check the shape.");
+                void playClick(true);
               }}
             />
-            <GoldButton label={`I played ${expectedChord}`} tone="ghost" onPress={confirmSwitch} />
+            <GoldButton label={`Check ${expectedChord} shape`} tone="ghost" onPress={confirmShape} />
+            <GoldButton label={`Hear ${expectedChord}`} tone="ghost" onPress={() => void playExpectedChord()} />
           </View>
         </StudioCard>
       ) : null}
@@ -317,13 +392,28 @@ export default function GuitarUkuleleStudio({
         voiceOn={voiceOn}
         onToggleVoice={() => setVoiceOn((value) => !value)}
       />
-    </ScrollView>
+    </View>
+  );
+
+  return (
+    <LessonFlowShell
+      key={lesson.id}
+      title={lesson.title}
+      takeaways={lesson.takeaways}
+      videoUrl={video.videoUrl}
+      posterLabel={video.entry?.posterLabel}
+      captions={video.entry?.captions}
+      storyboard={video.entry?.storyboard}
+      missionPrompt={lesson.missionPrompt}
+      reviewQuestions={lesson.reviewQuestions}
+      onNextLesson={nextId ? () => setLessonId(nextId) : undefined}
+      renderPractice={() => practice}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 16, paddingBottom: 48, gap: 12, backgroundColor: NIGHT_GOLD.obsidian },
-  title: { color: NIGHT_GOLD.ivory, fontSize: 28, lineHeight: 34, fontWeight: "800" },
+  page: { gap: 12 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   kicker: { color: NIGHT_GOLD.gold, fontSize: 12, fontWeight: "800", letterSpacing: 1.2 },
   heading: { color: NIGHT_GOLD.ivory, fontSize: 20, fontWeight: "800" },

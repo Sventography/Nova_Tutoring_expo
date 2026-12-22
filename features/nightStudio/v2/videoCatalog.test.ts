@@ -30,6 +30,12 @@ describe("Night Studio v2 video catalog", () => {
     expect(shouldUseStoryboard(url, true)).toBe(true);
   });
 
+  it("reads the CDN base from a static Expo public env key", () => {
+    const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "videoCatalog.ts"), "utf8");
+    expect(source).toContain("process.env.EXPO_PUBLIC_NIGHT_STUDIO_VIDEO_BASE_URL");
+    expect(source).not.toContain("env[NIGHT_STUDIO_VIDEO_BASE_URL_ENV]");
+  });
+
   it("returns the active caption cue and formats playback clocks", () => {
     const lesson = lessonVideoEntry("painting");
     expect(captionAt(lesson?.captions, 0)).toBe(lesson?.storyboard[0].takeaway);

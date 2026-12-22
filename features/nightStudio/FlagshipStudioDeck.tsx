@@ -3,7 +3,6 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StudioText } from "./StudioText";
 import { FLAGSHIP_WAVES, type FlagshipStudioCard } from "./flagshipCatalog";
-import { nightStudioHaptic } from "./v2/haptics";
 
 const GOLD = {
   bg: "#09090B",
@@ -49,7 +48,6 @@ export function FlagshipStudioDeck({
               accessibilityLabel={`${studio.title}. ${DECK_COPY[studio.id] ?? studio.summary}`}
               testID={`night-studio-card-${studio.id}`}
               onPress={() => {
-                void nightStudioHaptic("selection");
                 onOpen(studio);
               }}
               style={({ pressed }) => [styles.card, pressed ? styles.cardOn : null]}

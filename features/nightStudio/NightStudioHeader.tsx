@@ -39,7 +39,11 @@ export function NightStudioHeader({ coins, demoBadge, showPlans, onBack, onTour,
       </LinearGradient>
       <View style={styles.meta}>
         {demoBadge ? (
-          <View style={styles.badge}><StudioText style={styles.badgeText}>{demoBadge}</StudioText></View>
+          <View style={styles.badge}>
+            <StudioText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={styles.badgeText}>
+              {demoBadge}
+            </StudioText>
+          </View>
         ) : null}
         {showPlans ? (
           <Pressable accessibilityRole="button" accessibilityLabel="View Plans" onPress={onPlans} style={styles.plans}>
@@ -82,7 +86,7 @@ const styles = StyleSheet.create({
   meta: { flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" },
   badge: {
     borderWidth: 1, borderColor: T.border, backgroundColor: T.card, borderRadius: 999,
-    paddingHorizontal: 12, paddingVertical: 6,
+    paddingHorizontal: 12, paddingVertical: 6, maxWidth: 168, flexShrink: 1,
   },
   badgeText: { color: T.champagne, fontWeight: "700", fontSize: 13 },
   plans: { minHeight: 36, justifyContent: "center" },
