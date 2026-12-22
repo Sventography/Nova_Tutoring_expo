@@ -181,9 +181,9 @@ assert.match(screen, /in-tune/);
 assert.match(discover, /\["Learn to Sing", "\/singing-coach"\]/);
 assert.match(studio, /\/singing-coach/);
 assert.equal(tabs.includes("singing-coach"), false);
-assert.equal(appJson.expo.ios.buildNumber, "114");
+assert.equal(appJson.expo.ios.buildNumber, "115");
 assert.match(config, /NSMicrophoneUsageDescription/);
-assert.match(config, /buildNumber:\s*"114"/);
+assert.match(config, /buildNumber:\s*"115"/);
 
 function pcmWav({ sampleRate = 16000, samples, dataSize = null }) {
   const bytes = new Uint8Array(44 + samples.length * 2);
