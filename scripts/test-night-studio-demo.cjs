@@ -46,7 +46,11 @@ assert.deepEqual(pricing.preferredPlans().map((plan) => plan.id), ["premium-annu
 assert.equal(pricing.planById("premium-annual").preferred, true);
 assert.equal(pricing.NIGHT_STUDIO_PLANS.filter((plan) => plan.preferred).length, 1);
 assert.match(pricing.planById("pro-annual").perks.join(" "), /Pro Member profile badge/);
-assert.match(pricing.planById("pro-monthly").perks.join(" "), /Day-1 Pro perks/);
+assert.match(pricing.planById("pro-monthly").perks.join(" "), /Quarterly review from a real instructor/);
+assert.match(pricing.planById("pro-monthly").perks.join(" "), /Priority AI coaching \+ your personal practice roadmap/);
+assert.match(pricing.planById("pro-monthly").perks.join(" "), /Offline downloads \+ early access to new studios/);
+assert.doesNotMatch(pricing.planById("pro-monthly").perks.join(" "), /Day-1 Pro perks/);
+assert.doesNotMatch(pricing.planById("pro-annual").perks.join(" "), /Day-1 Pro perks/);
 assert.equal(new Set(pricing.NIGHT_STUDIO_PRODUCT_IDS).size, 6);
 
 assert.equal(storefront.isUsStorefront("US"), true);
@@ -155,9 +159,29 @@ assert.equal(
   pricing.NIGHT_STUDIO_PLAN_GUIDANCE,
   "Annual Premium is the preferred choice for most users, while Pro Annual is built for serious learners and creators honing their craft",
 );
-assert.deepEqual(pricing.planById("standard-annual").perks[0], "10 sessions");
-assert.deepEqual(pricing.planById("premium-annual").perks[0], "20 sessions + 60 voice min");
-assert.deepEqual(pricing.planById("pro-annual").perks[0], "50 sessions + 150 voice min");
+assert.deepEqual(pricing.planById("standard-annual").perks[0], "10 guided sessions / month");
+assert.deepEqual(pricing.planById("premium-annual").perks[0], "20 guided sessions + 60 min spoken coaching / month");
+assert.deepEqual(pricing.planById("pro-annual").perks[0], "50 guided sessions + 150 min spoken coaching / month");
+assert.deepEqual(pricing.planById("standard-annual").perks, [
+  "10 guided sessions / month",
+  "Full lessons in all 9 Night Studio studios",
+  "Written AI coaching",
+  "Earn Nova Coins for finished work",
+]);
+assert.deepEqual(pricing.planById("premium-annual").perks, [
+  "20 guided sessions + 60 min spoken coaching / month",
+  "Everything in Standard",
+  "All 9 interactive studios + spoken AI coaching",
+]);
+assert.ok(pricing.planById("pro-annual").perks.includes("Quarterly review from a real instructor"));
+assert.ok(pricing.planById("pro-annual").perks.includes("Priority AI coaching + your personal practice roadmap"));
+assert.ok(pricing.planById("pro-annual").perks.includes("Offline downloads + early access to new studios"));
+assert.match(paywall, /What's included\?/);
+assert.match(paywall, /NIGHT_STUDIO_INCLUDED_FOOTNOTE/);
+assert.equal(
+  pricing.NIGHT_STUDIO_INCLUDED_FOOTNOTE,
+  "Sessions are guided practice sessions in any of the 9 Night Studio studios. Voice minutes are minutes of spoken AI coaching on Premium and Pro. Both refresh monthly.",
+);
 assert.doesNotMatch(paywall, /Apple fee|Stripe fee|30%/i);
 assert.match(screen, /verifiedWalletRequest\(owner, "night-studio"/);
 

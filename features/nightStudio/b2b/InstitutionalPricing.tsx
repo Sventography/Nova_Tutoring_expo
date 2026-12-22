@@ -59,7 +59,7 @@ const FEATURES = [
   },
   {
     title: "Night Studio for Every Seat",
-    body: "Licensed students get Night Studio lessons, including Guitar neck and Learn to Sing.",
+    body: "Licensed students get full lessons in all 9 Night Studio flagship studios, including music, visual arts, film, coding, and science.",
   },
   {
     title: "Direct Invoice, ACH & POs",

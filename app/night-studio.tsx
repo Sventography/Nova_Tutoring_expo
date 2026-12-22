@@ -41,6 +41,8 @@ import { readStudio, studioKey, updateStudio, type StudioProgress } from "../fea
 import { NightStudioB2BBanner } from "../features/nightStudio/NightStudioB2BBanner";
 import { FlagshipStudioDeck } from "../features/nightStudio/FlagshipStudioDeck";
 import { FlagshipStudioStage } from "../features/nightStudio/FlagshipStudioStage";
+import { useImmersiveMode } from "../features/immersive/useImmersiveMode";
+import { nightStudioHaptic } from "../features/nightStudio/v2/haptics";
 import {
   nightStudioDeepLinkGuardKey,
   nightStudioParamString,
@@ -285,6 +287,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     setStatus("");
     setCurrent(null);
     setEntered(true);
+    void nightStudioHaptic("impact");
     void demo.startLesson(studio.wave, studio.id);
     setActiveStudio(studio);
   }
@@ -300,10 +303,13 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   }
 
   function closeFlagshipStudio() {
+    void nightStudioHaptic("selection");
     setActiveStudio(null);
     setStatus("");
     void demo.pauseLesson();
   }
+
+  useImmersiveMode(Boolean(activeStudio), closeFlagshipStudio);
 
   async function enterWorkspace() {
     setEntered(true);
@@ -449,7 +455,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
                 <Ionicons name="musical-notes" size={20} color={tokens.gold} />
               </View>
               <Text style={styles.heading}>Guitar neck</Text>
-              <Text>Tap a fret, strum a chord, and guess major or minor by ear.</Text>
+              <Text>Tap a fret, then name the chord by ear.</Text>
             </LinearGradient>
           </Pressable>
           <Pressable
@@ -468,7 +474,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
                 <Ionicons name="mic" size={20} color={tokens.gold} />
               </View>
               <Text style={styles.heading}>Learn to Sing</Text>
-              <Text>Hear a target note, sing it back, and get pitch coaching.</Text>
+              <Text>Hear a note, sing it back, get pitch coaching.</Text>
             </LinearGradient>
           </Pressable>
           {save && picking && <TopicBrowser chosen={save.tonight} done={save.done} onSave={ids => void chooseTonight(ids)} />}
@@ -512,6 +518,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
         <FlagshipStudioStage
           studio={activeStudio}
           subscriptionTier={demo.subscriptionTier}
+          demoBadge={demo.subscribed ? null : demo.badge}
           onBack={closeFlagshipStudio}
         />
       ) : null}

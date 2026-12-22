@@ -58,16 +58,53 @@ assert.equal(
 assert.deepEqual(
   catalog.NIGHT_STUDIO_PLANS.map((plan) => [plan.tier, plan.caps]),
   [
-    ["standard", "10 sessions"],
-    ["premium", "20 sessions + 60 voice min"],
-    ["pro", "50 sessions + 150 voice min"],
-    ["standard", "10 sessions"],
-    ["premium", "20 sessions + 60 voice min"],
-    ["pro", "50 sessions + 150 voice min"],
+    ["standard", "10 guided sessions / month"],
+    ["premium", "20 guided sessions + 60 min spoken coaching / month"],
+    ["pro", "50 guided sessions + 150 min spoken coaching / month"],
+    ["standard", "10 guided sessions / month"],
+    ["premium", "20 guided sessions + 60 min spoken coaching / month"],
+    ["pro", "50 guided sessions + 150 min spoken coaching / month"],
   ],
 );
-assert.ok(catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "pro_monthly").perks.includes("3 Day-1 Pro perks"));
-assert.ok(catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "pro_annual").perks.includes("3 Day-1 Pro perks"));
+const PRO_PERKS = [
+  "Quarterly review from a real instructor",
+  "Priority AI coaching + your personal practice roadmap",
+  "Offline downloads + early access to new studios",
+];
+for (const id of ["pro_monthly", "pro_annual"]) {
+  const plan = catalog.NIGHT_STUDIO_PLANS.find((item) => item.id === id);
+  for (const perk of PRO_PERKS) assert.ok(plan.perks.includes(perk), id + " missing " + perk);
+  assert.equal(plan.perks.includes("3 Day-1 Pro perks"), false);
+  assert.equal(plan.perks.includes("Three Day-1 Pro perks"), false);
+}
+assert.deepEqual(
+  catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "standard_monthly").perks,
+  ["10 guided sessions / month", "Full lessons in all 9 Night Studio studios", "Written AI coaching"],
+);
+assert.equal(
+  catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "standard_monthly").blurb,
+  "Core Night Studio practice with written AI coaching, for one learner.",
+);
+assert.deepEqual(
+  catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "premium_monthly").perks,
+  ["20 guided sessions / month", "60 min of spoken AI coaching / month", "Everything in Standard", "All 9 interactive studios + spoken AI coaching"],
+);
+assert.equal(
+  catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "premium_annual").blurb,
+  "More studio time, plus spoken AI coaching that talks you through practice.",
+);
+assert.equal(
+  catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "pro_monthly").blurb,
+  "The most studio time and spoken coaching, plus the Pro Member badge and all three Pro perks.",
+);
+assert.equal(
+  catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "pro_annual").blurb,
+  "Includes the Pro Member profile badge and all three Pro perks.",
+);
+assert.equal(
+  catalog.NIGHT_STUDIO_INCLUDED_FOOTNOTE,
+  "Sessions are guided practice sessions in any of the 9 Night Studio studios. Voice minutes are minutes of spoken AI coaching on Premium and Pro. Both refresh monthly.",
+);
 
 assert.match(pricing, /#070709/);
 assert.match(pricing, /#0E0F14/);
@@ -76,7 +113,11 @@ assert.match(pricing, /#F3D37A/);
 assert.match(pricing, /Preferred/);
 assert.match(pricing, /NIGHT_STUDIO_PLAN_GUIDANCE/);
 assert.match(pricing, /plan\.caps/);
-assert.match(pricing, /3 Day-1 Pro perks|plan\.perks/);
+assert.match(pricing, /plan\.perks\.map/);
+assert.doesNotMatch(pricing, /plan\.perks\.filter\(\(perk\) => !plan\.caps\.includes\(perk\)\)/);
+assert.match(pricing, /What's included\?/);
+assert.match(pricing, /NIGHT_STUDIO_INCLUDED_FOOTNOTE/);
+assert.doesNotMatch(pricing, /3 Day-1 Pro perks|Three Day-1 Pro perks/);
 assert.match(pricing, /Schools, Studios & Teams/);
 assert.match(pricing, /Manage Subscription/);
 assert.match(pricing, /textDecorationLine: "line-through"/);

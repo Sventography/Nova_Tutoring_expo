@@ -30,6 +30,7 @@ export function NightStudioSplash({ paddingTop, paddingBottom, demoBadge, onEnte
         </View>
         <StudioText style={styles.kicker}>SVENTOGRAPHY STUDIOS</StudioText>
         <StudioText accessibilityRole="header" style={styles.title}>Night Studio</StudioText>
+        <View style={styles.hairline} />
         <StudioText style={styles.pitch}>
           A quiet evening workshop for craft, music, making, and clear thinking. Choose a bench, finish a lesson, and keep the note.
         </StudioText>
@@ -73,7 +74,8 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: T.border, backgroundColor: T.surface, marginTop: 12,
   },
   kicker: { color: T.gold, fontSize: 12, lineHeight: 18, fontWeight: "800", letterSpacing: 1.6 },
-  title: { fontSize: 40, lineHeight: 46, fontWeight: "800", letterSpacing: -0.8 },
+  title: { color: T.champagne, fontSize: 40, lineHeight: 46, fontWeight: "800", letterSpacing: -0.8 },
+  hairline: { height: 1, backgroundColor: T.gold, opacity: 0.55, width: 96 },
   pitch: { color: T.muted, fontSize: 17, lineHeight: 26 },
   badge: {
     alignSelf: "flex-start", borderWidth: 1, borderColor: T.border, backgroundColor: T.card,

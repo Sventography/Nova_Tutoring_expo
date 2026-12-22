@@ -61,22 +61,22 @@ export function NightStudioB2BBanner({
           padding: 16,
           gap: 6,
           minHeight: 56,
-          backgroundColor: cardBg,
-          borderColor: gold,
+          backgroundColor: placement === "night-studio-home" ? "#141418" : cardBg,
+          borderColor: placement === "night-studio-home" ? "#D4AF37" : gold,
           opacity: pressed ? 0.85 : 1,
         })}
       >
-        <Text style={{ color: gold, fontSize: 12, lineHeight: 18, fontWeight: "800", letterSpacing: 1.3 }}>
+        <Text style={{ color: placement === "night-studio-home" ? "#F5D77F" : gold, fontSize: 12, lineHeight: 18, fontWeight: "800", letterSpacing: 1.3 }}>
           {copy.kicker}
         </Text>
-        <Text style={{ color: tokens.cardText, fontSize: 16, lineHeight: 24, fontWeight: "700" }}>
+        <Text style={{ color: placement === "night-studio-home" ? "#F8F7F4" : tokens.cardText, fontSize: 16, lineHeight: 24, fontWeight: "700" }}>
           {copy.title}
         </Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text style={{ flex: 1, color: gold, fontSize: 16, lineHeight: 24, fontWeight: "700" }}>
+          <Text style={{ flex: 1, color: placement === "night-studio-home" ? "#D4AF37" : gold, fontSize: 16, lineHeight: 24, fontWeight: "700" }}>
             {copy.link}
           </Text>
-          <Ionicons name="arrow-forward" size={18} color={gold} />
+          <Ionicons name="arrow-forward" size={18} color={placement === "night-studio-home" ? "#D4AF37" : gold} />
         </View>
       </Pressable>
       {failedUrl ? (

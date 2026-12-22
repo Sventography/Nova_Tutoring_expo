@@ -82,7 +82,7 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   card: {
-    borderRadius: 22, borderWidth: 1, borderColor: T.border, backgroundColor: T.surface,
+    borderRadius: 22, borderWidth: 1, borderColor: T.gold, backgroundColor: T.surface,
     padding: 16, gap: 14,
   },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },

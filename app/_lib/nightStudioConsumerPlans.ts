@@ -21,9 +21,38 @@ export type NightStudioPlan = {
 export const NIGHT_STUDIO_PLAN_GUIDANCE =
   "Annual Premium is the preferred choice for most users, while Pro Annual is built for serious learners and creators honing their craft.";
 
-const STANDARD_CAPS = "10 sessions";
-const PREMIUM_CAPS = "20 sessions + 60 voice min";
-const PRO_CAPS = "50 sessions + 150 voice min";
+export const NIGHT_STUDIO_INCLUDED_FOOTNOTE =
+  "Sessions are guided practice sessions in any of the 9 Night Studio studios. Voice minutes are minutes of spoken AI coaching on Premium and Pro. Both refresh monthly.";
+
+const STANDARD_CAPS = "10 guided sessions / month";
+const PREMIUM_CAPS = "20 guided sessions + 60 min spoken coaching / month";
+const PRO_CAPS = "50 guided sessions + 150 min spoken coaching / month";
+
+const STANDARD_PERKS = [
+  "10 guided sessions / month",
+  "Full lessons in all 9 Night Studio studios",
+  "Written AI coaching",
+];
+const PREMIUM_PERKS = [
+  "20 guided sessions / month",
+  "60 min of spoken AI coaching / month",
+  "Everything in Standard",
+  "All 9 interactive studios + spoken AI coaching",
+];
+const PRO_PERKS = [
+  "50 guided sessions / month",
+  "150 min of spoken AI coaching / month",
+  "Everything in Premium",
+  "Pro Member profile badge",
+  "Quarterly review from a real instructor",
+  "Priority AI coaching + your personal practice roadmap",
+  "Offline downloads + early access to new studios",
+];
+
+const STANDARD_BLURB = "Core Night Studio practice with written AI coaching, for one learner.";
+const PREMIUM_BLURB = "More studio time, plus spoken AI coaching that talks you through practice.";
+const PRO_MONTHLY_BLURB = "The most studio time and spoken coaching, plus the Pro Member badge and all three Pro perks.";
+const PRO_ANNUAL_BLURB = "Includes the Pro Member profile badge and all three Pro perks.";
 
 export type NightStudioPack = {
   id: string;
@@ -43,8 +72,8 @@ export const NIGHT_STUDIO_PLANS: NightStudioPlan[] = [
     webSavingsPercent: 5,
     webSavingsLabel: "Save 5% / $1.00/mo vs. in-app",
     caps: STANDARD_CAPS,
-    perks: ["10 sessions"],
-    blurb: "Core Night Studio practice for one learner.",
+    perks: STANDARD_PERKS,
+    blurb: STANDARD_BLURB,
   },
   {
     id: "premium_monthly",
@@ -56,8 +85,8 @@ export const NIGHT_STUDIO_PLANS: NightStudioPlan[] = [
     webSavingsPercent: 8,
     webSavingsLabel: "Save 8% / $2.40/mo vs. in-app",
     caps: PREMIUM_CAPS,
-    perks: ["20 sessions", "60 voice min"],
-    blurb: "More studio time, including voice practice minutes.",
+    perks: PREMIUM_PERKS,
+    blurb: PREMIUM_BLURB,
   },
   {
     id: "pro_monthly",
@@ -69,8 +98,8 @@ export const NIGHT_STUDIO_PLANS: NightStudioPlan[] = [
     webSavingsPercent: 10,
     webSavingsLabel: "Save 10% / $5.00/mo vs. in-app",
     caps: PRO_CAPS,
-    perks: ["50 sessions", "150 voice min", "Pro Member profile badge", "3 Day-1 Pro perks"],
-    blurb: "Full Pro access with the Pro Member profile badge and 3 Day-1 Pro perks.",
+    perks: PRO_PERKS,
+    blurb: PRO_MONTHLY_BLURB,
   },
   {
     id: "standard_annual",
@@ -83,8 +112,8 @@ export const NIGHT_STUDIO_PLANS: NightStudioPlan[] = [
     webSavingsLabel: "Save 5% / $4.00 vs. in-app annual",
     combinedAnnualSavings: "$163.89/yr total saved vs. monthly in-app",
     caps: STANDARD_CAPS,
-    perks: ["10 sessions"],
-    blurb: "A full year of Standard, billed once.",
+    perks: STANDARD_PERKS,
+    blurb: STANDARD_BLURB,
   },
   {
     id: "premium_annual",
@@ -98,8 +127,8 @@ export const NIGHT_STUDIO_PLANS: NightStudioPlan[] = [
     combinedAnnualSavings: "$139.09/yr total saved vs. monthly in-app",
     preferred: true,
     caps: PREMIUM_CAPS,
-    perks: ["20 sessions", "60 voice min"],
-    blurb: "The preferred yearly plan for regular studio practice.",
+    perks: PREMIUM_PERKS,
+    blurb: PREMIUM_BLURB,
   },
   {
     id: "pro_annual",
@@ -113,8 +142,8 @@ export const NIGHT_STUDIO_PLANS: NightStudioPlan[] = [
     combinedAnnualSavings: "$239.89/yr total saved vs. monthly in-app",
     proBadge: true,
     caps: PRO_CAPS,
-    perks: ["50 sessions", "150 voice min", "Pro Member profile badge", "3 Day-1 Pro perks"],
-    blurb: "Includes the Pro Member profile badge and 3 Day-1 Pro perks.",
+    perks: PRO_PERKS,
+    blurb: PRO_ANNUAL_BLURB,
   },
 ];
 
