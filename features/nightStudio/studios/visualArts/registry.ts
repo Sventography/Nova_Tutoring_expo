@@ -11,23 +11,23 @@ export type VisualArtsStudioModule = {
 export const VISUAL_ARTS_STUDIO_MODULES: VisualArtsStudioModule[] = [
   {
     id: "painting",
-    title: "Painting & Drawing Studio",
-    kicker: "Composition, color, value, medium",
-    summary: "Drag a focal point, mix a harmony, light a sphere, and critique a study.",
-    teaches: ["Rule of thirds", "Color harmony", "Five-step value", "Medium handling"],
+    title: "Painting & Drawing",
+    kicker: "Place, mix, light, then look",
+    summary: "Place your subject, mix colors that work together, learn light and shadow, then get feedback on your own art.",
+    teaches: ["Place the subject", "Mix colors", "Light and shadow", "Your own art"],
   },
   {
     id: "cinematography",
-    title: "Cinematography & Photography Studio",
+    title: "Cinematography & Photography",
     kicker: "Exposure, lighting, coverage",
-    summary: "Link the exposure triangle, read a lighting floorplan, and build a shot list.",
-    teaches: ["Exposure triangle", "Key-to-fill ratio", "Shot sizes", "Coverage"],
+    summary: "Balance brightness, light a face, and build a shot list that covers a scene.",
+    teaches: ["Exposure", "Light the face", "Shot sizes", "Coverage"],
   },
   {
     id: "screenwriting",
-    title: "Screenwriting & Creative Writing Studio",
+    title: "Screenwriting & Creative Writing",
     kicker: "Beats, format, character",
-    summary: "Reorder a beat sheet, format a page, and test want versus need.",
-    teaches: ["Beat pacing", "Screenplay format", "Dialogue vs action", "Character arc"],
+    summary: "Order the story, format a page, and test whether the character actually changes.",
+    teaches: ["Beat order", "Page format", "Dialogue and picture", "Character change"],
   },
 ];

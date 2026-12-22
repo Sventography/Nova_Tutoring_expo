@@ -6,11 +6,43 @@ export type CritiqueResult = {
   body: string;
 };
 
+export type CritiqueAuth = {
+  accessToken: string | null;
+  backendUrl: string | null;
+};
+
 function sanitize(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const cleaned = value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
   if (cleaned.length < 24 || cleaned.length > 1200) return null;
   return cleaned;
+}
+
+export function critiqueMentorLabel(source: CritiqueResult["source"]) {
+  return source === "ai" ? "Mentor + Ask:" : "Your art mentor:";
+}
+
+export function nightStudioCritiqueBackendUrl(
+  env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
+) {
+  const raw = String(env.EXPO_PUBLIC_BACKEND_URL || "https://nove-tutoring-backend.onrender.com").trim();
+  return raw.replace(/\/+$/, "") || null;
+}
+
+export async function resolveStudioCritiqueAuth(): Promise<CritiqueAuth> {
+  const backendUrl = nightStudioCritiqueBackendUrl();
+  try {
+    const { supabase } = await import("../../../../app/lib/supabase");
+    const { data } = await supabase.auth.getSession();
+    const session = data.session;
+    const signedIn = Boolean(session?.access_token && session.user && session.user.is_anonymous !== true);
+    return {
+      accessToken: signedIn ? session!.access_token : null,
+      backendUrl,
+    };
+  } catch {
+    return { accessToken: null, backendUrl };
+  }
 }
 
 export async function requestStudioCritique(input: {
@@ -22,8 +54,13 @@ export async function requestStudioCritique(input: {
   fetchImpl?: typeof fetch;
 }): Promise<CritiqueResult> {
   const local: CritiqueResult = { source: "local", prompt: input.prompt, body: input.localBody };
-  const token = input.accessToken?.trim();
-  const backend = input.backendUrl?.replace(/\/+$/, "");
+  let token = input.accessToken?.trim() || "";
+  let backend = input.backendUrl?.replace(/\/+$/, "") || "";
+  if ((!token || !backend) && input.online !== false && !input.fetchImpl) {
+    const resolved = await resolveStudioCritiqueAuth();
+    token = token || resolved.accessToken?.trim() || "";
+    backend = backend || resolved.backendUrl?.replace(/\/+$/, "") || "";
+  }
   if (!token || !backend || input.online === false) return local;
   const fetchImpl = input.fetchImpl ?? fetch;
   const controller = typeof AbortController === "function" ? new AbortController() : null;

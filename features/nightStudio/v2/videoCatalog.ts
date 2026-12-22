@@ -47,16 +47,66 @@ const LESSONS: readonly NightStudioVideoLesson[] = [
     ["Separate values", "Light, middle, and shadow need three distinct steps."],
     ["Mix with intent", "A limited harmony looks more finished than every color."],
   ]),
+  lesson("painting", "Place the subject", "Move the gold disc", [
+    ["Find a power point", "The subject reads clearer off the dead center."],
+    ["Set the horizon", "A high or low horizon leaves room for sky or land."],
+    ["Lead the eye", "Lines in the picture should walk toward the subject."],
+  ], "composition"),
+  lesson("painting", "Mix color and light", "Build a small palette", [
+    ["Pick a harmony", "A few related colors look more finished than every hue."],
+    ["Watch brightness", "Two close values make small text hard to read."],
+    ["Step the light", "Highlight, midtone, and shadow need separate jobs."],
+  ], "color-light"),
+  lesson("painting", "Handle the medium", "Layer with a plan", [
+    ["Know the order", "Each medium wants a different first and last layer."],
+    ["Respect dry time", "Working too soon lifts the layer underneath."],
+    ["Save the accents", "A few sharp notes keep the study from going muddy."],
+  ], "medium"),
+  lesson("painting", "Look at your own art", "Score, then read", [
+    ["Stay on device", "Your photo stays here while you read the notes."],
+    ["Score three things", "Composition, light and shadow, and color."],
+    ["Pick one fix", "Change the biggest issue before polishing detail."],
+  ], "critique"),
   lesson("cinematography", "Cinematography", "Light the shot", [
     ["Lock exposure", "Balance aperture, shutter, and ISO as one triangle."],
     ["Shape the key", "The key light decides where the face turns."],
     ["Cover the scene", "Wide, medium, and close shots give the edit choices."],
   ]),
+  lesson("cinematography", "Balance the exposure", "Read the brightness", [
+    ["Match the scene", "Aperture, shutter, and ISO work as one team."],
+    ["Watch the meter", "A little too bright or too dark is the first clue."],
+    ["Name the trade", "More background blur usually wants a wider opening."],
+  ], "exposure"),
+  lesson("cinematography", "Light the face", "Place the main light", [
+    ["Find the shadow", "The shadow shape tells you where the light sits."],
+    ["Add a fill", "A weaker second light keeps the dark side readable."],
+    ["Match the mood", "A bigger gap between lights feels more dramatic."],
+  ], "lighting"),
+  lesson("cinematography", "Cover the scene", "Build a shot list", [
+    ["Show the place", "A wide shot tells the audience where bodies are."],
+    ["Show the face", "A closer shot carries the feeling of the scene."],
+    ["Change the news", "Each cut should add information, not just a new size."],
+  ], "shots"),
   lesson("screenwriting", "Screenwriting", "Write the turn", [
     ["Open on a want", "The scene needs a person chasing something."],
     ["Show the turn", "A beat changes what the character can do next."],
     ["Keep the page clean", "Action and dialogue each earn their own line."],
   ]),
+  lesson("screenwriting", "Order the story", "Spread beginning, middle, end", [
+    ["Start with a want", "The opening shows who wants what."],
+    ["Give the middle room", "Most of the trouble belongs in the middle."],
+    ["Land the change late", "The big turn should arrive after pressure builds."],
+  ], "beats"),
+  lesson("screenwriting", "Format the page", "Keep each line in its lane", [
+    ["Open with place", "A scene heading tells where and when we are."],
+    ["Give talk its line", "Dialogue sits under the speaker's name."],
+    ["Keep action short", "Picture lines stay lean so the page stays readable."],
+  ], "page"),
+  lesson("screenwriting", "Change the character", "Want versus need", [
+    ["Name the want", "The want is the goal the character can say out loud."],
+    ["Name the need", "The need is the truth they still have to learn."],
+    ["Show the cost", "The ending should not match the starting mood."],
+  ], "arc"),
   lesson("coding-lab", "Coding Lab", "Run a small program", [
     ["Name the job", "Say what the program should do in one line."],
     ["Run a tiny case", "Prove the idea with the smallest input."],
@@ -79,17 +129,18 @@ function lesson(
   title: string,
   posterLabel: string,
   beats: ReadonlyArray<readonly [string, string]>,
+  lessonId = studioId,
 ): NightStudioVideoLesson {
   const storyboard = beats.map(([beatTitle, takeaway], index) => ({
-    id: `${studioId}-beat-${index + 1}`,
+    id: `${studioId}-${lessonId}-beat-${index + 1}`,
     title: beatTitle,
     takeaway,
   }));
   return {
     studioId,
-    lessonId: studioId,
+    lessonId,
     title,
-    videoPath: `${studioId}/${studioId}.mp4`,
+    videoPath: `${studioId}/${lessonId}.mp4`,
     posterLabel,
     captions: storyboard.map((beat, index) => ({
       startSec: index * 8,

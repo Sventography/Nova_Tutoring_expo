@@ -135,9 +135,9 @@ export const EXPOSURE_CHALLENGES: ExposureChallenge[] = [
   {
     id: "portrait-bokeh",
     title: "Isolate a portrait",
-    brief: "Scene EV 10. Keep the face sharp and the background creamy.",
+    brief: "Scene EV 10. Keep the face sharp and the background creamy. Use a shutter of 1/60s or faster so the face stays still.",
     sceneEv: 10,
-    teach: "Open the aperture to f/2.8 or wider, then shorten the shutter or drop ISO so the meter stays honest.",
+    teach: "Open the aperture to f/2.8 or wider, keep the shutter at 1/60s or faster, then drop ISO so the meter stays honest.",
     check: ({ aperture, meter, shutter }) => aperture <= 2.8 && Math.abs(meter) <= 0.5 && shutter <= 1 / 60,
   },
   {
@@ -157,6 +157,42 @@ export const EXPOSURE_CHALLENGES: ExposureChallenge[] = [
     check: ({ shutter, meter, iso }) => shutter >= 1 / 8 && meter <= 0.35 && meter >= -0.6 && iso <= 200,
   },
 ];
+
+export function challengeById(challengeId: string) {
+  return EXPOSURE_CHALLENGES.find((item) => item.id === challengeId) ?? EXPOSURE_CHALLENGES[0];
+}
+
+export function sceneEvForChallenge(challengeId: string) {
+  return challengeById(challengeId).sceneEv;
+}
+
+export type ChallengeUiState = {
+  challengeId: string;
+  sceneEv: number;
+  challengeResult: string;
+};
+
+export function selectExposureChallenge(challengeId: string): ChallengeUiState {
+  const challenge = challengeById(challengeId);
+  return { challengeId: challenge.id, sceneEv: challenge.sceneEv, challengeResult: "" };
+}
+
+export function clearChallengeResult(state: ChallengeUiState): ChallengeUiState {
+  return { ...state, challengeResult: "" };
+}
+
+export function exposurePlainStatus(meter: number) {
+  if (meter > 0.45) return "Your exposure: a little too bright";
+  if (meter < -0.45) return "Your exposure: a little too dark";
+  return "Your exposure: just right";
+}
+
+export function challengeFeedback(ok: boolean, meter: number) {
+  if (ok) return "Nice shot!";
+  if (meter > 0.35) return "Not yet. Your photo is too bright…";
+  if (meter < -0.45) return "Not yet. Your photo is too dark…";
+  return "Not yet. Adjust the camera settings and try again.";
+}
 
 export function verifyChallenge(
   challengeId: string,
@@ -263,7 +299,51 @@ export function lightingMood(setupId: LightingSetupId, keyStops: number, fillSto
     ratio,
     contrast,
     breakdown: `${setup.name}: ${setup.mood} Current key-to-fill is ${ratio.label} (${ratio.stops} stops), which reads as ${contrast}.`,
+    plainRatio: lightingRatioCopy(keyStops, fillStops),
   };
+}
+
+export function lightingRatioCopy(keyStops: number, fillStops: number) {
+  const ratio = keyToFillRatio(keyStops, fillStops);
+  const times = ratio.ratio % 1 === 0 ? ratio.ratio.toFixed(0) : ratio.ratio.toFixed(1);
+  let mood = "balanced";
+  if (ratio.ratio >= 8) mood = "very dramatic";
+  else if (ratio.ratio >= 4) mood = "dramatic";
+  else if (ratio.ratio <= 1.5) mood = "soft and even";
+  return `Main light is ${times}× brighter than the fill light · ${mood}`;
+}
+
+export type LightTheFaceRound = {
+  id: LightingSetupId;
+  prompt: string;
+  choices: LightingSetupId[];
+};
+
+export const LIGHT_THE_FACE_ROUNDS: LightTheFaceRound[] = [
+  {
+    id: "rembrandt",
+    prompt: "A small triangle of light sits on the shadow cheek.",
+    choices: ["rembrandt", "butterfly", "split", "threePoint"],
+  },
+  {
+    id: "butterfly",
+    prompt: "A butterfly-shaped shadow sits under the nose.",
+    choices: ["butterfly", "rembrandt", "split", "chiaroscuro"],
+  },
+  {
+    id: "split",
+    prompt: "Half the face falls away into darkness.",
+    choices: ["split", "threePoint", "butterfly", "rembrandt"],
+  },
+  {
+    id: "chiaroscuro",
+    prompt: "Hard pools of light, long shadows, almost no fill.",
+    choices: ["chiaroscuro", "threePoint", "split", "rembrandt"],
+  },
+];
+
+export function gradeLightTheFace(roundId: LightingSetupId, picked: LightingSetupId) {
+  return picked === roundId;
 }
 
 export type ShotType = {
@@ -287,6 +367,15 @@ export const SHOT_TYPES: ShotType[] = [
 
 export function shotById(id: ShotTypeId) {
   return SHOT_TYPES.find((shot) => shot.id === id) ?? SHOT_TYPES[0];
+}
+
+export function shotTypeLabel(id: ShotTypeId) {
+  const shot = shotById(id);
+  if (id === "MS") return "Medium";
+  if (id === "WS") return "Wide";
+  if (id === "OTS") return "Over the shoulder";
+  if (id === "dutch") return "Tilted";
+  return shot.name;
 }
 
 export type StoryboardShot = {

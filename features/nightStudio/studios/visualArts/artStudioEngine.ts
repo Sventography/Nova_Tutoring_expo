@@ -235,14 +235,25 @@ export function scoreComposition(focal: Point, horizonY: number): CompositionSco
   };
 }
 
+/** Shared golden-spiral eye. OverlayCanvas and scoreGoldenSpiral both use this point. */
+export const GOLDEN_SPIRAL_CENTER: Point = { x: 0.62, y: 0.5 };
+
 export function goldenSpiralPoint(t: number, turns = 3.2): Point {
   const clamped = clamp(t, 0, 1);
   const angle = clamped * turns * Math.PI * 2;
   const radius = 0.04 + clamped * 0.46;
   return {
-    x: clamp(0.62 + Math.cos(angle) * radius * 0.92, 0.04, 0.96),
-    y: clamp(0.5 + Math.sin(angle) * radius, 0.04, 0.96),
+    x: clamp(GOLDEN_SPIRAL_CENTER.x + Math.cos(angle) * radius * 0.92, 0.04, 0.96),
+    y: clamp(GOLDEN_SPIRAL_CENTER.y + Math.sin(angle) * radius, 0.04, 0.96),
   };
+}
+
+/** Canvas-space samples of the same spiral the score uses. viewBox is typically 320×200. */
+export function goldenSpiralCanvasPoints(width = 320, height = 200, samples = 36): Point[] {
+  return Array.from({ length: samples }, (_, i) => {
+    const point = goldenSpiralPoint(i / Math.max(1, samples - 1));
+    return { x: point.x * width, y: point.y * height };
+  });
 }
 
 export function scoreGoldenSpiral(focal: Point) {
@@ -254,13 +265,29 @@ export function scoreGoldenSpiral(focal: Point) {
   return Math.round(clamp(100 - best * 240, 0, 100));
 }
 
+/** Same receding lines OverlayCanvas draws: vanishing point to the two bottom corners. */
+export const LEADING_LINE_ENDS: readonly Point[] = [
+  { x: 0, y: 1 },
+  { x: 1, y: 1 },
+];
+
+export function distancePointToSegment(point: Point, start: Point, end: Point) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSq = dx * dx + dy * dy || 1;
+  const t = clamp(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSq, 0, 1);
+  return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy));
+}
+
 export function scoreLeadingLines(focal: Point, vanishing: Point) {
-  const dx = focal.x - vanishing.x;
-  const dy = focal.y - vanishing.y;
-  const dist = Math.hypot(dx, dy);
-  const towardCenter = 1 - Math.min(1, Math.hypot(vanishing.x - 0.5, vanishing.y - 0.55) * 1.4);
-  const alongPath = dist > 0.12 && dist < 0.62 ? 1 : 0.45;
-  return Math.round(clamp((towardCenter * 0.45 + alongPath * 0.55) * 100, 0, 100));
+  const along = Math.hypot(focal.x - vanishing.x, focal.y - vanishing.y);
+  const nearestLine = Math.min(
+    ...LEADING_LINE_ENDS.map((end) => distancePointToSegment(focal, vanishing, end)),
+  );
+  const proximity = clamp(100 - nearestLine * 320, 0, 100);
+  const spacing = along > 0.12 && along < 0.82 ? 1 : 0.5;
+  const towardCenter = 1 - Math.min(1, Math.hypot(vanishing.x - 0.5, vanishing.y - 0.55) * 1.2);
+  return Math.round(clamp(proximity * 0.72 * spacing + towardCenter * 28, 0, 100));
 }
 
 const VALUE_NOTES: Record<ValueStep, string> = {
@@ -276,7 +303,7 @@ export function valueScale(direction: LightDirection): Record<ValueStep, { value
     left: { highlight: 9, midtone: 6, coreShadow: 2, reflectedLight: 3.5, castShadow: 1.5 },
     right: { highlight: 9, midtone: 6, coreShadow: 2, reflectedLight: 3.5, castShadow: 1.5 },
     top: { highlight: 9.5, midtone: 6.5, coreShadow: 2.5, reflectedLight: 3, castShadow: 2 },
-    front: { highlight: 8, midtone: 7, coreShadow: 4, reflectedLight: 4.5, castShadow: 3 },
+    front: { highlight: 8, midtone: 7, coreShadow: 5, reflectedLight: 5, castShadow: 4.2 },
     rim: { highlight: 8.5, midtone: 4.5, coreShadow: 1.5, reflectedLight: 2.5, castShadow: 1 },
   };
   const values = table[direction];
@@ -289,13 +316,38 @@ export function valueScale(direction: LightDirection): Record<ValueStep, { value
   };
 }
 
-export function valueOrderIsValid(scale: Record<ValueStep, { value: number }>) {
+export function valueOrderIsValid(
+  scale: Record<ValueStep, { value: number }>,
+  direction?: LightDirection,
+) {
+  const highlightHolds = scale.highlight.value > scale.midtone.value;
+  const castIsDarkest = scale.coreShadow.value >= scale.castShadow.value;
+  if (direction === "front" || Math.abs(scale.reflectedLight.value - scale.coreShadow.value) <= 0.6) {
+    // Front light is soft and flat: core shadow and reflected light can sit close together.
+    return (
+      highlightHolds &&
+      scale.midtone.value >= scale.reflectedLight.value &&
+      scale.reflectedLight.value >= scale.coreShadow.value - 0.05 &&
+      castIsDarkest
+    );
+  }
   return (
-    scale.highlight.value > scale.midtone.value &&
+    highlightHolds &&
     scale.midtone.value > scale.reflectedLight.value &&
     scale.reflectedLight.value > scale.coreShadow.value &&
     scale.coreShadow.value > scale.castShadow.value
   );
+}
+
+export function valueOrderHint(direction: LightDirection, scale: Record<ValueStep, { value: number }>) {
+  if (direction === "front") {
+    return valueOrderIsValid(scale, "front")
+      ? "Front light is soft. The shadow stays flatter, and that is expected — not a mistake."
+      : "Keep the highlight as the lightest note, even when front light softens the shadow.";
+  }
+  return valueOrderIsValid(scale, direction)
+    ? "Value order holds: highlight, midtone, reflected light, core shadow, then cast shadow."
+    : "The lightest note should stay the highlight. Relight until the shadow steps stay darker.";
 }
 
 export function lightDirectionHint(direction: LightDirection) {
@@ -361,6 +413,43 @@ export function mediumById(id: MediumId) {
   return MEDIUM_LESSONS.find((lesson) => lesson.id === id) ?? MEDIUM_LESSONS[0];
 }
 
+export function mediumDisplayName(id: MediumId) {
+  if (id === "charcoal") return "Charcoal";
+  return mediumById(id).name;
+}
+
+export const VALUE_STEP_LABELS: Record<ValueStep, string> = {
+  highlight: "Highlight",
+  midtone: "Midtone",
+  coreShadow: "Core shadow",
+  reflectedLight: "Reflected light",
+  castShadow: "Cast shadow",
+};
+
+export const LIGHT_DIRECTION_LABELS: Record<LightDirection, string> = {
+  left: "From the left",
+  right: "From the right",
+  top: "From above",
+  front: "From the front",
+  rim: "Rim light (from behind)",
+};
+
+export const RUBRIC_LABELS = {
+  composition: "Composition",
+  value: "Light & shadow",
+  color: "Color",
+} as const;
+
+export function harmonyKindLabel(kind: HarmonyKind) {
+  if (kind === "splitComplementary") return "Split complementary";
+  return kind[0].toUpperCase() + kind.slice(1);
+}
+
+export function contrastPlainEnglish(aa: boolean) {
+  if (aa) return "These two colors are different enough in brightness for readable text.";
+  return "These two colors are close in brightness, so text in one on the other would be hard to read. Great as a bold accent, not for small text.";
+}
+
 export type MediumQuizItem = {
   id: string;
   medium: MediumId;
@@ -405,14 +494,46 @@ export const MEDIUM_QUIZ: MediumQuizItem[] = [
   },
 ];
 
-export function gradeMediumQuiz(answers: Record<string, number>) {
-  const results = MEDIUM_QUIZ.map((item) => ({
+export function mediumQuizFor(medium: MediumId) {
+  return MEDIUM_QUIZ.filter((item) => item.medium === medium);
+}
+
+export function gradeMediumQuiz(answers: Record<string, number>, medium?: MediumId) {
+  const items = medium ? mediumQuizFor(medium) : MEDIUM_QUIZ;
+  const results = items.map((item) => ({
     id: item.id,
     correct: answers[item.id] === item.answer,
     teach: item.teach,
   }));
   const score = results.filter((item) => item.correct).length;
-  return { score, total: MEDIUM_QUIZ.length, results };
+  return { score, total: items.length, results };
+}
+
+export function shuffledLayering(medium: MediumId, seed = 3): string[] {
+  const steps = mediumById(medium).layering.slice();
+  let state = Math.max(1, Math.floor(seed));
+  for (let i = steps.length - 1; i > 0; i -= 1) {
+    state = (state * 16807) % 2147483647;
+    const j = state % (i + 1);
+    [steps[i], steps[j]] = [steps[j], steps[i]];
+  }
+  if (steps.every((step, index) => step === mediumById(medium).layering[index])) {
+    return moveLayerStep(steps, 0, steps.length - 1);
+  }
+  return steps;
+}
+
+export function moveLayerStep(steps: string[], from: number, to: number) {
+  if (from < 0 || to < 0 || from >= steps.length || to >= steps.length || from === to) return steps.slice();
+  const next = steps.slice();
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
+}
+
+export function layerOrderIsCorrect(medium: MediumId, steps: readonly string[]) {
+  const expected = mediumById(medium).layering;
+  return steps.length === expected.length && steps.every((step, index) => step === expected[index]);
 }
 
 export type ArtworkRubric = {

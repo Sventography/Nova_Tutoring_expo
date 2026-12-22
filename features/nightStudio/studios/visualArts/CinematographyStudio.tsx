@@ -1,34 +1,49 @@
 import React, { useMemo, useState } from "react";
-import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { StyleSheet, TextInput, View } from "react-native";
 import Svg, { Circle, Line, Rect, Text as SvgText } from "react-native-svg";
+import { LessonFlowShell } from "../../v2/LessonFlowShell";
+import type { SubscriptionTier } from "../types";
 import {
   APERTURES,
   EXPOSURE_CHALLENGES,
   ISOS,
   LIGHTING_SETUPS,
+  LIGHT_THE_FACE_ROUNDS,
   SHOT_TYPES,
   SHUTTERS,
   backgroundBlurPx,
   buildFrameCritiquePrompt,
+  challengeById,
+  challengeFeedback,
   critiqueStoryboard,
-  depthOfFieldRating,
   exposureMeter,
+  exposurePlainStatus,
   exposureValue,
   formatAperture,
   formatEv,
   formatShutter,
+  gradeLightTheFace,
+  lightingById,
   lightingMood,
+  lightingRatioCopy,
   motionBlurRating,
   noiseRating,
+  sceneEvForChallenge,
   shotById,
+  shotTypeLabel,
   verifyChallenge,
   type LightingSetupId,
   type ShotTypeId,
   type StoryboardShot,
 } from "./cameraEngine";
-import { requestStudioCritique } from "./critiqueClient";
-import { Card, ChipRow, GoldButton, Meter, Stepper, StudioText } from "./studioUi";
+import { critiqueMentorLabel, requestStudioCritique } from "./critiqueClient";
+import { Card, ChipRow, Collapsible, GoldButton, Meter, Stepper, StudioText } from "./studioUi";
 import { VISUAL_ARTS_THEME as T } from "./theme";
+import {
+  CINEMA_LESSONS,
+  nextVisualArtsLessonId,
+  visualArtsLessonVideo,
+} from "./visualArtsLessons";
 
 const TABS = [
   { id: "exposure", label: "Exposure" },
@@ -90,9 +105,6 @@ function ExposurePreview({
           ]}
         />
       ))}
-      <StudioText muted>
-        DoF {depthOfFieldRating(aperture)} · motion {motion} · grain {grain}
-      </StudioText>
     </View>
   );
 }
@@ -144,46 +156,67 @@ function LightingFloor({ setupId }: { setupId: LightingSetupId }) {
 export default function CinematographyStudio({
   onBack,
   backLabel = "Back to Visual Arts",
+  hideBack = false,
+  subscriptionTier: _subscriptionTier = "standard",
 }: {
   onBack: () => void;
   backLabel?: string;
+  hideBack?: boolean;
+  subscriptionTier?: SubscriptionTier;
 }) {
+  const [lessonId, setLessonId] = useState(CINEMA_LESSONS[0].id);
   const [tab, setTab] = useState("exposure");
   const [aperture, setAperture] = useState<(typeof APERTURES)[number]>(2.8);
   const [shutter, setShutter] = useState<(typeof SHUTTERS)[number]>(1 / 60);
   const [iso, setIso] = useState<(typeof ISOS)[number]>(400);
-  const [sceneEv, setSceneEv] = useState(10);
+  const [sceneEv, setSceneEv] = useState(sceneEvForChallenge(EXPOSURE_CHALLENGES[0].id));
   const [challengeId, setChallengeId] = useState(EXPOSURE_CHALLENGES[0].id);
   const [challengeResult, setChallengeResult] = useState("");
+  const [completed, setCompleted] = useState<string[]>([]);
+  const [nerdOpen, setNerdOpen] = useState(false);
   const [setupId, setSetupId] = useState<LightingSetupId>("rembrandt");
   const [keyStops, setKeyStops] = useState(4);
   const [fillStops, setFillStops] = useState(2);
+  const [faceRound, setFaceRound] = useState(0);
+  const [facePick, setFacePick] = useState<LightingSetupId | null>(null);
   const [shotType, setShotType] = useState<ShotTypeId>("MS");
+  const [shotPickerOpen, setShotPickerOpen] = useState(false);
   const [action, setAction] = useState("Mara waits under the station clock.");
   const [shots, setShots] = useState<StoryboardShot[]>([
     { id: "s1", type: "WS", action: "Night platform, Mara small in frame." },
     { id: "s2", type: "MCU", action: "She checks the dark tunnel." },
   ]);
   const [frameCritique, setFrameCritique] = useState("");
+  const [frameSource, setFrameSource] = useState<"local" | "ai">("local");
 
+  const lesson = CINEMA_LESSONS.find((item) => item.id === lessonId) ?? CINEMA_LESSONS[0];
+  const video = visualArtsLessonVideo("cinematography", lesson.id);
+  const nextId = nextVisualArtsLessonId(CINEMA_LESSONS, lesson.id);
   const ev = exposureValue(aperture, shutter, iso);
   const meter = exposureMeter(ev, sceneEv);
   const mood = lightingMood(setupId, keyStops, fillStops);
   const board = critiqueStoryboard(shots);
   const shot = shotById(shotType);
-  const challenge = useMemo(
-    () => EXPOSURE_CHALLENGES.find((item) => item.id === challengeId) ?? EXPOSURE_CHALLENGES[0],
-    [challengeId],
-  );
+  const challenge = useMemo(() => challengeById(challengeId), [challengeId]);
+  const round = LIGHT_THE_FACE_ROUNDS[faceRound % LIGHT_THE_FACE_ROUNDS.length];
+
+  function changeSetting<T>(setter: (value: T) => void, value: T) {
+    setter(value);
+    setChallengeResult("");
+  }
+
+  function chooseChallenge(id: string) {
+    setChallengeId(id);
+    setSceneEv(sceneEvForChallenge(id));
+    setChallengeResult("");
+  }
 
   function runChallenge() {
     const result = verifyChallenge(challenge.id, { aperture, shutter, iso });
-    setSceneEv(challenge.sceneEv);
-    setChallengeResult(
-      result.ok
-        ? `Challenge held. ${result.teach}`
-        : `Not yet. Meter ${result.meter.toFixed(2)} at ${formatEv(result.ev)}. ${result.teach}`,
-    );
+    setChallengeResult(`${challengeFeedback(result.ok, result.meter)} ${result.ok ? "" : result.teach}`.trim());
+    if (result.ok) {
+      setCompleted((prev) => (prev.includes(challenge.id) ? prev : [...prev, challenge.id]));
+    }
   }
 
   async function runFrameCritique() {
@@ -192,62 +225,68 @@ export default function CinematographyStudio({
       prompt: buildFrameCritiquePrompt(shots),
       localBody: local,
     });
+    setFrameSource(result.source);
     setFrameCritique(result.body);
   }
 
-  return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <GoldButton label={backLabel} onPress={onBack} />
-      <StudioText title>Cinematography & Photography Studio</StudioText>
+  const practice = (
+    <View style={styles.practice}>
+      <StudioText title>Cinematography & Photography</StudioText>
       <StudioText muted>
-        Link aperture, shutter, and ISO, light a face from a floorplan, then build a shot list that actually covers a scene.
+        Balance brightness, light a face, and build a shot list that covers a scene.
       </StudioText>
-      <ChipRow options={TABS} value={tab} onChange={setTab} />
+      <ChipRow
+        options={TABS}
+        value={tab}
+        onChange={(id) => {
+          setTab(id);
+        }}
+      />
 
       {tab === "exposure" ? (
         <Card>
-          <StudioText gold>Interactive Exposure Triangle</StudioText>
-          <StudioText muted>
-            EV = log2(N² / t) − log2(ISO / 100). Opening one stop of aperture needs a faster shutter or lower ISO to hold the same exposure.
-          </StudioText>
+          <StudioText gold>Balance the exposure</StudioText>
+          <StudioText muted>Change one control, then watch the preview and the brightness line.</StudioText>
           <Stepper
             label="Aperture"
             display={formatAperture(aperture)}
-            onDec={() => setAperture(stepIndex(APERTURES, aperture, -1))}
-            onInc={() => setAperture(stepIndex(APERTURES, aperture, 1))}
+            onDec={() => changeSetting(setAperture, stepIndex(APERTURES, aperture, -1))}
+            onInc={() => changeSetting(setAperture, stepIndex(APERTURES, aperture, 1))}
           />
           <Stepper
             label="Shutter"
             display={formatShutter(shutter)}
-            onDec={() => setShutter(stepIndex(SHUTTERS, shutter, 1))}
-            onInc={() => setShutter(stepIndex(SHUTTERS, shutter, -1))}
+            onDec={() => changeSetting(setShutter, stepIndex(SHUTTERS, shutter, 1))}
+            onInc={() => changeSetting(setShutter, stepIndex(SHUTTERS, shutter, -1))}
           />
           <Stepper
             label="ISO"
             display={String(iso)}
-            onDec={() => setIso(stepIndex(ISOS, iso, -1))}
-            onInc={() => setIso(stepIndex(ISOS, iso, 1))}
+            onDec={() => changeSetting(setIso, stepIndex(ISOS, iso, -1))}
+            onInc={() => changeSetting(setIso, stepIndex(ISOS, iso, 1))}
           />
-          <Stepper
-            label="Scene EV"
-            display={sceneEv.toFixed(0)}
-            onDec={() => setSceneEv((v) => Math.max(2, v - 1))}
-            onInc={() => setSceneEv((v) => Math.min(16, v + 1))}
-          />
-          <StudioText gold>
-            Camera {formatEv(ev)} · meter {meter >= 0 ? "+" : ""}
-            {meter.toFixed(2)}
-          </StudioText>
-          <Meter label="Exposure meter (−3 to +3)" value={meter + 3} max={6} hint="Center is honest exposure. Plus is over, minus is under." />
-          <Meter label="Depth of field" value={depthOfFieldRating(aperture)} hint="Higher means more of the scene stays sharp." />
+          <StudioText gold>{exposurePlainStatus(meter)}</StudioText>
+          <Meter label="Background blur" value={backgroundBlurPx(aperture)} max={18} />
           <Meter label="Motion blur" value={motionBlurRating(shutter)} />
-          <Meter label="Grain / noise" value={noiseRating(iso)} />
+          <Meter label="Grain" value={noiseRating(iso)} />
           <ExposurePreview aperture={aperture} shutter={shutter} iso={iso} meter={meter} />
+          <Collapsible label="For camera nerds ▾" open={nerdOpen} onToggle={() => setNerdOpen((v) => !v)}>
+            <StudioText muted>EV = log2(N² / t) − log2(ISO / 100)</StudioText>
+            <StudioText>
+              Camera {formatEv(ev)} · meter {meter >= 0 ? "+" : ""}
+              {meter.toFixed(2)} · scene {sceneEv}
+            </StudioText>
+          </Collapsible>
           <StudioText gold>Exposure challenges</StudioText>
+          <View style={styles.dots} accessibilityLabel={`${completed.length} of 4 challenges complete`}>
+            {EXPOSURE_CHALLENGES.map((item) => (
+              <View key={item.id} style={[styles.dot, completed.includes(item.id) ? styles.dotOn : null]} />
+            ))}
+          </View>
           <ChipRow
             options={EXPOSURE_CHALLENGES.map((item) => ({ id: item.id, label: item.title }))}
             value={challengeId}
-            onChange={setChallengeId}
+            onChange={chooseChallenge}
           />
           <StudioText>{challenge.brief}</StudioText>
           <GoldButton label="Check this exposure" onPress={runChallenge} />
@@ -257,7 +296,7 @@ export default function CinematographyStudio({
 
       {tab === "lighting" ? (
         <Card>
-          <StudioText gold>Lighting Setup Diagrams</StudioText>
+          <StudioText gold>Light the face</StudioText>
           <ChipRow
             options={LIGHTING_SETUPS.map((item) => ({ id: item.id, label: item.name }))}
             value={setupId}
@@ -266,25 +305,50 @@ export default function CinematographyStudio({
           <LightingFloor setupId={setupId} />
           <StudioText>{mood.setup.keyAngle}</StudioText>
           <StudioText muted>{mood.setup.fill}</StudioText>
-          <Stepper label="Key intensity (stops)" display={String(keyStops)} onDec={() => setKeyStops((v) => Math.max(0, v - 1))} onInc={() => setKeyStops((v) => Math.min(8, v + 1))} />
-          <Stepper label="Fill intensity (stops)" display={String(fillStops)} onDec={() => setFillStops((v) => Math.max(0, v - 1))} onInc={() => setFillStops((v) => Math.min(8, v + 1))} />
-          <StudioText gold>
-            Key-to-fill {mood.ratio.label} · {mood.contrast}
-          </StudioText>
-          <StudioText>{mood.breakdown}</StudioText>
+          <Stepper label="Main light brightness" display={String(keyStops)} onDec={() => setKeyStops((v) => Math.max(0, v - 1))} onInc={() => setKeyStops((v) => Math.min(8, v + 1))} />
+          <Stepper label="Fill light brightness" display={String(fillStops)} onDec={() => setFillStops((v) => Math.max(0, v - 1))} onInc={() => setFillStops((v) => Math.min(8, v + 1))} />
+          <StudioText gold>{lightingRatioCopy(keyStops, fillStops)}</StudioText>
+          <StudioText gold>Light the Face</StudioText>
+          <StudioText>{round.prompt}</StudioText>
+          <ChipRow
+            options={round.choices.map((id) => ({ id, label: lightingById(id).name }))}
+            value={facePick ?? ""}
+            onChange={(id) => setFacePick(id as LightingSetupId)}
+          />
+          {facePick ? (
+            <StudioText>
+              {gradeLightTheFace(round.id, facePick) ? "Yes. That shadow matches." : "Not yet. Read the shadow again."}
+            </StudioText>
+          ) : null}
+          <GoldButton
+            label="Next lighting clue"
+            onPress={() => {
+              setFaceRound((value) => value + 1);
+              setFacePick(null);
+            }}
+          />
         </Card>
       ) : null}
 
       {tab === "shots" ? (
         <Card>
-          <StudioText gold>Framing & Shot-List Workshop</StudioText>
-          <ChipRow
-            options={SHOT_TYPES.map((item) => ({ id: item.id, label: item.id }))}
-            value={shotType}
-            onChange={(id) => setShotType(id as ShotTypeId)}
-          />
+          <StudioText gold>Shot list</StudioText>
+          <Collapsible
+            label={`Shot type: ${shotTypeLabel(shotType)} ▾`}
+            open={shotPickerOpen}
+            onToggle={() => setShotPickerOpen((v) => !v)}
+          >
+            <ChipRow
+              options={SHOT_TYPES.map((item) => ({ id: item.id, label: shotTypeLabel(item.id) }))}
+              value={shotType}
+              onChange={(id) => {
+                setShotType(id as ShotTypeId);
+                setShotPickerOpen(false);
+              }}
+            />
+          </Collapsible>
           <StudioText>
-            {shot.name}: {shot.frame}
+            {shotTypeLabel(shotType)}: {shot.frame}
           </StudioText>
           <StudioText muted>{shot.use}</StudioText>
           <TextInput
@@ -295,7 +359,7 @@ export default function CinematographyStudio({
             style={styles.input}
           />
           <GoldButton
-            label="Add shot to storyboard"
+            label="Add shot to list"
             onPress={() =>
               setShots((prev) => [...prev, { id: `s${Date.now()}`, type: shotType, action }])
             }
@@ -303,7 +367,7 @@ export default function CinematographyStudio({
           {shots.map((item, index) => (
             <View key={item.id} style={styles.shotRow}>
               <StudioText>
-                {index + 1}. {item.type} — {item.action}
+                {index + 1}. {shotTypeLabel(item.type)} — {item.action}
               </StudioText>
               <View style={styles.row}>
                 <GoldButton
@@ -313,6 +377,17 @@ export default function CinematographyStudio({
                     setShots((prev) => {
                       const next = prev.slice();
                       [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                      return next;
+                    })
+                  }
+                />
+                <GoldButton
+                  label="Down"
+                  disabled={index === shots.length - 1}
+                  onPress={() =>
+                    setShots((prev) => {
+                      const next = prev.slice();
+                      [next[index + 1], next[index]] = [next[index], next[index + 1]];
                       return next;
                     })
                   }
@@ -330,17 +405,58 @@ export default function CinematographyStudio({
               {note}
             </StudioText>
           ))}
-          <GoldButton label="AI frame critique" onPress={() => void runFrameCritique()} />
-          {frameCritique ? <StudioText>{frameCritique}</StudioText> : null}
+          <GoldButton label="Get feedback on my shot list" onPress={() => void runFrameCritique()} />
+          {frameCritique ? (
+            <>
+              <StudioText gold>{critiqueMentorLabel(frameSource)}</StudioText>
+              <StudioText>{frameCritique}</StudioText>
+            </>
+          ) : null}
         </Card>
       ) : null}
-    </ScrollView>
+    </View>
+  );
+
+  return (
+    <View style={styles.shell}>
+      {hideBack ? null : <GoldButton label={backLabel} onPress={onBack} />}
+    <LessonFlowShell
+      key={lesson.id}
+      title={lesson.title}
+      takeaways={lesson.takeaways}
+      videoUrl={video.videoUrl}
+      posterLabel={video.entry?.posterLabel}
+      captions={video.entry?.captions}
+      storyboard={video.entry?.storyboard}
+      missionPrompt={lesson.missionPrompt}
+      reviewQuestions={lesson.reviewQuestions}
+      watchAccessory={
+        <ChipRow
+          options={CINEMA_LESSONS.map((item) => ({ id: item.id, label: item.title }))}
+          value={lesson.id}
+          onChange={(id) => {
+            setLessonId(id);
+            setTab(id);
+          }}
+        />
+      }
+      onNextLesson={
+        nextId
+          ? () => {
+              setLessonId(nextId);
+              setTab(nextId);
+            }
+          : undefined
+      }
+      renderPractice={() => practice}
+    />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: T.bg },
-  content: { padding: 16, gap: 12, paddingBottom: 48 },
+  shell: { flex: 1, backgroundColor: T.bg },
+  practice: { gap: 12 },
   preview: {
     height: 168,
     borderRadius: 12,
@@ -373,5 +489,8 @@ const styles = StyleSheet.create({
     backgroundColor: T.bg,
   },
   shotRow: { gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: T.border },
-  row: { flexDirection: "row", gap: 8 },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  dots: { flexDirection: "row", gap: 8 },
+  dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 1, borderColor: T.gold, backgroundColor: T.bg },
+  dotOn: { backgroundColor: T.gold },
 });

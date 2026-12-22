@@ -13,6 +13,7 @@ type HubProps = {
   studioId?: VisualArtsStudioId | string | null;
   subscriptionTier?: SubscriptionTier;
   onBack?: () => void;
+  hideBack?: boolean;
 };
 
 /** Lazy-loadable Wave 2 hub. Skeleton uses the Black & Gold tokens. */
