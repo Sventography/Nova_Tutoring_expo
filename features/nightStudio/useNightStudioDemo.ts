@@ -7,24 +7,31 @@ import {
   sendDemoHeartbeat,
 } from "./demoApi";
 import {
+  parsePaidTier,
   readAckedDemoSeconds,
   readDemoClock,
   readLocalEntitlement,
+  readLocalEntitlementTier,
   writeAckedDemoSeconds,
   writeDemoClock,
   writeLocalEntitlement,
+  type NightStudioPaidTier,
 } from "./demoStorage";
 import {
   demoBadgeLabel,
   emptyDemoClock,
   heartbeatDeltas,
+  isDemoClockRunning,
   isDemoExpired,
   mergeServerDemoStatus,
+  pauseDemoClock,
   persistElapsed,
   remainingSeconds,
+  resumeDemoClock,
   startDemoClock,
   type DemoClock,
 } from "./demoTimer";
+import type { SubscriptionTier } from "./studios/types";
 import { readInstallId } from "./installKey";
 import { hasNightStudioPurchase } from "./nightStudioIap";
 import { readStorefrontCountry } from "./nightStudioIap";
@@ -32,6 +39,7 @@ import { readStorefrontCountry } from "./nightStudioIap";
 export function useNightStudioDemo(owner: string | null) {
   const [clock, setClock] = useState<DemoClock>(emptyDemoClock());
   const [subscribed, setSubscribed] = useState(false);
+  const [paidTier, setPaidTier] = useState<NightStudioPaidTier | null>(null);
   const [ready, setReady] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [storefrontCountry, setStorefrontCountry] = useState<string | null>(null);
@@ -61,6 +69,7 @@ export function useNightStudioDemo(owner: string | null) {
     let next = await readDemoClock(owner, stamp);
     ackedRef.current = await readAckedDemoSeconds(owner);
     const localPaid = await readLocalEntitlement(owner);
+    const localTier = await readLocalEntitlementTier(owner);
     const storePaid = await hasNightStudioPurchase();
     const deviceKey = await readInstallId();
     const remote = await fetchDemoStatus(deviceKey);
@@ -72,11 +81,16 @@ export function useNightStudioDemo(owner: string | null) {
       await writeAckedDemoSeconds(owner, ackedRef.current);
     }
     next = await syncHeartbeats(next);
+    const remoteTier = parsePaidTier(entitlement?.tier);
     const paid = localPaid || storePaid || merged.subscribed || entitlementUnlocksStudio(entitlement);
-    if (storePaid || entitlementUnlocksStudio(entitlement)) await writeLocalEntitlement(owner, true);
+    const nextTier = remoteTier || localTier || (paid ? "standard" : null);
+    if (storePaid || entitlementUnlocksStudio(entitlement) || paid) {
+      await writeLocalEntitlement(owner, true, nextTier);
+    }
     await writeDemoClock(owner, next, stamp);
     setClock(next);
     setSubscribed(paid);
+    setPaidTier(paid ? nextTier : null);
     setNow(stamp);
     setReady(true);
   }, [owner, syncHeartbeats]);
@@ -89,8 +103,10 @@ export function useNightStudioDemo(owner: string | null) {
     return () => { live = false; };
   }, [refresh]);
 
+  const running = isDemoClockRunning(clock);
+
   useEffect(() => {
-    if (!clock.started || subscribed) return;
+    if (!running || subscribed) return;
     const tick = setInterval(() => {
       const stamp = Date.now();
       setNow(stamp);
@@ -111,7 +127,7 @@ export function useNightStudioDemo(owner: string | null) {
       clearInterval(tick);
       clearInterval(beat);
     };
-  }, [clock.started, owner, subscribed, syncHeartbeats]);
+  }, [running, owner, subscribed, syncHeartbeats]);
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
@@ -126,27 +142,48 @@ export function useNightStudioDemo(owner: string | null) {
 
   const startLesson = useCallback(async (topicId: string, lessonId: string) => {
     const stamp = Date.now();
-    const next = startDemoClock(clockRef.current, topicId, lessonId, stamp);
-    const saved = await writeDemoClock(owner, next, stamp);
+    const current = clockRef.current;
+    const started = current.started
+      ? resumeDemoClock({ ...current, topicId: topicId || current.topicId, lessonId: lessonId || current.lessonId }, stamp)
+      : startDemoClock(current, topicId, lessonId, stamp);
+    const saved = await writeDemoClock(owner, started, stamp);
+    clockRef.current = saved;
     setClock(saved);
     setNow(stamp);
     return saved;
   }, [owner]);
 
-  const markSubscribed = useCallback(async () => {
-    await writeLocalEntitlement(owner, true);
-    setSubscribed(true);
+  const pauseLesson = useCallback(async () => {
+    const stamp = Date.now();
+    const paused = pauseDemoClock(clockRef.current, stamp);
+    const saved = await writeDemoClock(owner, paused, stamp);
+    clockRef.current = saved;
+    setClock(saved);
+    setNow(stamp);
+    return saved;
   }, [owner]);
+
+  const markSubscribed = useCallback(async (tier?: NightStudioPaidTier | null) => {
+    const nextTier = parsePaidTier(tier) || paidTier || "standard";
+    await writeLocalEntitlement(owner, true, nextTier);
+    setSubscribed(true);
+    setPaidTier(nextTier);
+  }, [owner, paidTier]);
+
+  const subscriptionTier: SubscriptionTier = subscribed ? (paidTier || "standard") : "demo";
 
   return {
     ready,
     clock,
     subscribed,
+    subscriptionTier,
     storefrontCountry,
     remaining: remainingSeconds(clock, now),
     expired: isDemoExpired(clock, now, subscribed),
+    running,
     badge: demoBadgeLabel(clock, now, subscribed),
     startLesson,
+    pauseLesson,
     markSubscribed,
     refresh,
   };

@@ -10,11 +10,17 @@ export { structuresForLayer, lookupOrganelle, scoreDiagnostic } from "./anatomyE
 
 const Hub = lazy(() => import("./NightStudioCodingScienceHub"));
 
-export function NightStudioCodingScienceHub() {
+type HubProps = {
+  studioId?: "coding-lab" | "astronomy" | "anatomy-biology" | string | null;
+  subscriptionTier?: "demo" | "standard" | "premium" | "pro";
+  onBack?: () => void;
+};
+
+export function NightStudioCodingScienceHub(props: HubProps) {
   return React.createElement(
     Suspense,
     { fallback: React.createElement(CodingScienceSkeleton) },
-    React.createElement(Hub),
+    React.createElement(Hub, props),
   );
 }
 

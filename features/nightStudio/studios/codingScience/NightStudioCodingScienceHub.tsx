@@ -1,39 +1,67 @@
-import React, { Suspense, lazy, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { CODING_SCIENCE_STUDIO_MODULES } from "./registry";
 import { CodingScienceSkeleton, GoldButton, StudioCard, StudioHeading, StudioMuted, studioStyles as s } from "./studioUi";
+import type { SubscriptionTier } from "../types";
 
 const CodingLabStudio = lazy(() => import("./CodingLabStudio"));
 const AstronomyStudio = lazy(() => import("./AstronomyStudio"));
 const AnatomyBiologyStudio = lazy(() => import("./AnatomyBiologyStudio"));
 
-export default function NightStudioCodingScienceHub() {
-  const [open, setOpen] = useState<string | null>(null);
+type CodingScienceStudioId = "coding-lab" | "astronomy" | "anatomy-biology";
+
+function isCodingScienceStudioId(value: string | null | undefined): value is CodingScienceStudioId {
+  return value === "coding-lab" || value === "astronomy" || value === "anatomy-biology";
+}
+
+export default function NightStudioCodingScienceHub({
+  studioId = null,
+  onBack,
+}: {
+  studioId?: CodingScienceStudioId | string | null;
+  subscriptionTier?: SubscriptionTier;
+  onBack?: () => void;
+} = {}) {
+  const locked = isCodingScienceStudioId(studioId) ? studioId : null;
+  const [open, setOpen] = useState<string | null>(locked);
+
+  useEffect(() => {
+    if (locked) setOpen(locked);
+  }, [locked]);
+
+  function closeStudio() {
+    if (locked && onBack) {
+      onBack();
+      return;
+    }
+    setOpen(null);
+  }
 
   if (open === "coding-lab") {
     return (
       <Suspense fallback={<CodingScienceSkeleton />}>
-        <CodingLabStudio onBack={() => setOpen(null)} />
+        <CodingLabStudio onBack={closeStudio} />
       </Suspense>
     );
   }
   if (open === "astronomy") {
     return (
       <Suspense fallback={<CodingScienceSkeleton />}>
-        <AstronomyStudio onBack={() => setOpen(null)} />
+        <AstronomyStudio onBack={closeStudio} />
       </Suspense>
     );
   }
   if (open === "anatomy-biology") {
     return (
       <Suspense fallback={<CodingScienceSkeleton />}>
-        <AnatomyBiologyStudio onBack={() => setOpen(null)} />
+        <AnatomyBiologyStudio onBack={closeStudio} />
       </Suspense>
     );
   }
 
   return (
     <ScrollView style={s.screen} contentContainerStyle={s.content}>
+      {onBack ? <GoldButton title="Back to Night Studio" onPress={onBack} /> : null}
       <StudioHeading>Coding & Science Studios</StudioHeading>
       <StudioMuted>Wave 3 flagship labs. Each studio is interactive: run code, tap the sky, inspect a cell, then check your reasoning.</StudioMuted>
       {CODING_SCIENCE_STUDIO_MODULES.map((module) => (

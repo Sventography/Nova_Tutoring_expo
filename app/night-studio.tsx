@@ -7,7 +7,7 @@ import Portrait from "../features/lightingLab/Portrait";
 import { REMBRANDT, lightingPattern } from "../features/lightingLab/model";
 import { Audio } from "expo-av";
 import * as FileSystem from "expo-file-system/legacy";
-import { useFocusEffect, useRouter, useSegments } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter, useSegments } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { useCoins } from "./context/CoinsContext";
@@ -39,6 +39,12 @@ import {
 
 import { readStudio, studioKey, updateStudio, type StudioProgress } from "../features/nightStudio/progress";
 import { NightStudioB2BBanner } from "../features/nightStudio/NightStudioB2BBanner";
+import { FlagshipStudioDeck } from "../features/nightStudio/FlagshipStudioDeck";
+import { FlagshipStudioStage } from "../features/nightStudio/FlagshipStudioStage";
+import {
+  resolveNightStudioDeepLink,
+  type FlagshipStudioCard,
+} from "../features/nightStudio/flagshipCatalog";
 import { celebrateExtra } from "../features/learning/coinCelebration";
 import { readRewardBalance } from "../features/learning/readRewardBalance";
 import { verifiedWalletRequest } from "../features/commerce/verifiedWalletRequest";
@@ -90,6 +96,10 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   const [entered, setEntered] = useState(() => peekResumeWorkspace());
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [paywall, setPaywall] = useState(false);
+  const [activeStudio, setActiveStudio] = useState<FlagshipStudioCard | null>(null);
+  const params = useLocalSearchParams<{ topic?: string | string[]; studio?: string | string[]; module?: string | string[] }>();
+  const deepLink = resolveNightStudioDeepLink(params);
+  const deepLinkHandled = useRef<string | null>(null);
   const filing = useRef(false);
   const active = useRef(false);
   const expiredPrompted = useRef(false);
@@ -103,11 +113,19 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     if (consumeResumeWorkspace()) setEntered(true);
     return () => {
       if (!peekResumeWorkspace()) {
+        void demo.pauseLesson();
         setEntered(false);
         setTourStep(null);
+        setActiveStudio(null);
+        setCurrent(null);
       }
     };
-  }, []));
+  }, [demo.pauseLesson]));
+
+  useEffect(() => {
+    if (current || activeStudio) return;
+    void demo.pauseLesson();
+  }, [current, activeStudio, demo.pauseLesson]);
 
   useEffect(() => {
     if (!demo.expired) {
@@ -117,8 +135,10 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     if (expiredPrompted.current) return;
     expiredPrompted.current = true;
     setCurrent(null);
+    setActiveStudio(null);
+    void demo.pauseLesson();
     setPaywall(true);
-  }, [demo.expired]);
+  }, [demo.expired, demo.pauseLesson]);
 
   useEffect(() => {
     active.current = true;
@@ -220,6 +240,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       return;
     }
     setStatus("");
+    setActiveStudio(null);
     void demo.startLesson(lesson.interest, lesson.id);
     setOpened(previous => previous.includes(id) ? previous : [...previous, id]);
     setCurrent(id);
@@ -235,6 +256,24 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     router.push(path);
   }
 
+  function openFlagshipStudio(studio: FlagshipStudioCard) {
+    if (demo.expired) {
+      setPaywall(true);
+      return;
+    }
+    setStatus("");
+    setCurrent(null);
+    setEntered(true);
+    void demo.startLesson(studio.wave, studio.id);
+    setActiveStudio(studio);
+  }
+
+  function closeFlagshipStudio() {
+    setActiveStudio(null);
+    setStatus("");
+    void demo.pauseLesson();
+  }
+
   async function enterWorkspace() {
     setEntered(true);
     if (!(await hasCompletedTour(owner))) setTourStep(0);
@@ -248,7 +287,21 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   function closeLesson() {
     setCurrent(null);
     setStatus("");
+    void demo.pauseLesson();
   }
+
+  useEffect(() => {
+    if (!deepLink || !demo.ready) return;
+    const key = deepLink.id;
+    if (deepLinkHandled.current === key) return;
+    deepLinkHandled.current = key;
+    setEntered(true);
+    if (demo.expired) {
+      setPaywall(true);
+      return;
+    }
+    openFlagshipStudio(deepLink);
+  }, [deepLink, demo.ready, demo.expired]);
 
   const picking = !save || save.tonight.length !== 3 || changing;
   const ink = { color: tokens.text };
@@ -279,7 +332,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
-      {!entered && current === null && (
+      {!entered && current === null && activeStudio === null && (
         <NightStudioSplash
           paddingTop={pagePad.paddingTop}
           paddingBottom={pagePad.paddingBottom}
@@ -288,7 +341,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
           onBack={leaveStudio}
         />
       )}
-      {entered && current === null && (
+      {entered && current === null && activeStudio === null && (
         <ScrollView
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
@@ -299,13 +352,14 @@ function NightStudioBody({ owner }: { owner: string | null }) {
             coins={coins}
             demoBadge={demo.subscribed ? null : demo.badge}
             showPlans={!demo.subscribed}
-            onBack={() => setEntered(false)}
+            onBack={() => { void demo.pauseLesson(); setEntered(false); setActiveStudio(null); }}
             onTour={() => setTourStep(0)}
             onPlans={() => setPaywall(true)}
           />
           {notice}
           {!save && !status ? <Text>Opening tonight…</Text> : null}
           {!save && !!status && <Pressable accessibilityRole="button" style={styles.back} onPress={() => setAttempt(value => value + 1)}><Text>Retry loading</Text></Pressable>}
+          <FlagshipStudioDeck onOpen={openFlagshipStudio} />
           {save && !picking && <>
             <Text style={[styles.kicker, { color: tokens.accent }]}>TONIGHT’S THREE</Text>
             {save.tonight.map(id => {
@@ -405,7 +459,14 @@ function NightStudioBody({ owner }: { owner: string | null }) {
           </StudyStage>
         );
       })}
-      {entered && tourStep !== null && current === null ? (
+      {activeStudio ? (
+        <FlagshipStudioStage
+          studio={activeStudio}
+          subscriptionTier={demo.subscriptionTier}
+          onBack={closeFlagshipStudio}
+        />
+      ) : null}
+      {entered && tourStep !== null && current === null && activeStudio === null ? (
         <NovaStudioTour
           step={tourStep}
           onSkip={finishTour}
