@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Polyline, Rect } from "react-native-svg";
-import { requestSingingMicAccess, startMicSession, type MicSession } from "../../../singingCoach/micCapture";
-import { playReferenceTone, stopReferenceTone } from "../../../singingCoach/referenceTone";
+import { peekSingingMicAccess, requestSingingMicAccess, startMicSession, type MicAccessState, type MicSession } from "../../../singingCoach/micCapture";
+import { playReferenceToneHz, stopReferenceTone } from "../../../singingCoach/referenceTone";
+import { LessonFlowShell } from "../../v2/LessonFlowShell";
 import type { SubscriptionTier } from "../types";
 import { playToneHz } from "./audioSynth";
+import { LEARN_TO_SING_LESSONS, musicLessonVideo, nextLessonId } from "./musicLessons";
 import { NIGHT_GOLD } from "./palette";
 import { speakCoachLine, stopCoachSpeech } from "./speakCoach";
-import { Chip, CoachPanel, GoldButton, StudioCard } from "./studioChrome";
+import { Chip, CoachPanel, CollapsiblePicker, GoldButton, StudioCard } from "./studioChrome";
 import {
   BREATH_PATTERNS,
   SCALE_DRILLS,
@@ -18,6 +20,8 @@ import {
   hzToNoteInfo,
   localSingingTips,
   midiToFrequency,
+  simulatorCentsFromHz,
+  simulatorHzForTarget,
   syntheticSinePcm,
   targetNoteAtTime,
   vocalRangeById,
@@ -25,11 +29,13 @@ import {
   type VocalFach,
 } from "./singingEngine";
 
-type Mode = "live" | "warmup" | "scale" | "breath";
 type GraphPoint = { t: number; midi: number | null; target: number };
+type PickerId = "voice" | "lesson" | "breath" | null;
 
 const GRAPH_W = 320;
 const GRAPH_H = 140;
+const SIM_CENTS = [-20, -8, 0, 8, 20] as const;
+const SIM_COPY = "Hear and see how flat, on-pitch, or sharp looks on the meter without a microphone.";
 
 function PitchGraph({ points, lowMidi, highMidi }: { points: GraphPoint[]; lowMidi: number; highMidi: number }) {
   const span = Math.max(1, highMidi - lowMidi);
@@ -111,15 +117,18 @@ export default function LearnToSingStudio({
 }: {
   subscriptionTier?: SubscriptionTier;
 }) {
-  const [mode, setMode] = useState<Mode>("live");
+  const [lessonId, setLessonId] = useState(LEARN_TO_SING_LESSONS[0].id);
   const [range, setRange] = useState<VocalFach>("alto");
   const [exerciseId, setExerciseId] = useState(VOCAL_WARMUPS[0].id);
   const [breathId, setBreathId] = useState(BREATH_PATTERNS[0].id);
+  const [picker, setPicker] = useState<PickerId>(null);
   const [listening, setListening] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [simHz, setSimHz] = useState(440);
+  const [simOpen, setSimOpen] = useState(false);
+  const [micAccess, setMicAccess] = useState<MicAccessState | "unknown">("unknown");
   const [liveHz, setLiveHz] = useState(0);
-  const [status, setStatus] = useState("Start the mic, or use the pitch simulator if this device has no microphone.");
+  const [status, setStatus] = useState("Start the mic. If this device has no microphone, open the pitch simulator.");
   const [graph, setGraph] = useState<GraphPoint[]>([]);
   const [holdProgress, setHoldProgress] = useState(0);
   const [breathProgress, setBreathProgress] = useState(0);
@@ -132,20 +141,42 @@ export default function LearnToSingStudio({
   const mountedRef = useRef(true);
   const listenGen = useRef(0);
 
-  useEffect(() => {
-    simHzRef.current = simHz;
-  }, [simHz]);
-
+  const lesson = LEARN_TO_SING_LESSONS.find((item) => item.id === lessonId) ?? LEARN_TO_SING_LESSONS[0];
+  const video = musicLessonVideo("learn-to-sing", lesson.id);
   const spec = vocalRangeById(range);
   const exercise = warmupById(exerciseId);
-  const notes = useMemo(() => exercise.notesFor(range), [exercise, range]);
+  const notes = useMemo(() => {
+    if (lesson.id === "live-pitch") {
+      return [{ midi: spec.tonicMidi, holdMs: 4000, label: spec.label }];
+    }
+    return exercise.notesFor(range);
+  }, [exercise, lesson.id, range, spec.label, spec.tonicMidi]);
   const durationMs = exerciseDurationMs(notes);
   const target = targetNoteAtTime(Math.min(durationMs - 1, holdProgress * durationMs), notes);
-  const targetHz = midiToFrequency(mode === "live" ? spec.tonicMidi : target.midi);
+  const targetHz = midiToFrequency(target.midi);
   const info = liveHz > 0 ? hzToNoteInfo(liveHz, targetHz) : null;
   const cents = info?.centsOffset ?? 0;
   const locked = !!info?.locked;
   const breath = BREATH_PATTERNS.find((item) => item.id === breathId) ?? BREATH_PATTERNS[0];
+  const micReady = micAccess === "granted";
+  const showSimulator = !micReady;
+
+  useEffect(() => {
+    simHzRef.current = simHz;
+  }, [simHz]);
+
+  useEffect(() => {
+    void peekSingingMicAccess().then((access) => {
+      if (mountedRef.current) setMicAccess(access);
+    }).catch(() => {
+      if (mountedRef.current) setMicAccess("unavailable");
+    });
+  }, []);
+
+  useEffect(() => {
+    if (lesson.id === "warmups") setExerciseId(VOCAL_WARMUPS[0].id);
+    if (lesson.id === "scales") setExerciseId(SCALE_DRILLS[0].id);
+  }, [lesson.id]);
 
   const stopAll = useCallback(async () => {
     listenGen.current += 1;
@@ -187,7 +218,7 @@ export default function LearnToSingStudio({
       const detected = detectPitchHz(pcm, 16000) || hz;
       setLiveHz(detected);
       pushGraph(detected, targetMidi);
-      if (mode !== "live") {
+      if (lesson.id !== "live-pitch") {
         setHoldProgress(Math.min(1, elapsed / durationMs));
         if (elapsed >= durationMs) void stopAll();
       }
@@ -201,10 +232,12 @@ export default function LearnToSingStudio({
     setGraph([]);
     setHoldProgress(0);
     const access = await requestSingingMicAccess().catch(() => "unavailable" as const);
+    if (mountedRef.current) setMicAccess(access);
     if (!mountedRef.current || gen !== listenGen.current) return;
     if (access !== "granted") {
-      setStatus("Microphone unavailable or denied. The pitch simulator is running so you can still train the meter.");
-      runSimulator(mode === "live" ? spec.tonicMidi : notes[0].midi);
+      setStatus("Microphone unavailable or denied. Open the pitch simulator to train the meter.");
+      setSimOpen(true);
+      runSimulator(target.midi);
       return;
     }
     try {
@@ -212,7 +245,7 @@ export default function LearnToSingStudio({
       const session = await startMicSession((reading) => {
         if (!mountedRef.current || gen !== listenGen.current) return;
         const elapsed = Date.now() - startedAt.current;
-        const current = mode === "live" ? spec.tonicMidi : targetNoteAtTime(elapsed, notes).midi;
+        const current = targetNoteAtTime(elapsed, notes).midi;
         const hz = reading.frequencyHz;
         setLiveHz(hz);
         pushGraph(hz, current);
@@ -226,7 +259,7 @@ export default function LearnToSingStudio({
       setStatus("Sing the gold target. The meter locks when you land inside ±15 cents.");
       tickRef.current = setInterval(() => {
         const elapsed = Date.now() - startedAt.current;
-        if (mode !== "live") {
+        if (lesson.id !== "live-pitch") {
           setHoldProgress(Math.min(1, elapsed / durationMs));
           if (elapsed >= durationMs) void stopAll();
         }
@@ -234,18 +267,31 @@ export default function LearnToSingStudio({
     } catch {
       if (!mountedRef.current || gen !== listenGen.current) return;
       setStatus("Mic start failed. Switching to the pitch simulator.");
-      runSimulator(mode === "live" ? spec.tonicMidi : notes[0].midi);
+      setSimOpen(true);
+      runSimulator(target.midi);
     }
   }
 
   async function playTarget() {
-    const midi = mode === "live" ? spec.tonicMidi : target.midi;
     try {
-      await playReferenceTone(midi);
+      await playReferenceToneHz(targetHz);
     } catch {
-      const played = await playToneHz(midiToFrequency(midi), 900);
+      const played = await playToneHz(targetHz, 900);
       if (!played) setStatus("Audio playback is unavailable here. Follow the gold graph visually.");
     }
+  }
+
+  async function applySimulatorCents(offset: number) {
+    const hz = simulatorHzForTarget(target.midi, offset);
+    setSimHz(hz);
+    setLiveHz(hz);
+    pushGraph(hz, target.midi);
+    try {
+      await playReferenceToneHz(hz);
+    } catch {
+      await playToneHz(hz, 700);
+    }
+    if (!listening) runSimulator(target.midi);
   }
 
   function startBreath() {
@@ -280,74 +326,102 @@ export default function LearnToSingStudio({
     : liveHz
       ? `Detected ${info?.label ?? "a pitch"} at ${Math.round(liveHz)} Hz, ${Math.round(cents)} cents from the target.`
       : exercise.teach;
+  const exerciseChoices = lesson.id === "scales" ? SCALE_DRILLS : VOCAL_WARMUPS;
+  const nextId = nextLessonId(LEARN_TO_SING_LESSONS, lesson.id);
 
   useEffect(() => {
     if (voiceOn && locked) void speakCoachLine("Locked on pitch. Hold that easy breath.", subscriptionTier, voiceOn);
   }, [locked, subscriptionTier, voiceOn]);
 
-  return (
-    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-      <Text accessibilityRole="header" style={styles.title}>Learn to Sing Studio</Text>
-      <Text style={styles.secondary}>Live pitch meter, scrolling target graph, warm-ups, range drills, and breath pacing.</Text>
-
-      <View style={styles.wrap}>
-        <Chip label="Live Meter" selected={mode === "live"} onPress={() => { setMode("live"); void stopAll(); }} />
-        <Chip label="Warm-Ups" selected={mode === "warmup"} onPress={() => { setMode("warmup"); setExerciseId(VOCAL_WARMUPS[0].id); void stopAll(); }} />
-        <Chip label="Scale Drills" selected={mode === "scale"} onPress={() => { setMode("scale"); setExerciseId(SCALE_DRILLS[0].id); void stopAll(); }} />
-        <Chip label="Breath" selected={mode === "breath"} onPress={() => { setMode("breath"); void stopAll(); }} />
-      </View>
-
-      <View style={styles.wrap}>
+  const practice = (
+    <View style={styles.page}>
+      <CollapsiblePicker
+        label="VOICE TYPE"
+        value={spec.label}
+        open={picker === "voice"}
+        onToggle={() => setPicker((current) => (current === "voice" ? null : "voice"))}
+      >
         {VOCAL_RANGES.map((item) => (
           <Chip key={item.id} label={item.label} selected={range === item.id} onPress={() => setRange(item.id)} />
         ))}
-      </View>
-      <Text style={styles.secondary}>{spec.summary}</Text>
+      </CollapsiblePicker>
 
-      {mode === "warmup" || mode === "scale" ? (
-        <View style={styles.wrap}>
-          {(mode === "warmup" ? VOCAL_WARMUPS : SCALE_DRILLS).map((item) => (
+      {lesson.id === "warmups" || lesson.id === "scales" ? (
+        <CollapsiblePicker
+          label="LESSON / EXERCISE"
+          value={exercise.title}
+          open={picker === "lesson"}
+          onToggle={() => setPicker((current) => (current === "lesson" ? null : "lesson"))}
+        >
+          {exerciseChoices.map((item) => (
             <Chip key={item.id} label={item.title} selected={exerciseId === item.id} onPress={() => setExerciseId(item.id)} />
           ))}
-        </View>
+        </CollapsiblePicker>
       ) : null}
 
-      {mode !== "breath" ? (
+      {lesson.id === "breath" ? (
+        <CollapsiblePicker
+          label="BREATH / TEMPO"
+          value={breath.title}
+          open={picker === "breath"}
+          onToggle={() => setPicker((current) => (current === "breath" ? null : "breath"))}
+        >
+          {BREATH_PATTERNS.map((item) => (
+            <Chip key={item.id} label={item.title} selected={breathId === item.id} onPress={() => setBreathId(item.id)} />
+          ))}
+        </CollapsiblePicker>
+      ) : null}
+
+      {lesson.id !== "breath" ? (
         <StudioCard>
           <Text style={styles.kicker}>TARGET</Text>
           <Text style={styles.target}>
-            {mode === "live" ? `${spec.label} home · ${target.midi ? "" : ""}${hzToNoteInfo(targetHz)?.label}` : notes.map((item) => item.label).join("  →  ")}
+            {lesson.id === "live-pitch"
+              ? `${spec.label} home · ${hzToNoteInfo(targetHz)?.label}`
+              : notes.map((item) => item.label).join("  →  ")}
           </Text>
           <PitchMeter cents={cents} locked={locked} />
           <PitchGraph points={graph} lowMidi={spec.lowMidi} highMidi={spec.highMidi} />
           <Text style={styles.ivory}>
             {liveHz ? `${info?.label} · ${Math.round(liveHz)} Hz · ${info?.centsOffset ?? 0}¢` : "Waiting for a pitch"}
           </Text>
-          <Text style={styles.secondary}>{mode === "live" ? "Hold the home pitch in the gold lock." : exercise.summary}</Text>
+          <Text style={styles.secondary}>{lesson.id === "live-pitch" ? "Hold the home pitch in the gold lock." : exercise.summary}</Text>
           <View style={styles.wrap}>
             <GoldButton label="Play Target" onPress={() => void playTarget()} tone="ghost" />
-            <GoldButton label={listening ? "Stop" : "Start Mic / Simulator"} onPress={() => void (listening ? stopAll() : startListen())} />
+            <GoldButton label={listening ? "Stop" : "Start Mic"} onPress={() => void (listening ? stopAll() : startListen())} />
           </View>
-          <Text style={styles.secondary}>Simulator pitch</Text>
-          <View style={styles.wrap}>
-            {[ -20, -8, 0, 8, 20 ].map((offset) => (
-              <Chip
-                key={offset}
-                label={`${offset > 0 ? "+" : ""}${offset}¢`}
-                selected={Math.round(1200 * Math.log2(simHz / midiToFrequency(spec.tonicMidi))) === offset}
-                onPress={() => setSimHz(midiToFrequency(spec.tonicMidi) * Math.pow(2, offset / 1200))}
-              />
-            ))}
-          </View>
-          {simulating ? <Text style={styles.secondary}>Simulator is feeding synthetic PCM through autocorrelation.</Text> : null}
+          {showSimulator ? (
+            <View style={styles.simBox}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: simOpen }}
+                onPress={() => setSimOpen((value) => !value)}
+                style={styles.simHead}
+              >
+                <Text style={styles.kicker}>No mic? Try Pitch Simulator</Text>
+                <Text style={styles.gold}>{simOpen ? "Hide" : "Show"}</Text>
+              </Pressable>
+              {simOpen ? (
+                <>
+                  <Text style={styles.secondary}>{SIM_COPY}</Text>
+                  <View style={styles.wrap}>
+                    {SIM_CENTS.map((offset) => (
+                      <Chip
+                        key={offset}
+                        label={`${offset > 0 ? "+" : ""}${offset}¢`}
+                        selected={simulatorCentsFromHz(simHz, target.midi) === offset}
+                        onPress={() => void applySimulatorCents(offset)}
+                      />
+                    ))}
+                  </View>
+                  {simulating ? <Text style={styles.secondary}>Simulator is feeding the live meter from the current target.</Text> : null}
+                </>
+              ) : null}
+            </View>
+          ) : null}
         </StudioCard>
       ) : (
         <StudioCard>
-          <View style={styles.wrap}>
-            {BREATH_PATTERNS.map((item) => (
-              <Chip key={item.id} label={item.title} selected={breathId === item.id} onPress={() => setBreathId(item.id)} />
-            ))}
-          </View>
           <Text style={styles.body}>{breath.summary}</Text>
           <BreathRing progress={breathProgress} label={breathPhase} />
           <GoldButton label="Start Breath Cycle" onPress={startBreath} />
@@ -364,19 +438,35 @@ export default function LearnToSingStudio({
         voiceOn={voiceOn}
         onToggleVoice={() => setVoiceOn((value) => !value)}
       />
-    </ScrollView>
+    </View>
+  );
+
+  return (
+    <LessonFlowShell
+      key={lesson.id}
+      title={lesson.title}
+      takeaways={lesson.takeaways}
+      videoUrl={video.videoUrl}
+      posterLabel={video.entry?.posterLabel}
+      captions={video.entry?.captions}
+      storyboard={video.entry?.storyboard}
+      missionPrompt={lesson.missionPrompt}
+      reviewQuestions={lesson.reviewQuestions}
+      onNextLesson={nextId ? () => { void stopAll(); setLessonId(nextId); } : undefined}
+      renderPractice={() => practice}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 16, paddingBottom: 48, gap: 12, backgroundColor: NIGHT_GOLD.obsidian },
-  title: { color: NIGHT_GOLD.ivory, fontSize: 28, lineHeight: 34, fontWeight: "800" },
+  page: { gap: 12 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   kicker: { color: NIGHT_GOLD.gold, fontSize: 12, fontWeight: "800", letterSpacing: 1.2 },
   target: { color: NIGHT_GOLD.ivory, fontSize: 20, lineHeight: 26, fontWeight: "800" },
   ivory: { color: NIGHT_GOLD.ivory, fontSize: 15, lineHeight: 22 },
   secondary: { color: NIGHT_GOLD.secondary, fontSize: 14, lineHeight: 20 },
   body: { color: NIGHT_GOLD.ivory, fontSize: 15, lineHeight: 22 },
+  gold: { color: NIGHT_GOLD.goldBright, fontWeight: "800" },
   meterWrap: { gap: 8 },
   meterTrack: { height: 18, borderRadius: 9, backgroundColor: NIGHT_GOLD.obsidian, overflow: "hidden", justifyContent: "center" },
   lockZone: { position: "absolute", left: "35%", width: "30%", top: 0, bottom: 0, backgroundColor: "#3A3218" },
@@ -384,4 +474,6 @@ const styles = StyleSheet.create({
   meterLabels: { flexDirection: "row", justifyContent: "space-between" },
   ringWrap: { alignItems: "center", gap: 8 },
   ringLabel: { color: NIGHT_GOLD.ivory, fontWeight: "700", textAlign: "center" },
+  simBox: { gap: 8, borderTopWidth: 1, borderTopColor: NIGHT_GOLD.border, paddingTop: 10 },
+  simHead: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
 });

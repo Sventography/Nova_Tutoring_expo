@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { useFocusEffect } from "expo-router";
 import { ResizeMode, Video, type AVPlaybackStatus } from "expo-av";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -66,18 +67,28 @@ export function NightStudioVideoPlayer({
     setDurationSec(0);
   }, [videoUrl]);
 
+  const pausePlayback = useCallback(() => {
+    void videoRef.current?.pauseAsync().catch(() => {});
+    setPlaying(false);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        pausePlayback();
+      };
+    }, [pausePlayback]),
+  );
+
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
-      if (state !== "active") {
-        void videoRef.current?.pauseAsync().catch(() => {});
-        setPlaying(false);
-      }
+      if (state !== "active") pausePlayback();
     });
     return () => {
       sub.remove();
       void unload();
     };
-  }, [unload]);
+  }, [pausePlayback, unload]);
 
   useEffect(() => {
     if (!storyboardMode) return;

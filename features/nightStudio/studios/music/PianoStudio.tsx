@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Text as SvgText } from "react-native-svg";
+import { LessonFlowShell } from "../../v2/LessonFlowShell";
 import type { SubscriptionTier } from "../types";
-import { playMidi, playMidiChord } from "./audioSynth";
+import { playClick, playMidi, playMidiChord } from "./audioSynth";
 import { NIGHT_GOLD } from "./palette";
 import {
   CHORD_STEPS,
@@ -16,24 +17,25 @@ import {
   nextSightNote,
   noteName,
   pianoKeys,
+  rhythmBeatIndex,
   scaleNotes,
   scoreRhythmTap,
   scoreSightTap,
+  sightReadingStaffLabel,
   staffPosition,
   summarizeRhythm,
   type ClefId,
   type PianoChordId,
   type PianoScaleId,
 } from "./pianoEngine";
+import { PIANO_LESSONS, musicLessonVideo, nextLessonId } from "./musicLessons";
 import { speakCoachLine, stopCoachSpeech } from "./speakCoach";
 import { Chip, CoachPanel, GoldButton, StudioCard } from "./studioChrome";
-
-type Mode = "keys" | "explore" | "sight" | "ear" | "rhythm";
 
 const SCALES: PianoScaleId[] = ["major", "natural-minor", "harmonic-minor", "pentatonic", "blues"];
 const CHORDS: PianoChordId[] = ["major", "minor", "seventh", "sus", "add9"];
 
-function Staff({ midi, clef }: { midi: number; clef: ClefId }) {
+function Staff({ midi, clef, revealName }: { midi: number; clef: ClefId; revealName: boolean }) {
   const pos = staffPosition(midi, clef);
   const width = 280;
   const height = 120;
@@ -41,15 +43,21 @@ function Staff({ midi, clef }: { midi: number; clef: ClefId }) {
   const top = 28;
   const gap = 10;
   const y = top + (8 - pos.staffStep) * (gap / 2);
+  const label = sightReadingStaffLabel(revealName, midi);
   return (
-    <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} accessibilityLabel={`${clef} staff showing ${pos.name}`}>
+    <Svg
+      width="100%"
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      accessibilityLabel={label ? `${clef} staff showing ${label}` : `${clef} staff note`}
+    >
       {[0, 1, 2, 3, 4].map((line) => (
         <Line key={line} x1={left} x2={width - 16} y1={top + line * gap} y2={top + line * gap} stroke={NIGHT_GOLD.gold} strokeWidth={1.4} />
       ))}
       <SvgText x={12} y={clef === "treble" ? 62 : 70} fill={NIGHT_GOLD.goldBright} fontSize={28}>{clef === "treble" ? "𝄞" : "𝄢"}</SvgText>
       {pos.ledger ? <Line x1={168} x2={208} y1={y} y2={y} stroke={NIGHT_GOLD.goldBright} strokeWidth={1.4} /> : null}
       <Circle cx={188} cy={y} r={7} fill={NIGHT_GOLD.goldBright} />
-      <SvgText x={214} y={y + 4} fill={NIGHT_GOLD.ivory} fontSize={12}>{pos.name}</SvgText>
+      {label ? <SvgText x={214} y={y + 4} fill={NIGHT_GOLD.ivory} fontSize={12}>{label}</SvgText> : null}
     </Svg>
   );
 }
@@ -79,7 +87,7 @@ function Keyboard({
           <Pressable
             key={midi}
             accessibilityRole="button"
-            accessibilityLabel={noteName(midi)}
+            accessibilityLabel={labels ? noteName(midi) : "Piano key"}
             onPress={() => onPress(midi)}
             style={[styles.whiteKey, on ? styles.whiteKeyOn : null]}
           >
@@ -95,7 +103,7 @@ function Keyboard({
             <Pressable
               key={midi}
               accessibilityRole="button"
-              accessibilityLabel={noteName(midi)}
+              accessibilityLabel={labels ? noteName(midi) : "Piano key"}
               onPress={() => onPress(midi)}
               style={[styles.blackKey, { left: whitesBefore * 28 - 10 }, on ? styles.blackKeyOn : null]}
             >
@@ -113,7 +121,7 @@ export default function PianoStudio({
 }: {
   subscriptionTier?: SubscriptionTier;
 }) {
-  const [mode, setMode] = useState<Mode>("keys");
+  const [lessonId, setLessonId] = useState(PIANO_LESSONS[0].id);
   const [octaveShift, setOctaveShift] = useState(0);
   const [labels, setLabels] = useState(true);
   const [active, setActive] = useState<number | null>(null);
@@ -123,6 +131,7 @@ export default function PianoStudio({
   const [inversion, setInversion] = useState(0);
   const [clef, setClef] = useState<ClefId>("treble");
   const [sightMidi, setSightMidi] = useState(64);
+  const [sightRevealed, setSightRevealed] = useState(false);
   const [score, setScore] = useState(0);
   const [streak, setStreak] = useState(0);
   const [earKind, setEarKind] = useState<"interval" | "chord">("interval");
@@ -132,18 +141,31 @@ export default function PianoStudio({
   const [rhythmBpm] = useState(80);
   const [rhythmErrors, setRhythmErrors] = useState<number[]>([]);
   const [rhythmStart, setRhythmStart] = useState<number | null>(null);
+  const [metroOn, setMetroOn] = useState(false);
+  const [metroPulse, setMetroPulse] = useState(0);
   const [voiceOn, setVoiceOn] = useState(false);
   const [seed, setSeed] = useState(7);
   const scaleTimers = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const sightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const clearSightTimer = () => {
+    if (sightTimer.current) clearTimeout(sightTimer.current);
+    sightTimer.current = null;
+  };
+
+  const lesson = PIANO_LESSONS.find((item) => item.id === lessonId) ?? PIANO_LESSONS[0];
+  const video = musicLessonVideo("piano", lesson.id);
+  const mode = lesson.id === "explore" || lesson.id === "sight" || lesson.id === "ear" || lesson.id === "rhythm"
+    ? lesson.id
+    : "keys";
   const low = Math.max(PIANO_LOW_MIDI, PIANO_LOW_MIDI + octaveShift * 12);
   const high = Math.min(PIANO_HIGH_MIDI, PIANO_HIGH_MIDI + octaveShift * 12);
   const chordSet = chordNotes(root, chord, inversion);
   const highlights = useMemo(() => {
-    if (mode === "sight") return new Set<number>([sightMidi]);
+    if (mode === "sight") return sightRevealed ? new Set<number>([sightMidi]) : new Set<number>();
     if (mode === "explore") return new Set([...scaleNotes(root, scale), ...chordSet]);
     return new Set<number>();
-  }, [mode, sightMidi, root, scale, chordSet]);
+  }, [mode, sightMidi, sightRevealed, root, scale, chordSet]);
 
   const clearScaleTimers = () => {
     scaleTimers.current.forEach((timer) => clearTimeout(timer));
@@ -152,19 +174,40 @@ export default function PianoStudio({
 
   useEffect(() => () => {
     clearScaleTimers();
+    clearSightTimer();
     stopCoachSpeech();
   }, []);
+
+  useEffect(() => {
+    if (mode !== "rhythm" || !metroOn) return;
+    const beatMs = 60000 / rhythmBpm;
+    const started = Date.now();
+    setRhythmStart(started);
+    const timer = setInterval(() => {
+      const beat = rhythmBeatIndex(Date.now() - started, rhythmBpm);
+      setMetroPulse(beat);
+      void playClick(beat % 4 === 0);
+    }, beatMs);
+    void playClick(true);
+    return () => clearInterval(timer);
+  }, [metroOn, mode, rhythmBpm]);
 
   async function pressKey(midi: number) {
     setActive(midi);
     await playMidi(midi, 450);
     if (mode === "sight") {
+      setSightRevealed(true);
       const result = scoreSightTap(sightMidi, midi, streak);
       setScore((value) => value + result.points);
       setStreak(result.nextStreak);
       const nextSeed = seed + 17;
       setSeed(nextSeed);
-      setSightMidi(nextSightNote(clef, sightMidi, nextSeed));
+      clearSightTimer();
+      sightTimer.current = setTimeout(() => {
+        setSightMidi(nextSightNote(clef, sightMidi, nextSeed));
+        setSightRevealed(false);
+        sightTimer.current = null;
+      }, 700);
       if (voiceOn) {
         void speakCoachLine(
           result.correct ? "Yes. That key matches the staff note." : "Not that key. Read the staff note again, then tap.",
@@ -200,14 +243,15 @@ export default function PianoStudio({
 
   function tapRhythm() {
     const now = Date.now();
-    if (rhythmStart == null) {
-      setRhythmStart(now);
+    if (!metroOn) {
+      setMetroOn(true);
       setRhythmErrors([]);
-      void playMidi(72, 80);
       return;
     }
+    const start = rhythmStart ?? now;
+    if (rhythmStart == null) setRhythmStart(start);
     const beat = 60000 / rhythmBpm;
-    const elapsed = now - rhythmStart;
+    const elapsed = now - start;
     const expected = Math.round(elapsed / beat) * beat;
     const result = scoreRhythmTap(expected, elapsed, 140);
     setRhythmErrors((prev) => [...prev, result.errorMs]);
@@ -220,33 +264,34 @@ export default function PianoStudio({
     mode === "rhythm" ? `Grade: ${rhythm.grade}` : `${noteName(root)} ${scale}`,
   );
   const coachBody = mode === "sight" ? "Read the gold note, name it, then tap the matching key." : "Keep a quiet hand and listen for even tone.";
+  const nextId = nextLessonId(PIANO_LESSONS, lesson.id);
+  const sightLabels = mode === "sight" ? false : labels;
 
   useEffect(() => {
     if (voiceOn) void speakCoachLine(coachBody, subscriptionTier, voiceOn);
   }, [coachBody, subscriptionTier, voiceOn]);
 
-  return (
-    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-      <Text accessibilityRole="header" style={styles.title}>Piano Studio</Text>
-      <Text style={styles.secondary}>Play C3–C6, explore scales and chords, then train sight-reading, ear, and rhythm.</Text>
-      <View style={styles.wrap}>
-        <Chip label="Keyboard" selected={mode === "keys"} onPress={() => setMode("keys")} />
-        <Chip label="Scales & Chords" selected={mode === "explore"} onPress={() => setMode("explore")} />
-        <Chip label="Sight-Reading" selected={mode === "sight"} onPress={() => setMode("sight")} />
-        <Chip label="Ear Training" selected={mode === "ear"} onPress={() => setMode("ear")} />
-        <Chip label="Rhythm" selected={mode === "rhythm"} onPress={() => setMode("rhythm")} />
-      </View>
-
+  const practice = (
+    <View style={styles.page}>
       <StudioCard>
         <View style={styles.wrap}>
           <Chip label="Octave −" selected={false} onPress={() => setOctaveShift((value) => Math.max(-1, value - 1))} />
           <Chip label="Octave +" selected={false} onPress={() => setOctaveShift((value) => Math.min(1, value + 1))} />
-          <Chip label={labels ? "Labels on" : "Labels off"} selected={labels} onPress={() => setLabels((value) => !value)} />
+          {mode !== "sight" ? (
+            <Chip label={labels ? "Labels on" : "Labels off"} selected={labels} onPress={() => setLabels((value) => !value)} />
+          ) : null}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <Keyboard low={low} high={high} highlights={highlights} labels={labels} active={active} onPress={(midi) => void pressKey(midi)} />
+          <Keyboard
+            low={low}
+            high={high}
+            highlights={highlights}
+            labels={sightLabels}
+            active={active}
+            onPress={(midi) => void pressKey(midi)}
+          />
         </ScrollView>
-        <Text style={styles.secondary}>Gold keys are the current teaching highlight. Playback no-ops safely if audio is unavailable.</Text>
+        <Text style={styles.secondary}>Gold keys mark the teaching highlight. Notes play on every device, including iPhone.</Text>
       </StudioCard>
 
       {mode === "explore" ? (
@@ -291,11 +336,14 @@ export default function PianoStudio({
       {mode === "sight" ? (
         <StudioCard>
           <View style={styles.wrap}>
-            <Chip label="Treble" selected={clef === "treble"} onPress={() => { setClef("treble"); setSightMidi(64); }} />
-            <Chip label="Bass" selected={clef === "bass"} onPress={() => { setClef("bass"); setSightMidi(48); }} />
+            <Chip label="Treble" selected={clef === "treble"} onPress={() => { setClef("treble"); setSightMidi(64); setSightRevealed(false); }} />
+            <Chip label="Bass" selected={clef === "bass"} onPress={() => { setClef("bass"); setSightMidi(48); setSightRevealed(false); }} />
           </View>
-          <Staff midi={sightMidi} clef={clef} />
-          <Text style={styles.ivory}>Tap the matching piano key. Score {score} · streak {streak}</Text>
+          <Staff midi={sightMidi} clef={clef} revealName={sightRevealed} />
+          <Text style={styles.ivory}>
+            {sightRevealed ? `That note is ${noteName(sightMidi)}.` : "Read the gold note, then tap the matching key."} Score {score} · streak {streak}
+          </Text>
+          <GoldButton label="Hint" tone="ghost" onPress={() => setSightRevealed(true)} />
         </StudioCard>
       ) : null}
 
@@ -329,8 +377,20 @@ export default function PianoStudio({
 
       {mode === "rhythm" ? (
         <StudioCard>
-          <Text style={styles.body}>Tap in time with an implied {rhythmBpm} BPM pulse. First tap starts the clock.</Text>
-          <GoldButton label="Tap Beat" onPress={tapRhythm} />
+          <Text style={styles.body}>Start the beat, then tap with the gold pulse at {rhythmBpm} BPM.</Text>
+          <View style={[styles.pulse, metroOn && metroPulse % 2 === 0 ? styles.pulseOn : null]} accessibilityLabel={metroOn ? `Beat ${metroPulse + 1}` : "Metronome idle"}>
+            <Text style={styles.gold}>{metroOn ? `Beat ${metroPulse + 1}` : "Pulse waiting"}</Text>
+          </View>
+          <View style={styles.wrap}>
+            <GoldButton
+              label={metroOn ? "Beat running" : "Start Beat"}
+              onPress={() => {
+                setMetroOn((value) => !value);
+                if (!metroOn) setRhythmErrors([]);
+              }}
+            />
+            <GoldButton label="Tap Beat" tone="ghost" onPress={tapRhythm} />
+          </View>
           <Text style={styles.gold}>Accuracy {rhythm.accuracyPct}% · {rhythm.grade} · avg {rhythm.averageErrorMs} ms</Text>
           <Text style={styles.secondary}>Hits {rhythm.hits} · misses {rhythm.misses}</Text>
         </StudioCard>
@@ -344,20 +404,35 @@ export default function PianoStudio({
         voiceOn={voiceOn}
         onToggleVoice={() => setVoiceOn((value) => !value)}
       />
-    </ScrollView>
+    </View>
+  );
+
+  return (
+    <LessonFlowShell
+      key={lesson.id}
+      title={lesson.title}
+      takeaways={lesson.takeaways}
+      videoUrl={video.videoUrl}
+      posterLabel={video.entry?.posterLabel}
+      captions={video.entry?.captions}
+      storyboard={video.entry?.storyboard}
+      missionPrompt={lesson.missionPrompt}
+      reviewQuestions={lesson.reviewQuestions}
+      onNextLesson={nextId ? () => setLessonId(nextId) : undefined}
+      renderPractice={() => practice}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 16, paddingBottom: 48, gap: 12, backgroundColor: NIGHT_GOLD.obsidian },
-  title: { color: NIGHT_GOLD.ivory, fontSize: 28, lineHeight: 34, fontWeight: "800" },
+  page: { gap: 12 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   kicker: { color: NIGHT_GOLD.gold, fontSize: 12, fontWeight: "800", letterSpacing: 1.2 },
   ivory: { color: NIGHT_GOLD.ivory, fontSize: 15, lineHeight: 22 },
   secondary: { color: NIGHT_GOLD.secondary, fontSize: 14, lineHeight: 20 },
   body: { color: NIGHT_GOLD.ivory, fontSize: 15, lineHeight: 22 },
   gold: { color: NIGHT_GOLD.goldBright, fontWeight: "800" },
-    keyboard: { height: 148, flexDirection: "row", position: "relative" },
+  keyboard: { height: 148, flexDirection: "row", position: "relative" },
   whiteKey: {
     width: 28,
     height: 140,
@@ -386,4 +461,14 @@ const styles = StyleSheet.create({
   },
   blackKeyOn: { backgroundColor: NIGHT_GOLD.gold },
   blackLabel: { color: NIGHT_GOLD.ivory, fontSize: 8 },
+  pulse: {
+    minHeight: 56,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: NIGHT_GOLD.border,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: NIGHT_GOLD.obsidian,
+  },
+  pulseOn: { borderColor: NIGHT_GOLD.gold, backgroundColor: "#1A1810" },
 });

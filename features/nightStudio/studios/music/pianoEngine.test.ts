@@ -2,9 +2,11 @@ import {
   chordNotes,
   invertChord,
   nextSightNote,
+  rhythmBeatIndex,
   scaleNotes,
   scoreRhythmTap,
   scoreSightTap,
+  sightReadingStaffLabel,
   staffPosition,
   summarizeRhythm,
 } from "./pianoEngine";
@@ -41,6 +43,8 @@ describe("pianoEngine", () => {
     expect(hit).toEqual({ correct: true, points: 14, nextStreak: 3 });
     expect(scoreSightTap(64, 65, 4).nextStreak).toBe(0);
     expect(nextSightNote("treble", 64, 11)).not.toBeUndefined();
+    expect(sightReadingStaffLabel(false, 64)).toBeNull();
+    expect(sightReadingStaffLabel(true, 64)).toBe("E4");
   });
 
   test("rhythm timing scores hits, misses, and grades", () => {
@@ -51,5 +55,8 @@ describe("pianoEngine", () => {
     expect(summary.misses).toBe(1);
     expect(summary.accuracyPct).toBe(80);
     expect(["steady", "rushing", "dragging", "perfect", "off"]).toContain(summary.grade);
+    expect(rhythmBeatIndex(0, 80)).toBe(0);
+    expect(rhythmBeatIndex(750, 80)).toBe(1);
+    expect(rhythmBeatIndex(1500, 80)).toBe(2);
   });
 });

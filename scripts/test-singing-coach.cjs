@@ -241,7 +241,8 @@ async function testStartupCleanup() {
 }
 
 const micSource = fs.readFileSync(path.join(root, "features/singingCoach/micCapture.ts"), "utf8");
-assert.match(micSource, /try \{[\s\S]*enableRecordingAudio\(\);[\s\S]*prepareToRecordAsync[\s\S]*startAsync/);
+assert.match(micSource, /try \{[\s\S]*prepareToRecordAsync[\s\S]*startAsync/);
+assert.match(micSource, /enablePlayAndRecordSpeaker/);
 assert.match(micSource, /cleanupFailedMicStart/);
 assert.match(screen, /AppState/);
 assert.match(screen, /startingRef/);

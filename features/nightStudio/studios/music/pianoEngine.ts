@@ -161,6 +161,10 @@ export function nextSightNote(clef: ClefId, previous: number | null, seed: numbe
   return midi;
 }
 
+export function sightReadingStaffLabel(revealed: boolean, midi: number): string | null {
+  return revealed ? noteName(midi) : null;
+}
+
 export function scoreSightTap(targetMidi: number, tappedMidi: number, streak: number): {
   correct: boolean;
   points: number;
@@ -188,6 +192,11 @@ export function chordQualityFromNotes(notes: readonly number[]): PianoChordId | 
   if (matches(CHORD_STEPS.minor)) return "minor";
   if (matches(CHORD_STEPS.major)) return "major";
   return "unknown";
+}
+
+export function rhythmBeatIndex(elapsedMs: number, bpm: number): number {
+  const beatMs = 60000 / Math.max(1, bpm);
+  return Math.max(0, Math.floor(elapsedMs / beatMs));
 }
 
 export function scoreRhythmTap(expectedMs: number, actualMs: number, windowMs = 120): {

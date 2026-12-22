@@ -8,9 +8,13 @@ import {
   midiAt,
   nextRampBpm,
   patternById,
+  progressionsFor,
   rampTempo,
+  requiredChordTaps,
+  scoreBeatSwitch,
   strokeAtBeat,
   tapTempoBpm,
+  validateChordShape,
 } from "./fretboardEngine";
 
 describe("fretboardEngine", () => {
@@ -63,5 +67,20 @@ describe("fretboardEngine", () => {
     expect(nextRampBpm(80, 4, true)).toBe(85);
     expect(nextRampBpm(80, 5, true)).toBe(80);
     expect(nextRampBpm(80, 4, false)).toBe(80);
+  });
+
+  test("e-a-b7 is labeled E → A → B7 and shape taps must match the gold frets", () => {
+    const progression = progressionsFor("guitar").find((item) => item.id === "e-a-b7");
+    expect(progression?.title).toBe("E → A → B7");
+    expect(progression?.chords).toEqual(["E", "A", "B7"]);
+    const b7 = chordByName("guitar", "B7");
+    expect(b7?.id).toBe("g-b7");
+    expect(b7?.frets).toEqual([-1, 2, 1, 2, 0, 2]);
+    expect(b7?.fingers).toEqual(["X", 2, 1, 3, "O", 4]);
+    const needed = requiredChordTaps(b7!);
+    expect(validateChordShape(b7!, needed)).toBe(true);
+    expect(validateChordShape(b7!, needed.slice(0, 1))).toBe(false);
+    expect(scoreBeatSwitch(760, 750).onBeat).toBe(true);
+    expect(scoreBeatSwitch(1000, 750, 40).onBeat).toBe(false);
   });
 });

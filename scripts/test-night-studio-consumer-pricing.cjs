@@ -79,7 +79,7 @@ for (const id of ["pro_monthly", "pro_annual"]) {
 }
 assert.deepEqual(
   catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "standard_monthly").perks,
-  ["10 guided sessions / month", "Full lessons in all 9 Night Studio studios", "Written AI coaching"],
+  ["Full lessons in all 9 Night Studio studios", "Written AI coaching"],
 );
 assert.equal(
   catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "standard_monthly").blurb,
@@ -95,11 +95,19 @@ assert.equal(
 );
 assert.equal(
   catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "pro_monthly").blurb,
-  "The most studio time and spoken coaching, plus the Pro Member badge and all three Pro perks.",
+  "The most studio time and spoken coaching, plus the Pro Member badge, instructor review, and offline downloads.",
 );
 assert.equal(
   catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "pro_annual").blurb,
-  "Includes the Pro Member profile badge and all three Pro perks.",
+  "Includes the Pro Member profile badge, a quarterly instructor review, and early access to new studios.",
+);
+assert.equal(
+  catalog.NIGHT_STUDIO_PLANS.find((plan) => plan.id === "standard_monthly").perks.includes("10 guided sessions / month"),
+  false,
+);
+assert.doesNotMatch(
+  catalog.NIGHT_STUDIO_PLANS.map((plan) => plan.blurb).join("\n"),
+  /all three Pro perks/,
 );
 assert.equal(
   catalog.NIGHT_STUDIO_INCLUDED_FOOTNOTE,

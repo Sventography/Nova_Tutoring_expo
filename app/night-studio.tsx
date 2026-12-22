@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextProps } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
 import { StudyStage } from "../features/immersive/StudyStage";
 import Portrait from "../features/lightingLab/Portrait";
 import { REMBRANDT, lightingPattern } from "../features/lightingLab/model";
@@ -333,6 +332,20 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   }, [deepLink, deepLinkKey]);
 
   useEffect(() => {
+    // Legacy Guitar neck and Learn to Sing routes stay reachable by deep link.
+    const legacy = [studioParam, topicParam, moduleParam].map((value) => value.trim().toLowerCase());
+    if (legacy.includes("guitar-neck")) {
+      openSession("/guitar-neck", "music", "guitar-neck");
+      clearDeepLinkParams();
+      return;
+    }
+    if (legacy.includes("singing-coach")) {
+      openSession("/singing-coach", "music", "singing-coach");
+      clearDeepLinkParams();
+    }
+  }, [studioParam, topicParam, moduleParam]);
+
+  useEffect(() => {
     if (!deepLink || !deepLinkKey || !demo.ready) return;
     if (deepLinkHandled.current === deepLinkKey || handledDeepLinkKey === deepLinkKey) return;
     deepLinkHandled.current = deepLinkKey;
@@ -439,44 +452,6 @@ function NightStudioBody({ owner }: { owner: string | null }) {
               <Text style={{ color: tokens.accent }}>Change tonight’s three</Text>
             </Pressable>
           </>}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Guitar neck. Tap frets, strum chords, and train your ear."
-            testID="night-studio-guitar"
-            onPress={() => openSession("/guitar-neck", "music", "guitar-neck")}
-          >
-            <LinearGradient
-              colors={tokens.gradient}
-              start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-              style={[styles.card, { borderColor: tokens.border }]}
-            >
-              <View style={styles.between}>
-                <Text style={[styles.kicker, { color: tokens.gold }]}>MUSIC</Text>
-                <Ionicons name="musical-notes" size={20} color={tokens.gold} />
-              </View>
-              <Text style={styles.heading}>Guitar neck</Text>
-              <Text>Tap a fret, then name the chord by ear.</Text>
-            </LinearGradient>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Learn to Sing. Match notes with your voice and get pitch coaching."
-            testID="night-studio-singing"
-            onPress={() => openSession("/singing-coach", "music", "singing-coach")}
-          >
-            <LinearGradient
-              colors={tokens.gradient}
-              start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-              style={[styles.card, { borderColor: tokens.border }]}
-            >
-              <View style={styles.between}>
-                <Text style={[styles.kicker, { color: tokens.gold }]}>MUSIC</Text>
-                <Ionicons name="mic" size={20} color={tokens.gold} />
-              </View>
-              <Text style={styles.heading}>Learn to Sing</Text>
-              <Text>Hear a note, sing it back, get pitch coaching.</Text>
-            </LinearGradient>
-          </Pressable>
           {save && picking && <TopicBrowser chosen={save.tonight} done={save.done} onSave={ids => void chooseTonight(ids)} />}
           {owner && save && save.done.map(reward)}
           <NightStudioB2BBanner />
