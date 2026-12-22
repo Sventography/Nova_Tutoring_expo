@@ -2,6 +2,10 @@
 
 Nothing in this directory is a deployment instruction. Leave these files outside `supabase/migrations`. No checkout, order submission, automatic confirmation or catalog activation is authorized by the fixtures.
 
+## Night Studio institutional quote requests
+
+`20261221180000_b2b_quote_requests.sql` creates `public.b2b_quote_requests` for `POST /api/b2b/quote-request`. The Flask server inserts with the service role after recomputing the quote. Row level security is enabled and forced. `anon` and `authenticated` have no grants, so clients cannot read or write leads. Apply this file only with Eric's approval. Until it is applied, the quote-request route returns `storage_unavailable` instead of writing anywhere else. Admin email stays off unless `B2B_NOTIFY_ENABLED` is set.
+
 ## Physical merchandise
 
 `20261216110000_merch_catalog_reconciliation.sql` supersedes the older pillow proposal. The new transaction only deactivates the seven named legacy plushie SKUs, inserts missing Nova and Lunis pillows and adds the missing lantern keychain. All inserts are inactive. It preserves reviewed records on rerun and aborts on conflicting names, prices or policy. It does not replace either pricing function or create any Printful maps.
