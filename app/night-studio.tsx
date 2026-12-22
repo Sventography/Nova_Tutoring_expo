@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextProps } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -42,6 +42,8 @@ import { NightStudioB2BBanner } from "../features/nightStudio/NightStudioB2BBann
 import { FlagshipStudioDeck } from "../features/nightStudio/FlagshipStudioDeck";
 import { FlagshipStudioStage } from "../features/nightStudio/FlagshipStudioStage";
 import {
+  nightStudioDeepLinkGuardKey,
+  nightStudioParamString,
   resolveNightStudioDeepLink,
   type FlagshipStudioCard,
 } from "../features/nightStudio/flagshipCatalog";
@@ -93,12 +95,28 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [entered, setEntered] = useState(() => peekResumeWorkspace());
+  const params = useLocalSearchParams<{
+    topic?: string | string[];
+    studio?: string | string[];
+    module?: string | string[];
+    ts?: string | string[];
+  }>();
+  const studioParam = nightStudioParamString(params.studio);
+  const topicParam = nightStudioParamString(params.topic);
+  const moduleParam = nightStudioParamString(params.module);
+  const tsParam = nightStudioParamString(params.ts);
+  const deepLink = useMemo(
+    () => resolveNightStudioDeepLink({ studio: studioParam, topic: topicParam, module: moduleParam }),
+    [studioParam, topicParam, moduleParam],
+  );
+  const deepLinkKey = useMemo(
+    () => nightStudioDeepLinkGuardKey({ studio: studioParam, topic: topicParam, module: moduleParam, ts: tsParam }),
+    [studioParam, topicParam, moduleParam, tsParam],
+  );
+  const [entered, setEntered] = useState(() => peekResumeWorkspace() || Boolean(deepLink));
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [paywall, setPaywall] = useState(false);
   const [activeStudio, setActiveStudio] = useState<FlagshipStudioCard | null>(null);
-  const params = useLocalSearchParams<{ topic?: string | string[]; studio?: string | string[]; module?: string | string[] }>();
-  const deepLink = resolveNightStudioDeepLink(params);
   const deepLinkHandled = useRef<string | null>(null);
   const filing = useRef(false);
   const active = useRef(false);
@@ -114,6 +132,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     return () => {
       if (!peekResumeWorkspace()) {
         void demo.pauseLesson();
+        deepLinkHandled.current = null;
         setEntered(false);
         setTourStep(null);
         setActiveStudio(null);
@@ -123,9 +142,10 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   }, [demo.pauseLesson]));
 
   useEffect(() => {
+    if (!demo.ready) return;
     if (current || activeStudio) return;
     void demo.pauseLesson();
-  }, [current, activeStudio, demo.pauseLesson]);
+  }, [current, activeStudio, demo.pauseLesson, demo.ready]);
 
   useEffect(() => {
     if (!demo.expired) {
@@ -269,6 +289,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   }
 
   function closeFlagshipStudio() {
+    deepLinkHandled.current = null;
     setActiveStudio(null);
     setStatus("");
     void demo.pauseLesson();
@@ -291,17 +312,21 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   }
 
   useEffect(() => {
-    if (!deepLink || !demo.ready) return;
-    const key = deepLink.id;
-    if (deepLinkHandled.current === key) return;
-    deepLinkHandled.current = key;
+    if (!deepLink) return;
+    setEntered(true);
+  }, [deepLink]);
+
+  useEffect(() => {
+    if (!deepLink || !deepLinkKey || !demo.ready) return;
+    if (deepLinkHandled.current === deepLinkKey) return;
+    deepLinkHandled.current = deepLinkKey;
     setEntered(true);
     if (demo.expired) {
       setPaywall(true);
       return;
     }
     openFlagshipStudio(deepLink);
-  }, [deepLink, demo.ready, demo.expired]);
+  }, [deepLink, deepLinkKey, demo.ready, demo.expired]);
 
   const picking = !save || save.tonight.length !== 3 || changing;
   const ink = { color: tokens.text };
@@ -332,7 +357,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
-      {!entered && current === null && activeStudio === null && (
+      {!entered && !deepLink && current === null && activeStudio === null && (
         <NightStudioSplash
           paddingTop={pagePad.paddingTop}
           paddingBottom={pagePad.paddingBottom}

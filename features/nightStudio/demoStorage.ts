@@ -72,6 +72,22 @@ export function parsePaidTier(value: unknown): NightStudioPaidTier | null {
   return null;
 }
 
+const PAID_TIER_RANK: Record<NightStudioPaidTier, number> = {
+  standard: 1,
+  premium: 2,
+  pro: 3,
+};
+
+export function highestPaidTier(...values: unknown[]): NightStudioPaidTier | null {
+  let best: NightStudioPaidTier | null = null;
+  for (const value of values) {
+    const tier = parsePaidTier(value);
+    if (!tier) continue;
+    if (!best || PAID_TIER_RANK[tier] > PAID_TIER_RANK[best]) best = tier;
+  }
+  return best;
+}
+
 export async function readLocalEntitlement(owner: string | null): Promise<boolean> {
   const raw = await AsyncStorage.getItem(entitlementStorageKey(owner));
   return raw === "active" || parsePaidTier(raw) !== null || String(raw || "").startsWith("active:");

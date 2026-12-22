@@ -473,7 +473,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
               accessibilityRole="button"
               accessibilityLabel="Coding Basics. Open the Multi-Language Coding Lab in Night Studio."
               testID="discover-coding-basics"
-              onPress={() => router.push({ pathname: "/night-studio", params: { studio: "coding-lab", topic: "coding", module: "coding-lab" } } as never)}
+              onPress={() => router.push({ pathname: "/night-studio", params: { studio: "coding-lab", topic: "coding", module: "coding-lab", ts: String(Date.now()) } } as never)}
               style={[s.card, { backgroundColor: tokens.card, borderColor: tokens.border }]}
             >
               <Text style={[s.eyebrow, { color: tokens.accent }]}>CODING</Text>

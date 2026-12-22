@@ -99,6 +99,22 @@ function firstParam(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
+export function nightStudioParamString(value: unknown): string {
+  if (Array.isArray(value)) return nightStudioParamString(value[0]);
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export function nightStudioDeepLinkGuardKey(params: {
+  topic?: unknown;
+  studio?: unknown;
+  module?: unknown;
+  ts?: unknown;
+}): string | null {
+  const studio = resolveNightStudioDeepLink(params);
+  if (!studio) return null;
+  return [studio.id, nightStudioParamString(params.ts)].join(":");
+}
+
 export function flagshipStudioById(id: string | null | undefined): FlagshipStudioCard | null {
   if (!id) return null;
   return FLAGSHIP_STUDIOS.find((studio) => studio.id === id) ?? null;
@@ -121,7 +137,11 @@ export function resolveNightStudioDeepLink(params: {
   return flagshipStudioById(id);
 }
 
-export const DISCOVER_CODING_BASICS_HREF = {
-  pathname: "/night-studio",
-  params: { studio: "coding-lab", topic: "coding", module: "coding-lab" },
-} as const;
+export function discoverCodingBasicsHref(now = Date.now()) {
+  return {
+    pathname: "/night-studio" as const,
+    params: { studio: "coding-lab", topic: "coding", module: "coding-lab", ts: String(now) },
+  };
+}
+
+export const DISCOVER_CODING_BASICS_HREF = discoverCodingBasicsHref(0);

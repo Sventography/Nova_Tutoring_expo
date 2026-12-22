@@ -7,6 +7,7 @@ import {
   sendDemoHeartbeat,
 } from "./demoApi";
 import {
+  highestPaidTier,
   parsePaidTier,
   readAckedDemoSeconds,
   readDemoClock,
@@ -21,6 +22,7 @@ import {
   demoBadgeLabel,
   emptyDemoClock,
   heartbeatDeltas,
+  canPersistDemoPause,
   isDemoClockRunning,
   isDemoExpired,
   mergeServerDemoStatus,
@@ -33,7 +35,7 @@ import {
 } from "./demoTimer";
 import type { SubscriptionTier } from "./studios/types";
 import { readInstallId } from "./installKey";
-import { hasNightStudioPurchase } from "./nightStudioIap";
+import { hasNightStudioPurchase, readNightStudioPurchaseTier } from "./nightStudioIap";
 import { readStorefrontCountry } from "./nightStudioIap";
 
 export function useNightStudioDemo(owner: string | null) {
@@ -70,7 +72,8 @@ export function useNightStudioDemo(owner: string | null) {
     ackedRef.current = await readAckedDemoSeconds(owner);
     const localPaid = await readLocalEntitlement(owner);
     const localTier = await readLocalEntitlementTier(owner);
-    const storePaid = await hasNightStudioPurchase();
+    const storeTier = await readNightStudioPurchaseTier();
+    const storePaid = storeTier !== null || await hasNightStudioPurchase();
     const deviceKey = await readInstallId();
     const remote = await fetchDemoStatus(deviceKey);
     const entitlement = await fetchNightStudioEntitlement(deviceKey);
@@ -83,7 +86,7 @@ export function useNightStudioDemo(owner: string | null) {
     next = await syncHeartbeats(next);
     const remoteTier = parsePaidTier(entitlement?.tier);
     const paid = localPaid || storePaid || merged.subscribed || entitlementUnlocksStudio(entitlement);
-    const nextTier = remoteTier || localTier || (paid ? "standard" : null);
+    const nextTier = highestPaidTier(remoteTier, storeTier, localTier) || (paid ? "standard" : null);
     if (storePaid || entitlementUnlocksStudio(entitlement) || paid) {
       await writeLocalEntitlement(owner, true, nextTier);
     }
@@ -154,8 +157,10 @@ export function useNightStudioDemo(owner: string | null) {
   }, [owner]);
 
   const pauseLesson = useCallback(async () => {
+    const current = clockRef.current;
+    if (!canPersistDemoPause(current)) return current;
     const stamp = Date.now();
-    const paused = pauseDemoClock(clockRef.current, stamp);
+    const paused = pauseDemoClock(current, stamp);
     const saved = await writeDemoClock(owner, paused, stamp);
     clockRef.current = saved;
     setClock(saved);

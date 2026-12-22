@@ -133,6 +133,11 @@ export function isDemoClockRunning(clock: DemoClock): boolean {
   return clock.started === true && clock.paused !== true && clock.startedAt != null && Number.isFinite(clock.startedAt);
 }
 
+/** Pause writes are only safe after a started clock is actually ticking. */
+export function canPersistDemoPause(clock: DemoClock): boolean {
+  return clock.started === true && isDemoClockRunning(clock);
+}
+
 /** Freeze elapsed time so browsing the hub does not spend the free demo. */
 export function pauseDemoClock(clock: DemoClock, now: number): DemoClock {
   if (!clock.started) return clock;

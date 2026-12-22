@@ -92,6 +92,7 @@ describe("Night Studio hub integration", () => {
     expect(discover).toContain("Coding Basics");
     expect(discover).toContain('studio: "coding-lab"');
     expect(discover).toContain('topic: "coding"');
+    expect(discover).toContain("ts: String(Date.now())");
     expect(screen).toContain("resolveNightStudioDeepLink");
     expect(resolveNightStudioDeepLink({ studio: "coding-lab" })?.id).toBe("coding-lab");
     expect(resolveNightStudioDeepLink({ topic: "coding" })?.id).toBe("coding-lab");

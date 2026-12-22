@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import { createStoreSession, getStoreKit } from "../commerce/storeKit";
 import { NIGHT_STUDIO_PRODUCT_IDS, planByProductId } from "./pricing";
+import { highestPaidTier, type NightStudioPaidTier } from "./demoStorage";
 import { normalizeStorefrontCountry } from "./storefront";
 
 export type NightStudioStoreProduct = {
@@ -102,18 +103,27 @@ export async function purchaseNightStudioPlan(productId: string, appAccountToken
   }
 }
 
-export async function hasNightStudioPurchase(): Promise<boolean> {
-  if (Platform.OS !== "ios") return false;
+export function tierFromStorePurchases(
+  purchases: Array<{ productId?: string; id?: string }> | null | undefined,
+): NightStudioPaidTier | null {
+  if (!Array.isArray(purchases)) return null;
+  return highestPaidTier(...purchases.map((purchase) => planByProductId(productIdOf(purchase))?.tier));
+}
+
+export async function readNightStudioPurchaseTier(): Promise<NightStudioPaidTier | null> {
+  if (Platform.OS !== "ios") return null;
   const session = createStoreSession(() => {}, () => {});
   try {
-    if (!(await session.open())) return false;
+    if (!(await session.open())) return null;
     const purchases = await getStoreKit().getAvailablePurchases();
-    if (!Array.isArray(purchases)) return false;
-    return purchases.some((purchase: { productId?: string; id?: string }) =>
-      Boolean(planByProductId(productIdOf(purchase))));
+    return tierFromStorePurchases(purchases);
   } catch {
-    return false;
+    return null;
   } finally {
     session.dispose();
   }
+}
+
+export async function hasNightStudioPurchase(): Promise<boolean> {
+  return (await readNightStudioPurchaseTier()) !== null;
 }
