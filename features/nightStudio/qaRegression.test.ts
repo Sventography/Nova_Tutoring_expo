@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   nightStudioDeepLinkGuardKey,
+  nightStudioVisibleSurface,
   resolveNightStudioDeepLink,
 } from "./flagshipCatalog";
 import { highestPaidTier } from "./demoStorage";
@@ -91,7 +92,7 @@ describe("Night Studio QA regressions", () => {
 
     expect(discover).toContain("ts: String(Date.now())");
     expect(screen).toContain("params.ts");
-    expect(screen).toContain("deepLinkHandled.current = null");
+    expect(screen).toContain("handledDeepLinkKey");
     expect(screen).toContain("nightStudioDeepLinkGuardKey");
     expect(screen).toMatch(/useMemo\(\s*\(\) => resolveNightStudioDeepLink/);
   });
@@ -116,11 +117,69 @@ describe("Night Studio QA regressions", () => {
   });
 
   it("skips splash for deep links and guards Learn to Sing mic startup", () => {
-    expect(screen).toContain("!entered && !deepLink && current === null && activeStudio === null");
-    expect(screen).toContain("!(deepLink && !deepLinkConsumed)");
+    expect(screen).toContain('surface === "splash"');
+    expect(screen).toContain("nightStudioVisibleSurface");
     expect(screen).toContain("peekResumeWorkspace() || Boolean(deepLink)");
     expect(singing).toContain("mountedRef");
     expect(singing).toContain("listenGen");
     expect(singing).toContain("await session.stop()");
+  });
+
+  it("B4: returning to Night Studio after a handled deep link is never blank", () => {
+    const params = { studio: "coding-lab", topic: "coding", module: "coding-lab", ts: "100" };
+    const deepLinkKey = nightStudioDeepLinkGuardKey(params);
+    expect(resolveNightStudioDeepLink(params)?.id).toBe("coding-lab");
+
+    // Mount with Discover Coding Basics params: pending, then Coding Lab. No splash.
+    expect(nightStudioVisibleSurface({
+      entered: true,
+      current: null,
+      activeStudio: null,
+      deepLinkKey,
+      handledDeepLinkKey: null,
+    })).toBe("pending");
+    expect(nightStudioVisibleSurface({
+      entered: true,
+      current: null,
+      activeStudio: "coding-lab",
+      deepLinkKey,
+      handledDeepLinkKey: deepLinkKey,
+    })).toBe("studio");
+
+    // Back to hub.
+    expect(nightStudioVisibleSurface({
+      entered: true,
+      current: null,
+      activeStudio: null,
+      deepLinkKey,
+      handledDeepLinkKey: deepLinkKey,
+    })).toBe("hub");
+
+    // Blur tab, then return with stale route params still present.
+    const afterReturn = nightStudioVisibleSurface({
+      entered: false,
+      current: null,
+      activeStudio: null,
+      deepLinkKey,
+      handledDeepLinkKey: deepLinkKey,
+    });
+    expect(afterReturn === "splash" || afterReturn === "hub").toBe(true);
+    expect(afterReturn).not.toBe("pending");
+
+    // Repeat deep link without ts after Back + blur must also stay non-blank.
+    const staleNoTs = nightStudioDeepLinkGuardKey({ studio: "coding-lab", topic: "coding", module: "coding-lab" });
+    const repeatWithoutTs = nightStudioVisibleSurface({
+      entered: false,
+      current: null,
+      activeStudio: null,
+      deepLinkKey: staleNoTs,
+      handledDeepLinkKey: staleNoTs,
+    });
+    expect(["splash", "hub", "studio"]).toContain(repeatWithoutTs);
+
+    expect(screen).toContain("router.setParams");
+    expect(screen).toContain("handledDeepLinkKey");
+    expect(screen).toContain('surface === "splash"');
+    expect(screen).toContain('surface === "hub"');
   });
 });

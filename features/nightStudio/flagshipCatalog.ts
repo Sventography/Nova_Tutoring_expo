@@ -115,6 +115,30 @@ export function nightStudioDeepLinkGuardKey(params: {
   return [studio.id, nightStudioParamString(params.ts)].join(":");
 }
 
+export function nightStudioDeepLinkPending(
+  deepLinkKey: string | null,
+  handledDeepLinkKey: string | null,
+): boolean {
+  return Boolean(deepLinkKey) && handledDeepLinkKey !== deepLinkKey;
+}
+
+export type NightStudioSurface = "splash" | "hub" | "studio" | "lesson" | "pending";
+
+/** Pick a visible Night Studio surface so a handled deep link can never leave a blank tab. */
+export function nightStudioVisibleSurface(input: {
+  entered: boolean;
+  current: string | null;
+  activeStudio: string | null;
+  deepLinkKey: string | null;
+  handledDeepLinkKey: string | null;
+}): NightStudioSurface {
+  if (input.activeStudio) return "studio";
+  if (input.current) return "lesson";
+  if (nightStudioDeepLinkPending(input.deepLinkKey, input.handledDeepLinkKey)) return "pending";
+  if (input.entered) return "hub";
+  return "splash";
+}
+
 export function flagshipStudioById(id: string | null | undefined): FlagshipStudioCard | null {
   if (!id) return null;
   return FLAGSHIP_STUDIOS.find((studio) => studio.id === id) ?? null;

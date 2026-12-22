@@ -44,6 +44,7 @@ import { FlagshipStudioStage } from "../features/nightStudio/FlagshipStudioStage
 import {
   nightStudioDeepLinkGuardKey,
   nightStudioParamString,
+  nightStudioVisibleSurface,
   resolveNightStudioDeepLink,
   type FlagshipStudioCard,
 } from "../features/nightStudio/flagshipCatalog";
@@ -117,7 +118,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [paywall, setPaywall] = useState(false);
   const [activeStudio, setActiveStudio] = useState<FlagshipStudioCard | null>(null);
-  const [deepLinkConsumed, setDeepLinkConsumed] = useState(false);
+  const [handledDeepLinkKey, setHandledDeepLinkKey] = useState<string | null>(null);
   const deepLinkHandled = useRef<string | null>(null);
   const filing = useRef(false);
   const active = useRef(false);
@@ -133,7 +134,6 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     return () => {
       if (!peekResumeWorkspace()) {
         void demo.pauseLesson();
-        deepLinkHandled.current = null;
         setEntered(false);
         setTourStep(null);
         setActiveStudio(null);
@@ -289,8 +289,17 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     setActiveStudio(studio);
   }
 
+  function clearDeepLinkParams() {
+    if (typeof router.setParams !== "function") return;
+    router.setParams({
+      studio: undefined,
+      topic: undefined,
+      module: undefined,
+      ts: undefined,
+    });
+  }
+
   function closeFlagshipStudio() {
-    deepLinkHandled.current = null;
     setActiveStudio(null);
     setStatus("");
     void demo.pauseLesson();
@@ -315,22 +324,22 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   useEffect(() => {
     if (!deepLink) return;
     setEntered(true);
-    setDeepLinkConsumed(false);
   }, [deepLink, deepLinkKey]);
 
   useEffect(() => {
     if (!deepLink || !deepLinkKey || !demo.ready) return;
-    if (deepLinkHandled.current === deepLinkKey) return;
+    if (deepLinkHandled.current === deepLinkKey || handledDeepLinkKey === deepLinkKey) return;
     deepLinkHandled.current = deepLinkKey;
+    setHandledDeepLinkKey(deepLinkKey);
     setEntered(true);
     if (demo.expired) {
       setPaywall(true);
-      setDeepLinkConsumed(true);
+      clearDeepLinkParams();
       return;
     }
     openFlagshipStudio(deepLink);
-    setDeepLinkConsumed(true);
-  }, [deepLink, deepLinkKey, demo.ready, demo.expired]);
+    clearDeepLinkParams();
+  }, [deepLink, deepLinkKey, demo.ready, demo.expired, handledDeepLinkKey]);
 
   const picking = !save || save.tonight.length !== 3 || changing;
   const ink = { color: tokens.text };
@@ -358,10 +367,16 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     paddingTop: insideTabLayout ? 18 : topSafePadding(insets.top, 18),
     paddingBottom: insets.bottom + 32,
   };
-
+  const surface = nightStudioVisibleSurface({
+    entered,
+    current,
+    activeStudio: activeStudio?.id ?? null,
+    deepLinkKey,
+    handledDeepLinkKey,
+  });
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
-      {!entered && !deepLink && current === null && activeStudio === null && (
+      {surface === "splash" && (
         <NightStudioSplash
           paddingTop={pagePad.paddingTop}
           paddingBottom={pagePad.paddingBottom}
@@ -370,7 +385,12 @@ function NightStudioBody({ owner }: { owner: string | null }) {
           onBack={leaveStudio}
         />
       )}
-      {entered && current === null && activeStudio === null && !(deepLink && !deepLinkConsumed) && (
+      {surface === "pending" && (
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: tokens.bg }}>
+          <Text style={{ color: tokens.gold }}>Opening Night Studio…</Text>
+        </View>
+      )}
+      {surface === "hub" && (
         <ScrollView
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets

@@ -71,7 +71,9 @@ assert.match(discover, /topic: "coding"/);
 assert.match(discover, /module: "coding-lab"/);
 assert.match(discover, /ts: String\(Date\.now\(\)\)/);
 assert.match(screen, /if \(!demo\.ready\) return;/);
-assert.match(screen, /deepLinkHandled\.current = null/);
+assert.match(screen, /handledDeepLinkKey/);
+assert.match(screen, /router\.setParams/);
+assert.match(screen, /nightStudioVisibleSurface/);
 
 assert.match(layout, /name="night-studio"/);
 assert.doesNotMatch(layout, /name="coding-lab"|name="piano-studio"|name="astronomy"/);
