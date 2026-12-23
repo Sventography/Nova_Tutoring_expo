@@ -18,6 +18,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import {
@@ -220,6 +221,7 @@ function SplashShimmer() {
 
 export default function HomeScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const {
     isLoggedIn,
@@ -394,7 +396,7 @@ export default function HomeScreen() {
 
         dailyLoginToastTimerRef.current =
           setTimeout(() => {
-            setDailyLoginReward(null);
+            if (!cancelled) setDailyLoginReward(null);
             dailyLoginToastTimerRef.current = null;
           }, 5200);
       })
@@ -407,6 +409,10 @@ export default function HomeScreen() {
 
     return () => {
       cancelled = true;
+      if (dailyLoginToastTimerRef.current) {
+        clearTimeout(dailyLoginToastTimerRef.current);
+        dailyLoginToastTimerRef.current = null;
+      }
     };
   }, [
     grantDailyLoginXpIfNeeded,
@@ -608,14 +614,23 @@ export default function HomeScreen() {
 
   return (
     <View
-      style={styles.container}
+      style={[
+        styles.container,
+        {
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+        },
+      ]}
     >
       {!reduceMotion && <SplashShimmer />}
 
       {dailyLoginReward && isLoggedIn ? (
         <View
           pointerEvents="none"
-          style={styles.dailyLoginToast}
+          style={[
+            styles.dailyLoginToast,
+            { top: Math.max(64, insets.top + 12) },
+          ]}
         >
           <Text style={styles.dailyLoginToastTitle}>
             🔥 {dailyLoginReward.streakDays} Day Streak
@@ -669,6 +684,9 @@ export default function HomeScreen() {
           onPress={
             handleLetsLearn
           }
+          style={({ pressed }) => ({
+            opacity: pressed ? 0.82 : 1,
+          })}
         >
           <Animated.View
             style={{
@@ -715,6 +733,9 @@ export default function HomeScreen() {
           onPress={
             handleLoginPress
           }
+          style={({ pressed }) => ({
+            opacity: pressed ? 0.82 : 1,
+          })}
         >
           <Animated.View
             style={{

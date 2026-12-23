@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextProps } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextProps } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StudyStage } from "../features/immersive/StudyStage";
 import Portrait from "../features/lightingLab/Portrait";
@@ -75,7 +75,13 @@ function Text({ style, ...props }: TextProps) {
 
 export default function NightStudioScreen() {
   const { ready, session } = useUser();
-  if (!ready) return null;
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: NIGHT_STUDIO_THEME.bg }}>
+        <ActivityIndicator color={NIGHT_STUDIO_THEME.gold} accessibilityLabel="Loading Night Studio" />
+      </View>
+    );
+  }
   const owner = session?.user?.is_anonymous ? null : session?.user?.id ?? null;
   return <NightStudioBody key={studioKey(owner)} owner={owner} />;
 }
@@ -133,12 +139,11 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   useFocusEffect(useCallback(() => {
     if (consumeResumeWorkspace()) setEntered(true);
     return () => {
+      // Pause the demo clock on blur, but keep the open bench so a tab
+      // switch does not wipe tonight's lesson or flagship studio.
       if (!peekResumeWorkspace()) {
         void demo.pauseLesson();
-        setEntered(false);
         setTourStep(null);
-        setActiveStudio(null);
-        setCurrent(null);
       }
     };
   }, [demo.pauseLesson]));
@@ -185,7 +190,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   }
 
   async function finish(challenge: Challenge) {
-    if (!save || save.done.includes(challenge.id) || !lock()) return;
+    if (!save || save.done.includes(challenge.id) || !lock()) return false;
     try {
       const copy = buildJournalCopy("night-studio", challenge.id, challenge.title, challenge.lesson, "Night Studio");
       const saved = await saveJournalCopy(owner, copy);
@@ -195,11 +200,13 @@ function NightStudioBody({ owner }: { owner: string | null }) {
         setSave(next);
         setStatus(saved.syncFailed ? "Lesson saved on this device. Journal sync can retry." : "Lesson filed in your Journal.");
       }
+      return true;
     } catch {
       if (active.current) {
         setStatus("Could not confirm the lesson save. Try the activity again.");
         setAttempt(value => value + 1);
       }
+      return false;
     } finally { unlock(); }
   }
 
@@ -320,6 +327,10 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     void markTourComplete(owner);
   }
 
+  const onPaywallPurchased = useCallback(() => {
+    void demo.refresh();
+  }, [demo.refresh]);
+
   function closeLesson() {
     setCurrent(null);
     setStatus("");
@@ -331,19 +342,24 @@ function NightStudioBody({ owner }: { owner: string | null }) {
     setEntered(true);
   }, [deepLink, deepLinkKey]);
 
+  const legacyDeepLinkHandled = useRef<string | null>(null);
   useEffect(() => {
     // Legacy Guitar neck and Learn to Sing routes stay reachable by deep link.
     const legacy = [studioParam, topicParam, moduleParam].map((value) => value.trim().toLowerCase());
+    const legacyKey = `${studioParam}|${topicParam}|${moduleParam}|${tsParam}`;
+    if (legacyDeepLinkHandled.current === legacyKey) return;
     if (legacy.includes("guitar-neck")) {
+      legacyDeepLinkHandled.current = legacyKey;
       openSession("/guitar-neck", "music", "guitar-neck");
       clearDeepLinkParams();
       return;
     }
     if (legacy.includes("singing-coach")) {
+      legacyDeepLinkHandled.current = legacyKey;
       openSession("/singing-coach", "music", "singing-coach");
       clearDeepLinkParams();
     }
-  }, [studioParam, topicParam, moduleParam]);
+  }, [studioParam, topicParam, moduleParam, tsParam]);
 
   useEffect(() => {
     if (!deepLink || !deepLinkKey || !demo.ready) return;
@@ -399,6 +415,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
         <NightStudioSplash
           paddingTop={pagePad.paddingTop}
           paddingBottom={pagePad.paddingBottom}
+          paddingHorizontal={Math.max(24, insets.left, insets.right)}
           demoBadge={demo.subscribed ? null : demo.badge}
           onEnter={() => void enterWorkspace()}
           onBack={leaveStudio}
@@ -472,7 +489,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
             <View style={{ gap: 14 }}>
               <Text accessibilityRole="header" style={styles.title}>{lesson.title}</Text>
               {visible && notice}
-              <Bench key={attempt} challenge={lesson} done={done} onSolved={() => void finish(lesson)} />
+              <Bench key={attempt} challenge={lesson} done={done} onSolved={() => finish(lesson)} />
               {done && <>
                 <Text>{lesson.lesson}</Text>
                 <Pressable accessibilityRole="button" style={styles.back} onPress={() =>
@@ -510,18 +527,22 @@ function NightStudioBody({ owner }: { owner: string | null }) {
         storefrontCountry={demo.storefrontCountry}
         accountToken={owner}
         onClose={() => setPaywall(false)}
-        onPurchased={() => { void demo.refresh(); }}
+        onPurchased={onPaywallPurchased}
       />
     </View>
   );
 }
 
-function Bench({ challenge, done, onSolved }: { challenge: Challenge; done: boolean; onSolved: () => void }) {
+function Bench({ challenge, done, onSolved }: { challenge: Challenge; done: boolean; onSolved: () => void | boolean | Promise<void | boolean> }) {
   const sent = useRef(false);
   function solved() {
     if (sent.current || done) return;
     sent.current = true;
-    onSolved();
+    void Promise.resolve(onSolved()).then((ok) => {
+      if (ok === false) sent.current = false;
+    }).catch(() => {
+      sent.current = false;
+    });
   }
   if (done) return null;
   if (challenge.kind === "dial") return <Dial challenge={challenge} onSolved={solved} />;

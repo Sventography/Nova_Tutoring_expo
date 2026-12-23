@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { NIGHT_STUDIO_INCLUDED_FOOTNOTE, NIGHT_STUDIO_PLAN_GUIDANCE, plansForPeriod, type NightStudioPeriod, type NightStudioPlan } from "./pricing";
@@ -27,6 +27,8 @@ export function DemoPaywallModal({ visible, expired, storefrontCountry, accountT
   const usStorefront = shouldShowWebCheckout(storefrontCountry);
   const b2b = b2bBannerCopy(storefrontCountry);
   const plans = useMemo(() => plansForPeriod(period), [period]);
+  const onPurchasedRef = useRef(onPurchased);
+  onPurchasedRef.current = onPurchased;
 
   useEffect(() => {
     if (!visible) return;
@@ -38,7 +40,7 @@ export function DemoPaywallModal({ visible, expired, storefrontCountry, accountT
         purchaseSub = store.purchaseUpdatedListener((purchase) => {
           const productId = String(purchase?.productId || purchase?.id || "").trim();
           if (!planByProductId(productId)) return;
-          onPurchased(productId);
+          onPurchasedRef.current(productId);
           void store.finishTransaction({ purchase, isConsumable: false }).catch(() => {});
         });
       } catch {
@@ -50,7 +52,7 @@ export function DemoPaywallModal({ visible, expired, storefrontCountry, accountT
       live = false;
       session.dispose();
     };
-  }, [visible, onPurchased]);
+  }, [visible]);
 
   async function buy(plan: NightStudioPlan) {
     setBusyId(plan.id);

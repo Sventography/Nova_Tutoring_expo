@@ -424,6 +424,14 @@ export default function AccountScreen() {
     );
   }
 
+  if (!ready) {
+    return (
+      <View style={[S.flex, { alignItems: "center", justifyContent: "center" }]}>
+        <ActivityIndicator accessibilityLabel="Loading Account" />
+      </View>
+    );
+  }
+
   return (
     <LinearGradient colors={tokens.gradient} style={S.flex}>
       <ScrollView

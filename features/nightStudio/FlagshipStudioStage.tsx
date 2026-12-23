@@ -53,7 +53,7 @@ export function FlagshipStudioStage({
           accessibilityRole="button"
           accessibilityLabel="Back to Night Studio"
           onPress={exitStudio}
-          style={styles.back}
+          style={({ pressed }) => [styles.back, pressed && { opacity: 0.72 }]}
         >
           <Ionicons name="chevron-back" size={20} color={T.champagne} />
           <StudioText style={styles.backLabel}>Back</StudioText>
@@ -67,7 +67,7 @@ export function FlagshipStudioStage({
           <View style={styles.pillSpacer} />
         )}
       </LinearGradient>
-      <View style={styles.body}>
+      <View style={[styles.body, { paddingBottom: insets.bottom }]}>
         {studio.wave === "music" ? (
           <Suspense fallback={<MusicHubSkeleton />}>
             <NightStudioMusicHub

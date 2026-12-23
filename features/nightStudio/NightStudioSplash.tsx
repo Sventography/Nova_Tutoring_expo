@@ -9,19 +9,25 @@ import { NIGHT_STUDIO_THEME as T } from "./theme";
 type Props = {
   paddingTop: number;
   paddingBottom: number;
+  paddingHorizontal?: number;
   demoBadge: string | null;
   onEnter: () => void;
   onBack: () => void;
 };
 
-export function NightStudioSplash({ paddingTop, paddingBottom, demoBadge, onEnter, onBack }: Props) {
+export function NightStudioSplash({ paddingTop, paddingBottom, paddingHorizontal = 24, demoBadge, onEnter, onBack }: Props) {
   return (
     <LinearGradient colors={["#070709", "#0E0F14", "#070709"]} style={styles.root}>
       <ScrollView
-        contentContainerStyle={[styles.page, { paddingTop, paddingBottom }]}
+        contentContainerStyle={[styles.page, { paddingTop, paddingBottom, paddingHorizontal }]}
         keyboardShouldPersistTaps="handled"
       >
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={styles.back}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          onPress={onBack}
+          style={({ pressed }) => [styles.back, pressed && { opacity: 0.72 }]}
+        >
           <Ionicons name="chevron-back" color={T.champagne} size={20} />
           <StudioText style={styles.backLabel}>Back</StudioText>
         </Pressable>
@@ -55,7 +61,7 @@ export function NightStudioSplash({ paddingTop, paddingBottom, demoBadge, onEnte
           accessibilityRole="button"
           accessibilityLabel="Enter Night Studio"
           onPress={onEnter}
-          style={styles.cta}
+          style={({ pressed }) => [styles.cta, pressed && { opacity: 0.82 }]}
         >
           <StudioText style={styles.ctaText}>Enter Night Studio</StudioText>
         </Pressable>

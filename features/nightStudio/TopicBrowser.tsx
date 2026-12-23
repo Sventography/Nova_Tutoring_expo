@@ -47,7 +47,7 @@ export function TopicBrowser({ chosen, done, onSave }: Props) {
                   accessibilityState={{ selected: on, disabled: full }}
                   disabled={full}
                   onPress={() => setPick((current) => current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id])}
-                  style={[styles.card, on && styles.cardOn, full && { opacity: 0.4 }]}
+                  style={({ pressed }) => [styles.card, on && styles.cardOn, full && { opacity: 0.4 }, pressed && !full && { borderColor: T.gold, opacity: 0.86 }]}
                 >
                   <StudioText style={styles.heading}>{item.label}</StudioText>
                   <StudioText style={styles.line}>{item.line}</StudioText>

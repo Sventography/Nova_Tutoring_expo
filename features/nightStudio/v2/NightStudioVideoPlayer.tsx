@@ -67,6 +67,11 @@ export function NightStudioVideoPlayer({
     setDurationSec(0);
   }, [videoUrl]);
 
+  useEffect(() => {
+    if (!storyboardMode) return;
+    void unload();
+  }, [storyboardMode, unload]);
+
   const pausePlayback = useCallback(() => {
     void videoRef.current?.pauseAsync().catch(() => {});
     setPlaying(false);
@@ -105,8 +110,10 @@ export function NightStudioVideoPlayer({
     }
     setPlaying(status.isPlaying);
     setMuted(status.isMuted);
-    setPositionSec((status.positionMillis ?? 0) / 1000);
-    setDurationSec((status.durationMillis ?? 0) / 1000);
+    const nextPosition = (status.positionMillis ?? 0) / 1000;
+    const nextDuration = (status.durationMillis ?? 0) / 1000;
+    setPositionSec((current) => (Math.floor(current) === Math.floor(nextPosition) ? current : nextPosition));
+    setDurationSec((current) => (current === nextDuration ? current : nextDuration));
     if (status.didJustFinish) setPlaying(false);
   }, []);
 
@@ -155,8 +162,8 @@ export function NightStudioVideoPlayer({
           <StudioText style={styles.storyTitle}>{beat.title}</StudioText>
           <StudioText style={styles.storyTakeaway}>{beat.takeaway}</StudioText>
           <View style={styles.pills}>
-            {(takeaways ?? beats.map((item) => item.takeaway)).slice(0, 3).map((line) => (
-              <View key={line} style={styles.pill}><StudioText numberOfLines={1} style={styles.pillText}>{line}</StudioText></View>
+            {(takeaways ?? beats.map((item) => item.takeaway)).slice(0, 3).map((line, index) => (
+              <View key={`${index}-${line}`} style={styles.pill}><StudioText numberOfLines={1} style={styles.pillText}>{line}</StudioText></View>
             ))}
           </View>
         </View>
@@ -182,7 +189,7 @@ export function NightStudioVideoPlayer({
         <View style={styles.caption}><StudioText style={styles.captionText}>{activeCaption}</StudioText></View>
       ) : null}
       <View style={styles.controls}>
-        <Pressable accessibilityRole="button" accessibilityLabel={playing ? "Pause" : "Play"} onPress={() => void togglePlay()} style={styles.iconBtn}>
+        <Pressable accessibilityRole="button" accessibilityLabel={playing ? "Pause" : "Play"} onPress={() => void togglePlay()} style={({ pressed }) => [styles.iconBtn, pressed && { opacity: 0.78 }]}>
           <Ionicons name={playing ? "pause" : "play"} size={20} color={T.ink} />
         </Pressable>
         <Pressable

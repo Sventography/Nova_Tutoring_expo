@@ -88,6 +88,10 @@ import AddressSheet, { AddressPayload } from "../components/AddressSheet";
 import { STAGING_CHECKOUT_CLOSED } from "../../features/commerce/staging";
 import { supabase } from "../lib/supabase";
 
+function formatUsdPrice(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value) ? `$${value.toFixed(0)}` : "Price unavailable";
+}
+
 import NovaAiPlansSection from "../components/NovaAiPlansSection";
 import {
   fetchNovaAiSubscriptionProducts,
@@ -5070,7 +5074,7 @@ function ShopCatalog() {
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
@@ -5144,7 +5148,7 @@ function ShopCatalog() {
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
@@ -5164,7 +5168,7 @@ function ShopCatalog() {
             })}
           >
             <Text style={{ color: color, fontWeight: "800" }}>
-              ${it.priceUSD?.toFixed(0)}
+              {formatUsdPrice(it.priceUSD)}
             </Text>
           </Pressable>
         ) : isAskMemory || isAskPersonality ? (
@@ -5206,7 +5210,7 @@ function ShopCatalog() {
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           )
@@ -5305,7 +5309,7 @@ function ShopCatalog() {
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           </View>
