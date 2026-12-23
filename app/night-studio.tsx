@@ -130,6 +130,27 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   const filing = useRef(false);
   const active = useRef(false);
   const expiredPrompted = useRef(false);
+  const activeStudioRef = useRef(activeStudio);
+  const currentLessonRef = useRef(current);
+  const demoRef = useRef(demo);
+  const studioFocusedRef = useRef(false);
+  activeStudioRef.current = activeStudio;
+  currentLessonRef.current = current;
+  demoRef.current = demo;
+
+  const resumeOpenDemoClock = useCallback(() => {
+    const demoNow = demoRef.current;
+    if (!demoNow.ready || demoNow.expired) return;
+    const studio = activeStudioRef.current;
+    const lessonId = currentLessonRef.current;
+    if (studio) {
+      void demoNow.startLesson(studio.wave, studio.id);
+      return;
+    }
+    if (!lessonId) return;
+    const lesson = challengeById(lessonId);
+    if (lesson) void demoNow.startLesson(lesson.interest, lesson.id);
+  }, []);
 
   const leaveStudio = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -137,16 +158,24 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   }, [router]);
 
   useFocusEffect(useCallback(() => {
+    studioFocusedRef.current = true;
     if (consumeResumeWorkspace()) setEntered(true);
+    resumeOpenDemoClock();
     return () => {
+      studioFocusedRef.current = false;
       // Pause the demo clock on blur, but keep the open bench so a tab
       // switch does not wipe tonight's lesson or flagship studio.
       if (!peekResumeWorkspace()) {
-        void demo.pauseLesson();
+        void demoRef.current.pauseLesson();
         setTourStep(null);
       }
     };
-  }, [demo.pauseLesson]));
+  }, [resumeOpenDemoClock]));
+
+  useEffect(() => {
+    if (!studioFocusedRef.current) return;
+    resumeOpenDemoClock();
+  }, [demo.ready, demo.expired, resumeOpenDemoClock]);
 
   useEffect(() => {
     if (!demo.ready) return;
@@ -358,7 +387,9 @@ function NightStudioBody({ owner }: { owner: string | null }) {
       legacyDeepLinkHandled.current = legacyKey;
       openSession("/singing-coach", "music", "singing-coach");
       clearDeepLinkParams();
+      return;
     }
+    legacyDeepLinkHandled.current = null;
   }, [studioParam, topicParam, moduleParam, tsParam]);
 
   useEffect(() => {

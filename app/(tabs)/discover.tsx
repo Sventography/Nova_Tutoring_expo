@@ -252,8 +252,6 @@ function DiscoverBody({ owner }: { owner: string | null }) {
       })
       .catch(() => {
         if (!live) return;
-        setJourney(emptyJourney());
-        setJourneyReady(true);
         setJourneyStatus("Your saved journey could not be loaded. Use Retry loading below; existing data has not been overwritten.");
       });
     return () => {
