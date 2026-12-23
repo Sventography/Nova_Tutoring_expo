@@ -1,6 +1,7 @@
 import "react-native-get-random-values";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
+import { noteTransportFailure, noteTransportSuccess } from "./connectivity";
 import { clipJournalText, journalStorageKey, journalDraftKey, type JournalScope, type JournalNote } from "./journalModel";
 
 // Older v1 queues have no awaitingRead flag and still need to be sent.
@@ -18,6 +19,7 @@ export type JournalReview = { key: string; id: string } & (
 type Store = { notes: JournalNote[]; pending: Pending[]; reviews?: JournalReview[]; cursor?: { client: string; sequence: number } };
 export type JournalResult = { notes: JournalNote[]; reviews: JournalReview[]; pending: number; syncFailed: boolean; revision: number };
 const queues = new Map<string, Promise<unknown>>();
+const failedOwners = new Set<string>();
 let revision = 0;
 const listeners = new Set<(owner: JournalScope, result: JournalResult) => void>();
 function serial<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -234,9 +236,13 @@ async function sync(owner: JournalScope, store: Store): Promise<JournalResult> {
     const next = await reconcile(owner, store, remote);
     await requireJournalOwner(owner);
     await write(owner, next);
+    failedOwners.delete(owner);
+    noteTransportSuccess();
     return finish(owner, next, next.pending.length > 0);
   } catch {
     // Local edits remain durable; never replace them with an empty list on a network error.
+    if (owner) failedOwners.add(owner);
+    noteTransportFailure();
     return finish(owner, store, true);
   }
 }
@@ -245,6 +251,13 @@ export function loadJournalLocal(owner: JournalScope): Promise<JournalResult> {
 }
 export function syncJournal(owner: JournalScope): Promise<JournalResult> {
   return serial(journalStorageKey(owner), async () => sync(owner, await read(owner)));
+}
+export function journalHasPending(owner: JournalScope): Promise<boolean> {
+  if (!owner) return Promise.resolve(false);
+  return serial(journalStorageKey(owner), async () => (await read(owner)).pending.length > 0);
+}
+export function journalSyncFailed(owner: string): boolean {
+  return failedOwners.has(owner);
 }
 function mutationBase(store: Store, id: string) {
   const pending = store.pending.find(change => change.id === id);

@@ -25,28 +25,33 @@ function isPublishableClientKey(key) {
   return /^sb_publishable_[A-Za-z0-9_-]+$/.test(key || "");
 }
 
-function previewEnvironment(env) {
-  if (env.VERCEL_ENV !== "preview") return env;
-  const ref = hostedSupabaseRef(env.EXPO_PUBLIC_SUPABASE_URL);
-  if (ref !== STAGING_REF) {
-    throw new Error(
-      "Set this preview branch's EXPO_PUBLIC_SUPABASE_URL to the isolated staging project."
-    );
-  }
-  // Only a public client key is safe to embed in a static bundle.
-  // Publishable keys have no project ref in the string; JWT anon keys must
-  // name the same project as the URL. Reject secrets and mismatched refs.
-  const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "";
-  const keyMatchesProject =
-    isPublishableClientKey(key) || jwtAnonRef(key) === ref;
-  if (key.startsWith("sb_secret_") || !keyMatchesProject) {
-    throw new Error(
-      "Set this preview branch's EXPO_PUBLIC_SUPABASE_ANON_KEY to a public key that matches the chosen Supabase project."
-    );
-  }
+function previewHost(env) {
   const host = env.VERCEL_BRANCH_URL || env.VERCEL_URL;
   if (!host || !/^[a-z0-9-]+\.vercel\.app$/i.test(host)) {
     throw new Error("A Vercel preview hostname is required for isolated authentication callbacks.");
+  }
+  return host;
+}
+
+function stagingAuthReady(env) {
+  const ref = hostedSupabaseRef(env.EXPO_PUBLIC_SUPABASE_URL);
+  if (ref !== STAGING_REF) return false;
+  // Only a public client key is safe to embed in a static bundle.
+  // Publishable keys have no project ref in the string; JWT anon keys must
+  // name the same project as the URL. Secrets and mismatched refs are not.
+  const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "";
+  if (!key || key.startsWith("sb_secret_")) return false;
+  return isPublishableClientKey(key) || jwtAnonRef(key) === ref;
+}
+
+function previewEnvironment(env) {
+  if (env.VERCEL_ENV !== "preview") return env;
+  const host = previewHost(env);
+  const keepAuth = stagingAuthReady(env);
+  if (!keepAuth) {
+    console.warn(
+      "[export-vercel] This preview is not pointed at the isolated staging project. Building without account sign-in so no other database credentials are embedded."
+    );
   }
   const callback = `https://${host}/auth/callback`;
   // There is no approved staging Flask backend. Keep even older callers off
@@ -56,6 +61,8 @@ function previewEnvironment(env) {
     ...env,
     EXPO_NO_DOTENV: "1",
     EXPO_PUBLIC_ISOLATED_PREVIEW: "true",
+    EXPO_PUBLIC_SUPABASE_URL: keepAuth ? env.EXPO_PUBLIC_SUPABASE_URL : "",
+    EXPO_PUBLIC_SUPABASE_ANON_KEY: keepAuth ? env.EXPO_PUBLIC_SUPABASE_ANON_KEY : "",
     EXPO_PUBLIC_BACKEND_URL: disabledBackend,
     EXPO_PUBLIC_API_URL: disabledBackend,
     EXPO_PUBLIC_API_BASE: disabledBackend,
@@ -68,6 +75,9 @@ function previewEnvironment(env) {
     EXPO_PUBLIC_GARDEN_CHECKS: "false",
     EXPO_PUBLIC_COLLECTOR_REDEMPTION_ENABLED: "false",
     EXPO_PUBLIC_ARCHIVE_VERIFICATION_ENABLED: "false",
+    EXPO_PUBLIC_COLLECTOR_STAGING_MODE: "false",
+    EXPO_PUBLIC_COLLECTOR_STAGING_WEB_PREVIEW: "false",
+    EXPO_PUBLIC_NORAS_LANTERN_PREVIEW: "false",
   };
 }
 

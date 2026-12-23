@@ -28,10 +28,10 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import ShoreAmbience from "../../features/adaptiveIsland/ShoreAmbience";
 import {useDistrictView} from "../../features/adaptiveIsland/useDistrictView";
 import {districts} from "../../features/adaptiveIsland/districts";
-import { GARDEN_NOTE, NORA_NOTEBOOK, TELESCOPE } from "../_lib/archiveArtifacts";
-import NovaIsland3DScene, {
-  type Island3DDiscovery,
-} from "../components/island3d/NovaIsland3DScene";
+import { PageText, PaperFold } from "../components/PaperFold";
+import { canFind, findPage, readPages } from "../_lib/hiddenArchive";
+import LazyNovaIslandScene from "../components/island3d/LazyNovaIslandScene";
+import type { Island3DDiscovery } from "../components/island3d/NovaIsland3DScene";
 
 import {
   ISLAND_ALIVE_SIGNAL_PREFIX,
@@ -63,12 +63,7 @@ import {
   type CompanionIslandKeepsake,
   type CompanionIslandResident,
 } from "../_lib/commonCompanionFriendship";
-import {
-  getArgDiscoveryState,
-  markEntryNoteDiscovered,
-  markLibraryNotebookDiscovered,
-  markSeventeenthStarDiscovered,
-} from "../utils/argState";
+type IslandPaper = "garden" | "chart" | "notebook";
 
 const ISLAND_GUIDE_PREFIX =
   "@nova/islandGuide.v2:";
@@ -811,7 +806,7 @@ function IslandScene({
 }
 
 class IslandSceneBoundary extends React.Component<
-  React.PropsWithChildren<{ onError: () => void }>,
+  React.PropsWithChildren<{ onError: () => void; onRetry?: () => void; fallback?: React.ReactNode }>,
   { failed: boolean }
 > {
   state = { failed: false };
@@ -833,15 +828,21 @@ class IslandSceneBoundary extends React.Component<
           Nova Island needs 3D graphics
         </Text>
         <Text style={styles.sceneUnavailableText}>
-          This browser couldn’t start WebGL. Enable hardware acceleration or open Nova Tutoring on your phone to explore the island in 3D.
+          {Platform.OS === "web"
+            ? "This browser couldn’t start WebGL. Enable hardware acceleration or open Nova Tutoring on your phone to explore the island in 3D."
+            : "3D graphics couldn’t start on this device. Retry to load the island again."}
         </Text>
         <Pressable
           accessibilityRole="button"
-          onPress={() => this.setState({ failed: false })}
+          onPress={() => {
+            this.props.onRetry?.();
+            this.setState({ failed: false });
+          }}
           style={styles.refresh}
         >
           <Text style={styles.nextText}>Retry 3D</Text>
         </Pressable>
+        {this.props.fallback}
       </View>
     );
   }
@@ -849,12 +850,29 @@ class IslandSceneBoundary extends React.Component<
 
 export default function IslandScreen() {
   const { ready, session } = useUser();
-  if (!ready) return null;
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#06121a" }}>
+        <ActivityIndicator color="#67e8f9" accessibilityLabel="Loading Island" />
+      </View>
+    );
+  }
   const owner = session?.user?.id ?? null;
   return <IslandScreenBody key={owner ?? "guest"} owner={owner} />;
 }
 function IslandScreenBody({ owner }: { owner: string | null }) {
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
+  const [walking, setWalking] = useState(false);
+  const [sceneRetry, setSceneRetry] = useState(0);
+  const [sceneHeight, setSceneHeight] = useState(windowHeight);
+  const page = useRef<ScrollView>(null);
+  const overviewOffset = useRef(0);
+  const restoreOverview = useRef(false);
+  const onWalkingChange = React.useCallback((active: boolean) => {
+    restoreOverview.current = !active;
+    setWalking(active);
+    if (active) page.current?.scrollTo({ y: 0, animated: false });
+  }, []);
   const router = useRouter();
   const dailyQuests =
     useDailyQuests();
@@ -1262,39 +1280,46 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     setSelectedDecorationPlacementId,
   ] = useState<string | null>(null);
 
-  const [
-    showSeventeenthStarModal,
-    setShowSeventeenthStarModal,
-  ] = useState(false);
-
-  const [
-    showArgEntryNote,
-    setShowArgEntryNote,
-  ] = useState(false);
+  const [paper, setPaper] = useState<IslandPaper | "error" | null>(null);
   const [archiveAvailable, setArchiveAvailable] = useState(false);
-  const [
-    libraryNotebookUnlocked,
-    setLibraryNotebookUnlocked,
-  ] = useState(false);
-  const [
-    showLibraryNotebook,
-    setShowLibraryNotebook,
-  ] = useState(false);
+  const [libraryNotebookUnlocked, setLibraryNotebookUnlocked] = useState(false);
+  const paperRequest = useRef(0);
 
   useFocusEffect(
     React.useCallback(() => {
       let active = true;
-      void getArgDiscoveryState(owner).then((state) => {
-        if (active) {
-          setLibraryNotebookUnlocked(state.libraryNotebookUnlocked);
-          setArchiveAvailable(state.entryNoteDiscovered);
-        }
+      void readPages(owner).then(found => {
+        if (!active) return;
+        setLibraryNotebookUnlocked(found.has("notebook") || canFind("notebook", found));
+        setArchiveAvailable(found.has("garden"));
       }).catch(() => {
-        if (active) setLibraryNotebookUnlocked(false);
+        if (!active) return;
+        setLibraryNotebookUnlocked(false);
+        setArchiveAvailable(false);
       });
-      return () => { active = false; };
-    }, [])
+      return () => {
+        active = false;
+        paperRequest.current++;
+        setPaper(null);
+      };
+    }, [owner])
   );
+
+  async function openPaper(id: IslandPaper) {
+    const request = ++paperRequest.current;
+    try {
+      if (id !== "garden") {
+        const found = await readPages(owner);
+        if (request !== paperRequest.current || (!found.has(id) && !canFind(id, found))) return;
+      }
+      if (await findPage(id, owner) && request === paperRequest.current) {
+        setPaper(id);
+        if (id === "garden") setArchiveAvailable(true);
+      }
+    } catch {
+      if (request === paperRequest.current) setPaper("error");
+    }
+  }
 
   useEffect(() => {
     if (
@@ -1568,6 +1593,14 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     setSceneInteracting,
   ] = useState(false);
 
+  useFocusEffect(
+    React.useCallback(() => {
+      return () => {
+        setSceneInteracting(false);
+      };
+    }, [])
+  );
+
   const gainAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -1586,7 +1619,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     if (!lastGain || lastGainToken <= 0) return;
 
     gainAnim.setValue(0);
-    Animated.sequence([
+    const animation = Animated.sequence([
       Animated.spring(gainAnim, {
         toValue: 1,
         friction: 6,
@@ -1599,7 +1632,12 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
         duration: 350,
         useNativeDriver: true,
       }),
-    ]).start();
+    ]);
+    animation.start();
+    return () => {
+      animation.stop();
+      gainAnim.stopAnimation();
+    };
   }, [gainAnim, lastGain, lastGainToken]);
 
   const selected =
@@ -1877,19 +1915,37 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
       style={styles.container}
     >
       <ScrollView
-        contentContainerStyle={[styles.content, { width: contentWidth }]}
+        ref={page}
+        onLayout={event => {
+          const height = event.nativeEvent.layout.height;
+          if (height > 0) setSceneHeight(height);
+        }}
+        onScroll={event => {
+          if (!walking && !restoreOverview.current) {
+            overviewOffset.current = Math.max(0, event.nativeEvent.contentOffset.y);
+          }
+        }}
+        scrollEventThrottle={32}
+        onContentSizeChange={() => {
+          if (!walking && restoreOverview.current) {
+            restoreOverview.current = false;
+            page.current?.scrollTo({ y: overviewOffset.current, animated: false });
+          }
+        }}
+        contentContainerStyle={walking ? { width: "100%" } : [styles.content, { width: contentWidth }]}
         showsVerticalScrollIndicator={false}
         scrollEnabled={
-          !sceneInteracting
+          !walking && !sceneInteracting
         }
         bounces={
-          !sceneInteracting
+          !walking && !sceneInteracting
         }
         directionalLockEnabled
         disableScrollViewPanResponder={
-          sceneInteracting
+          walking || sceneInteracting
         }
       >
+        <View style={walking && { display: "none" }}>
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <View style={styles.onlineBadge}>
@@ -2055,9 +2111,37 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           </Pressable>
         ) : null}
 
-        <View style={styles.sceneCard}>
-          <IslandSceneBoundary onError={() => setSceneInteracting(false)}>
-          <NovaIsland3DScene
+        </View>
+        <View style={walking ? undefined : styles.sceneCard}>
+          <IslandSceneBoundary
+            onError={() => {
+              setSceneInteracting(false);
+              if (walking) onWalkingChange(false);
+            }}
+            onRetry={() => setSceneRetry((value) => value + 1)}
+            fallback={(
+              <View style={{ gap: 8, marginTop: 12 }}>
+                <Text style={styles.sceneUnavailableText}>
+                  The garden paper and library notebook can still be opened here, or you can ask Nova.
+                </Text>
+                <Pressable accessibilityRole="button" onPress={() => void openPaper("garden")} style={styles.refresh}>
+                  <Text style={styles.nextText}>Open the garden paper</Text>
+                </Pressable>
+                {libraryNotebookUnlocked ? (
+                  <Pressable accessibilityRole="button" onPress={() => void openPaper("notebook")} style={styles.refresh}>
+                    <Text style={styles.nextText}>Open the library notebook</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable accessibilityRole="button" onPress={() => router.push("/(tabs)/ask" as never)} style={styles.refresh}>
+                  <Text style={styles.nextText}>Ask Nova</Text>
+                </Pressable>
+              </View>
+            )}
+          >
+          <LazyNovaIslandScene
+            key={sceneRetry}
+            retryKey={sceneRetry}
+            onWalkingChange={onWalkingChange}
             onDistrictPress={setFocusedDistrict}
             focusedDistrict={focused}
             districtIds={shore.ids}
@@ -2066,7 +2150,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
             residentMotion={!shore.reduced && shore.motion}
             construction={!shore.reduced && shore.celebrating}
             height={
-              islandBuilder.isEditing
+              walking ? sceneHeight : islandBuilder.isEditing
                 ? contentWidth >= 560
                   ? 640
                   : 570
@@ -2105,16 +2189,9 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
             onOpenDailyQuests={
               openDailyQuests
             }
-            onOpenArgEntryNote={() => {
-              void markEntryNoteDiscovered(owner).then(() => setArchiveAvailable(true));
-              setShowArgEntryNote(true);
-            }}
+            onOpenArgEntryNote={() => void openPaper("garden")}
             libraryNotebookUnlocked={libraryNotebookUnlocked}
-            onOpenLibraryNotebook={() => {
-              void markLibraryNotebookDiscovered(owner).then((unlocked) => {
-                if (unlocked) setShowLibraryNotebook(true);
-              });
-            }}
+            onOpenLibraryNotebook={() => void openPaper("notebook")}
             selectedMilestoneId={
               sceneSelectedMilestoneId
             }
@@ -2241,19 +2318,8 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
                 placementId
               );
 
-              if (
-                seventeenthStarTelescopeIds.has(
-                  placementId
-                )
-              ) {
-                void markSeventeenthStarDiscovered(owner)
-                  .then((unlocked) => {
-                    if (unlocked) {
-                      setShowSeventeenthStarModal(
-                        true
-                      );
-                    }
-                  });
+              if (seventeenthStarTelescopeIds.has(placementId)) {
+                void openPaper("chart");
               }
             }}
           />
@@ -2295,6 +2361,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           </Animated.View>
         </View>
 
+        <View style={walking && { display: "none" }}>
         {!islandBuilder.isEditing ? (
           <View
             style={
@@ -2994,123 +3061,47 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
           Quizzes, brainteasers, Ask Nova, and daily login rewards already
           feed this island. Every point of XP now has somewhere to live. 💫
         </Text>
+        </View>
       </ScrollView>
 
-      <Modal
-        visible={
-          showArgEntryNote
-        }
-        transparent
-        animationType="fade"
-        onRequestClose={() =>
-          setShowArgEntryNote(
-            false
-          )
-        }
-      >
-        <Pressable
-          style={
-            styles.argNoteBackdrop
-          }
-          onPress={() =>
-            setShowArgEntryNote(
-              false
-            )
-          }
-        >
-          <View
-            pointerEvents="none"
-            style={
-              styles.argNoteCard
-            }
-          >
-            <View
-              style={
-                styles.argNoteRule
-              }
-            />
-            <Text
-              style={
-                styles.argNoteBody
-              }
-            >
-              {GARDEN_NOTE}
-            </Text>
+      {paper !== null && (
+        <Modal transparent animationType="fade" onRequestClose={() => setPaper(null)}>
+          <View style={styles.argNoteBackdrop}>
+            <View style={styles.argNoteCard} accessibilityViewIsModal>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: 18, paddingRight: 6 }}>
+                <View style={styles.argNoteRule} />
+                <Pressable accessibilityRole="button" onPress={() => setPaper(null)} style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 12 }}>
+                  <Text style={styles.argNoteBody}>Close</Text>
+                </Pressable>
+              </View>
+              <ScrollView key={paper} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 20, gap: 10 }}>
+                {paper === "error" && (
+                  <Text accessibilityRole="alert" style={styles.argNoteBody}>The page didn’t open. Close and try again.</Text>
+                )}
+                {paper === "garden" && (
+                  <>
+                    <PageText id="garden" />
+                    <PaperFold id="chart" />
+                    <PaperFold id="return" />
+                  </>
+                )}
+                {paper === "chart" && (
+                  <>
+                    <PageText id="chart" />
+                    <PaperFold id="signature" />
+                  </>
+                )}
+                {paper === "notebook" && (
+                  <>
+                    <PageText id="notebook" />
+                    <PaperFold id="ticket" />
+                  </>
+                )}
+              </ScrollView>
+            </View>
           </View>
-        </Pressable>
-      </Modal>
-
-      <Modal
-        visible={showLibraryNotebook}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowLibraryNotebook(false)}
-      >
-        <Pressable
-          style={styles.argNoteBackdrop}
-          onPress={() => setShowLibraryNotebook(false)}
-        >
-          <View pointerEvents="none" style={styles.argNoteCard}>
-            <View style={styles.argNoteRule} />
-            <Text style={styles.argNoteBody}>
-              {NORA_NOTEBOOK}
-            </Text>
-          </View>
-        </Pressable>
-      </Modal>
-
-      <Modal
-        visible={
-          showSeventeenthStarModal
-        }
-        transparent
-        animationType="fade"
-        onRequestClose={() =>
-          setShowSeventeenthStarModal(
-            false
-          )
-        }
-      >
-        <Pressable
-          style={
-            styles.seventeenthStarBackdrop
-          }
-          onPress={() =>
-            setShowSeventeenthStarModal(
-              false
-            )
-          }
-        >
-          <View
-            pointerEvents="none"
-            style={
-              styles.seventeenthStarCard
-            }
-          >
-            <Text
-              style={
-                styles.seventeenthStarText
-              }
-            >
-              {TELESCOPE.count}
-            </Text>
-            <Text
-              style={
-                styles.seventeenthStarExpected
-              }
-            >
-              {TELESCOPE.chart}
-            </Text>
-            <Text
-              style={
-                styles.seventeenthStarNova
-              }
-            >
-              {TELESCOPE.note}
-            </Text>
-          </View>
-        </Pressable>
-      </Modal>
+        </Modal>
+      )}
 
       <NovaGuideOverlay
         visible={

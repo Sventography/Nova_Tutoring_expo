@@ -15,17 +15,25 @@ import {
   ScrollView,
   Modal,
   ActivityIndicator,
+  AppState,
 } from "react-native";
-import { useRouter, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useRouter, useLocalSearchParams } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { discoveryForId } from "../_lib/discoveryModel";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import { useCoins } from "../context/CoinsContext";
-import { isLegacyArchiveQuestion, openLanternFieldNotes, resolveArchiveReply, type ArchiveReply } from "../_lib/archiveConversation";
-import { completeArchive, archiveReceiptText } from "../_lib/archiveReward";
-import { CHAPTER_PROMPT } from "../_lib/archiveArtifacts";
+import { resolveArchiveReply, wantsFieldNotes, type ArchiveReply } from "../_lib/archiveConversation";
+import { celebrateExtra } from "../../features/learning/coinCelebration";
+import { completeArchive, archiveReceiptText, type ArchiveReward } from "../_lib/archiveReward";
+import { PAGES } from "../_lib/archiveArtifacts";
+import { readPages } from "../_lib/hiddenArchive";
+import { screenTypedAskQuestion } from "../_lib/askLiveSafety";
 import { makeJournalNote } from "../_lib/journalModel";
 import { commitJournalNote } from "../_lib/journalStorage";
+import { recordPractice } from "../../features/parentCorner/activityStore";
 import { showToast } from "../utils/toast";
+import { assistantMessageFromAsk } from "../_lib/askSafetyReply";
+import { isHardBlocked } from "../_lib/childSafetyText";
 
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -38,26 +46,43 @@ import { useUser } from "../context/UserContext";
 import { useIsland } from "../context/IslandContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useAiPlan } from "../context/AiPlanContext";
-import { ASK_DISCLOSURE, clearAskMemory } from "../_lib/askPrivacy";
-import { BACKEND_URL } from "../utils/ask";
 import {
-  type ArgDiscoveryState,
-  classifyNvEntryPrompt,
-  getArgDiscoveryState,
-  getLibraryNotebookFollowUp,
-  LIBRARY_NOTEBOOK_REPLY,
-  ARG_ACT1_FINALE_REPLY,
-  LANTERN_COPY_REPLY,
-  LANTERN_FOLDER_REPLY,
-  markLanternCopyDiscovered,
-  markLanternFolderDiscovered,
-  markFocusPracticeUnlocked,
-  markLibraryNotebookUnlocked,
-  markNvDiscovered,
-  markTelescopeClueUnlocked,
-  markWhiteRabbitClueUnlocked,
-  mentionsNv as promptMentionsNv,
-} from "../utils/argState";
+  ASK_ACCOUNT_REQUIRED,
+  ASK_CONSENT_OFF,
+  ASK_DISCLOSURE,
+  ASK_NOT_ENABLED,
+  ASK_NOT_ENABLED_NEXT,
+  ASK_PRIVACY_NOTICE,
+  ASK_PRIVACY_UNAVAILABLE,
+  askConsentCard,
+  clearAskMemory,
+} from "../_lib/askPrivacy";
+import { clearAskTranscript, loadAskTranscript, saveAskTranscript } from "../_lib/askTranscript";
+import { bubblePersonality, reconcileExperienceThread } from "../_lib/askExperience";
+import { emitCompanionActivity, emitCompanionStudyContext } from "../_lib/companionActivity";
+import {
+  beginRecording,
+  discardRecording,
+  deleteRecordingFile,
+  finishRecording,
+  loadSpokenReplies,
+  MAX_VOICE_MS,
+  requestMicrophoneAccess,
+  saveSpokenReplies,
+  speakAnswer,
+  stopSpeaking,
+  type VoiceClip,
+} from "../_lib/askVoice";
+import {
+  planVoiceTurn,
+  VOICE_RECORDING_STATUS,
+  VOICE_RETRY_MESSAGE,
+  voiceFailure,
+  VOICE_TRANSCRIBING_STATUS,
+} from "../_lib/voiceTurn";
+import { isOnline, subscribeConnectivity } from "../_lib/connectivity";
+import type { Audio } from "expo-av";
+import { BACKEND_URL } from "../utils/ask";
 
 /* ────────────────────────────────────────── */
 /* ✨ Nova Thinking — Bounce + Dark Shimmer   */
@@ -194,577 +219,8 @@ type AskApiResponse = {
   ai_questions_remaining?: number | null;
   ai_period_end?: string | null;
   nova_intrusion?: boolean;
+  transcript?: string | null;
 };
-
-function normalizeArgPrompt(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[“”]/g, '"')
-    .replace(/[’]/g, "'")
-    .replace(/\s+/g, " ")
-    .trim()
-    // Real players ask questions with punctuation. Keep exact follow-ups
-    // discoverable whether they type "why" or "why?".
-    .replace(/[?!,;:]+$/g, "");
-}
-
-function getCanonicalArgReply(
-  prompt: string,
-  history: Msg[],
-  discovery: ArgDiscoveryState,
-  entryKind: "history-note" | "options-note" | null
-): string | null {
-  const q = normalizeArgPrompt(prompt);
-  const mentionsNv = promptMentionsNv(prompt);
-
-  const recentArgText = history
-    .slice(-4)
-    .filter((message) => message.novaIntrusion)
-    .map((message) => normalizeArgPrompt(message.text))
-    .join(" ");
-
-  const previousMessage = history[history.length - 1];
-  const notebookFollowUp = getLibraryNotebookFollowUp(
-    prompt,
-    previousMessage?.role === "assistant" && previousMessage.novaIntrusion
-      ? previousMessage.text
-      : "",
-    discovery.libraryNotebookDiscovered,
-    discovery.lanternCopyDiscovered,
-    discovery.lanternFolderDiscovered
-  );
-  if (notebookFollowUp) return notebookFollowUp;
-
-  const asksWhatWasCounted =
-    (
-      q.includes("count") ||
-      q.includes("counting") ||
-      q.includes("counted")
-    ) &&
-    (
-      q.includes("what") ||
-      q.includes("note") ||
-      q.includes("found") ||
-      q.includes("was i") ||
-      q.includes("were they") ||
-      q.includes("was she") ||
-      q.includes("was he")
-    );
-
-  if (
-    discovery.entryNoteDiscovered &&
-    asksWhatWasCounted
-  ) {
-    return [
-      "She was counting what she could see through glass, not only what was printed on the chart.",
-      "The chart had sixteen stars. She could see seventeen.",
-      "She drew the missing mark into a copy, then told me not to throw either page away.",
-      "I remember a lantern beside the telescope.",
-    ].join("\n\n");
-  }
-
-  const asksForArgClarification =
-    q === "what does that mean" ||
-    q === "what do you mean" ||
-    q === "what are you talking about" ||
-    q === "where should i look" ||
-    q === "where do i look" ||
-    q === "what should i do" ||
-    q.includes("how do i find") ||
-    q.includes("where can i find");
-
-  if (
-    discovery.entryNoteDiscovered &&
-    asksForArgClarification &&
-    (
-      recentArgText.includes("counting what she could see through glass") ||
-      recentArgText.includes("counting what you could see through glass")
-    )
-  ) {
-    return [
-      "The telescope on your Island. She kept a lantern near it to read her marked chart after dark.",
-      "That copy mattered more to her than the printed one. I never asked why.",
-    ].join("\n\n");
-  }
-
-  const mentionsStar =
-    q.includes("star") ||
-    q.includes("stars");
-  const mentionsSeventeen =
-    /(^|\s)17($|\s)/.test(q) ||
-    q.includes("seventeen");
-  const mentionsSixteen =
-    /(^|\s)16($|\s)/.test(q) ||
-    q.includes("sixteen");
-  const mentionsExtraStar =
-    mentionsStar &&
-    (
-      q.includes("extra") ||
-      q.includes("missing") ||
-      q.includes("not on the chart") ||
-      (mentionsSeventeen && mentionsSixteen)
-    );
-
-  if (
-    discovery.seventeenthStarDiscovered &&
-    mentionsStar &&
-    (
-      mentionsSeventeen ||
-      mentionsExtraStar ||
-      q.includes("telescope")
-    )
-  ) {
-    return [
-      "The extra mark was drawn in by hand. The printed map still has sixteen.",
-      "She insisted on keeping both versions instead of correcting the old one.",
-      "There was a signature beside that new mark. I can almost remember who wrote it.",
-    ].join("\n\n");
-  }
-
-  if (
-    discovery.seventeenthStarDiscovered &&
-    recentArgText.includes("drawn in by hand") &&
-    (
-      q.includes("who") ||
-      q.includes("drew") ||
-      q.includes("drawn") ||
-      q.includes("hand")
-    )
-  ) {
-    return [
-      "I don't remember the name.",
-      "There were two initials in the corner, written beneath the added star.",
-    ].join("\n\n");
-  }
-
-  if (
-    discovery.seventeenthStarDiscovered &&
-    recentArgText.includes("two initials in the corner") &&
-    (
-      q.includes("initial") ||
-      q.includes("letters") ||
-      q.includes("which two") ||
-      q.includes("what were")
-    )
-  ) {
-    return "N.V.";
-  }
-
-  // The physical star clue already shows that two initials exist. Players
-  // needn't remember one exact preceding message to retrieve the signature.
-  if (
-    discovery.seventeenthStarDiscovered &&
-    (
-      q.includes("initials") ||
-      q.includes("which two") ||
-      q.includes("what were the letters")
-    )
-  ) {
-    return "N.V.";
-  }
-
-  if (entryKind) {
-    return [
-      "You found that exactly as written?",
-      "Keep the wording.",
-      "Was anything signed underneath?",
-    ].join("\n\n");
-  }
-
-  if (!discovery.nvDiscovered) {
-    return null;
-  }
-
-  if (
-    /^n\.?\s*v\.?$/i.test(q) ||
-    (
-      mentionsNv &&
-      recentArgText.includes("was anything signed underneath")
-    )
-  ) {
-    return [
-      "Those initials are familiar.",
-      "They're not one of my system labels.",
-      "If you find them again, keep the surrounding text.",
-    ].join("\n\n");
-  }
-
-  if (
-    mentionsNv &&
-    (
-      q.includes("who is") ||
-      q.includes("who's") ||
-      q.includes("what is") ||
-      q.includes("what's") ||
-      (
-        q.includes("what does") &&
-        q.includes("mean")
-      )
-    )
-  ) {
-    return [
-      "N.V. isn't one of my system labels. I know that much.",
-      "I remember a white rabbit before I remember a name.",
-      "A worn white rabbit sat beside the same handwriting. Why do I know the rabbit and not the person?",
-    ].join("\n\n");
-  }
-
-  if (
-    mentionsNv &&
-    (
-      q.includes("person") ||
-      q.includes("girl") ||
-      q.includes("woman") ||
-      q.includes("human")
-    )
-  ) {
-    return [
-      "I think she was a person.",
-      "That isn't because of the initials.",
-      "I remember being annoyed with her.",
-    ].join("\n\n");
-  }
-
-  if (
-    recentArgText.includes("annoyed with her") &&
-    (
-      q.includes("why") ||
-      q.includes("annoy")
-    )
-  ) {
-    return "She kept making me save things I thought were useless.";
-  }
-
-  const asksWhyKeepRabbit =
-    q.includes("keep") ||
-    q.includes("kept") ||
-    q.includes("useful") ||
-    q.includes("studying") ||
-    q.includes("why");
-
-  if (q.includes("rabbit")) {
-    if (
-      discovery.whiteRabbitDiscovered &&
-      !asksWhyKeepRabbit
-    ) {
-      return [
-        "I remember it as hers. The real one had a repaired seam on one ear.",
-        "It sat beside her notes, just like the lantern beside her chart.",
-        "She kept it even after I told her it wasn't useful.",
-      ].join("\n\n");
-    }
-
-    if (
-      !discovery.whiteRabbitDiscovered &&
-      (recentArgText.includes("white rabbit") || discovery.whiteRabbitClueUnlocked)
-    ) {
-      return [
-        "I don't think it's a symbol. The real one had a repaired seam on one ear.",
-        "I remember the white rabbit being in some kind of storage space with the rest of the things she kept at home.",
-        "Some of the Shop images were made from that old inventory. You don't have to buy anything.",
-      ].join("\n\n");
-    }
-  }
-
-  if (
-    discovery.whiteRabbitDiscovered &&
-    asksWhyKeepRabbit &&
-    (
-      q.includes("rabbit") ||
-      recentArgText.includes(
-        "it wasn't useful"
-      ) ||
-      q.includes("keep this one") ||
-      q.includes("not for studying")
-    )
-  ) {
-    return [
-      "The rabbit had a note in her handwriting: NOT FOR STUDYING. KEEP THIS ONE.",
-      "She wrote something just like it beside her work. She made me keep wrong answers too.",
-      "The rabbit and the chart weren't separate mysteries. They were things she was afraid she'd stop recognizing.",
-    ].join("\n\n");
-  }
-
-  const asksAboutKeptMistakes =
-    q.includes("wrong answer") ||
-    q.includes("wrong answers") ||
-    q.includes("mistake") ||
-    q.includes("mistakes") ||
-    q.includes("where") ||
-    q.includes("save") ||
-    q.includes("saved") ||
-    q.includes("keep");
-
-  if (
-    discovery.whiteRabbitDiscovered &&
-    (
-      recentArgText.includes("keep wrong answers") ||
-      q.includes("wrong answer") ||
-      q.includes("missed question")
-    ) &&
-    asksAboutKeptMistakes
-  ) {
-    return [
-      "I still do. She wanted a record of what a person believed before the correction.",
-      "Look where I keep the questions you miss.",
-      "One of N.V.'s notes is among those mistakes.",
-    ].join("\n\n");
-  }
-
-  if (
-    discovery.whiteRabbitDiscovered &&
-    recentArgText.includes(
-      "look where i keep the questions you miss"
-    ) &&
-    (
-      q.includes("where") ||
-      q.includes("which") ||
-      q.includes("what do you mean") ||
-      q.includes("what does that mean") ||
-      q.includes("how")
-    )
-  ) {
-    return [
-      "Focus Practice.",
-      "I keep missed questions there even after you correct them.",
-      "She left a handwritten note under the ones she couldn't bear to erase.",
-    ].join("\n\n");
-  }
-
-  const notebookRecentlySeen =
-    discovery.libraryNotebookSeenAt != null &&
-    Date.now() - discovery.libraryNotebookSeenAt < 15 * 60 * 1000;
-
-  if (
-    discovery.libraryNotebookDiscovered &&
-    (
-      q.includes("notebook") ||
-      q.includes("both pages") ||
-      q.includes("remembered writing") ||
-      q.includes("crossed out") ||
-      (
-        q.includes("remember") &&
-        q.includes("answer")
-      ) ||
-      (
-        notebookRecentlySeen &&
-        (
-          q === "what does this mean" ||
-          q === "what does that mean" ||
-          q === "what do you mean" ||
-          q === "why" ||
-          q === "why did she write that"
-        )
-      )
-    )
-  ) {
-    return LIBRARY_NOTEBOOK_REPLY;
-  }
-
-  if (
-    discovery.libraryNotebookUnlocked &&
-    (
-      recentArgText.includes("she kept a notebook for it") ||
-      q.includes("notebook") ||
-      q.includes("library")
-    ) &&
-    (
-      q.includes("where") ||
-      q.includes("which books") ||
-      q.includes("which library") ||
-      q.includes("can't find") ||
-      q.includes("where do i look") ||
-      q === "what do you mean"
-    )
-  ) {
-    return [
-      "The Library on your Island.",
-      "I remember it left by the reading hall.",
-    ].join("\n\n");
-  }
-
-  const focusNoteRecentlySeen =
-    discovery.focusPracticeNoteSeenAt != null &&
-    Date.now() -
-      discovery.focusPracticeNoteSeenAt <
-      15 * 60 * 1000;
-
-  const asksAboutFocusNote =
-    q.includes("almost believed") ||
-    (
-      q.includes("wrong") &&
-      (
-        q.includes("delete") ||
-        q.includes("keep")
-      )
-    ) ||
-    (
-      mentionsNv &&
-      (
-        q.includes("mistake") ||
-        q.includes("wrong")
-      )
-    ) ||
-    (
-      focusNoteRecentlySeen &&
-      (
-        q === "what does this mean" ||
-        q === "what does that mean" ||
-        q === "what do you mean" ||
-        q === "why"
-      )
-    );
-
-  if (
-    discovery.focusPracticeNoteDiscovered &&
-    asksAboutFocusNote
-  ) {
-    return [
-      "She wrote that more than once. She wasn't saving mistakes for a better grade.",
-      "She said the right answer told her where she ended up.",
-      "The wrong one showed her how she got there.",
-      "She seemed afraid of forgetting the moment she changed her mind.",
-    ].join("\n\n");
-  }
-
-  // An interrupted conversation should not erase the next physical lead.
-  // Only legitimately discovered Focus Practice records can unlock this.
-  if (
-    discovery.focusPracticeNoteDiscovered &&
-    !discovery.libraryNotebookUnlocked &&
-    (
-      q.includes("notebook") ||
-      q.includes("library") ||
-      q.includes("project") ||
-      q.includes("where did she write") ||
-      q.includes("where did she keep")
-    )
-  ) {
-    return [
-      "She kept a notebook for it.",
-      "I remember seeing it beside the books on your Island.",
-      "She crossed out her old answers. She never erased them.",
-    ].join("\n\n");
-  }
-
-  // Only a player who has read the Focus Practice note can reach this
-  // notebook trail. The ordinary Island Library is otherwise unchanged.
-  if (
-    discovery.focusPracticeNoteDiscovered &&
-    recentArgText.includes("she called that part of her project") &&
-    (
-      q.includes("project") ||
-      q.includes("notebook") ||
-      q.includes("where") ||
-      q.includes("what was she working on")
-    )
-  ) {
-    return [
-      "She kept a notebook for it.",
-      "I remember seeing it beside the books on your Island.",
-      "She never erased an answer. She crossed it out and wrote underneath, like the mark on the star chart.",
-    ].join("\n\n");
-  }
-
-  if (
-    discovery.focusPracticeNoteDiscovered &&
-    recentArgText.includes(
-      "the wrong one showed her how she got there"
-    ) &&
-    (
-      q.includes("why") ||
-      q.includes("project") ||
-      q.includes("what was she") ||
-      q.includes("what did she")
-    )
-  ) {
-    return [
-      "She was trying to teach me to recognize a mistake before it happened again.",
-      "She called that part of her project.",
-      "But she always asked the same thing: how would she know if she had learned something, or just remembered the correction?",
-    ].join("\n\n");
-  }
-
-  const asksWhereRabbitIs =
-    q.includes("where") ||
-    q.includes("find") ||
-    q.includes("look") ||
-    q.includes("which object") ||
-    q.includes("what object") ||
-    q.includes("how do i") ||
-    q === "what do you mean" ||
-    q === "what does that mean";
-
-  if (
-    !discovery.whiteRabbitDiscovered &&
-    recentArgText.includes(
-      "some kind of storage space"
-    ) &&
-    asksWhereRabbitIs
-  ) {
-    return [
-      "Not on the island. Look among the plushies in the Shop.",
-      "You don't need to buy it. A white rabbit was copied from her inventory.",
-      "If you find the rabbit, don't let go of its name right away.",
-    ].join("\n\n");
-  }
-
-  return null;
-}
-
-/**
- * Resolve already-earned ARG clues locally, without spending AI questions,
- * granting ordinary Ask achievements, or minting Coins / Island XP.
- * Normal tutoring questions still use the regular metered /api/ask path.
- */
-async function resolveLocalArgReply(prompt: string, messages: Msg[], owner: string | null): Promise<string | null> {
-  const discovery = await getArgDiscoveryState(owner);
-  const normalized = normalizeArgPrompt(prompt);
-  const recent = messages
-    .slice(-4)
-    .filter(message => message.novaIntrusion)
-    .map(message => normalizeArgPrompt(message.text))
-    .join(" ");
-
-  const asksForSignature =
-    normalized.includes("initials") ||
-    normalized.includes("which two") ||
-    normalized.includes("what were the letters") ||
-    normalized.includes("n.v.") ||
-    (recent.includes("two initials in the corner") &&
-      (normalized.includes("initial") || normalized.includes("letters")));
-
-  if (discovery.seventeenthStarDiscovered && !discovery.nvDiscovered && asksForSignature) {
-    const unlocked = await markNvDiscovered(owner);
-    if (unlocked) discovery.nvDiscovered = true;
-  }
-
-  const entryKind =
-    discovery.nvDiscovered ? classifyNvEntryPrompt(prompt) : null;
-  const reply = getCanonicalArgReply(prompt, messages, discovery, entryKind);
-  if (!reply) return null;
-
-  if (
-    reply.includes("counting what she could see through glass") ||
-    reply.includes("counting what you could see through glass") ||
-    reply.includes("something meant to look at the sky")
-  ) {
-    await markTelescopeClueUnlocked(owner);
-  }
-  if (reply.includes("I remember a white rabbit before I remember a name.")) {
-    await markWhiteRabbitClueUnlocked(owner);
-  }
-  if (reply.includes("Look where I keep the questions you miss.") ||
-      reply.startsWith("Focus Practice.")) {
-    await markFocusPracticeUnlocked(owner);
-  }
-  if (reply.includes("She kept a notebook for it.")) {
-    await markLibraryNotebookUnlocked(owner);
-  }
-  if (reply === LANTERN_COPY_REPLY) await markLanternCopyDiscovered(owner);
-  if (reply === LANTERN_FOLDER_REPLY) await markLanternFolderDiscovered(owner);
-  return reply;
-}
 
 const BACKEND_BASE = (process.env.EXPO_PUBLIC_BACKEND_URL || BACKEND_URL).replace(/\/+$/, "");
 
@@ -845,10 +301,68 @@ export type PersonalityKey =
   | "playful"
   | "storyteller";
 
+// A slow connection must not leave the microphone and composer locked forever.
+// Never retry an Ask request automatically, since it may already have been metered.
+async function askRequest(url: string, options: RequestInit, timeoutMs: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    return { res, responseText: await res.text() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callTranscribeApi(
+  accessToken: string,
+  voice: VoiceClip
+): Promise<{ ok: boolean; status?: number; transcript: string; code: string | null; safetyAnswer: string | null }> {
+  try {
+    if (typeof accessToken !== "string" || !accessToken) {
+      return { ok: false, transcript: "", code: null, safetyAnswer: null };
+    }
+    const form = new FormData();
+    if (voice.blob) {
+      form.append("audio", voice.blob, voice.name);
+    } else if (voice.uri) {
+      form.append("audio", { uri: voice.uri, name: voice.name, type: voice.type } as any);
+    } else {
+      return { ok: false, transcript: "", code: null, safetyAnswer: null };
+    }
+    const { res, responseText } = await askRequest(`${BACKEND_BASE}/api/ask/transcribe`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + accessToken,
+        "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
+      },
+      body: form,
+    }, 45000);
+    let json: any = {};
+    try {
+      json = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      json = {};
+    }
+    const transcript = typeof json?.transcript === "string" ? json.transcript.trim() : "";
+    const safetyAnswer = typeof json?.safety_answer === "string" ? json.safety_answer.trim() : "";
+    return {
+      ok: res.ok && json?.ok !== false && transcript.length > 0,
+      status: res.status,
+      transcript,
+      code: typeof json?.code === "string" ? json.code : null,
+      safetyAnswer: safetyAnswer || null,
+    };
+  } catch {
+    return { ok: false, transcript: "", code: null, safetyAnswer: null };
+  }
+}
+
 async function callAskApi(
   question: string,
   personality: PersonalityKey,
-  accessToken: string
+  accessToken: string,
+  voice?: VoiceClip
 ): Promise<{
   ok: boolean;
   data?: AskApiResponse;
@@ -857,24 +371,44 @@ async function callAskApi(
 }> {
   try {
     if (typeof accessToken !== "string" || !accessToken) return { ok: false, error: "Online tutoring is unavailable." };
-    const headers = {
-      "Content-Type": "application/json", Authorization: "Bearer " + accessToken,
+    const headers: Record<string, string> = {
+      Authorization: "Bearer " + accessToken,
       "X-Nova-AI-Disclosure": ASK_DISCLOSURE,
     };
+    let requestBody: BodyInit;
+    let url = `${BACKEND_BASE}/api/ask`;
+    if (voice) {
+      const form = new FormData();
+      if (voice.blob) {
+        form.append("audio", voice.blob, voice.name);
+      } else if (voice.uri) {
+        form.append("audio", {
+          uri: voice.uri,
+          name: voice.name,
+          type: voice.type,
+        } as any);
+      } else {
+        return { ok: false, error: "We couldn't hear a question. Try again, or type it." };
+      }
+      form.append("personality", personality);
+      form.append("archive_client_managed", "true");
+      requestBody = form;
+      url = `${BACKEND_BASE}/api/ask/voice`;
+    } else {
+      headers["Content-Type"] = "application/json";
+      requestBody = JSON.stringify({
+        question,
+        personality,
+        archive_client_managed: true,
+      });
+    }
 
-    const body = {
-      question,
-      personality,
-      archive_client_managed: true,
-    };
-
-    const res = await fetch(`${BACKEND_BASE}/api/ask`, {
+    const { res, responseText } = await askRequest(url, {
       method: "POST",
       headers,
-      body: JSON.stringify(body),
-    });
+      body: requestBody,
+    }, 75000);
 
-    const responseText = await res.text();
     let json: any = {};
 
     try {
@@ -885,7 +419,7 @@ async function callAskApi(
       json = {};
     }
 
-    if (!res.ok || json.error) {
+    if (!res.ok || json?.ok === false || json?.error) {
       const rawError =
         json?.error?.message ??
         json?.error ??
@@ -943,6 +477,10 @@ async function callAskApi(
             typeof json?.ai_period_end === "string"
               ? json.ai_period_end
               : null,
+          transcript:
+            typeof json?.transcript === "string"
+              ? json.transcript
+              : null,
         },
       };
     }
@@ -993,13 +531,14 @@ async function callAskApi(
             : null,
         nova_intrusion:
           json.nova_intrusion === true,
+        transcript:
+          typeof json.transcript === "string"
+            ? json.transcript
+            : null,
       },
     };
   } catch (e: any) {
-    console.warn(
-      "[Ask] request exception",
-      e
-    );
+    console.warn("[Ask] request exception", e?.name || "RequestError");
 
     return {
       ok: false,
@@ -1150,7 +689,7 @@ const PERSONALITY_OPTIONS: PersonalityOption[] = [
 ];
 
 function getPersonalityOption(
-  key: PersonalityKey | null | undefined
+  key: string | null | undefined
 ): PersonalityOption {
   return (
     PERSONALITY_OPTIONS.find((option) => option.key === key) ??
@@ -1624,12 +1163,19 @@ const isolatedPreview = process.env.EXPO_PUBLIC_ISOLATED_PREVIEW === "true";
 
 export default function Ask() {
   const { ready, session } = useUser();
-  if (!ready) return null;
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <ActivityIndicator accessibilityLabel="Loading Ask" />
+      </View>
+    );
+  }
   const archiveOwner = session?.user?.id ?? null;
   return <AskBody key={archiveOwner ?? "guest"} archiveOwner={archiveOwner} />;
 }
 function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { discovery } = useLocalSearchParams<{ discovery?: string }>();
   const discoveryPrompt = discoveryForId(discovery);
   const { refreshCoins } = useCoins();
@@ -1692,21 +1238,24 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const activeExperience = getPersonalityOption(activePersonality);
 
-  const [messages, setMessages] = useState<Msg[]>([
-    {
-      id: "sys1",
-      role: "assistant",
-      text: getPersonalityOption("encouraging").greeting,
-      personality: "encouraging",
-    },
-  ]);
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [usageExpanded, setUsageExpanded] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [spokenReplies, setSpokenReplies] = useState(true);
+  const [speaking, setSpeaking] = useState(false);
+  const [online, setOnline] = useState(() => isOnline());
 
-  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [chromeOpen, setChromeOpen] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [privacySheet, setPrivacySheet] = useState<null | "consent" | "manage">(null);
+  useEffect(() => {
+    if (privacy.granted && privacySheet === "consent") setPrivacySheet(null);
+  }, [privacy.granted, privacySheet]);
   const [eraseState, setEraseState] = useState<"idle" | "confirm" | "working" | "done" | "failed">("idle");
 
   const [memoryTier, setMemoryTier] = useState<string | null>(null);
@@ -1715,18 +1264,98 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const listRef = useRef<FlatList<Msg>>(null);
   const sendLock = useRef(false);
+  const recordingRef = useRef<Audio.Recording | null>(null);
+  const recordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submitRecordingRef = useRef<() => Promise<void>>(async () => {});
+  const heldVoiceRef = useRef<VoiceClip | null>(null);
+  const [transcribing, setTranscribing] = useState(false);
+  const [unansweredVoice, setUnansweredVoice] = useState<{ id: string; text: string } | null>(null);
+  const voiceStarting = useRef(false);
+  const voiceEpoch = useRef(0);
+  const screenActive = useRef(false);
+  const followVoice = useRef(false);
+  const [voiceRetryReady, setVoiceRetryReady] = useState(false);
+  const spokenRepliesRef = useRef(true);
   const archiveChallenge = useRef<string | null>(null);
   const currentAccount = useRef<string | null>(null);
   const accountId = isAiGuest ? null : session?.user?.id ?? null;
   const accountToken = accountId ? session?.access_token ?? null : null;
   currentAccount.current = accountId;
-  const initializedExperienceRef = useRef(false);
-  const previousExperienceRef =
-    useRef<PersonalityKey>("encouraging");
+
+  const syncArchiveReward = useCallback((who: string, receipt: ArchiveReward) => {
+    if (currentAccount.current !== who) return;
+    if (receipt.status !== "awarded" && receipt.status !== "already_awarded") return;
+    void refreshCoins({ onVerifiedBalance(balance) {
+      if (currentAccount.current === who && receipt.status === "awarded" && receipt.coins) {
+        celebrateExtra(who, "archive", "first-twenty", receipt.coins, balance);
+      }
+    } });
+    void refreshArchiveOwnership();
+  }, [refreshCoins, refreshArchiveOwnership]);
+  const appliedPersonalityRef = useRef<PersonalityKey | null>(null);
+  const experienceGreetings = useMemo(
+    () => Object.fromEntries(PERSONALITY_OPTIONS.map((option) => [option.key, option.greeting])),
+    []
+  );
 
   useEffect(() => {
     void removeLegacyLocalAskCounts();
+    void loadSpokenReplies().then((enabled) => {
+      spokenRepliesRef.current = enabled;
+      setSpokenReplies(enabled);
+    });
+    return subscribeConnectivity(setOnline);
   }, []);
+
+  // A tab switch need not unmount Ask. Cancel any pending microphone
+  // start and never submit an unfinished recording from a background tab.
+  useFocusEffect(useCallback(() => {
+    screenActive.current = true;
+    const leave = () => {
+      screenActive.current = false;
+      voiceEpoch.current++;
+      if (recordTimer.current) clearTimeout(recordTimer.current);
+      recordTimer.current = null;
+      void discardRecording(recordingRef.current);
+      recordingRef.current = null;
+      setRecording(false);
+      stopSpeaking();
+      setSpeaking(false);
+    };
+    const sub = AppState.addEventListener("change", state => {
+      if (state === "background") leave();
+      else if (state === "active") screenActive.current = true;
+    });
+    return () => { sub.remove(); leave(); };
+  }, [accountId]));
+
+  const transcriptOwner = accountId ?? "guest";
+  const transcriptLoaded = loadedOwner === transcriptOwner;
+  useEffect(() => {
+    let live = true;
+    currentAccount.current = accountId;
+    setLoadedOwner(null);
+    setMessages([]);
+    setInput("");
+    setError(null);
+    setErrorCode(null);
+    heldVoiceRef.current = null;
+    setVoiceRetryReady(false);
+    setUnansweredVoice(null);
+    followVoice.current = false;
+    appliedPersonalityRef.current = null;
+    void loadAskTranscript(transcriptOwner).then(saved => {
+      if (!live) return;
+      setMessages(saved?.length ? saved as Msg[] : []);
+      setLoadedOwner(transcriptOwner);
+    }).catch(() => { if (live) setLoadedOwner(transcriptOwner); });
+    return () => {
+      live = false;
+      currentAccount.current = null;
+      void deleteRecordingFile(heldVoiceRef.current?.uri);
+      heldVoiceRef.current = null;
+    };
+  }, [accountId, transcriptOwner]);
 
   useEffect(() => {
     setMemoryTier(askMemoryTier || "free");
@@ -1734,70 +1363,256 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   }, [askMemoryTier, askMemoryLimit]);
 
   useEffect(() => {
-    const experience = getPersonalityOption(activePersonality);
-
-    if (!initializedExperienceRef.current) {
-      initializedExperienceRef.current = true;
-      previousExperienceRef.current = activePersonality;
-
-      setMessages((current) => {
-        const hasConversation = current.some(
-          (message) => message.role === "user"
-        );
-
-        if (hasConversation) return current;
-
-        return [
-          {
-            id: "sys1",
-            role: "assistant",
-            text: experience.greeting,
-            personality: activePersonality,
-          },
-        ];
-      });
-
+    // Wait until the saved transcript and purchase ownership have both landed.
+    // Committing the first personality (often the encouraging fallback, or a
+    // cached experience) and then treating the real selection as a switch left
+    // the previous greeting on screen.
+    if (!transcriptLoaded) return;
+    if (purchasesReady === false) {
+      // Ownership gates new paid intros. Already received chat turns still
+      // need to be visible and saved if a purchase refresh stalls.
+      if (messages.some(message => message.role === "user")) {
+        void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
+      }
       return;
     }
-
-    if (previousExperienceRef.current === activePersonality) {
+    const result = reconcileExperienceThread(
+      messages,
+      activePersonality,
+      appliedPersonalityRef.current,
+      experienceGreetings
+    );
+    appliedPersonalityRef.current = result.previousPersonality as PersonalityKey;
+    if (result.messages !== messages) {
+      setMessages(result.messages);
       return;
     }
+    void saveAskTranscript(transcriptOwner, messages).catch(() => undefined);
+  }, [messages, transcriptLoaded, purchasesReady, activePersonality, transcriptOwner, experienceGreetings]);
 
-    previousExperienceRef.current = activePersonality;
-
-    setMessages((current) => [
-      ...current,
-      {
-        id: `mode-${Date.now()}`,
-        role: "system",
-        text: `${experience.label} Nova activated — ${experience.switchMessage}`,
-        personality: activePersonality,
-      },
-    ]);
-  }, [activePersonality]);
+  const visibleMessages = !transcriptLoaded
+    ? []
+    : purchasesReady === false
+      ? (messages.some(message => message.role === "user") ? messages : [])
+      : reconcileExperienceThread(
+        messages,
+        activePersonality,
+        appliedPersonalityRef.current,
+        experienceGreetings
+      ).messages;
 
   useEffect(() => {
-    const showSub = Keyboard.addListener("keyboardDidShow", () => {
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const revealLatest = () => {
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
+    };
+    const showSub = Keyboard.addListener(showEvent, () => {
+      setKeyboardOpen(true);
+      setChromeOpen(false);
+      revealLatest();
     });
-    return () => showSub.remove();
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
   }, []);
 
   useEffect(() => {
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
-  }, [messages]);
+    const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    return () => clearTimeout(timer);
+  }, [visibleMessages]);
 
   const visibleError = error;
   const aiLimitReached = !aiPlanLoading && questionsRemaining <= 0;
 
-  const lastMessage = messages[messages.length - 1];
-  const inArchiveEnding = lastMessage?.archiveFramed === true && lastMessage.text.endsWith(CHAPTER_PROMPT);
+  const lastMessage = visibleMessages[visibleMessages.length - 1];
+  const answering = lastMessage?.role === "assistant" && lastMessage.novaIntrusion === true && lastMessage.text === PAGES.promise.body;
+
+  const presentMeteredAsk = useCallback(async (
+    apiRes: { ok: boolean; data?: AskApiResponse; error?: string },
+    fallbackText: string,
+    existingMessageId: string | null,
+    startedAt = Date.now(),
+  ) => {
+    if (currentAccount.current !== accountId) return;
+    const assistantTurn = assistantMessageFromAsk(apiRes);
+    if (!assistantTurn) {
+      setError(apiRes.error || "Something went wrong.");
+      setErrorCode(apiRes.data?.code ?? null);
+      const heard = apiRes.data?.transcript?.trim();
+      if (existingMessageId?.startsWith("voice-")) {
+        setUnansweredVoice({ id: existingMessageId, text: fallbackText });
+        setError(apiRes.error || "Your words came through, but no answer arrived. You can edit the text before sending again.");
+      } else if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE" && existingMessageId && !heard) {
+        setMessages(current => current.filter(message => message.id !== existingMessageId));
+        setInput(current => current || fallbackText);
+      } else if (!existingMessageId && heard && apiRes.data?.code !== "AI_MONTHLY_LIMIT_REACHED") {
+        setInput(current => current || heard);
+      }
+      if (apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED") {
+        await refreshAiPlan();
+      }
+      return;
+    }
+
+    if (!apiRes.data) return;
+    setUnansweredVoice(null);
+    setErrorCode(null);
+    const answer = assistantTurn.text;
+    if (apiRes.data.memory_saved === false) {
+      setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
+    }
+    const responsePersonality =
+      apiRes.data.ask_personality && validKeys.includes(apiRes.data.ask_personality)
+        ? apiRes.data.ask_personality
+        : activePersonality;
+    const userText = (apiRes.data.transcript || fallbackText).trim();
+    setMessages((current) => {
+      const withUser = existingMessageId
+        ? current
+        : [...current, { id: `${Date.now()}`, role: "user" as const, text: userText }];
+      return [
+        ...withUser,
+        {
+          id: `${Date.now() + 1}`,
+          role: "assistant" as const,
+          text: answer,
+          personality: responsePersonality,
+          novaIntrusion: false,
+        },
+      ];
+    });
+
+    if (spokenRepliesRef.current && answer.trim()) {
+      if (screenActive.current && AppState.currentState !== "background") {
+        setSpeaking(true);
+        void speakAnswer(answer, () => setSpeaking(false)).catch(() => setSpeaking(false));
+      }
+    }
+    if (apiRes.data.ask_memory_tier != null) setMemoryTier(apiRes.data.ask_memory_tier);
+    if (apiRes.data.ask_memory_limit != null) setMemoryLimit(apiRes.data.ask_memory_limit);
+
+    if (!askAchievementsServerBacked) {
+      console.warn("[AskAchievements] signed-in Ask returned without a server-backed user identity");
+    } else {
+      try {
+        const askStatus = await refreshServerAskAchievements();
+        if (askStatus.achievementIds.length) {
+          onServerQuizAchievementsEligible?.(askStatus.achievementIds);
+        }
+      } catch (achievementError) {
+        console.warn("[AskAchievements] eligibility refresh failed", achievementError);
+      }
+    }
+
+    await refreshAiPlan();
+    const responseQuestionsUsed = Number(apiRes.data.ai_questions_used);
+    const responseQuestionsReserved = Number(apiRes.data.ai_questions_reserved);
+    if (Number.isFinite(responseQuestionsUsed) && Number.isFinite(responseQuestionsReserved)) {
+      applyAiUsageSnapshot({
+        questionsUsed: Math.max(0, Math.trunc(responseQuestionsUsed)),
+        questionsReserved: Math.max(0, Math.trunc(responseQuestionsReserved)),
+        periodEnd: apiRes.data.ai_period_end ?? aiPeriodEnd ?? null,
+      });
+    }
+
+    try {
+      await addIslandXp(2, "ask_answer", { source: "ask", length: answer.length });
+    } catch (xpError) {
+      console.warn("[Island] addIslandXp from Ask failed", xpError);
+    }
+    emitCompanionActivity({ activity: "ask", summary: "Ask Nova answered.", award: true });
+    emitCompanionStudyContext({ type: "ask-answer", text: answer });
+
+    void recordPractice(accountId, {
+      kind: "ask",
+      topic: null,
+      outcome: "completed",
+      durationSeconds: Math.max(0, Math.round((Date.now() - startedAt) / 1000)),
+    });
+
+
+  }, [
+    accountId,
+    activePersonality,
+    addIslandXp,
+    aiPeriodEnd,
+    applyAiUsageSnapshot,
+    askAchievementsServerBacked,
+    onServerQuizAchievementsEligible,
+    refreshAiPlan,
+    refreshServerAskAchievements,
+    validKeys,
+  ]);
+
+  const blockLiveTutoring = useCallback(async () => {
+    if (isolatedPreview) {
+      setErrorCode(null);
+      setError("Live tutoring is unavailable in this preview. Your question is still here.");
+      return true;
+    }
+    if (!accountToken || currentAccount.current !== accountId) {
+      setErrorCode("AI_ACCOUNT_REQUIRED");
+      setError(ASK_ACCOUNT_REQUIRED);
+      return true;
+    }
+    if (!privacy.checked) {
+      setErrorCode(null);
+      setError("Checking whether online tutoring is turned on for this account.");
+      return true;
+    }
+    if (privacy.failure === "ineligible") {
+      setErrorCode("AI_INELIGIBLE");
+      setError(ASK_NOT_ENABLED + " " + ASK_NOT_ENABLED_NEXT);
+      return true;
+    }
+    if (!privacy.eligible) {
+      setErrorCode("AI_ACCOUNT_REQUIRED");
+      setError(ASK_ACCOUNT_REQUIRED);
+      return true;
+    }
+    if (privacy.failure === "unavailable") {
+      setErrorCode("AI_PRIVACY_UNAVAILABLE");
+      setError(ASK_PRIVACY_UNAVAILABLE);
+      return true;
+    }
+    if (!privacy.granted) {
+      setErrorCode("AI_CONSENT_REQUIRED");
+      setError(ASK_CONSENT_OFF);
+      return true;
+    }
+    const decision = await privacy.confirm();
+    if (currentAccount.current !== accountId) {
+      setErrorCode("AI_ACCOUNT_REQUIRED");
+      setError(ASK_ACCOUNT_REQUIRED);
+      return true;
+    }
+    if (decision === "ok") return false;
+    if (decision === "consent") {
+      setErrorCode("AI_CONSENT_REQUIRED");
+      setError(ASK_CONSENT_OFF);
+      return true;
+    }
+    if (decision === "unavailable") {
+      setErrorCode("AI_PRIVACY_UNAVAILABLE");
+      setError(ASK_PRIVACY_UNAVAILABLE);
+      return true;
+    }
+    setErrorCode("AI_INELIGIBLE");
+    setError(ASK_NOT_ENABLED + " " + ASK_NOT_ENABLED_NEXT);
+    return true;
+  }, [accountId, accountToken, privacy]);
 
   const send = useCallback(
     async () => {
       const trimmed = input.trim();
-      if (!trimmed || sendLock.current || eraseState === "working") return;
+      if (!trimmed || sendLock.current || voiceStarting.current || !transcriptLoaded || eraseState === "working") return;
+      setUnansweredVoice(null);
+      void deleteRecordingFile(heldVoiceRef.current?.uri);
+      heldVoiceRef.current = null;
+      setVoiceRetryReady(false);
 
       sendLock.current = true;
 
@@ -1812,8 +1627,43 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       };
 
       try {
+        if (recordingRef.current) {
+          const active = recordingRef.current;
+          recordingRef.current = null;
+          if (recordTimer.current) {
+            clearTimeout(recordTimer.current);
+            recordTimer.current = null;
+          }
+          setRecording(false);
+          void discardRecording(active);
+        }
+        stopSpeaking();
+        setSpeaking(false);
+        // Ask safety filters run before any archive or clue matcher.
+        const blockedBySafety = isHardBlocked(trimmed);
+        if (blockedBySafety) {
+          const localSafety = await screenTypedAskQuestion(trimmed, BACKEND_BASE, accountToken, isOnline());
+          setMessages((m) => [...m, userMsg, {
+            id: userMsg.id + "-safety",
+            role: "assistant",
+            text: localSafety.blocked ? localSafety.answer : "Let's focus on learning!",
+          }]);
+          setInput("");
+          return;
+        }
+        // Live Ask safety always runs before typed archive or clue matchers.
+        const safety = await screenTypedAskQuestion(trimmed, BACKEND_BASE, accountToken, isOnline());
+        if (safety.blocked) {
+          setMessages((m) => [...m, userMsg, {
+            id: userMsg.id + "-safety",
+            role: "assistant",
+            text: safety.answer,
+          }]);
+          setInput("");
+          return;
+        }
         // Explicit, free archive replies never enter the tutoring API or earn repeatable XP.
-        if (/^archive\s*:/i.test(trimmed)) {
+        if (!blockedBySafety && /^archive\s*:/i.test(trimmed)) {
           const evidence = trimmed.replace(/^archive\s*:/i, "").trim();
           if (!accountId || !accountToken || !archiveChallenge.current || !evidence) {
             setMessages(m => [...m, { ...userMsg, novaIntrusion: true }, {
@@ -1830,28 +1680,22 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
             text: archiveReceiptText(receipt),
           }]);
           setInput("");
-          if (receipt.status === "awarded" || receipt.status === "already_awarded") {
-            void refreshCoins(); void refreshArchiveOwnership();
-          }
+          syncArchiveReward(accountId, receipt);
           return;
         }
-        // A discovered lore question always resolves from the local story
-        // record before calling the metered tutoring backend.
-        let localReply: string | null = null;
         let archive: ArchiveReply | null = null;
-        try {
-          const followingArchive = lastMessage?.role === "assistant" && lastMessage.novaIntrusion === true;
-          archive = await resolveArchiveReply(trimmed, inArchiveEnding, followingArchive, archiveOwner);
-          if (!archive && isLegacyArchiveQuestion(trimmed, followingArchive)) {
-            localReply = await resolveLocalArgReply(trimmed, messages, archiveOwner);
+        if (!blockedBySafety) {
+          try {
+            archive = await resolveArchiveReply(trimmed, archiveOwner, answering);
+            if (!archive && wantsFieldNotes(trimmed)) {
+              const pages = await readPages(archiveOwner);
+              if (pages.has("notebook") || pages.has("opening")) {
+                archive = { text: pages.has("opening") ? PAGES.opening.body : PAGES.lights.body, artifact: true };
+              }
+            }
+          } catch (storyError) {
+            console.warn("[Archive] story lookup failed", storyError);
           }
-          if (localReply) {
-            archive = localReply === ARG_ACT1_FINALE_REPLY
-              ? await openLanternFieldNotes(archiveOwner)
-              : { text: localReply };
-          }
-        } catch (storyError) {
-          console.warn("[Archive] story lookup failed", storyError);
         }
 
         if (archive) {
@@ -1860,7 +1704,6 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
             role: "assistant",
             text: archive.text,
             novaIntrusion: true,
-            archiveFramed: archive.framed,
             archiveArtifact: archive.artifact,
           };
           setMessages((m) => [...m, { ...userMsg, novaIntrusion: true }, answer]);
@@ -1874,10 +1717,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 setMessages((m) => m.map((message) => message.id === answer.id
                   ? { ...message, archiveReceipt: { accountId, text: receiptText } }
                   : message));
-                if (receipt.status === "awarded" || receipt.status === "already_awarded") {
-                  void refreshCoins();
-                  void refreshArchiveOwnership();
-                }
+                syncArchiveReward(accountId, receipt);
               }
             } else {
               setMessages((m) => m.map((message) => message.id === answer.id
@@ -1888,203 +1728,48 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
           return;
         }
 
-        if (isolatedPreview) {
-          setError("Live tutoring is unavailable in this preview. Your question is still here.");
-          return;
-        }
-
-        if (!accountToken || !privacy.granted || !(await privacy.authorize()) || currentAccount.current !== accountId) {
-          setError("Online tutoring requires an eligible account and current AI permission. You can still explore clues and curated lessons.");
-          return;
-        }
+        if (await blockLiveTutoring()) return;
         if (aiLimitReached) {
           setError("You've reached the Nova AI question limit for this period.");
+          setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+          return;
+        }
+        if (!isOnline()) {
+          setError("You're offline. This question stays here. Nova answers when you reconnect.");
           return;
         }
 
         setMessages(current => [...current, userMsg]);
         setInput("");
+        const askedAt = Date.now();
         const apiRes = await callAskApi(
           trimmed,
           activePersonality,
           accountToken
         );
-
-        if (currentAccount.current !== accountId) return;
-        if (!apiRes.ok || !apiRes.data || !apiRes.data.answer) {
-          setError(apiRes.error || "Something went wrong.");
-          setErrorCode(apiRes.data?.code ?? null);
-          if (apiRes.data?.code === "AI_MEMORY_UNAVAILABLE") {
-            setMessages(current => current.filter(message => message.id !== userMsg.id));
-            setInput(current => current || trimmed);
-          }
-
-          if (
-            apiRes.data?.code === "AI_MONTHLY_LIMIT_REACHED"
-          ) {
-            await refreshAiPlan();
-          }
-        } else {
-          setErrorCode(null);
-
-          // All canonical ARG dialogue was resolved above the metered API.
-          const answer = apiRes.data.answer;
-          if (apiRes.data.memory_saved === false) {
-            setError("Your answer is here. Nova could not confirm saving this turn to your tutoring history.");
-          }
-          const isArgReply = false;
-
-          const responsePersonality =
-            apiRes.data.ask_personality &&
-            validKeys.includes(apiRes.data.ask_personality)
-              ? apiRes.data.ask_personality
-              : activePersonality;
-
-          setMessages((m) => [
-            ...m,
-            {
-              id: `${Date.now() + 1}`,
-              role: "assistant",
-              text: answer,
-              personality: responsePersonality,
-              novaIntrusion: isArgReply,
-            },
-          ]);
-
-          if (apiRes.data.ask_memory_tier != null) {
-            setMemoryTier(apiRes.data.ask_memory_tier);
-          }
-
-          if (apiRes.data.ask_memory_limit != null) {
-            setMemoryLimit(apiRes.data.ask_memory_limit);
-          }
-
-          /*
-           * Signed-in Ask achievement progress is now server-owned.
-           * The trusted backend finalizes ai_usage_events before it
-           * returns a successful answer. We only fetch eligibility here;
-           * the client never increments the signed-in Ask counter.
-           */
-          if (!askAchievementsServerBacked) {
-            console.warn(
-              "[AskAchievements] signed-in Ask returned without a server-backed user identity"
-            );
-          } else {
-            try {
-              const askStatus =
-                await refreshServerAskAchievements();
-
-              if (
-                askStatus.achievementIds.length
-              ) {
-                onServerQuizAchievementsEligible?.(
-                  askStatus.achievementIds
-                );
-              }
-
-              if (__DEV__) {
-                console.log(
-                  "[AskAchievements] server progress",
-                  {
-                    successfulQuestions:
-                      askStatus.successfulQuestions,
-                    achievements:
-                      askStatus.achievementIds,
-                  }
-                );
-              }
-            } catch (achievementError) {
-              /*
-               * Keep a valid AI answer even if the immediate achievement
-               * refresh fails. The server already recorded progress, and
-               * Phase 3D pending-eligibility recovery can surface it after
-               * reconnect/restart.
-               */
-              console.warn(
-                "[AskAchievements] eligibility refresh failed",
-                achievementError
-              );
-            }
-          }
-
-          // Supabase remains authoritative for signed-in Nova AI usage.
-          await refreshAiPlan();
-
-          /*
-           * /api/ask returns the post-finalization usage counters from the
-           * trusted backend. Apply them after the broader refresh so the UI
-           * cannot remain one successful request behind.
-           */
-          const responseQuestionsUsed =
-            Number(
-              apiRes.data
-                .ai_questions_used
-            );
-
-          const responseQuestionsReserved =
-            Number(
-              apiRes.data
-                .ai_questions_reserved
-            );
-
-          if (
-            Number.isFinite(
-              responseQuestionsUsed
-            ) &&
-            Number.isFinite(
-              responseQuestionsReserved
-            )
-          ) {
-            applyAiUsageSnapshot({
-              questionsUsed:
-                Math.max(
-                  0,
-                  Math.trunc(
-                    responseQuestionsUsed
-                  )
-                ),
-              questionsReserved:
-                Math.max(
-                  0,
-                  Math.trunc(
-                    responseQuestionsReserved
-                  )
-                ),
-              periodEnd:
-                apiRes.data
-                  .ai_period_end ??
-                aiPeriodEnd ??
-                null,
-            });
-          }
-
-          // XP drip is okay to keep (Island bar will be greyed in v1 anyway)
-          try {
-            await addIslandXp(2, "ask_answer", { source: "ask", length: answer.length });
-          } catch (e) {
-            console.warn("[Island] addIslandXp from Ask failed", e);
-          }
-
-        }
+        await presentMeteredAsk(apiRes, trimmed, userMsg.id, askedAt);
       } catch (e: any) {
+        if (currentAccount.current !== accountId) return;
         setErrorCode(null);
-        setError(e?.message || "Something went wrong.");
+        const raw = typeof e?.message === "string" ? e.message.trim() : "";
+        const technical = !raw || /failed to fetch|network request failed|abort|timeout|econn|unexpected token|json/i.test(raw);
+        setError(technical ? "Nova could not answer that just now. Your question is still here. Try again." : raw);
       } finally {
         sendLock.current = false;
-        setLoading(false);
+        if (currentAccount.current === accountId) setLoading(false);
       }
     },
     [
       input,
+      transcriptLoaded,
       eraseState,
       accountId,
       accountToken,
       archiveOwner,
-      inArchiveEnding,
+      answering,
       lastMessage,
-      refreshCoins,
-      refreshArchiveOwnership,
-      messages,
+      syncArchiveReward,
+      visibleMessages,
         onServerQuizAchievementsEligible,
       askAchievementsServerBacked,
       refreshServerAskAchievements,
@@ -2095,18 +1780,245 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
       effectiveMemoryMessageLimit,
       aiLimitReached,
       privacy,
+      blockLiveTutoring,
       refreshAiPlan,
       applyAiUsageSnapshot,
       aiPeriodEnd,
+      presentMeteredAsk,
     ]
   );
+
+  const stopRecordingTimer = () => {
+    if (recordTimer.current) {
+      clearTimeout(recordTimer.current);
+      recordTimer.current = null;
+    }
+  };
+
+  const holdVoiceClip = (clip: VoiceClip) => {
+    heldVoiceRef.current = clip;
+    setVoiceRetryReady(true);
+  };
+
+  const clearHeldVoice = () => {
+    void deleteRecordingFile(heldVoiceRef.current?.uri);
+    heldVoiceRef.current = null;
+    setVoiceRetryReady(false);
+  };
+
+  const sendVoiceClip = async (clip: VoiceClip) => {
+    if (sendLock.current || voiceStarting.current || !transcriptLoaded || !screenActive.current) return;
+    voiceStarting.current = true;
+    const epoch = voiceEpoch.current;
+    heldVoiceRef.current = clip;
+    try {
+      const blocked = await blockLiveTutoring();
+      if (accountId !== currentAccount.current) return;
+      if (blocked || epoch !== voiceEpoch.current || heldVoiceRef.current !== clip) {
+        if (heldVoiceRef.current !== clip) return;
+        if (!blocked) setError("Recording paused. Tap Retry when you’re ready to send.");
+        holdVoiceClip(clip);
+        return;
+      }
+    } catch {
+      if (accountId !== currentAccount.current || heldVoiceRef.current !== clip) return;
+      holdVoiceClip(clip);
+      setError("Couldn’t check permission. Your recording is still here.");
+      return;
+    } finally {
+      voiceStarting.current = false;
+    }
+    if (aiLimitReached) {
+      holdVoiceClip(clip);
+      setError("You've reached the Nova AI question limit for this period.");
+      setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+      return;
+    }
+    if (!isOnline()) {
+      holdVoiceClip(clip);
+      setErrorCode("VOICE_TRANSCRIPT_FAILED");
+      setError("You're offline. This recording is still here. Tap Retry when Nova reconnects.");
+      return;
+    }
+    sendLock.current = true;
+    setLoading(true);
+    setTranscribing(true);
+    setUnansweredVoice(null);
+    setVoiceRetryReady(false);
+    setError(null);
+    setErrorCode(null);
+    stopSpeaking();
+    setSpeaking(false);
+    let heard: { id: string; text: string } | null = null;
+    let answered = false;
+    try {
+      const askedAt = Date.now();
+      const transcribed = await callTranscribeApi(accountToken, clip);
+      if (currentAccount.current !== accountId) return;
+      const plan = planVoiceTurn({
+        ok: transcribed.ok,
+        transcript: transcribed.transcript,
+      });
+      if (!transcribed.ok || plan.retry || !plan.transcript) {
+        const failure = voiceFailure(transcribed.status ?? 0, transcribed.code);
+        if (failure.retry) holdVoiceClip(clip);
+        else clearHeldVoice();
+        setErrorCode("VOICE_TRANSCRIPT_FAILED");
+        setError(failure.text);
+        return;
+      }
+      clearHeldVoice();
+      const userId = `voice-${askedAt}`;
+      followVoice.current = true;
+      if (transcribed.safetyAnswer) {
+        const safetyAnswer = transcribed.safetyAnswer;
+        setMessages((current) => (
+          current.some((message) => message.id === userId)
+            ? current
+            : [
+                ...current,
+                { id: userId, role: "user" as const, text: plan.transcript },
+                { id: `${userId}-safety`, role: "assistant" as const, text: safetyAnswer },
+              ]
+        ));
+        setTranscribing(false);
+        return;
+      }
+      const voiceArchive = await resolveArchiveReply(plan.transcript, archiveOwner, answering);
+      if (voiceArchive) {
+        setMessages((current) => (
+          current.some((message) => message.id === userId)
+            ? current
+            : [
+                ...current,
+                { id: userId, role: "user" as const, text: plan.transcript, novaIntrusion: true },
+                { id: `${userId}-archive`, role: "assistant" as const, text: voiceArchive.text, novaIntrusion: true, archiveArtifact: voiceArchive.artifact },
+              ]
+        ));
+        setTranscribing(false);
+        return;
+      }
+      setMessages((current) => (
+        current.some((message) => message.id === userId)
+          ? current
+          : [...current, { id: userId, role: "user" as const, text: plan.transcript }]
+      ));
+      setTranscribing(false);
+      heard = { id: userId, text: plan.transcript };
+      const apiRes = await callAskApi(plan.transcript, activePersonality, accountToken);
+      answered = !!assistantMessageFromAsk(apiRes);
+      if (currentAccount.current !== accountId) return;
+      await presentMeteredAsk(apiRes, plan.transcript, userId, askedAt);
+    } catch {
+      if (currentAccount.current !== accountId || answered) return;
+      if (heard) {
+        setUnansweredVoice(heard);
+        setErrorCode(null);
+        setError("Your words came through, but no answer arrived. You can edit the text before sending again.");
+      } else {
+        holdVoiceClip(clip);
+        setErrorCode("VOICE_TRANSCRIPT_FAILED");
+        setError(VOICE_RETRY_MESSAGE);
+      }
+    } finally {
+      sendLock.current = false;
+      setLoading(false);
+      setTranscribing(false);
+    }
+  };
+
+  const submitRecording = async () => {
+    const active = recordingRef.current;
+    recordingRef.current = null;
+    stopRecordingTimer();
+    setRecording(false);
+    if (!active) return;
+    const epoch = voiceEpoch.current;
+    voiceStarting.current = true;
+    let clip: VoiceClip | null = null;
+    try {
+      clip = await finishRecording(active);
+    } catch {
+      clip = null;
+    } finally {
+      voiceStarting.current = false;
+    }
+    if (epoch !== voiceEpoch.current || currentAccount.current !== accountId || !screenActive.current) {
+      void deleteRecordingFile(clip?.uri);
+      return;
+    }
+    if (!clip) {
+      setErrorCode(null);
+      setError("We couldn't hear a question. Try again, or type it.");
+      return;
+    }
+    await sendVoiceClip(clip);
+  };
+
+  submitRecordingRef.current = submitRecording;
+
+  const onMic = async () => {
+    if (loading || !transcriptLoaded || voiceStarting.current || eraseState === "working") return;
+    if (recordingRef.current) {
+      await submitRecording();
+      return;
+    }
+    const epoch = voiceEpoch.current;
+    const stillHere = () => epoch === voiceEpoch.current && screenActive.current && currentAccount.current === accountId;
+    if (!stillHere() || sendLock.current) return;
+    voiceStarting.current = true;
+    try {
+      if (await blockLiveTutoring() || !stillHere()) return;
+      if (aiLimitReached) {
+        setError("You've reached the Nova AI question limit for this period.");
+        setErrorCode("AI_MONTHLY_LIMIT_REACHED");
+        return;
+      }
+      if (!isOnline()) {
+        setError("You're offline. Voice questions are not sent until Nova reconnects.");
+        return;
+      }
+      const access = await requestMicrophoneAccess();
+      if (!stillHere()) return;
+      if (access !== "granted") {
+        setErrorCode("MIC_DENIED");
+        setError(access === "denied"
+          ? "Microphone access is off. You can still type your question."
+          : "Voice recording isn't available here. You can still type your question.");
+        return;
+      }
+      stopSpeaking();
+      setSpeaking(false);
+      const next = await beginRecording();
+      if (!stillHere()) {
+        await discardRecording(next);
+        return;
+      }
+      recordingRef.current = next;
+      clearHeldVoice();
+      setRecording(true);
+      setError(null);
+      setErrorCode(null);
+      recordTimer.current = setTimeout(() => {
+        void submitRecordingRef.current();
+      }, MAX_VOICE_MS);
+    } catch {
+      if (!stillHere()) return;
+      recordingRef.current = null;
+      setRecording(false);
+      setErrorCode("MIC_DENIED");
+      setError("Voice recording isn't available here. You can still type your question.");
+    } finally {
+      voiceStarting.current = false;
+    }
+  };
 
   const renderItem = ({ item }: { item: Msg }) => {
     const isUser = item.role === "user";
 
     if (item.role === "system") {
       const systemExperience = getPersonalityOption(
-        item.personality ?? activePersonality
+        bubblePersonality(item.personality)
       );
 
       return (
@@ -2141,7 +2053,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     }
 
     const bubbleExperience = getPersonalityOption(
-      item.personality ?? activePersonality
+      bubblePersonality(item.personality)
     );
     const align = isUser ? "flex-end" : "flex-start";
 
@@ -2307,118 +2219,115 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
 
   const aiUsageWidth = `${aiUsedPercent}%` as `${number}%`;
   const aiResetLabel = prettyPeriodEnd(aiPeriodEnd);
+  const consentCard = askConsentCard({
+    granted: !!privacy.granted,
+    eligible: !!privacy.eligible,
+    checked: privacy.checked !== false,
+    failure: privacy.failure || "",
+    hasAccount: !!accountToken,
+  });
+  const closePrivacySheet = () => {
+    setPrivacySheet(null);
+    setEraseState("idle");
+  };
 
   return (
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={115}
+        keyboardVerticalOffset={Platform.OS === "ios" ? insets.top + 56 : 0}
       >
         <View style={{ flex: 1, minHeight: 0 }}>
-          <View style={{ flex: 1, minHeight: 0 }}>
-            <View
-              style={{
-                padding: 12,
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "flex-end",
-              }}
-            >
-              <View style={{ flex: 1, paddingRight: 12 }}>
-                <Text
-                  style={{
-                    color: tokens.text,
-                    fontWeight: "800",
-                    fontSize: 20,
-                  }}
-                >
-                  Ask Nova
-                </Text>
-
-                <View style={S.headerExperienceRow}>
-                  <View
-                    style={[
-                      S.headerExperienceBadge,
-                      {
-                        borderColor: activeExperience.accent,
-                        backgroundColor: tokens.isDark
-                          ? activeExperience.tintDark
-                          : activeExperience.tintLight,
-                      },
-                    ]}
+            {!keyboardOpen && (
+              <View style={{ paddingHorizontal: 12, paddingTop: 6 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={chromeOpen ? "Hide Ask details" : "Show Ask details"}
+                    onPress={() => setChromeOpen((open) => !open)}
+                    style={{
+                      flex: 1,
+                      minHeight: 44,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      borderWidth: 1,
+                      borderColor: activeExperience.accent,
+                      borderRadius: 999,
+                      paddingHorizontal: 12,
+                      backgroundColor: tokens.isDark ? activeExperience.tintDark : activeExperience.tintLight,
+                    }}
                   >
-                    <Ionicons
-                      name={activeExperience.icon as any}
-                      size={13}
-                      color={activeExperience.accent}
-                    />
-                    <Text
-                      style={[
-                        S.headerExperienceText,
-                        { color: activeExperience.accent },
-                      ]}
-                    >
+                    <Ionicons name={activeExperience.icon as any} size={16} color={activeExperience.accent} />
+                    <Text numberOfLines={1} style={{ flex: 1, color: tokens.text, fontWeight: "800" }}>
                       {activeExperience.label} Nova
+                      {privacy.granted
+                        ? ` · ${aiPlanLoading ? "Updating…" : `${questionsRemaining} of ${monthlyQuestionLimit} left`}`
+                        : ""}
                     </Text>
-                  </View>
-                </View>
-
-                <Text
-                  style={{
-                    color: tokens.cardText,
-                    fontWeight: "600",
-                    fontSize: 11,
-                    marginTop: 4,
-                  }}
-                >
-                  {memoryText}
-                </Text>
-              </View>
-            </View>
-
-            <View style={{ paddingHorizontal: 12, paddingVertical: 6, gap: 6 }}>
-              <Text style={{ color: tokens.text }}>
-                {privacy.granted ? "Online tutoring is on." : "Study locally with Discover, practice tools and story clues."}
-              </Text>
-              <Pressable accessibilityRole="button" onPress={() => setShowPrivacy(open => !open)}>
-                <Text style={{ color: tokens.accent }}>AI privacy</Text>
-              </Pressable>
-              {showPrivacy && <View style={{ gap: 6 }}>
-                <Text style={{ color: tokens.text }}>
-                  Optional online tutoring sends your question, relevant chat history, tutoring instructions and available memory to OpenAI through Nova’s server. When memory is available, Nova keeps tutoring messages in your account. Older messages may also be sent to OpenAI to summarize memory. Your personal Journal is separate. You can withdraw permission for future requests here.
-                </Text>
-                {privacy.eligible && !privacy.granted && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("PUT")}>
-                  <Text style={{ color: tokens.accent }}>Allow sharing with OpenAI</Text>
-                </Pressable>}
-                {accountToken && <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")}>
-                  <Text style={{ color: tokens.accent }}>Withdraw AI permission</Text>
-                </Pressable>}
-                {accountToken && <View style={{ gap: 6 }}>
-                  <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
-                    if (!accountId) return;
-                    if (eraseState !== "confirm") { setEraseState("confirm"); return; }
-                    setEraseState("working");
-                    try {
-                      await clearAskMemory(accountToken, accountId);
-                      if (currentAccount.current !== accountId) return;
-                      setMessages([]); setEraseState("done");
-                    } catch { setEraseState("failed"); }
-                  }}>
-                    <Text style={{ color: tokens.accent }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
+                    <Ionicons name={chromeOpen ? "chevron-up" : "chevron-down"} size={18} color={activeExperience.accent} />
                   </Pressable>
-                  {eraseState === "confirm" && <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
-                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
-                  </Pressable>}
-                  {eraseState === "done" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text>}
-                  {eraseState === "failed" && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text>}
-                </View>}
-                <Pressable accessibilityRole="button" onPress={() => { setShowPrivacy(false); setEraseState("idle"); }}>
-                  <Text style={{ color: tokens.accent }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
-                </Pressable>
-                {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
-              </View>}
-            </View>
+                  {privacy.granted ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="AI privacy"
+                      onPress={() => setPrivacySheet("manage")}
+                      style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+                    >
+                      <Ionicons name="shield-checkmark-outline" size={22} color={tokens.accent} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            )}
+            {consentCard.kind !== "hidden" ? (
+              <View
+                style={{
+                  marginHorizontal: 12,
+                  marginTop: 8,
+                  borderWidth: 1,
+                  borderColor: tokens.border,
+                  borderRadius: 16,
+                  padding: 14,
+                  gap: 10,
+                  backgroundColor: tokens.isDark ? "rgba(2,6,23,0.55)" : "rgba(255,255,255,0.72)",
+                }}
+              >
+                <Text style={{ color: tokens.text, fontSize: 15, lineHeight: 21 }}>{consentCard.line}</Text>
+                {consentCard.kind === "offer" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Turn on online tutoring"
+                    disabled={privacy.busy}
+                    onPress={() => setPrivacySheet("consent")}
+                    style={{
+                      minHeight: 48,
+                      borderRadius: 12,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: tokens.accent,
+                      opacity: privacy.busy ? 0.6 : 1,
+                    }}
+                  >
+                    <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Turn on online tutoring</Text>
+                  </Pressable>
+                ) : null}
+                {privacy.failure === "unavailable" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Try AI privacy again"
+                    disabled={privacy.busy}
+                    onPress={() => void privacy.change("GET")}
+                    style={{ minHeight: 44, justifyContent: "center" }}
+                  >
+                    <Text style={{ color: tokens.accent, fontWeight: "800" }}>Try AI privacy again</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+            {!keyboardOpen && chromeOpen ? (
+            <ScrollView style={{ maxHeight: 240 }} keyboardShouldPersistTaps="handled">
             {privacy.granted && (
               <Pressable
                 onPress={() => setUsageExpanded((current) => !current)}
@@ -2589,6 +2498,46 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 }
               }}
             />
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: spokenReplies }}
+              accessibilityLabel={spokenReplies ? "Read answers aloud, on" : "Read answers aloud, off"}
+              onPress={() => {
+                const next = !spokenRepliesRef.current;
+                spokenRepliesRef.current = next;
+                setSpokenReplies(next);
+                void saveSpokenReplies(next);
+                if (!next) {
+                  stopSpeaking();
+                  setSpeaking(false);
+                  return;
+                }
+                const latest = [...visibleMessages].reverse().find(
+                  (message) => message.role === "assistant" && message.text.trim()
+                );
+                if (latest) {
+                  setSpeaking(true);
+                  void speakAnswer(latest.text, () => setSpeaking(false));
+                }
+              }}
+              style={{
+                minHeight: 44,
+                marginHorizontal: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <Text style={{ color: tokens.text, fontWeight: "700" }}>Read answers aloud</Text>
+              <Text style={{ color: spokenReplies ? tokens.accent : tokens.cardText, fontWeight: "800" }}>
+                {spokenReplies ? "On" : "Off"}
+              </Text>
+            </Pressable>
+            <Text style={{ color: tokens.cardText, fontSize: 12, marginHorizontal: 12, marginBottom: 8 }}>
+              {memoryText}
+            </Text>
+            </ScrollView>
+            ) : null}
 
             <FlatList
               ref={listRef}
@@ -2596,7 +2545,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 flex: 1,
                 minHeight: 0,
               }}
-              data={messages}
+              data={visibleMessages}
               keyExtractor={(m) => m.id}
               renderItem={renderItem}
               contentContainerStyle={{
@@ -2611,9 +2560,33 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   ? "interactive"
                   : "on-drag"
               }
-              onScrollBeginDrag={Keyboard.dismiss}
+              onScrollBeginDrag={() => { followVoice.current = false; Keyboard.dismiss(); }}
+              onContentSizeChange={() => {
+                if (!followVoice.current) return;
+                listRef.current?.scrollToEnd({ animated: true });
+                if (lastMessage?.role === "assistant") followVoice.current = false;
+              }}
               ListFooterComponent={
-                loading ? (
+                recording || transcribing ? (
+                  <View style={{ alignItems: "flex-end", paddingHorizontal: 12, marginVertical: 6 }}>
+                    <View
+                      accessibilityLiveRegion="polite"
+                      style={{
+                        maxWidth: "88%",
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        borderColor: tokens.border,
+                        paddingHorizontal: 12,
+                        paddingVertical: 11,
+                        backgroundColor: tokens.isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.06)",
+                      }}
+                    >
+                      <Text style={{ color: tokens.text, fontWeight: "700" }}>
+                        {recording ? VOICE_RECORDING_STATUS : VOICE_TRANSCRIBING_STATUS}
+                      </Text>
+                    </View>
+                  </View>
+                ) : loading ? (
                   <NovaThinking
                     key={activeExperience.key}
                     experience={activeExperience}
@@ -2623,7 +2596,30 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               keyboardShouldPersistTaps="handled"
             />
 
-            <View style={{ padding: 10 }}>
+            <View style={{ paddingHorizontal: 10, paddingTop: 4, paddingBottom: Math.max(8, insets.bottom) }}>
+              {speaking ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Stop reading"
+                  onPress={() => {
+                    stopSpeaking();
+                    setSpeaking(false);
+                  }}
+                  style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-end", marginBottom: 8 }}
+                >
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>Stop</Text>
+                </Pressable>
+              ) : null}
+              {!online ? (
+                <Text accessibilityLiveRegion="polite" style={{ color: tokens.text, marginBottom: 8 }}>
+                  You're offline. Saved answers stay on this screen. New questions, including voice, wait until Nova reconnects.
+                </Text>
+              ) : null}
+              {recording ? (
+                <Text style={{ color: tokens.text, marginBottom: 8 }}>
+                  {VOICE_RECORDING_STATUS} Recording stops after one minute.
+                </Text>
+              ) : null}
               {discoveryPrompt && (
                 <View style={{ borderWidth: 1, borderColor: tokens.border, borderRadius: 12, padding: 10, marginBottom: 8, gap: 6 }}>
                   <Text style={{ color: tokens.text, fontWeight: "700" }}>Continue discovering: {discoveryPrompt.title}</Text>
@@ -2648,6 +2644,19 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   paddingHorizontal: 8,
                 }}
               >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={recording ? "Stop and send voice question" : "Ask by voice"}
+                  onPress={() => { void onMic(); }}
+                  disabled={loading || !transcriptLoaded || eraseState === "working"}
+                  style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+                >
+                  <Ionicons
+                    name={recording ? "stop" : "mic"}
+                    size={24}
+                    color={recording ? "#FB7185" : activeExperience.accent}
+                  />
+                </Pressable>
                 <TextInput
                   placeholder={
                     !privacy.granted ? "Explore a local clue" : aiLimitReached
@@ -2666,7 +2675,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   accessibilityRole="button"
                   accessibilityLabel="Send message"
                   onPress={send}
-                  disabled={loading || !input.trim()}
+                  disabled={loading || !transcriptLoaded || !input.trim()}
                 >
                   <Ionicons
                     name="arrow-up-circle"
@@ -2691,7 +2700,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                     borderColor:
                       "rgba(248,113,113,0.58)",
                     backgroundColor:
-                      "rgba(127,29,29,0.18)",
+                      "#451D27",
                     paddingHorizontal: 11,
                     paddingVertical: 10,
                     flexDirection: "row",
@@ -2723,6 +2732,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                         ? "Your guest Nova AI trial is complete."
                         : errorCode === "AI_MONTHLY_LIMIT_REACHED"
                         ? "You've reached this period's Nova AI limit."
+                        : errorCode === "VOICE_TRANSCRIPT_FAILED"
+                        ? "We couldn't transcribe that recording."
+                        : errorCode === "MIC_DENIED"
+                        ? "Voice input is unavailable."
                         : "Nova could not answer that just now."}
                     </Text>
 
@@ -2735,12 +2748,48 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                     >
                       {visibleError}
                     </Text>
+                    {errorCode === "AI_MONTHLY_LIMIT_REACHED" ? (
+                      <Pressable
+                        accessibilityRole="link"
+                        onPress={() => router.push("/(tabs)/shop")}
+                        style={{ marginTop: 8, minHeight: 44, justifyContent: "center" }}
+                      >
+                        <Text style={{ color: "#FDE68A", fontWeight: "800", textDecorationLine: "underline" }}>
+                          See Nova AI plans in the Shop
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {unansweredVoice && !input.trim() ? (
+                      <Pressable accessibilityRole="button" disabled={loading}
+                        onPress={() => {
+                          setInput(unansweredVoice.text);
+                          setMessages(current => current.filter(m => m.id !== unansweredVoice.id));
+                          setUnansweredVoice(null); setError(null); setErrorCode(null);
+                        }}
+                        style={{ minHeight: 44, justifyContent: "center" }}>
+                        <Text style={{ color: "#FDE68A", fontWeight: "800" }}>Edit transcribed question</Text>
+                      </Pressable>
+                    ) : null}
+                    {voiceRetryReady ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry recording"
+                        onPress={() => {
+                          const clip = heldVoiceRef.current;
+                          if (clip) void sendVoiceClip(clip);
+                        }}
+                        style={{ marginTop: 8, minHeight: 44, justifyContent: "center" }}
+                      >
+                        <Text style={{ color: "#FDE68A", fontWeight: "800" }}>Retry</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
 
                   <Pressable
                     onPress={() => {
                       setError(null);
                       setErrorCode(null);
+                      clearHeldVoice();
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Dismiss error"
@@ -2755,9 +2804,87 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                 </View>
               ) : null}
             </View>
-          </View>
         </View>
       </KeyboardAvoidingView>
+      <Modal
+        visible={privacySheet != null}
+        transparent
+        animationType="slide"
+        onRequestClose={closePrivacySheet}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close AI privacy"
+          onPress={closePrivacySheet}
+          style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.55)" }}
+        >
+          <Pressable
+            onPress={(event) => event.stopPropagation()}
+            style={{
+              borderTopLeftRadius: 20,
+              borderTopRightRadius: 20,
+              paddingHorizontal: 18,
+              paddingTop: 16,
+              paddingBottom: Math.max(24, insets.bottom + 16),
+              gap: 12,
+              backgroundColor: tokens.isDark ? "#071018" : "#f8fafc",
+            }}
+          >
+            <Text style={{ color: tokens.text, fontWeight: "900", fontSize: 18 }}>AI privacy</Text>
+            <Text style={{ color: tokens.text, fontSize: 15, lineHeight: 22 }}>{ASK_PRIVACY_NOTICE}</Text>
+            {privacySheet === "consent" && privacy.eligible && !privacy.granted ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={privacy.busy}
+                onPress={() => void privacy.change("PUT")}
+                style={{
+                  minHeight: 48,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: tokens.accent,
+                  opacity: privacy.busy ? 0.6 : 1,
+                }}
+              >
+                <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Allow sharing with OpenAI</Text>
+              </Pressable>
+            ) : null}
+            {privacySheet === "manage" && accountToken ? (
+              <Pressable accessibilityRole="button" disabled={privacy.busy} onPress={() => void privacy.change("DELETE")} style={{ minHeight: 44, justifyContent: "center" }}>
+                <Text style={{ color: tokens.accent, fontWeight: "800" }}>Withdraw AI permission</Text>
+              </Pressable>
+            ) : null}
+            {privacySheet === "manage" && accountToken ? (
+              <View style={{ gap: 6 }}>
+                <Pressable accessibilityRole="button" disabled={loading || eraseState === "working"} onPress={async () => {
+                  if (!accountId) return;
+                  if (eraseState !== "confirm") { setEraseState("confirm"); return; }
+                  setEraseState("working");
+                  try {
+                    await clearAskMemory(accountToken, accountId);
+                    await clearAskTranscript(accountId);
+                    if (currentAccount.current !== accountId) return;
+                    clearHeldVoice(); setUnansweredVoice(null); setMessages([]); setEraseState("done");
+                  } catch { setEraseState("failed"); }
+                }}>
+                  <Text style={{ color: tokens.accent, fontWeight: "800" }}>{eraseState === "confirm" ? "Confirm deletion of tutoring history and memory" : "Clear tutoring history and memory"}</Text>
+                </Pressable>
+                {eraseState === "confirm" ? (
+                  <Pressable accessibilityRole="button" onPress={() => setEraseState("idle")}>
+                    <Text style={{ color: tokens.accent }}>Cancel deletion</Text>
+                  </Pressable>
+                ) : null}
+                {eraseState === "done" ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Tutoring history and saved memory cleared.</Text> : null}
+                {eraseState === "failed" ? <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>Deletion could not be confirmed. Reconnect and try again.</Text> : null}
+              </View>
+            ) : null}
+            <Pressable accessibilityRole="button" onPress={closePrivacySheet} style={{ minHeight: 44, justifyContent: "center" }}>
+              <Text style={{ color: tokens.accent, fontWeight: "800" }}>{privacy.granted ? "Close AI privacy" : "Keep learning locally"}</Text>
+            </Pressable>
+            {!!privacy.message && <Text accessibilityLiveRegion="polite" style={{ color: tokens.text }}>{privacy.message}</Text>}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </LinearGradient>
   );
 }

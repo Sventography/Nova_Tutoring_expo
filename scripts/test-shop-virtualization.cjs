@@ -1,0 +1,26 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const shop = fs.readFileSync(path.join(__dirname, "..", "app/(tabs)/shop.tsx"), "utf8");
+assert.match(shop, /<SectionList/);
+assert.match(shop, /initialNumToRender=\{6\}/);
+assert.match(shop, /maxToRenderPerBatch=\{4\}/);
+assert.match(shop, /windowSize=\{5\}/);
+assert.match(shop, /removeClippedSubviews=\{Platform\.OS !== "web"\}/);
+assert.match(shop, /keyExtractor=\{\(item\) => item\.key\}/);
+assert.match(shop, /React\.memo\(function ShopCatalogRow/);
+assert.match(shop, /title: "Clothing"/);
+assert.match(shop, /title: "Plushies"/);
+assert.ok(shop.indexOf('title: "Clothing"') < shop.indexOf('title: "Coin Packs"'));
+assert.ok(shop.indexOf('title: "Coin Packs"') < shop.indexOf('title: "Plushies"'));
+assert.equal(shop.includes("<ScrollView\n        ref={scrollRef}"), false, "catalog must not mount every card in one ScrollView");
+assert.match(shop, /onStartShouldSetPanResponder: \(\) => false/);
+assert.doesNotMatch(shop, /onStartShouldSetPanResponder: \(\) => true/);
+assert.doesNotMatch(shop, /onMoveShouldSetPanResponder: \(\) => true/);
+assert.match(shop, /COMING_SOON_PLUSHIE_LABEL/);
+assert.match(shop, /pillowSize/);
+assert.match(shop, /sizesForShopItem/);
+assert.match(shop, /MerchSpin/);
+console.log("PASS shop catalog uses a windowed SectionList and yields vertical scroll gestures.");

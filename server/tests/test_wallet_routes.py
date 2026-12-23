@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 import requests
 from flask import Flask
-from wallet_routes import STAGING_URL, register_wallet_routes, quiz_public, buy_public, NIGHT_RECALL
+from wallet_routes import STAGING_URL, register_wallet_routes, quiz_public, buy_public, night_public, NIGHT_RECALL
 
 A = "00000000-0000-4000-8000-000000000001"
 B = "00000000-0000-4000-8000-000000000002"
@@ -34,6 +34,53 @@ class WalletRoutesTests(unittest.TestCase):
             headers_for_service=lambda extra:extra if headers else None)
         return app.test_client()
 
+    def test_lesson_receipt_and_identity(self):
+        path = "/api/wallet/lesson"
+        body = {"lesson_id": "science-shadow"}
+        with patch.dict(os.environ, {"NOVA_LESSON_REWARDS_ENABLED": ""}):
+            self.assertEqual(self.client().post(path, json=body).status_code, 503)
+        with patch.dict(os.environ, {"NOVA_LESSON_REWARDS_ENABLED": "true"}):
+            c = self.client()
+            self.assertEqual(self.client(token=None).post(path, json=body).status_code, 401)
+            for bad in ({**body, "amount": 5}, {**body, "user_id": B}, {"lesson_id": "  "}):
+                self.assertEqual(c.post(path, json=bad).status_code, 400)
+            self.rpc.assert_not_called()
+            for kind, amount in (("applied", 5), ("applied", 2), ("duplicate", 0)):
+                reply = {**body, "status": kind, "coins_awarded": amount, "balance": 15}
+                self.rpc.return_value.json.return_value = {**reply, "private": 1}
+                self.assertEqual(c.post(path, json=body).json, reply)
+                self.assertEqual(self.rpc.call_args.kwargs["json"], {"p_user_id": A, "p_lesson_id": "science-shadow"})
+            for kind, amount in (("applied", 6), ("applied", True), ("duplicate", 5)):
+                self.rpc.return_value.json.return_value = {**body, "status": kind, "coins_awarded": amount, "balance": 90}
+                self.assertEqual(c.post(path, json=body).status_code, 503)
+
+    def test_preparsed_json_request_and_body_limit(self):
+        client = self.client()
+        @client.application.before_request
+        def read_json_first():
+            from flask import request
+            request.get_json(silent=True)
+        path = "/api/wallet/quiz/start"
+        self.assertEqual(client.post(path, json=START).status_code, 200)
+        self.assertEqual(client.post(path, json={**START, "request_id": "bad"}).status_code, 400)
+        self.assertEqual(client.post(path, json={**START, "topic_id": "a" * 3000}).status_code, 413)
+        self.assertEqual(self.rpc.call_count, 1)
+
+    def test_mismatched_lesson_receipt_is_rejected(self):
+        with patch.dict(os.environ, {"NOVA_LESSON_REWARDS_ENABLED": "true"}):
+            self.rpc.return_value.json.return_value = {"lesson_id":"science-ice", "status":"applied", "balance":8, "coins_awarded":5}
+            self.assertEqual(self.client().post("/api/wallet/lesson", json={"lesson_id":"science-shadow"}).status_code, 503)
+
+    def test_quiz_debt_and_reward_consistency(self):
+        partial = {"status":"answered","correct":True,"coins_awarded":2,"debt_paid":3,
+                   "perfect_bonus":0,"balance":12,"next":{**QUESTION,"step":2,"correct_count":1}}
+        self.assertEqual(quiz_public(partial), partial)
+        for patch_data in ({"debt_paid":4},{"balance":1},{"perfect_bonus":1},
+                           {"status":"duplicate","coins_awarded":0},{"coins_awarded":6,"debt_paid":0},
+                           {"perfect_bonus":49,"perfect_debt_paid":2,"next":COMPLETE,"balance":99}):
+            with self.assertRaises(ValueError):
+                quiz_public({**partial, **patch_data})
+
     def test_disabled_by_default(self):
         with patch.dict(os.environ, {"NOVA_VERIFIED_QUIZ_ENABLED":"","NOVA_VERIFIED_COIN_SHOP_ENABLED":""}):
             c=self.client()
@@ -55,6 +102,15 @@ class WalletRoutesTests(unittest.TestCase):
             self.rpc.return_value.json.return_value = {"status": status, "lesson_id": lesson, "balance": 45}
             self.assertEqual(c.post(path, json={"lesson_id": lesson, "choice": answer}).json["status"], status)
             self.assertEqual(self.rpc.call_args.kwargs["json"], {"p_user_id": A, "p_lesson_id": lesson})
+
+    def test_night_studio_net_credit(self):
+        receipt = {"lesson_id": "photo-1", "status": "applied", "balance": 12}
+        self.assertEqual(night_public(receipt), receipt)
+        self.assertEqual(night_public(dict(receipt, net_coins=3, private_field=7)), dict(receipt, net_coins=3))
+        for case in ({"net_coins": -1}, {"net_coins": 9}, {"net_coins": True},
+                     {"net_coins": 3, "balance": 2}, {"net_coins": 1, "status": "duplicate"}):
+            with self.assertRaises(ValueError):
+                night_public({**receipt, **case})
 
     def test_nonstaging_blocked_even_if_enabled(self):
         self.assertEqual(self.client("https://production.example.invalid").post("/api/wallet/quiz/start",json=START).json["status"],"closed")

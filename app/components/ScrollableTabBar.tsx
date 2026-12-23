@@ -8,6 +8,13 @@ import {
   StyleSheet,
 } from "react-native";
 import * as Haptics from "expo-haptics";
+import { useTheme } from "../context/ThemeContext";
+import {
+  NIGHT_STUDIO_ROUTE,
+  nightStudioTabPalette,
+  standardTabColors,
+  tabBarBackground,
+} from "../_lib/nightStudioTab";
 
 type Props = {
   state: any;
@@ -17,6 +24,7 @@ type Props = {
 
 const ALLOWED = new Set([
   "discover",
+  "night-studio",
   "ask",
   "flashcards",
   "journal",
@@ -38,6 +46,10 @@ export default function ScrollableTabBar({
   descriptors,
   navigation,
 }: Props) {
+  const { tokens } = useTheme();
+  const bar = tabBarBackground(tokens.isDark, tokens.card);
+  const standard = standardTabColors(tokens.isDark, tokens.titleText, tokens.text);
+  const gold = nightStudioTabPalette(tokens.isDark, tokens.card);
   const items = state.routes.filter(
     (route: any) =>
       ALLOWED.has(route.name) &&
@@ -45,7 +57,7 @@ export default function ScrollableTabBar({
   );
 
   return (
-    <View style={S.wrap}>
+    <View style={[S.wrap, { backgroundColor: bar }]}>
       <ScrollView
         horizontal
         bounces
@@ -71,9 +83,9 @@ export default function ScrollableTabBar({
               ? rawLabel.toUpperCase()
               : String(rawLabel);
 
-          const activeColor = "#00e5ff";
-          const inactiveColor =
-            "rgba(0,229,255,0.7)";
+          const isNightStudio = route.name === NIGHT_STUDIO_ROUTE;
+          const activeColor = isNightStudio ? gold.active : standard.active;
+          const inactiveColor = isNightStudio ? gold.inactive : standard.inactive;
 
           const color = isFocused
             ? activeColor
@@ -114,7 +126,17 @@ export default function ScrollableTabBar({
               onPress={onPress}
               style={[
                 S.item,
-                isFocused && S.itemActive,
+                isNightStudio && S.nightStudioItem,
+                isFocused && (isNightStudio
+                  ? [
+                      S.itemActive,
+                      {
+                        shadowColor: gold.glow,
+                        borderColor: gold.border,
+                        backgroundColor: gold.highlight,
+                      },
+                    ]
+                  : S.itemActive),
               ]}
               hitSlop={10}
               accessibilityRole="button"
@@ -138,7 +160,12 @@ export default function ScrollableTabBar({
               </Text>
 
               {isFocused ? (
-                <View style={S.underline} />
+                <View
+                  style={[
+                    S.underline,
+                    isNightStudio && { backgroundColor: gold.underline },
+                  ]}
+                />
               ) : null}
             </Pressable>
           );
@@ -165,6 +192,10 @@ export const S = StyleSheet.create({
     paddingVertical: 6,
     marginHorizontal: 2,
     borderRadius: 10,
+  },
+  nightStudioItem: {
+    minWidth: 112,
+    paddingHorizontal: 12,
   },
   itemActive: {
     shadowColor: "#00e5ff",

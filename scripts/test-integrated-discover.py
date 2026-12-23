@@ -48,15 +48,28 @@ def adventure_paths():
 
 def check(page):
     page.get_by_text("100 discoveries found", exact=True).wait_for()
+    search = page.get_by_role("textbox", name="Search discovery topics")
     cards = page.get_by_role("button").filter(has_text=re.compile("Open discovery|Currently exploring above"))
     titles = cards.evaluate_all('elements => elements.map(e => e.innerText.split("\\n").filter(Boolean)[1])')
     assert len(titles) == len(set(titles)) == 100
+    for label, marker in [("Scale a square", "4 times"), ("Play a chord", "Play chord"), ("Light a portrait", "Rembrandt preset")]:
+        page.get_by_role("button", name=label, exact=True).click()
+        expect(page.get_by_role("button", name=marker, exact=True).first).to_be_visible()
+        page.get_by_role("button", name="Close lesson and return to Discover", exact=True).click()
     workshops = set()
     for index, title in enumerate(titles):
         card = cards.nth(index)
         card.press("Enter")
-        expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
-        expect(card).to_contain_text("Currently exploring above")
+        close = page.get_by_role("button", name="Close lesson and return to Discover", exact=True)
+        expect(close).to_be_visible()
+        expect(search).to_be_hidden()
+        if title == "What happens when you double each side?":
+            page.get_by_role("button", name="4 times", exact=True).click()
+            expect(page.get_by_role("button", name="4 by 4, 16 square units.", exact=False)).to_be_visible()
+            page.get_by_role("button", name="Next", exact=True).click()
+            expect(page.get_by_role("heading", name="Why does twice as big mean four times the area?", exact=True)).to_be_visible()
+        else:
+            expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
         if page.get_by_role("heading", name="Build an orbit", exact=True).count():
             for label in ["0.5 AU", "Less time", "Advance one month"]:
                 page.get_by_role("button", name=label, exact=True).press("Enter")
@@ -64,6 +77,15 @@ def check(page):
             workshops.add("orbit")
         if page.get_by_text("Circuit Commons robot workshop", exact=True).count():
             workshops.add("robot")
+        if index == 0:
+            page.keyboard.press("Escape")
+        else:
+            close.press("Enter")
+        # The carousel is hidden from the accessibility tree while in a lesson.
+        # Wait for Discover to return before resolving a position in its list.
+        expect(search).to_be_visible(timeout=15000)
+        expect(card).to_contain_text("Currently exploring above")
+        expect(card.get_by_text(title, exact=True)).to_be_visible()
     assert workshops == {"orbit", "robot"}
     paths = adventure_paths()
     for adventure in paths:

@@ -1,4 +1,5 @@
 // app/(tabs)/_layout.tsx
+import { useIsImmersive } from "../../features/immersive/useImmersiveMode";
 import React, {
   useEffect,
   useMemo,
@@ -14,7 +15,6 @@ import {
   Image,
   Animated,
   Easing,
-  PanResponder,
   Modal,
   ScrollView,
   DeviceEventEmitter,
@@ -28,7 +28,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 
 import CursorOverlay from "../overlays/CursorOverlay";
-import TouchCursorOverlay from "../overlays/TouchCursorOverlay";
+import TouchCursorOverlay, { type TouchCursorHandle } from "../overlays/TouchCursorOverlay";
 import ScrollableTabBar from "../components/ScrollableTabBar";
 import HeaderBar from "../components/HeaderBar";
 import StarTrailOverlay from "../components/StarTrailOverlay";
@@ -38,8 +38,18 @@ import AchievementsAutoTracker from "../context/AchievementsAutoTracker";
 import AchievementsCoinsBridge from "../context/AchievementsCoinsBridge";
 import FxOverlay from "../components/FxOverlay";
 import GlobalTextDefaults from "../components/GlobalTextDefaults";
+import CompanionMoments from "../components/CompanionMoments";
+import CompanionPresence from "../components/CompanionPresence";
+import CompanionDock, { type DockControls, usePrefersReducedMotion } from "../components/CompanionDock";
+import {
+  presenceMotionFor,
+  stageFrameFor,
+} from "../components/companionStageArt";
 import { useUser } from "../context/UserContext";
 import { useCompanion } from "../context/CompanionContext";
+import { usePurchases } from "../context/PurchasesContext";
+import { useTheme } from "../context/ThemeContext";
+import { recordCompanionBond } from "../_lib/companionServer";
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { AchieveEmitter } from "../context/AchievementsContext"; // 🌟 listen for celebrate events
 import {
@@ -59,8 +69,6 @@ import type {
   CompanionInteractionResult,
 } from "../context/CompanionContext";
 
-
-type Pt = { x: number; y: number };
 
 // use a namespaced key so it doesn't collide with anything else
 const CURSOR_EQUIPPED_KEY = "@nova/cursor.equipped.v1";
@@ -1153,37 +1161,34 @@ function activityLabel(
     relax: "Relax",
     island_level_up: "Island level-up",
     daily_login: "Daily login",
+    daily_quest: "Daily Quest",
+    expedition: "Expedition",
+    adventure: "Adventure",
   };
 
   return labels[activity];
 }
 
-function CompanionIconBurst({
-  icons,
-  burstKey,
-  animation,
-}: {
+function CompanionIconBurst({ icons, burstKey, animation }: {
   icons: string[];
   burstKey: number;
   animation: CompanionAnimationKey;
 }) {
-  const anim = useRef(
-    new Animated.Value(0)
-  ).current;
-
+  const anim = useRef(new Animated.Value(0)).current;
+  const reduced = usePrefersReducedMotion();
   useEffect(() => {
+    if (reduced) return;
     anim.setValue(0);
-
-    Animated.timing(anim, {
+    const burst = Animated.timing(anim, {
       toValue: 1,
-      duration:
-        animation === "light_show"
-          ? 1650
-          : 1150,
+      duration: animation === "light_show" ? 1650 : 1150,
       easing: Easing.out(Easing.quad),
       useNativeDriver: false,
-    }).start();
-  }, [anim, animation, burstKey]);
+    });
+    burst.start();
+    return () => burst.stop();
+  }, [anim, animation, burstKey, reduced]);
+  if (reduced) return null;
 
   const visibleIcons =
     icons.length > 0
@@ -1310,7 +1315,14 @@ function CompanionIconBurst({
   );
 }
 
+type FriendshipCard = Pick<CommonCompanionFriendshipProfile,
+  "title" | "friendshipEmoji" | "accent" | "personality"> & {
+    levels?: FriendshipLevelReward[];
+    id: string;
+  };
+
 function FriendshipProgressModal({
+  controls,
   visible,
   onClose,
   profile,
@@ -1320,11 +1332,16 @@ function FriendshipProgressModal({
 }: {
   visible: boolean;
   onClose: () => void;
-  profile: CommonCompanionFriendshipProfile;
+  controls: DockControls;
+  profile: FriendshipCard;
   points: number;
   dailyStatus: CompanionDailyStatus;
   image: any;
 }) {
+  const [portraitFailed, setPortraitFailed] = useState(false);
+  useEffect(() => {
+    setPortraitFailed(false);
+  }, [image, profile.id]);
   const progress =
     getFriendshipProgress(points);
   const nextReward =
@@ -1366,11 +1383,21 @@ function FriendshipProgressModal({
                 },
               ]}
             >
-              <Image
-                source={image}
-                style={S.friendshipPortraitImage}
-                resizeMode="contain"
-              />
+              {image && !portraitFailed ? (
+                <Image
+                  source={image}
+                  style={S.friendshipPortraitImage}
+                  resizeMode="contain"
+                  onError={() => setPortraitFailed(true)}
+                />
+              ) : (
+                <Text
+                  accessibilityLabel={profile.title}
+                  style={S.friendshipPortraitFallback}
+                >
+                  {profile.friendshipEmoji || "★"}
+                </Text>
+              )}
             </View>
 
             <View style={{ flex: 1 }}>
@@ -1411,6 +1438,7 @@ function FriendshipProgressModal({
             </Pressable>
           </View>
 
+          <ScrollView showsVerticalScrollIndicator>
           <View style={S.friendshipProgressCard}>
             <View
               style={
@@ -1446,12 +1474,7 @@ function FriendshipProgressModal({
                 style={[
                   S.friendshipProgressFill,
                   {
-                    width: `${
-                      Math.max(
-                        0.025,
-                        progress.progress
-                      ) * 100
-                    }%`,
+                    width: `${progress.progress * 100}%`,
                     backgroundColor:
                       profile.accent,
                   },
@@ -1464,18 +1487,37 @@ function FriendshipProgressModal({
                 S.friendshipDailyText
               }
             >
-              Today: {dailyStatus.tapsRemaining}{" "}
-              tap XP,{" "}
-              {dailyStatus.petsRemaining} pets,
-              and{" "}
-              {
-                dailyStatus.activitiesRemaining
-              }{" "}
-              learning reactions remaining
+              {dailyStatus.friendshipPointsEarned} of {dailyStatus.friendshipPointCap} points today.
+              {" "}{dailyStatus.tapsRemaining} taps and {dailyStatus.petsRemaining} holds left for points.
             </Text>
+            <Text style={S.friendshipDailyText}>
+              Drag to move. Pinch to resize. Tap for +1 friendship. Hold for a bigger +3 boost until today’s 10-point max.
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+              {(["Smaller", "Larger", "Reset"] as const).map((label) => (
+                <Pressable key={label} accessibilityRole="button"
+                  accessibilityLabel={label === "Reset" ? "Reset companion size and position" : `Make companion ${label.toLowerCase()}`}
+                  style={{ minHeight: 44, flexGrow: 1, borderRadius: 12, paddingHorizontal: 10, backgroundColor: "#274461", alignItems: "center", justifyContent: "center" }}
+                  onPress={() => {
+                    if (label === "Reset") controls.reset();
+                    else controls.resize(label === "Larger" ? 0.2 : -0.2);
+                    onClose();
+                  }}>
+                  <Text style={{ color: "#fff", fontWeight: "700" }}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
 
-          {nextReward ? (
+          {!profile.levels ? (
+            <View style={S.friendshipNextCard}>
+              <Text style={S.friendshipNextTitle}>Island lights · {progress.level} of 6</Text>
+              <Text style={S.friendshipNextDescription}>
+                Every friendship level lights another star around this companion’s Island.
+                Friendship stays on this device and does not affect coin bonuses.
+              </Text>
+            </View>
+          ) : nextReward ? (
             <View
               style={[
                 S.friendshipNextCard,
@@ -1545,11 +1587,7 @@ function FriendshipProgressModal({
             </View>
           )}
 
-          <ScrollView
-            style={{ maxHeight: 330 }}
-            showsVerticalScrollIndicator={false}
-          >
-            {profile.levels.map((reward) => {
+          {profile.levels?.map((reward) => {
               const unlocked =
                 reward.level <=
                 progress.level;
@@ -1673,14 +1711,12 @@ function FriendshipProgressModal({
   );
 }
 
-/**
- * Live draggable companion.
- *
- * Friendship progression is enabled only when a profile exists in
- * commonCompanionFriendship.ts. Legendary companions therefore keep their
- * previous interaction cycle and are not included in this system.
- */
-function FloatingCompanionOverlay() {
+/** Regular companions have bond rewards. Legendary friendship is cosmetic. */
+function FloatingCompanionOverlay({
+  headerHeight,
+}: {
+  headerHeight: number;
+}) {
   const pathname = usePathname();
   const {
     activeCompanion,
@@ -1690,39 +1726,25 @@ function FloatingCompanionOverlay() {
     recordCompanionInteraction,
     recordCompanionActivity,
   } = useCompanion();
+  const { isOwned } = usePurchases();
+  const auroraBurst = isOwned("cosmetic:aurora-burst");
+  const { supabaseUserId } = useUser() as { supabaseUserId?: string | null };
+  const bondOwnerRef = useRef<string | null>(supabaseUserId ?? null);
+  // Persist only awarded interactions and serialize network calls. Repeated
+  // taps above a cap still animate without flooding the companion service.
+  const bondQueue = useRef(Promise.resolve());
+  const syncBond = (id: string, kind: "tap" | "pet" | "activity") => {
+    const userId = bondOwnerRef.current;
+    if (!userId) return;
+    bondQueue.current = bondQueue.current.then(async () => {
+      if (bondOwnerRef.current === userId) await recordCompanionBond(userId, id, kind);
+    }).catch(() => {});
+  };
 
-  const bob = useRef(
-    new Animated.Value(0)
-  ).current;
-  const pan = useRef(
-    new Animated.ValueXY({ x: 0, y: 0 })
-  ).current;
-  const scale = useRef(
-    new Animated.Value(1)
-  ).current;
-  const hop = useRef(
-    new Animated.Value(0)
-  ).current;
-  const shake = useRef(
-    new Animated.Value(0)
-  ).current;
-  const driftX = useRef(
-    new Animated.Value(0)
-  ).current;
-  const rotate = useRef(
-    new Animated.Value(0)
-  ).current;
-  const tilt = useRef(
-    new Animated.Value(0)
-  ).current;
   const legendaryEntrance = useRef(
     new Animated.Value(1)
   ).current;
 
-  const [legendEffect, setLegendEffect] =
-    useState<CompanionEffectType>("stars");
-  const [legendEffectKey, setLegendEffectKey] =
-    useState(0);
   const [burstIcons, setBurstIcons] =
     useState<string[]>([]);
   const [burstAnimation, setBurstAnimation] =
@@ -1731,6 +1753,12 @@ function FloatingCompanionOverlay() {
     );
   const [burstKey, setBurstKey] =
     useState(0);
+  const [presenceCue, setPresenceCue] =
+    useState<{
+      kind: ReturnType<typeof presenceMotionFor>;
+      token: number;
+    }>({ kind: "idle", token: 0 });
+  const presenceTokenRef = useRef(0);
   const [speech, setSpeech] =
     useState<string | null>(null);
   const [speechKind, setSpeechKind] =
@@ -1765,25 +1793,16 @@ function FloatingCompanionOverlay() {
   const isLegendary =
     !!legendaryPresentation &&
     !isCommon;
-  const points = isCommon
-    ? getFriendshipPoints(activeId)
-    : 0;
-  const friendshipProgress =
-    getFriendshipProgress(points);
-  const dailyStatus = isCommon
-    ? getFriendshipDailyStatus(activeId)
-    : {
-        date: "",
-        tapsUsed: 0,
-        petsUsed: 0,
-        activitiesUsed: 0,
-        tapsRemaining: 0,
-        petsRemaining: 0,
-        activitiesRemaining: 0,
-        friendshipPointsEarned: 0,
-        friendshipPointsRemaining: 0,
-        friendshipPointCap: 0,
-      };
+  const points = getFriendshipPoints(activeId);
+  const friendshipProgress = getFriendshipProgress(points);
+  const dailyStatus = getFriendshipDailyStatus(activeId);
+  const card: FriendshipCard | null = profile || (legendaryPresentation ? {
+    id: activeId,
+    title: legendaryPresentation.title,
+    accent: legendaryPresentation.accent,
+    personality: legendaryPresentation.abilityLabel,
+    friendshipEmoji: "✦",
+  } : null);
 
   const activeRef =
     useRef<any>(activeCompanion);
@@ -1797,14 +1816,6 @@ function FloatingCompanionOverlay() {
   const recordActivityRef =
     useRef(recordCompanionActivity);
   const speechVisibleRef = useRef(false);
-  const draggingRef = useRef(false);
-  const tapCandidateRef = useRef(false);
-  const longPressTriggeredRef =
-    useRef(false);
-  const offsetRef = useRef({
-    x: 0,
-    y: 0,
-  });
   const clickModeRef = useRef(0);
   const lastTapAtRef = useRef(0);
 
@@ -1812,19 +1823,12 @@ function FloatingCompanionOverlay() {
     useRef<ReturnType<typeof setTimeout> | null>(
       null
     );
-  const longPressTimerRef =
-    useRef<ReturnType<typeof setTimeout> | null>(
-      null
-    );
-  const singleTapTimerRef =
-    useRef<ReturnType<typeof setTimeout> | null>(
-      null
-    );
   const activityHandlerRef =
     useRef<
       (
         activity: CompanionActivityKey,
-        award: boolean
+        award: boolean,
+        summary?: string
       ) => void
     >(() => {});
   const legendaryPresentationRef =
@@ -1847,16 +1851,6 @@ function FloatingCompanionOverlay() {
     recordCompanionActivity;
   legendaryPresentationRef.current =
     legendaryPresentation;
-
-  const rotation = rotate.interpolate({
-    inputRange: [-1, 1],
-    outputRange: ["-360deg", "360deg"],
-  });
-
-  const tiltRotation = tilt.interpolate({
-    inputRange: [-1, 1],
-    outputRange: ["-16deg", "16deg"],
-  });
 
   const clearSpeechTimer = () => {
     if (speechTimerRef.current) {
@@ -1895,311 +1889,32 @@ function FloatingCompanionOverlay() {
     icons: string[],
     animation: CompanionAnimationKey
   ) => {
-    setBurstIcons(icons);
+    setBurstIcons(auroraBurst ? ["✦", "✧", "✶", "✦"] : icons);
     setBurstAnimation(animation);
     setBurstKey((key) => key + 1);
-  };
-
-  const resetTransforms = () => {
-    scale.stopAnimation();
-    hop.stopAnimation();
-    shake.stopAnimation();
-    driftX.stopAnimation();
-    rotate.stopAnimation();
-    tilt.stopAnimation();
-
-    scale.setValue(1);
-    hop.setValue(0);
-    shake.setValue(0);
-    driftX.setValue(0);
-    rotate.setValue(0);
-    tilt.setValue(0);
   };
 
   const performAnimation = (
     animation: CompanionAnimationKey
   ) => {
-    resetTransforms();
-
-    const timing = (
-      value: Animated.Value,
-      toValue: number,
-      duration: number
-    ) =>
-      Animated.timing(value, {
-        toValue,
-        duration,
-        easing: Easing.inOut(Easing.quad),
-        useNativeDriver: false,
-      });
-
-    const hopSequence = (
-      height: number,
-      repeats = 1
-    ) =>
-      Animated.sequence(
-        Array.from(
-          { length: repeats },
-          () => [
-            timing(hop, -height, 125),
-            Animated.spring(hop, {
-              toValue: 0,
-              friction: 4,
-              useNativeDriver: false,
-            }),
-          ]
-        ).flat()
-      );
-
-    const wiggle = (
-      amount = 7,
-      repeats = 2
-    ) =>
-      Animated.sequence(
-        Array.from(
-          { length: repeats },
-          () => [
-            timing(shake, amount, 70),
-            timing(shake, -amount, 70),
-          ]
-        )
-          .flat()
-          .concat([timing(shake, 0, 70)])
-      );
-
-    const pulse = (
-      low = 0.9,
-      high = 1.16
-    ) =>
-      Animated.sequence([
-        timing(scale, low, 110),
-        timing(scale, high, 150),
-        timing(scale, 1, 180),
-      ]);
-
-    const spin = (duration = 420) =>
-      Animated.sequence([
-        timing(rotate, 1, duration),
-        timing(rotate, 0, 0),
-      ]);
-
-    const tiltSequence = (
-      amount = 0.75
-    ) =>
-      Animated.sequence([
-        timing(tilt, amount, 150),
-        timing(tilt, -amount, 150),
-        timing(tilt, 0, 130),
-      ]);
-
-    switch (animation) {
-      case "gentle_bob":
-        pulse(0.97, 1.04).start();
-        break;
-      case "happy_bounce":
-        hopSequence(15).start();
-        break;
-      case "big_hop":
-        hopSequence(29).start();
-        break;
-      case "double_hop":
-        hopSequence(20, 2).start();
-        break;
-      case "ear_wiggle":
-      case "page_turn":
-        wiggle(5, 3).start();
-        break;
-      case "paw_wave":
-      case "book_nod":
-        tiltSequence(0.7).start();
-        break;
-      case "float_up":
-        Animated.sequence([
-          timing(hop, -34, 330),
-          timing(hop, 0, 430),
-        ]).start();
-        break;
-      case "balloon_sway":
-        Animated.parallel([
-          tiltSequence(0.85),
-          Animated.sequence([
-            timing(hop, -12, 280),
-            timing(hop, 0, 320),
-          ]),
-        ]).start();
-        break;
-      case "balloon_spin":
-      case "party_spin":
-      case "streamer_spin":
-      case "coin_flip":
-        spin(
-          animation === "coin_flip"
-            ? 320
-            : 460
-        ).start();
-        break;
-      case "heart_pulse":
-      case "star_breath":
-        pulse(0.9, 1.18).start();
-        break;
-      case "heart_twirl":
-        Animated.parallel([
-          pulse(0.92, 1.13),
-          spin(480),
-        ]).start();
-        break;
-      case "heart_trail":
-      case "star_gust":
-        Animated.parallel([
-          timing(driftX, -20, 360),
-          pulse(0.94, 1.1),
-        ]).start(() =>
-          driftX.setValue(0)
-        );
-        break;
-      case "sleepy_tilt":
-        Animated.sequence([
-          timing(tilt, 0.8, 260),
-          Animated.delay(220),
-          timing(tilt, 0, 260),
-        ]).start();
-        break;
-      case "yawn":
-        Animated.sequence([
-          timing(scale, 0.84, 240),
-          timing(scale, 1.12, 260),
-          timing(scale, 1, 220),
-        ]).start();
-        break;
-      case "curl_up":
-        Animated.parallel([
-          Animated.sequence([
-            timing(scale, 0.72, 260),
-            Animated.delay(330),
-            timing(scale, 1, 280),
-          ]),
-          Animated.sequence([
-            timing(tilt, 0.85, 260),
-            Animated.delay(330),
-            timing(tilt, 0, 280),
-          ]),
-        ]).start();
-        break;
-      case "star_puff":
-        pulse(0.78, 1.24).start();
-        break;
-      case "compress":
-        pulse(0.67, 1.2).start();
-        break;
-      case "shake":
-        wiggle(9, 4).start();
-        break;
-      case "star_burst":
-        Animated.parallel([
-          pulse(0.64, 1.28),
-          wiggle(8, 3),
-        ]).start();
-        break;
-      case "star_arc":
-        Animated.parallel([
-          timing(driftX, -25, 400),
-          hopSequence(14),
-        ]).start(() =>
-          driftX.setValue(0)
-        );
-        break;
-      case "star_toss":
-      case "target_toss":
-        Animated.parallel([
-          spin(350),
-          timing(
-            driftX,
-            animation === "target_toss"
-              ? -34
-              : -24,
-            360
-          ),
-          hopSequence(
-            animation === "target_toss"
-              ? 20
-              : 13
-          ),
-        ]).start(() =>
-          driftX.setValue(0)
-        );
-        break;
-      case "party_shimmy":
-        wiggle(10, 4).start();
-        break;
-      case "victory_dance":
-        Animated.parallel([
-          hopSequence(18, 2),
-          wiggle(7, 4),
-          pulse(0.92, 1.12),
-        ]).start();
-        break;
-      case "neon_dance":
-        Animated.parallel([
-          wiggle(8, 3),
-          pulse(0.88, 1.16),
-        ]).start();
-        break;
-      case "light_show":
-        Animated.parallel([
-          spin(700),
-          pulse(0.82, 1.24),
-          wiggle(5, 4),
-        ]).start();
-        break;
-      case "coin_toss":
-        hopSequence(23).start();
-        break;
-      case "coin_rain":
-        Animated.parallel([
-          hopSequence(18),
-          spin(420),
-        ]).start();
-        break;
-      case "reading_pose":
-        Animated.sequence([
-          timing(scale, 0.9, 220),
-          timing(tilt, 0.35, 180),
-          Animated.delay(420),
-          timing(tilt, 0, 180),
-          timing(scale, 1, 200),
-        ]).start();
-        break;
-      default:
-        pulse().start();
-        break;
-    }
+    presenceTokenRef.current += 1;
+    setPresenceCue({
+      kind: presenceMotionFor(animation),
+      token: presenceTokenRef.current,
+    });
   };
 
   const friendshipResultText = (
     result: CompanionInteractionResult
   ): string => {
-    if (result.maxed) {
-      return "Bonded friendship is already at maximum. 💜";
-    }
-
-    if (result.dailyCapReached) {
-      return "Friendship XP is full for today—our reactions still work, and we can earn more tomorrow.";
-    }
-
+    const gain = result.awardedPoints ? `Friendship +${result.awardedPoints}` : "";
     if (result.leveledUp) {
-      const reward =
-        profileRef.current?.levels[
-          result.level - 1
-        ];
-
-      return `Friendship Level ${result.level}: ${
-        reward?.title || "New reward"
-      } unlocked!`;
+      const title = profileRef.current?.levels[result.level - 1]?.title || "New Island light";
+      return `${gain} · Level ${result.level}\n${title} unlocked!`;
     }
-
-    return result.awardedPoints > 0
-      ? `Friendship +${result.awardedPoints}`
-      : "";
+    if (result.maxed) return "Bonded · Maximum friendship reached.";
+    if (result.dailyCapReached) return [gain, "All 10 friendship points earned today."].filter(Boolean).join("\n");
+    return gain || "Try a different interaction for more points today.";
   };
 
   const handleSingleTap = async () => {
@@ -2216,41 +1931,19 @@ function FloatingCompanionOverlay() {
 
       const mode = clickModeRef.current;
 
-      if (legendary) {
-        const legendaryAnimations:
-          CompanionAnimationKey[] = [
-            legendary.powerAnimation,
-            "big_hop",
-            "victory_dance",
-            "light_show",
-            "party_spin",
-          ];
-
-        performAnimation(
-          legendaryAnimations[
-            mode %
-              legendaryAnimations.length
-          ]
-        );
-
+      if (legendary && companion) {
+        const animations: CompanionAnimationKey[] = [
+          legendary.powerAnimation, "big_hop", "victory_dance", "light_show", "party_spin",
+        ];
+        const animation = animations[mode % animations.length];
+        performAnimation(animation);
+        triggerBurst(["✦", legendary.emblem, "✧", "✦"], animation);
+        const result = await recordInteractionRef.current(companion.id, "tap");
+        if (activeRef.current !== companion) return;
         showSpeech(
-          legendary.tapLines[
-            mode %
-              legendary.tapLines.length
-          ],
-          "tap",
-          2900
+          [legendary.tapLines[mode % legendary.tapLines.length], friendshipResultText(result)].join("\n"),
+          "tap", 3000
         );
-
-        try {
-          if (Platform.OS !== "web") {
-            void Haptics.impactAsync(
-              Haptics
-                .ImpactFeedbackStyle
-                .Medium
-            );
-          }
-        } catch {}
       } else if (mode === 0) {
         performAnimation("happy_bounce");
       } else if (mode === 1) {
@@ -2263,9 +1956,18 @@ function FloatingCompanionOverlay() {
         performAnimation("heart_twirl");
       }
 
-      setLegendEffectKey(
-        (key) => key + 1
-      );
+      if (!legendary) {
+        const quietLines = [
+          "I'm right here.",
+          "One thing at a time.",
+          "That was a nice tap.",
+        ];
+        showSpeech(
+          quietLines[mode % quietLines.length],
+          "tap",
+          2200
+        );
+      }
       return;
     }
 
@@ -2274,6 +1976,8 @@ function FloatingCompanionOverlay() {
         currentProfile.id,
         "tap"
       );
+    if (profileRef.current !== currentProfile) return;
+    if (result.awardedPoints > 0) syncBond(currentProfile.id, "tap");
     const effectivePoints =
       result.points;
     const currentReward =
@@ -2357,6 +2061,8 @@ function FloatingCompanionOverlay() {
         currentProfile.id,
         "tap"
       );
+    if (profileRef.current !== currentProfile) return;
+    if (result.awardedPoints > 0) syncBond(currentProfile.id, "tap");
     const animation =
       specialReward.animations[
         specialReward.animations.length - 1
@@ -2387,10 +2093,9 @@ function FloatingCompanionOverlay() {
   };
 
   const handlePet = async () => {
-    const currentProfile =
-      profileRef.current;
-
-    if (!currentProfile) return;
+    const currentProfile = profileRef.current;
+    const companion = activeRef.current;
+    if (!companion) return;
 
     try {
       if (Platform.OS !== "web") {
@@ -2402,22 +2107,18 @@ function FloatingCompanionOverlay() {
       }
     } catch {}
 
-    const result =
-      await recordInteractionRef.current(
-        currentProfile.id,
-        "pet"
-      );
-    const lines = getUnlockedDialogue(
-      currentProfile.id,
-      result.points,
-      "pet"
-    );
-    const resultLine =
-      friendshipResultText(result);
+    const result = await recordInteractionRef.current(companion.id, "pet");
+    if (activeRef.current !== companion) return;
+    if (currentProfile && result.awardedPoints > 0) syncBond(currentProfile.id, "pet");
+    const lines = currentProfile
+      ? getUnlockedDialogue(currentProfile.id, result.points, "pet")
+      : ["That felt good!", "Thank you for the pats."];
+    const resultLine = friendshipResultText(result);
 
     performAnimation("heart_pulse");
+    setPresenceCue({ kind: "delight", token: presenceTokenRef.current });
     triggerBurst(
-      ["💜", "🩷", "💙", "❤️", "💜"],
+      ["💜", "🩷", "✨", "💖", "⭐", "❤️"],
       "heart_trail"
     );
 
@@ -2432,7 +2133,8 @@ function FloatingCompanionOverlay() {
 
   const reactToActivity = async (
     activity: CompanionActivityKey,
-    award: boolean
+    award: boolean,
+    summary?: string
   ) => {
     const currentProfile =
       profileRef.current;
@@ -2445,7 +2147,10 @@ function FloatingCompanionOverlay() {
       ? await recordActivityRef.current(
           currentProfile.id,
           activity
-        )
+        ).then((result) => {
+          if (result.awardedPoints > 0) syncBond(currentProfile.id, "activity");
+          return result;
+        })
       : {
           points: beforePoints,
           level:
@@ -2463,6 +2168,7 @@ function FloatingCompanionOverlay() {
             ).nextLevelAt,
         };
 
+    if (profileRef.current !== currentProfile) return;
     const lines = getUnlockedDialogue(
       currentProfile.id,
       result.points,
@@ -2471,19 +2177,14 @@ function FloatingCompanionOverlay() {
     );
 
     if (!lines.length) {
-      if (
-        award &&
-        result.awardedPoints > 0
-      ) {
-        showSpeech(
-          `${activityLabel(
-            activity
-          )} together · Friendship +${
-            result.awardedPoints
-          }`,
-          "activity",
-          2400
-        );
+      const fallback = [
+        summary,
+        award && result.awardedPoints > 0
+          ? `${activityLabel(activity)} together · Friendship +${result.awardedPoints}`
+          : "",
+      ].filter(Boolean).join("\n");
+      if (fallback) {
+        showSpeech(fallback, "activity", 2800);
       }
 
       return;
@@ -2498,8 +2199,7 @@ function FloatingCompanionOverlay() {
       reward.animations[
         reward.animations.length - 1
       ] || "happy_bounce";
-    const resultLine =
-      friendshipResultText(result);
+    const resultLine = award ? friendshipResultText(result) : "";
 
     performAnimation(animation);
     triggerBurst(
@@ -2508,7 +2208,7 @@ function FloatingCompanionOverlay() {
     );
 
     showSpeech(
-      [randomLine(lines), resultLine]
+      [summary, randomLine(lines), resultLine]
         .filter(Boolean)
         .join("\n"),
       "activity",
@@ -2555,9 +2255,6 @@ function FloatingCompanionOverlay() {
     performAnimation(
       presentation.powerAnimation
     );
-    setLegendEffectKey(
-      (key) => key + 1
-    );
     showSpeech(
       presentation.activationLine,
       "activity",
@@ -2580,11 +2277,13 @@ function FloatingCompanionOverlay() {
 
   activityHandlerRef.current = (
     activity,
-    award
+    award,
+    summary
   ) => {
     void reactToActivity(
       activity,
-      award
+      award,
+      summary
     );
   };
 
@@ -2614,68 +2313,20 @@ function FloatingCompanionOverlay() {
     ) {
       lastTapAtRef.current = 0;
 
-      if (singleTapTimerRef.current) {
-        clearTimeout(
-          singleTapTimerRef.current
-        );
-        singleTapTimerRef.current = null;
-      }
-
       void handleDoubleTap();
       return;
     }
 
+    // Award the first tap immediately. A quick second tap still unlocks
+    // the special reaction and counts as a separate interaction.
     lastTapAtRef.current = now;
-
-    if (!hasDoubleTap) {
-      void handleSingleTap();
-      return;
-    }
-
-    singleTapTimerRef.current =
-      setTimeout(() => {
-        singleTapTimerRef.current = null;
-        void handleSingleTap();
-      }, 315);
+    void handleSingleTap();
   };
 
   useEffect(() => {
-    bob.stopAnimation();
-    bob.setValue(0);
-
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(bob, {
-          toValue: isLegendary
-            ? -10
-            : -6,
-          duration: isLegendary
-            ? 1450
-            : 900,
-          easing: Easing.inOut(
-            Easing.sin
-          ),
-          useNativeDriver: false,
-        }),
-        Animated.timing(bob, {
-          toValue: 0,
-          duration: isLegendary
-            ? 1450
-            : 900,
-          easing: Easing.inOut(
-            Easing.sin
-          ),
-          useNativeDriver: false,
-        }),
-      ])
-    );
-
-    loop.start();
-
-    return () => loop.stop();
-  }, [bob, isLegendary]);
-
-  useEffect(() => {
+    clearSpeechTimer();
+    lastTapAtRef.current = 0;
+    setBurstKey(0);
     if (!activeCompanion) {
       setSpeech(null);
       setFriendshipOpen(false);
@@ -2683,12 +2334,6 @@ function FloatingCompanionOverlay() {
       return;
     }
 
-    const effect =
-      getCompanionEffect(activeId);
-    setLegendEffect(effect);
-    setLegendEffectKey(
-      (key) => key + 1
-    );
     setSpeech(null);
     setFriendshipOpen(false);
     speechVisibleRef.current = false;
@@ -2696,7 +2341,7 @@ function FloatingCompanionOverlay() {
     if (legendaryPresentation) {
       legendaryEntrance.setValue(0);
 
-      Animated.spring(
+      const entrance = Animated.spring(
         legendaryEntrance,
         {
           toValue: 1,
@@ -2704,15 +2349,14 @@ function FloatingCompanionOverlay() {
           tension: 72,
           useNativeDriver: false,
         }
-      ).start();
+      );
+      entrance.start();
 
       const timer = setTimeout(() => {
+        if (speechVisibleRef.current) return;
         performAnimation(
           legendaryPresentation
             .powerAnimation
-        );
-        setLegendEffectKey(
-          (key) => key + 1
         );
         showSpeech(
           legendaryPresentation
@@ -2732,21 +2376,20 @@ function FloatingCompanionOverlay() {
         } catch {}
       }, 360);
 
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        entrance.stop();
+        legendaryEntrance.stopAnimation();
+      };
     }
 
     legendaryEntrance.setValue(1);
 
     if (profile) {
       const timer = setTimeout(() => {
+        if (speechVisibleRef.current) return;
         showSpeech(
-          `Friendship Level ${
-            getFriendshipProgress(
-              getFriendshipPoints(
-                profile.id
-              )
-            ).level
-          }. Tap me, hold to pet me, or tap my friendship badge.`,
+          `Friendship Level ${getFriendshipProgress(pointsRef.current).level}. Tap to play, hold to pet, or tap my badge for controls.`,
           "idle",
           3900
         );
@@ -2757,7 +2400,6 @@ function FloatingCompanionOverlay() {
   }, [
     activeCompanion,
     activeId,
-    getFriendshipPoints,
     legendaryEntrance,
     legendaryPresentation,
     profile,
@@ -2775,7 +2417,6 @@ function FloatingCompanionOverlay() {
       timer = setTimeout(() => {
         if (
           !cancelled &&
-          !draggingRef.current &&
           !speechVisibleRef.current
         ) {
           const idleLines =
@@ -2824,11 +2465,14 @@ function FloatingCompanionOverlay() {
         COMPANION_ACTIVITY_EVENT,
         (payload: {
           activity?: CompanionActivityKey;
+          summary?: string;
+          award?: boolean;
         }) => {
           if (payload?.activity) {
             activityHandlerRef.current(
               payload.activity,
-              true
+              payload.award !== false,
+              payload.summary
             );
             legendaryPowerHandlerRef.current(
               payload.activity
@@ -2934,6 +2578,7 @@ function FloatingCompanionOverlay() {
     if (!activity) return;
 
     const timer = setTimeout(() => {
+      if (speechVisibleRef.current) return;
       activityHandlerRef.current(
         activity,
         false
@@ -2944,144 +2589,12 @@ function FloatingCompanionOverlay() {
   }, [pathname]);
 
   useEffect(() => {
+    bondOwnerRef.current = supabaseUserId ?? null;
     return () => {
       clearSpeechTimer();
-
-      if (longPressTimerRef.current) {
-        clearTimeout(
-          longPressTimerRef.current
-        );
-      }
-
-      if (singleTapTimerRef.current) {
-        clearTimeout(
-          singleTapTimerRef.current
-        );
-      }
+      bondOwnerRef.current = null;
     };
-  }, []);
-
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder:
-        () => true,
-      onMoveShouldSetPanResponder:
-        () => true,
-
-      onPanResponderGrant: () => {
-        tapCandidateRef.current = true;
-        draggingRef.current = false;
-        longPressTriggeredRef.current =
-          false;
-
-        if (longPressTimerRef.current) {
-          clearTimeout(
-            longPressTimerRef.current
-          );
-        }
-
-        if (profileRef.current) {
-          longPressTimerRef.current =
-            setTimeout(() => {
-              longPressTriggeredRef.current =
-                true;
-              tapCandidateRef.current = false;
-              void handlePet();
-            }, 560);
-        }
-      },
-
-      onPanResponderMove: (
-        _event,
-        gesture
-      ) => {
-        if (
-          Math.abs(gesture.dx) > 8 ||
-          Math.abs(gesture.dy) > 8
-        ) {
-          tapCandidateRef.current = false;
-          draggingRef.current = true;
-
-          if (
-            longPressTimerRef.current
-          ) {
-            clearTimeout(
-              longPressTimerRef.current
-            );
-            longPressTimerRef.current =
-              null;
-          }
-        }
-
-        pan.setValue({
-          x:
-            offsetRef.current.x +
-            gesture.dx,
-          y:
-            offsetRef.current.y +
-            gesture.dy,
-        });
-      },
-
-      onPanResponderRelease: () => {
-        if (longPressTimerRef.current) {
-          clearTimeout(
-            longPressTimerRef.current
-          );
-          longPressTimerRef.current = null;
-        }
-
-        if (
-          tapCandidateRef.current &&
-          !longPressTriggeredRef.current
-        ) {
-          try {
-            if (Platform.OS !== "web") {
-              void Haptics.impactAsync(
-                Haptics
-                  .ImpactFeedbackStyle
-                  .Light
-              );
-            }
-          } catch {}
-
-          queueTap();
-        } else if (
-          draggingRef.current
-        ) {
-          const current:
-            | { x: number; y: number }
-            | undefined = (
-            pan as any
-          ).__getValue?.();
-
-          if (current) {
-            offsetRef.current = current;
-          }
-        }
-
-        draggingRef.current = false;
-        longPressTriggeredRef.current =
-          false;
-      },
-
-      onPanResponderTerminate: () => {
-        if (longPressTimerRef.current) {
-          clearTimeout(
-            longPressTimerRef.current
-          );
-          longPressTimerRef.current = null;
-        }
-
-        draggingRef.current = false;
-        longPressTriggeredRef.current =
-          false;
-      },
-
-      onPanResponderTerminationRequest:
-        () => false,
-    })
-  ).current;
+  }, [supabaseUserId]);
 
   if (!activeCompanion) return null;
 
@@ -3095,11 +2608,17 @@ function FloatingCompanionOverlay() {
       ? "#a78bfa"
       : profile?.accent || "#22d3ee");
 
-  const legendaryEntranceScale =
-    legendaryEntrance.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0.34, 1],
-    });
+  const frame = stageFrameFor(
+    activeId,
+    isLegendary
+  );
+
+  const perkWidth = isLegendary ? 188 : frame.width;
+  const columnWidth = Math.max(frame.width, perkWidth);
+  const badgeLane = 32;
+  const perkBlock = isLegendary ? 78 : 0;
+  const stackHeight =
+    badgeLane + frame.height + perkBlock;
 
   const legendaryEntranceOpacity =
     legendaryEntrance.interpolate({
@@ -3109,183 +2628,115 @@ function FloatingCompanionOverlay() {
 
   return (
     <>
-      <Animated.View
-        style={[
-          S.companionWrap,
-          isLegendary &&
-            S.legendaryCompanionWrap,
-          {
-            opacity: isLegendary
-              ? legendaryEntranceOpacity
-              : 1,
-            transform: [
-              {
-                translateX: Animated.add(
-                  Animated.add(
-                    pan.x,
-                    shake
-                  ),
-                  driftX
-                ),
-              },
-              {
-                translateY: Animated.add(
-                  Animated.add(
-                    bob,
-                    pan.y
-                  ),
-                  hop
-                ),
-              },
-              { scale },
-              {
-                scale: isLegendary
-                  ? legendaryEntranceScale
-                  : 1,
-              },
-              { rotate: rotation },
-              {
-                rotate: tiltRotation,
-              },
-            ],
-          },
-        ]}
-      >
-        {(profile || isLegendary) &&
-        speech ? (
-          <View
-            pointerEvents="none"
-            style={[
-              S.companionSpeechBubble,
-              isLegendary &&
-                S.legendarySpeechBubble,
-              {
-                borderColor:
-                  speechAccent,
-                shadowColor:
-                  speechAccent,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                S.companionSpeechTitle,
-                {
-                  color: speechAccent,
-                },
-              ]}
-            >
-              {profile
-                ? `${profile.shortLabel} · ${friendshipProgress.stage}`
-                : `LEGENDARY · ${
-                    legendaryPresentation
-                      ?.title ||
-                    activeCompanion.title
-                  }`}
+      <CompanionDock
+        ownerKey={supabaseUserId || "guest"}
+        baseWidth={columnWidth}
+        baseHeight={stackHeight}
+        topInset={headerHeight}
+        bottomExtra={78}
+        bubble={speech ? (
+          <View accessibilityLiveRegion="polite" style={[S.companionSpeechBubble,
+            isLegendary && S.legendarySpeechBubble, { borderColor: speechAccent, shadowColor: speechAccent }]}>
+            <Text style={[S.companionSpeechTitle, { color: speechAccent }]}>
+              {profile?.shortLabel || activeCompanion.title} · {friendshipProgress.stage}
             </Text>
-            <Text
-              style={
-                S.companionSpeechText
-              }
-            >
-              {speech}
-            </Text>
-            <View
-              style={[
-                S.companionSpeechArrow,
-                {
-                  borderTopColor:
-                    speechAccent,
-                },
-              ]}
-            />
+            <Text style={S.companionSpeechText}>{speech}</Text>
           </View>
         ) : null}
-
+        renderBadge={controls => card ? (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${card.title}, friendship level ${friendshipProgress.level}, ${dailyStatus.friendshipPointsEarned} of ${dailyStatus.friendshipPointCap} points today. View friendship and size controls.`}
+              onPress={() => setFriendshipOpen(true)}
+              style={({ pressed }) => [
+                S.companionFriendshipBadge,
+                { borderColor: card.accent, opacity: pressed ? 0.72 : 1 },
+              ]}
+              hitSlop={4}
+            >
+              <Text style={S.companionFriendshipText}>{card.friendshipEmoji} {friendshipProgress.level}</Text>
+              <Text style={S.companionDailyCapText}>{dailyStatus.friendshipPointsEarned}/{dailyStatus.friendshipPointCap}</Text>
+              <View style={{ width: 38, height: 3, borderRadius: 2, backgroundColor: "#52546a", marginTop: 2 }}>
+                <View style={{ width: `${Math.min(1, dailyStatus.friendshipPointsEarned / Math.max(1, dailyStatus.friendshipPointCap)) * 100}%`, height: 3, borderRadius: 2, backgroundColor: card.accent }} />
+              </View>
+            </Pressable>
+            {friendshipOpen && (
+              <FriendshipProgressModal
+                visible onClose={() => setFriendshipOpen(false)}
+                controls={controls} profile={card} points={points} dailyStatus={dailyStatus}
+                image={activeCompanion.image}
+              />
+            )}
+          </>
+        ) : null}
+        onTap={() => {
+          try {
+            if (Platform.OS !== "web") {
+              void Haptics.impactAsync(
+                Haptics.ImpactFeedbackStyle.Light
+              );
+            }
+          } catch {}
+          queueTap();
+        }}
+        onLongPress={() => void handlePet()}
+      >
+      <Animated.View
+        style={{
+          width: columnWidth,
+          height: stackHeight,
+          opacity: isLegendary
+            ? legendaryEntranceOpacity
+            : 1,
+        }}
+      >
         <View
-          {...panResponder.panHandlers}
-          style={[
-            S.companionDragTarget,
-            isLegendary &&
-              S.legendaryDragTarget,
-          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`${
+            activeCompanion.title || "Companion"
+          }. Tap for a reaction. Hold to pet. Drag to move. Pinch to resize.`}
+          accessible
+          accessibilityActions={[{ name: "activate" }, { name: "longpress", label: "Pet companion" }]}
+          onAccessibilityAction={event => {
+            if (event.nativeEvent.actionName === "activate") queueTap();
+            if (event.nativeEvent.actionName === "longpress") void handlePet();
+          }}
+          style={{
+            marginTop: badgeLane,
+            width: frame.width,
+            height: frame.height,
+            alignSelf: "center",
+          }}
         >
-          <View
-            style={[
-              S.companionBadge,
-              isLegendary &&
-                S.legendaryCompanionBadge,
+          <CompanionPresence
+            companionId={activeId}
+            fallbackLabel={
+              activeCompanion.title || profile?.shortLabel || "Friend"
+            }
+            image={
+              (activeCompanion as any).image
+            }
+            legendary={
               legendaryPresentation
                 ? {
-                    borderColor:
-                      legendaryPresentation
-                        .accent,
-                    backgroundColor:
-                      legendaryPresentation
-                        .background,
-                    shadowColor:
-                      legendaryPresentation
-                        .accent,
+                    accent:
+                      legendaryPresentation.accent,
+                    accentSoft:
+                      legendaryPresentation.accentSoft,
+                    secondary:
+                      legendaryPresentation.secondary,
                   }
-                : null,
-            ]}
-          >
-            {legendaryPresentation ? (
-              <LegendaryAura
-                presentation={
-                  legendaryPresentation
-                }
-                activationKey={
-                  legendEffectKey
-                }
-              />
-            ) : null}
-
-            <View
-              pointerEvents="none"
-              style={
-                StyleSheet.absoluteFillObject
-              }
-            >
-              {profile ? (
-                <CompanionIconBurst
-                  icons={burstIcons}
-                  burstKey={burstKey}
-                  animation={
-                    burstAnimation
-                  }
-                />
-              ) : (
-                <CompanionEffectOverlay
-                  type={legendEffect}
-                  effectKey={
-                    legendEffectKey
-                  }
-                />
-              )}
+                : null
+            }
+            motion={presenceCue.kind}
+            motionToken={presenceCue.token}
+          />
+          {burstKey > 0 ? (
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <CompanionIconBurst icons={burstIcons} burstKey={burstKey} animation={burstAnimation} />
             </View>
-
-            <View
-              style={[
-                S.companionPortraitMask,
-                isLegendary &&
-                  S.legendaryCompanionPortraitMask,
-              ]}
-            >
-              <Image
-                source={
-                  (activeCompanion as any)
-                    .image
-                }
-                style={[
-                  S.companionImage,
-                  isLegendary &&
-                    S.legendaryCompanionImage,
-                ]}
-                resizeMode="contain"
-              />
-            </View>
-          </View>
+          ) : null}
         </View>
 
         {legendaryPresentation ? (
@@ -3303,10 +2754,18 @@ function FloatingCompanionOverlay() {
                 backgroundColor:
                   legendaryPresentation
                     .background,
+                top: badgeLane + frame.height + 6,
+                left: 0,
+                right: undefined,
+                width: columnWidth,
+                minWidth: 0,
+                maxWidth: columnWidth,
+                borderRadius: 18,
               },
             ]}
           >
             <Text
+              numberOfLines={2}
               style={[
                 S.legendaryStatusTitle,
                 {
@@ -3326,7 +2785,6 @@ function FloatingCompanionOverlay() {
               style={
                 S.legendaryStatusAbility
               }
-              numberOfLines={1}
             >
               {
                 legendaryPresentation
@@ -3335,51 +2793,8 @@ function FloatingCompanionOverlay() {
             </Text>
           </View>
         ) : null}
-
-        {profile ? (
-          <Pressable
-            onPress={() =>
-              setFriendshipOpen(true)
-            }
-            style={({ pressed }) => [
-              S.companionFriendshipBadge,
-              {
-                borderColor:
-                  profile.accent,
-                opacity: pressed
-                  ? 0.72
-                  : 1,
-              },
-            ]}
-            hitSlop={8}
-          >
-            <Text
-              style={
-                S.companionFriendshipText
-              }
-            >
-              {profile.friendshipEmoji}{" "}
-              {friendshipProgress.level}
-            </Text>
-          </Pressable>
-        ) : null}
       </Animated.View>
-
-      {profile ? (
-        <FriendshipProgressModal
-          visible={friendshipOpen}
-          onClose={() =>
-            setFriendshipOpen(false)
-          }
-          profile={profile}
-          points={points}
-          dailyStatus={dailyStatus}
-          image={
-            (activeCompanion as any)
-              .image
-          }
-        />
-      ) : null}
+      </CompanionDock>
     </>
   );
 }
@@ -3387,6 +2802,7 @@ function FloatingCompanionOverlay() {
 function AchievementCelebrationOverlay() {
   const [visible, setVisible] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!AchieveEmitter) return;
@@ -3408,18 +2824,18 @@ function AchievementCelebrationOverlay() {
 
       setMessage(msg);
       setVisible(true);
-
-      const timeout = setTimeout(() => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      hideTimer.current = setTimeout(() => {
+        hideTimer.current = null;
         setVisible(false);
       }, 2600);
-
-      return () => clearTimeout(timeout);
     };
 
     (AchieveEmitter as any).on?.("celebrate", handler);
     (AchieveEmitter as any).addListener?.("celebrate", handler);
 
     return () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
       (AchieveEmitter as any).off?.("celebrate", handler);
       (AchieveEmitter as any).removeListener?.("celebrate", handler);
     };
@@ -3449,6 +2865,7 @@ export default function TabsLayout() {
 }
 
 function InnerTabsLayout() {
+  const immersive = useIsImmersive();
   const insets = useSafeAreaInsets();
 
   /*
@@ -3479,10 +2896,11 @@ function InnerTabsLayout() {
     );
   }, [estimatedHeaderHeight]);
 
-  const [p, setP] = useState<Pt>({ x: -1, y: -1 });
-  const [down, setDown] = useState(false);
+  const cursorRef = useRef<TouchCursorHandle | null>(null);
 
-  const { ready } = useUser();
+  const { ready, supabaseUserId } = useUser();
+  const { tokens } = useTheme();
+  const headerChromeBg = tokens.isDark ? "#06121a" : tokens.gradient[0];
 
   useEffect(() => {
     if (Platform.OS === "web") return;
@@ -3517,34 +2935,28 @@ function InnerTabsLayout() {
       style={{
         flex: 1,
         position: "relative",
-        backgroundColor: "#06121a",
+        backgroundColor: headerChromeBg,
       }}
       onTouchStart={
         Platform.OS === "web"
           ? undefined
           : (e) => {
-              setDown(true);
-              setP({
-                x: e.nativeEvent.pageX,
-                y: e.nativeEvent.pageY,
-              });
+              cursorRef.current?.setDown(true);
+              cursorRef.current?.move(e.nativeEvent.pageX, e.nativeEvent.pageY);
             }
       }
       onTouchMove={
         Platform.OS === "web"
           ? undefined
           : (e) => {
-              setP({
-                x: e.nativeEvent.pageX,
-                y: e.nativeEvent.pageY,
-              });
+              cursorRef.current?.move(e.nativeEvent.pageX, e.nativeEvent.pageY);
             }
       }
       onTouchEnd={
-        Platform.OS === "web" ? undefined : () => setDown(false)
+        Platform.OS === "web" ? undefined : () => cursorRef.current?.setDown(false)
       }
       onTouchCancel={
-        Platform.OS === "web" ? undefined : () => setDown(false)
+        Platform.OS === "web" ? undefined : () => cursorRef.current?.setDown(false)
       }
     >
       <AchievementCelebrationOverlay />
@@ -3568,13 +2980,14 @@ function InnerTabsLayout() {
           }
         }}
         style={{
+          display: immersive ? "none" : "flex",
           position: "absolute",
           top: 0,
           left: 0,
           right: 0,
           zIndex: 1000,
           backgroundColor:
-            "#06121a",
+            headerChromeBg,
         }}
       >
         <HeaderBar />
@@ -3598,8 +3011,7 @@ function InnerTabsLayout() {
           },
           sceneStyle: {
             backgroundColor: "#000000",
-            paddingTop:
-              headerHeight,
+            paddingTop: immersive ? 0 : headerHeight,
           },
           tabBarLabelStyle: {
             fontSize: 11,
@@ -3611,18 +3023,35 @@ function InnerTabsLayout() {
               {...props}
               onPress={(e) => {
                 if (Platform.OS !== "web") {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                  try {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                  } catch {
+                    // A missing haptics engine should not take down the tab press.
+                  }
                 }
                 props.onPress?.(e);
               }}
             />
           ),
         }}
-        tabBar={(props) => <ScrollableTabBar {...props} />}
+        tabBar={(props) => immersive ? null : <ScrollableTabBar {...props} />}
       >
+        <Tabs.Screen
+          name="home"
+          options={{ href: null }}
+        />
         <Tabs.Screen
           name="discover"
           options={{ title: "DISCOVER", tabBarIcon: ({ color, size }) => <Ionicons name="compass-outline" color={color} size={size} /> }}
+        />
+        <Tabs.Screen
+          name="night-studio"
+          options={{
+            title: "NIGHT STUDIO",
+            tabBarIcon: ({ color, size }) => (
+              <Ionicons name="moon" color={color} size={size} />
+            ),
+          }}
         />
         <Tabs.Screen
           name="ask"
@@ -3768,9 +3197,13 @@ function InnerTabsLayout() {
         <FxOverlay />
         {Platform.OS === "web" ? <StarTrailOverlay /> : null}
         {Platform.OS !== "web" ? (
-          <TouchCursorOverlay p={p} down={down} />
+          <TouchCursorOverlay ref={cursorRef} />
         ) : null}
-        <FloatingCompanionOverlay />
+        {/* The companion subscribers must still receive study activity while hidden. */}
+        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, immersive && { display: "none" }]}>
+          <FloatingCompanionOverlay key={supabaseUserId || "guest"} headerHeight={headerHeight} />
+          <CompanionMoments />
+        </View>
       </View>
     </View>
   );
@@ -3820,8 +3253,8 @@ export const S = StyleSheet.create({
     right: 18,
     bottom:
       Platform.OS === "web"
-        ? 132
-        : 122,
+        ? 156
+        : 148,
   },
   companionBadge: {
     width: 64,
@@ -3970,23 +3403,23 @@ export const S = StyleSheet.create({
     elevation: 15,
   },
   legendaryStatusTitle: {
-    fontSize: 9,
-    lineHeight: 12,
+    fontSize: 10,
+    lineHeight: 13,
     fontWeight: "900",
-    letterSpacing: 0.65,
+    letterSpacing: 0.4,
+    textAlign: "center",
+    width: "100%",
   },
   legendaryStatusAbility: {
     color: "#F8FAFC",
-    fontSize: 9,
-    lineHeight: 12,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: "800",
-    marginTop: 1,
+    marginTop: 2,
+    textAlign: "center",
+    width: "100%",
   },
   companionSpeechBubble: {
-    position: "absolute",
-    right: 0,
-    bottom: 80,
-    width: 232,
     borderRadius: 16,
     borderWidth: 1.5,
     backgroundColor: "rgba(2,8,23,0.97)",
@@ -3999,8 +3432,6 @@ export const S = StyleSheet.create({
     elevation: 9,
   },
   legendarySpeechBubble: {
-    bottom: 122,
-    width: 250,
     borderWidth: 2,
     shadowOpacity: 0.72,
     shadowRadius: 18,
@@ -4019,24 +3450,12 @@ export const S = StyleSheet.create({
     lineHeight: 17,
     fontWeight: "700",
   },
-  companionSpeechArrow: {
-    position: "absolute",
-    right: 20,
-    bottom: -9,
-    width: 0,
-    height: 0,
-    borderLeftWidth: 8,
-    borderRightWidth: 8,
-    borderTopWidth: 9,
-    borderLeftColor: "transparent",
-    borderRightColor: "transparent",
-  },
   companionFriendshipBadge: {
     position: "absolute",
-    right: -10,
-    bottom: -10,
-    minWidth: 39,
-    height: 25,
+    top: 0,
+    alignSelf: "center",
+    minWidth: 54,
+    height: 29,
     borderRadius: 999,
     borderWidth: 1.5,
     backgroundColor: "rgba(30,5,38,0.98)",
@@ -4048,6 +3467,12 @@ export const S = StyleSheet.create({
     shadowRadius: 7,
     shadowOffset: { width: 0, height: 3 },
     elevation: 10,
+  },
+  companionDailyCapText: {
+    color: "#e2e8f0",
+    fontSize: 9,
+    fontWeight: "800",
+    marginTop: 1,
   },
   companionFriendshipText: {
     color: "#fdf4ff",
@@ -4094,6 +3519,11 @@ export const S = StyleSheet.create({
   friendshipPortraitImage: {
     width: 50,
     height: 50,
+  },
+  friendshipPortraitFallback: {
+    color: "#f8fafc",
+    fontSize: 26,
+    lineHeight: 30,
   },
   friendshipModalEyebrow: {
     fontSize: 10,

@@ -1,4 +1,5 @@
 // app/(tabs)/collections.tsx
+import { PaperFold } from "../components/PaperFold";
 import React, { useMemo, useRef, useState } from "react";
 import {
   View,
@@ -14,6 +15,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { useCollections } from "../context/CollectionsContext";
 import { useTheme } from "../context/ThemeContext";
+import { StudyStage } from "../../features/immersive/StudyStage";
 
 const NEON = "#39FF14";
 
@@ -476,34 +478,15 @@ function OwnedCollectionsTab() {
         : 0;
 
     return (
-      <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
-        <View style={S.testScreen}>
-          <View style={S.testHeaderRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[S.testTitle, { color: "#00E5FF" }]}>
-                Test Me
-              </Text>
-              <Text style={[S.testSubtitle, { color: tokens.cardText }]}>
-                {active?.title || "Flashcards"}
-              </Text>
-            </View>
-
-            <Pressable
-              onPress={exitTest}
-              style={[
-                S.testExit,
-                {
-                  borderColor: "#00E5FF",
-                  backgroundColor: tokens.card,
-                },
-              ]}
-            >
-              <Text style={[S.testExitText, { color: "#00E5FF" }]}>
-                Exit
-              </Text>
-            </Pressable>
-          </View>
-
+      <StudyStage
+        title="Test Me"
+        subtitle={active?.title || "Flashcards"}
+        exitLabel="Exit test and return to Collections"
+        onExit={exitTest}
+        step={testFinished ? testCards.length : testIndex + 1}
+        total={testCards.length}
+      >
+        <View>
           {testFinished ? (
             <View
               style={[
@@ -596,6 +579,7 @@ function OwnedCollectionsTab() {
               </View>
 
               <TextInput
+                accessibilityLabel="Your answer"
                 value={testAnswer}
                 onChangeText={setTestAnswer}
                 editable={!testResult}
@@ -733,7 +717,7 @@ function OwnedCollectionsTab() {
         </View>
 
         {Toast}
-      </LinearGradient>
+      </StudyStage>
     );
   }
 
@@ -794,6 +778,9 @@ function OwnedCollectionsTab() {
         autoCapitalize="none"
         clearButtonMode="while-editing"
       />
+
+      {/^(?:button|button the rabbit)$/i.test(query.trim()) && <PaperFold id="bookmark" />}
+      {/^(?:frame[ .#-]*)?(?:0?17|seventeen)$/i.test(query.trim()) && <PaperFold id="contact" />}
 
       {/* Sets (horizontal) */}
       <FlatList
@@ -999,6 +986,7 @@ function OwnedCollectionsTab() {
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
       <View style={S.wrap}>
         <FlatList
+          keyboardShouldPersistTaps="handled"
           data={cards}
           keyExtractor={(c, i) =>
             `${c?.id ?? "k"}-${i}`
@@ -1142,35 +1130,6 @@ export const S = StyleSheet.create({
     marginTop: 4,
   },
 
-  testScreen: {
-    flex: 1,
-    paddingHorizontal: 20,
-    paddingTop: 24,
-    paddingBottom: 30,
-  },
-  testHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 24,
-  },
-  testTitle: {
-    fontSize: 28,
-    fontWeight: "900",
-  },
-  testSubtitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    marginTop: 2,
-  },
-  testExit: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1.4,
-  },
-  testExitText: {
-    fontWeight: "800",
-  },
   testProgress: {
     textAlign: "center",
     fontSize: 14,

@@ -2,6 +2,7 @@
   "buildCommand": "node scripts/export-vercel.cjs",
   "git": {
     "deploymentEnabled": {
+      "preview/nova-integrated-test": false,
       "repair/integrated-release-recovery": false,
       "repair/optional-services-local-learning": false,
       "fix/journal-ios-keyboard": false,
@@ -13,6 +14,13 @@
   },
   "outputDirectory": "dist",
   "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/b2b-pricing",
+      "destination": "/night-studio/institutional",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/quiz/:topic((?!index$)[a-zA-Z0-9_-]+)",

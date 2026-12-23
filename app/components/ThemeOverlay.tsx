@@ -1,6 +1,7 @@
 // app/components/ThemeOverlay.tsx
 
 import React, { useEffect, useMemo, useRef } from "react";
+import { useDecorativeMotion } from "../../features/immersive/useDecorativeMotion";
 import {
   Animated,
   Easing,
@@ -100,7 +101,7 @@ function wavePaletteFor(
     };
   }
 
-  if (id === "theme:pink" || id === "pink") {
+  if (id === "theme:pink" || id === "pink" || id === "theme_pink" || id === "theme:pink-dawn") {
     return {
       colors: [
         "rgba(255,255,255,0)",
@@ -444,6 +445,7 @@ export default function ThemeOverlay() {
   const { enabled: fxEnabled } = useFx();
   const { width, height } =
     useWindowDimensions();
+  const { paused, reduced } = useDecorativeMotion();
 
   const themeId =
     theme?.themeId ??
@@ -512,7 +514,8 @@ export default function ThemeOverlay() {
 
   if (
     suppressOverlay ||
-    freeDefaultActive
+    freeDefaultActive ||
+    paused || reduced
   ) {
     return null;
   }

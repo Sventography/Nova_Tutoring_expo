@@ -113,7 +113,7 @@ grant execute on function public.nova_begin_verified_quiz(uuid,text,uuid) to ser
 create function public.nova_claim_quiz_reward(p_user_id uuid,p_attempt_id uuid,p_question_id uuid,p_choice integer)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare a public.nova_verified_quiz_attempts%rowtype; q public.nova_verified_quiz_questions%rowtype;
- v_correct boolean; v_coins integer:=0; v_perfect integer:=0; v_count bigint; v_topic_count bigint; v_receipt jsonb; v_balance bigint;
+ v_correct boolean; v_coins integer:=0; v_gross integer:=0; v_question_debt integer:=0; v_perfect integer:=0; v_perfect_debt integer:=0; v_count bigint; v_topic_count bigint; v_receipt jsonb; v_balance bigint;
 begin
  if p_user_id is null or p_attempt_id is null or p_question_id is null or p_choice is null or p_choice not between 1 and 4 then return jsonb_build_object('status','invalid'); end if;
  select coalesce(coins,0) into v_balance from public.profiles where id=p_user_id for update;
@@ -137,12 +137,15 @@ begin
    if found then
     v_receipt:=public.nova_wallet_record(p_user_id,'verified_quiz:'||q.id::text,'verified_quiz',5);
     if v_receipt->>'status'<>'applied' then raise exception 'Quiz ledger inconsistency'; end if;
-    v_coins:=5; v_balance:=(v_receipt->>'balance')::bigint;
+    v_gross:=5;
+    v_coins:=coalesce((v_receipt->>'net_coins')::integer, 5);
+    v_question_debt:=coalesce((v_receipt->>'debt_paid')::integer, 0);
+    v_balance:=(v_receipt->>'balance')::bigint;
    end if;
   end if;
  end if;
  update public.nova_verified_quiz_questions set chosen_index=p_choice,coins_awarded=v_coins where id=q.id;
- update public.nova_verified_quiz_attempts set next_step=next_step+1,correct_count=correct_count+case when v_correct then 1 else 0 end,credited_count=credited_count+case when v_coins>0 then 1 else 0 end,status=case when next_step=20 then 'complete' else 'active' end where id=a.id returning * into a;
+ update public.nova_verified_quiz_attempts set next_step=next_step+1,correct_count=correct_count+case when v_correct then 1 else 0 end,credited_count=credited_count+case when v_gross>0 then 1 else 0 end,status=case when next_step=20 then 'complete' else 'active' end where id=a.id returning * into a;
  if a.status='complete' and a.correct_count=20 and a.credited_count=20 then
   select count(*) into v_count from public.nova_verified_quiz_perfect where user_id=p_user_id and day_key=a.day_key;
   if v_count<5 then
@@ -150,11 +153,13 @@ begin
    if found then
     v_receipt:=public.nova_wallet_record(p_user_id,'verified_quiz_perfect:'||a.id::text,'verified_quiz',50);
     if v_receipt->>'status'<>'applied' then raise exception 'Perfect quiz ledger inconsistency'; end if;
-    v_perfect:=50; v_balance:=(v_receipt->>'balance')::bigint;
+    v_perfect:=coalesce((v_receipt->>'net_coins')::integer, 50);
+    v_perfect_debt:=coalesce((v_receipt->>'debt_paid')::integer, 0);
+    v_balance:=(v_receipt->>'balance')::bigint;
    end if;
   end if;
  end if;
- return jsonb_build_object('status','answered','correct',v_correct,'coins_awarded',v_coins,'perfect_bonus',v_perfect,'balance',v_balance,'next',public.nova_quiz_current(p_user_id,a.id));
+ return jsonb_build_object('status','answered','correct',v_correct,'coins_awarded',v_coins,'debt_paid',v_question_debt,'perfect_bonus',v_perfect,'perfect_debt_paid',v_perfect_debt,'balance',v_balance,'next',public.nova_quiz_current(p_user_id,a.id));
 end; $$;
 revoke all on function public.nova_claim_quiz_reward(uuid,uuid,uuid,integer) from public,anon,authenticated;
 grant execute on function public.nova_claim_quiz_reward(uuid,uuid,uuid,integer) to service_role;

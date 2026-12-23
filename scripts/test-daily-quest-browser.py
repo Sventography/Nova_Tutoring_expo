@@ -15,7 +15,7 @@ from browser_export import exported_site
 auth = runpy.run_path(str(Path(__file__).with_name('test-account-switch-browser.py')))
 
 
-def check(browser, origin):
+def check(browser, origin, *, lost_response):
     # The isolated preview document allows connections only to its Supabase host.
     # The wallet fixture is a different host, so the test browser must not enforce that policy.
     context = browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block', bypass_csp=True)
@@ -24,7 +24,7 @@ def check(browser, origin):
     session = fixture.session(user)
     balance = 37
     claimed = False
-    lose_reply = True
+    lose_reply = lost_response
     calls = []
     forbidden = []
 
@@ -77,6 +77,8 @@ def check(browser, origin):
         context.route('**/*', route)
         context.route_web_socket('**/*', lambda ws: ws.close())
         context.add_init_script('localStorage.setItem("nova.supabase.auth.v3", ' + json.dumps(json.dumps(session)) + ');')
+        context.add_init_script('localStorage.setItem(' + json.dumps('@nova/islandGuide.v2:' + user['id']) + ', "seen");')
+        context.add_init_script('localStorage.setItem(' + json.dumps('@nova/dailyGreeting.v1:' + user['id']) + ', new Date().toLocaleDateString("sv-SE"));')
         page = context.new_page()
         page.set_default_timeout(15000)
         later = page.get_by_text('Maybe Later', exact=True)
@@ -85,15 +87,24 @@ def check(browser, origin):
         claim = page.get_by_text('Claim', exact=True).first
         expect(claim).to_be_visible()
         claim.click()
-        page.wait_for_function('document.body.innerText.includes("could not") || document.body.innerText.includes("Could not")')
+        amount = page.get_by_text('+20', exact=True)
+        if lost_response:
+            page.wait_for_function('document.body.innerText.includes("could not") || document.body.innerText.includes("Could not")')
+            expect(amount).to_have_count(0)
+        else:
+            expect(amount).to_be_visible()
+            expect(page.get_by_text('57', exact=True).last).to_be_visible()
+            page.get_by_text('Continue', exact=True).last.click()
+            expect(amount).to_have_count(0)
         assert balance == 57 and claimed
         # Reopening reads the authoritative receipt; no local mutation pays again.
         page.reload()
         expect(page.get_by_text('CLAIMED', exact=True).first).to_be_visible()
+        expect(amount).to_have_count(0)
         assert balance == 57
         assert len([c for c in calls if c.get('claim')]) == 1, calls
         assert not forbidden, forbidden
-        print('PASS actual 390px quest screen: signed-in 37 -> 57, lost response, reopen shows Claimed; no duplicate credit or external traffic')
+        print('PASS quest claim 37 -> 57, no replay after reload, lost response =', lost_response)
     finally:
         context.close()
 
@@ -102,6 +113,7 @@ if __name__ == '__main__':
     with exported_site() as origin, sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ['QA_CHROMIUM'], args=['--no-sandbox'])
         try:
-            check(browser, origin)
+            check(browser, origin, lost_response=False)
+            check(browser, origin, lost_response=True)
         finally:
             browser.close()

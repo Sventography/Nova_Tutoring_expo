@@ -10,10 +10,13 @@ import React, {
   ReactNode,
 } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { DeviceEventEmitter } from "react-native";
 import { useUser } from "./UserContext";
 import { supabase } from "../lib/supabase";
 import { useLegendaryCompanions } from "../hooks/useLegendaryCompanions";
 import { AchieveEmitter, ACHIEVEMENT_EVENT } from "./AchievementsContext";
+import { readRewardBalance } from "../../features/learning/readRewardBalance";
+import { celebrateMilestone } from "../../features/learning/coinCelebration";
 import { useCoins } from "./CoinsContext";
 import { dailyStreakBaseCoins } from "../_lib/economy";
 
@@ -46,6 +49,7 @@ export type StreakMarkResult = {
   streakDays: number;
   baseCoins: number;
   coinsAwarded: number;
+  debtPaid?: number;
   nextBaseCoins: number;
   nextCoins: number;
   shieldUsed: boolean;
@@ -75,6 +79,7 @@ type RemoteStreakAward = RemoteStreakStatus & {
   specialist_bonus?: number;
   aetherwyrm_bonus?: number;
   coins_awarded?: number;
+  debt_paid?: number;
   next_base_coins?: number;
   next_coins?: number;
 };
@@ -127,6 +132,8 @@ type State = {
   best: number;
   todayChecked: boolean;
   lastDate: string | null;
+  /** Null until a signed-in profile read, or until a guest shield is known. */
+  shieldCharges: number | null;
   markToday: () => Promise<StreakMarkResult>;
   resetStreak: () => Promise<void>;
   reload: () => Promise<void>;
@@ -329,6 +336,8 @@ async function syncStreakToSupabase(
 
 export function StreakProvider({ children }: { children: ReactNode }) {
   const { supabaseUserId } = useUser() as any;
+  const activeOwner = useRef(supabaseUserId);
+  activeOwner.current = supabaseUserId;
   const {
     hasAxolotlOracle:
       hasAxolotl,
@@ -350,6 +359,7 @@ export function StreakProvider({ children }: { children: ReactNode }) {
 
   // logs are just a list of dayIds; mostly for future UX / debugging
   const [logs, setLogs] = useState<string[]>([]);
+  const [shieldCharges, setShieldCharges] = useState<number | null>(null);
 
   const markTodayInFlightRef =
     useRef<Promise<StreakMarkResult> | null>(null);
@@ -429,6 +439,16 @@ export function StreakProvider({ children }: { children: ReactNode }) {
 
       setMeta(nextMeta);
       setLogs(nextLogs);
+      if (supabaseUserId) {
+        const shield = await supabase
+          .from("profiles")
+          .select("companion_shield_charges")
+          .eq("id", supabaseUserId)
+          .maybeSingle();
+        if (!shield.error && typeof shield.data?.companion_shield_charges === "number") {
+          setShieldCharges(shield.data.companion_shield_charges);
+        }
+      }
     } catch (err) {
       console.warn("[StreakContext] hydrate error:", err);
       setMeta({ count: 0, best: 0, lastDate: null });
@@ -476,6 +496,8 @@ export function StreakProvider({ children }: { children: ReactNode }) {
 
       if (supabaseUserId) {
         const eventKey = `streak:${nowId}`;
+        const before = await readRewardBalance(supabaseUserId);
+        if (activeOwner.current !== supabaseUserId) throw Error("Streak owner changed.");
 
         const { data, error } = await supabase.rpc(
           "nova_mark_daily_streak",
@@ -534,9 +556,17 @@ export function StreakProvider({ children }: { children: ReactNode }) {
         const coinsAwarded = safeNonNegativeInt(
           row.coins_awarded
         );
+        const debtPaid = safeNonNegativeInt(row.debt_paid);
 
-        if (coinsAwarded > 0) {
-          await refreshCoins();
+        if (coinsAwarded > 0 || debtPaid > 0) {
+          await refreshCoins({ onVerifiedBalance(balance) {
+            // Only the debt-aware RPC reports net coins. Old servers may
+            // return the gross streak amount even when no credit landed.
+            if (row.awarded === true && row.reason !== "duplicate" &&
+                (row.debt_paid != null || (before !== null && before + coinsAwarded === balance))) {
+              celebrateMilestone(supabaseUserId, "streak", nextMeta.lastDate ?? nowId, coinsAwarded, balance);
+            }
+          } });
         }
 
         const streakDays = safeNonNegativeInt(
@@ -573,12 +603,28 @@ export function StreakProvider({ children }: { children: ReactNode }) {
         if (row.shield_used) {
           appliedCompanions.push("companion:axolotl_oracle");
         }
+        const shield = await supabase
+          .from("profiles")
+          .select("companion_shield_charges")
+          .eq("id", supabaseUserId)
+          .maybeSingle();
+        if (!shield.error && typeof shield.data?.companion_shield_charges === "number") {
+          setShieldCharges(shield.data.companion_shield_charges);
+        }
+        const celestraNote = row.has_celestra ? " Celestra strengthened this streak reward." : "";
+        const aetherNote = row.has_aetherwyrm ? " Includes Aetherwyrm +20%." : "";
+        DeviceEventEmitter.emit("companion:activity", {
+          activity: "daily_login",
+          summary: `Streak checked in.${celestraNote}${aetherNote}`,
+          award: true,
+        });
 
         return {
-          awarded: !!row.awarded && coinsAwarded > 0,
+          awarded: !!row.awarded && (coinsAwarded > 0 || debtPaid > 0),
           streakDays,
           baseCoins: safeNonNegativeInt(row.base_coins),
           coinsAwarded,
+          debtPaid,
           nextBaseCoins: safeNonNegativeInt(
             row.next_base_coins
           ),
@@ -667,6 +713,7 @@ export function StreakProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      setShieldCharges(hasAxolotl ? (usedShield ? 0 : 1) : null);
       const nextBest = Math.max(prevBest, nextCount);
       const nextMeta: StreakMeta = {
         count: nextCount,
@@ -696,6 +743,7 @@ export function StreakProvider({ children }: { children: ReactNode }) {
             reward.totalCoins,
             "daily_streak_reward",
             {
+              dateKey: nowId,
               streakDays: nextCount,
               baseCoins: reward.baseCoins,
               specialistBonus: reward.specialistBonus,
@@ -915,6 +963,7 @@ export function StreakProvider({ children }: { children: ReactNode }) {
       best: meta.best,
       todayChecked,
       lastDate: meta.lastDate,
+      shieldCharges,
       markToday,
       resetStreak,
       reload,
@@ -931,6 +980,7 @@ export function StreakProvider({ children }: { children: ReactNode }) {
       loaded,
       meta,
       todayChecked,
+      shieldCharges,
       markToday,
       resetStreak,
       reload,

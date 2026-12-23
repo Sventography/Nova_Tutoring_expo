@@ -16,7 +16,7 @@ function library(relative) {
   if (cache.has(file)) return cache.get(file);
   const exports = {};
   cache.set(file, exports);
-  vm.runInNewContext(transpile(file), {exports, require(name) {
+  vm.runInNewContext(transpile(file), {exports, process: {env: {}}, require(name) {
     if (!name.startsWith('.')) throw Error('Unexpected helper import: ' + name);
     return library(path.relative(root, path.resolve(path.dirname(file), name + '.ts')));
   }});

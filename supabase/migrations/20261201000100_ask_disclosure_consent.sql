@@ -1,5 +1,5 @@
 begin;
-create table public.nova_ai_consents (
+create table if not exists public.nova_ai_consents (
   user_id uuid primary key references auth.users(id) on delete cascade,
   disclosure_version text not null,
   memory_revision uuid not null default gen_random_uuid()
@@ -10,7 +10,7 @@ grant select, insert, update, delete on public.nova_ai_consents to service_role;
 
 -- Erasure and writes serialize on the same consent row. A request started
 -- before erasure/withdrawal cannot restore old messages or their summary.
-create function public.nova_clear_ask_memory(p_owner uuid) returns void
+create or replace function public.nova_clear_ask_memory(p_owner uuid) returns void
 language plpgsql security invoker set search_path = '' as $$
 begin
   insert into public.nova_ai_consents(user_id, disclosure_version) values(p_owner, 'none')
@@ -20,7 +20,7 @@ begin
 end;
 $$;
 
-create function public.nova_store_ask_turn(p_owner uuid, p_revision uuid, p_question text, p_answer text)
+create or replace function public.nova_store_ask_turn(p_owner uuid, p_revision uuid, p_question text, p_answer text)
 returns void language plpgsql security invoker set search_path = '' as $$
 begin
   perform 1 from public.nova_ai_consents
@@ -31,7 +31,7 @@ begin
 end;
 $$;
 
-create function public.nova_store_ask_summary(p_owner uuid, p_revision uuid, p_summary text,
+create or replace function public.nova_store_ask_summary(p_owner uuid, p_revision uuid, p_summary text,
   p_limit integer, p_count integer, p_compacted_at timestamptz, p_model text)
 returns void language plpgsql security invoker set search_path = '' as $$
 begin

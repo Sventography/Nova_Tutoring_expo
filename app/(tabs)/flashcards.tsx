@@ -1,4 +1,5 @@
 // app/(tabs)/flashcards.tsx
+import { PaperFold } from "../components/PaperFold";
 import React, { useCallback, useMemo, useState } from "react";
 import {
   View,
@@ -8,6 +9,8 @@ import {
   StyleSheet,
   TextInput,
   Modal,
+  Keyboard,
+  Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -15,6 +18,7 @@ import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 
 import { getTopics } from "../_lib/flashcards";
+import { classifyTopic, type SubjectKey } from "../_lib/topicTaxonomy";
 import type { Card } from "../_lib/cards20";
 import {
   getTwentyCardsById,
@@ -22,8 +26,19 @@ import {
 import { useCollections } from "../context/CollectionsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useAchievements } from "../context/AchievementsContext";
+import { emitCompanionStudyContext } from "../_lib/companionActivity";
+import { useUser } from "../context/UserContext";
+import { usePracticeSession } from "../parentCorner/usePracticeSession";
+import { StudyStage } from "../../features/immersive/StudyStage";
 
 type Topic = { id: string; title: string; count?: number };
+
+type Icon = React.ComponentProps<typeof Ionicons>["name"];
+const subjects: Record<SubjectKey, Icon> = {
+  math: "calculator", science: "flask", history: "library", language: "language",
+  computer_science: "code-slash", social_science: "people", business: "briefcase",
+  health: "pulse", arts_humanities: "color-palette", general: "book",
+};
 
 function normalizeTitle(title: string) {
   return String(title || "").trim().toLowerCase();
@@ -37,7 +52,7 @@ function makeCardKey(c: { front?: string; back?: string }) {
   return `${f}:::${b}`;
 }
 
-function TopicChip({
+const TopicChip = React.memo(function TopicChip({
   t,
   active,
   onPress,
@@ -45,7 +60,7 @@ function TopicChip({
 }: {
   t: Topic;
   active: boolean;
-  onPress: () => void;
+  onPress: (id: string) => void;
   savedCount?: number;
 }) {
   const countLine = `${t.count ?? 0} cards${
@@ -54,7 +69,9 @@ function TopicChip({
 
   return (
     <Pressable
-      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Study ${t.title}, ${countLine}`}
+      onPress={() => onPress(t.id)}
       style={[styles.topicChip, active && styles.topicChipActive]}
     >
       <Text style={[styles.topicTitle, active && styles.topicTitleActive]}>
@@ -65,50 +82,83 @@ function TopicChip({
       </Text>
     </Pressable>
   );
-}
+});
 
-function CardRow({
+const CardRow = React.memo(function CardRow({
   c,
+  position = -1,
   saved,
   onSave,
+  onOpen,
+  initiallyRevealed = false,
+  icon = "book",
 }: {
   c: Card;
+  position?: number;
   saved: boolean;
-  onSave: () => void;
+  onSave: (card: Card) => void;
+  onOpen?: () => void;
+  initiallyRevealed?: boolean;
+  icon?: Icon;
 }) {
-  const [flip, setFlip] = useState(false);
+  const [flip, setFlip] = useState(initiallyRevealed);
+  const studying = !onOpen;
   const side = flip ? c.back : c.front;
+  const flipTarget = React.useRef<View>(null);
+  React.useLayoutEffect(() => {
+    // Replacing the topic list removes the focused button. Keep Tab on the
+    // same card so the next keyboard action reaches its bookmark.
+    if (studying && Platform.OS === "web") flipTarget.current?.focus();
+  }, [studying]);
 
   const handleFlip = () => {
     Haptics.selectionAsync();
-    setFlip((v) => !v);
+    if (!flip) emitCompanionStudyContext({ type: "flashcard", front: c.front || "", back: c.back || "" });
+    if (onOpen) onOpen();
+    else setFlip((shown) => !shown);
   };
 
   const handleSavePress = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    onSave();
+    onSave(c);
   };
 
   return (
-    <View style={styles.cardRowOuter}>
-      <View style={styles.cardRowInner}>
+    <View style={[styles.cardRowOuter, studying && styles.studyArea]}>
+      <View style={[styles.cardRowInner, studying && styles.studyCard, studying && flip && styles.revealed]}>
+        {studying && (
+          <LinearGradient
+            pointerEvents="none"
+            colors={flip ? ["#47335D", "#222346"] : ["#125267", "#122441"]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        )}
         <Pressable
+          ref={flipTarget}
           accessibilityRole="button"
           accessibilityLabel={`${flip ? "Answer" : "Question"}: ${side}`}
           accessibilityHint={flip ? "Show the question" : "Reveal the answer"}
           onPress={handleFlip}
-          style={styles.flipBtn}
+          style={[styles.flipBtn, studying && styles.studyFlip]}
         >
-          <Text style={styles.cardSideLabel}>
+          {studying && (
+            <View style={styles.subjectIcon}>
+              <Ionicons name={icon} size={37} color={flip ? "#FFD47D" : "#65EADD"} />
+            </View>
+          )}
+          <Text style={[styles.cardSideLabel, studying && { color: flip ? "#FFD47D" : "#65EADD" }]}>
             {flip ? "Answer" : "Question"}
           </Text>
-          <Text style={styles.cardText}>{side}</Text>
+          <Text style={[styles.cardText, studying && styles.studyText]}>{side}</Text>
+          {studying && <Text style={styles.flipHint}>{flip ? "Tap to see the question" : "Tap to reveal"}</Text>}
         </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${saved ? "Remove from" : "Save to"} Collections: ${c.front}`}
           onPress={handleSavePress}
-          style={styles.saveBtn}
+          style={[styles.saveBtn, studying && styles.studySave]}
         >
           <Ionicons
             name={saved ? "bookmark" : "bookmark-outline"}
@@ -117,9 +167,12 @@ function CardRow({
           />
         </Pressable>
       </View>
+      {studying && flip && position === 2 && <PaperFold id="card" />}
+      {studying && flip && position === 0 && <PaperFold id="kitchen" />}
+      {studying && flip && position === 2 && <PaperFold id="after" />}
     </View>
   );
-}
+});
 
 export default function Flashcards() {
   const router = useRouter();
@@ -137,6 +190,7 @@ export default function Flashcards() {
   const collectionTopics = (coll.topics as any) ?? [];
 
   const { onFlashcardSaved } = useAchievements();
+  const { session } = useUser();
 
   const allTopics = useMemo(getTopics, []);
 
@@ -145,10 +199,23 @@ export default function Flashcards() {
     allTopics[0]?.id ?? null
   );
   const [cards, setCards] = useState<Card[]>(
-    allTopics[0]?.id ? getTwentyCardsById(allTopics[0].id) : []
+    () => allTopics[0]?.id ? getTwentyCardsById(allTopics[0].id) : []
   );
 
   const [showSavedModal, setShowSavedModal] = useState(false);
+  const [studying, setStudying] = useState(false);
+  const [position, setPosition] = useState(0);
+  const [revealOnOpen, setRevealOnOpen] = useState(false);
+  const current = cards[position];
+  const openCard = useCallback((index: number, reveal = false) => {
+    Keyboard.dismiss();
+    setPosition(index);
+    setRevealOnOpen(reveal);
+    setStudying(true);
+  }, []);
+  const closeDeck = () => setStudying(false);
+  const practiceTopic = allTopics.find(topic => topic.id === activeId)?.title ?? null;
+  usePracticeSession(session?.user?.id ?? null, "flashcards", practiceTopic, Boolean(activeId));
 
   // 🔢 Build a map: topic title -> saved card count from Collections
   const savedCountsByTitle = useMemo(() => {
@@ -196,17 +263,20 @@ export default function Flashcards() {
   const activeTitle =
     allTopics.find((t) => t.id === activeId)?.title ?? "Choose a Topic";
 
+  const topic = useMemo(() => classifyTopic(activeId, activeTitle), [activeId, activeTitle]);
+
   const handleSelectTopic = useCallback((id: string) => {
     Haptics.selectionAsync();
     setActiveId(id);
     try {
       const next = getTwentyCardsById(id);
       setCards(next);
+      if (next.length) openCard(0);
     } catch (e) {
       console.warn("[flashcards] getTwentyCardsById failed", e);
       setCards([]);
     }
-  }, []);
+  }, [openCard]);
 
   const handleSaveCard = useCallback(
     async (card: Card) => {
@@ -265,6 +335,50 @@ export default function Flashcards() {
 
   return (
     <LinearGradient colors={gradient} style={{ flex: 1 }}>
+      {studying && current ? (
+        <StudyStage
+          title="Flashcards"
+          exitLabel="Back to flashcard topics"
+          onExit={closeDeck}
+          subtitle={`${activeTitle}  ·  ${position + 1} of ${cards.length}`}
+          step={position + 1}
+          total={cards.length}
+        >
+          <CardRow
+            key={position}
+            position={position}
+            icon={topic.discipline === "music" ? "musical-notes" : subjects[topic.subject]}
+            c={current}
+            initiallyRevealed={revealOnOpen}
+            saved={savedCardKeys.has(makeCardKey(current))}
+            onSave={handleSaveCard}
+          />
+          <View style={styles.studyActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Previous card"
+              disabled={position === 0}
+              onPress={() => openCard(position - 1)}
+              style={[styles.previous, { borderColor: tokens.border, opacity: position === 0 ? 0.4 : 1 }]}
+            >
+              <Ionicons name="arrow-back" size={22} color={tokens.text} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              style={styles.next}
+              onPress={() => {
+                if (position + 1 < cards.length) return openCard(position + 1);
+                setPosition(0);
+                closeDeck();
+              }}
+            >
+              <Text style={styles.nextLabel}>{position + 1 === cards.length ? "Done" : "Next card"}</Text>
+              <Ionicons name={position + 1 === cards.length ? "checkmark" : "arrow-forward"} size={20} color="#052532" />
+            </Pressable>
+          </View>
+        </StudyStage>
+      ) : (
+      <>
       {/* header */}
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
@@ -278,8 +392,7 @@ export default function Flashcards() {
               color: tokens.cardText,
             }}
           >
-            Tap a card to flip. Tap the bookmark to save or unsave it to
-            Collections.
+            Choose a topic to study full screen. Tap a card to flip or the bookmark to save it.
           </Text>
           <Text
             style={{
@@ -342,54 +455,56 @@ export default function Flashcards() {
         <FlatList
           ListEmptyComponent={<Text style={{ color: tokens.text }}>No matching topics</Text>}
           data={filteredTopics}
+          keyboardShouldPersistTaps="handled"
           horizontal
           keyExtractor={(t) => t.id}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ paddingVertical: 4 }}
-          renderItem={({ item }) => {
-            const key = normalizeTitle(item.title);
-            const savedCount = savedCountsByTitle.get(key) ?? 0;
-            return (
-              <TopicChip
-                t={item}
-                active={item.id === activeId}
-                onPress={() => handleSelectTopic(item.id)}
-                savedCount={savedCount}
-              />
-            );
-          }}
+          renderItem={({ item }) => (
+            <TopicChip
+              t={item}
+              active={item.id === activeId}
+              onPress={handleSelectTopic}
+              savedCount={savedCountsByTitle.get(normalizeTitle(item.title)) ?? 0}
+            />
+          )}
         />
       </View>
 
       {/* cards */}
       <View style={{ flex: 1, paddingHorizontal: 12, paddingBottom: 8 }}>
-        <Text
-          style={{
-            fontSize: 14,
-            fontWeight: "700",
-            marginBottom: 4,
-            color: tokens.cardText,
-          }}
-        >
-          {activeTitle}
-        </Text>
+        <View style={styles.deckRow}>
+          <Text style={{ flex: 1, fontSize: 14, fontWeight: "700", color: tokens.cardText }}>{activeTitle}</Text>
+          {current && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => openCard(position)}
+              style={styles.studyLink}
+            >
+              <Ionicons name="expand-outline" color={tokens.accent} size={17} />
+              <Text style={{ color: tokens.accent, fontWeight: "800" }}>{position ? "Resume" : "Study deck"}</Text>
+            </Pressable>
+          )}
+        </View>
         <FlatList
           data={cards}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={<Text style={{ color: tokens.text }}>No cards in this topic yet.</Text>}
           keyExtractor={(c, idx) => `${(c as any).id ?? c.front}-${idx}`}
-          renderItem={({ item }) => {
-            const key = makeCardKey(item as any);
-            const isSaved = key ? savedCardKeys.has(key) : false;
-            return (
-              <CardRow
-                c={item}
-                saved={isSaved}
-                onSave={() => handleSaveCard(item)}
-              />
-            );
-          }}
+          renderItem={({ item, index }) => (
+            <CardRow
+              onOpen={() => openCard(index, true)}
+              c={item}
+              saved={savedCardKeys.has(makeCardKey(item as any))}
+              onSave={handleSaveCard}
+            />
+          )}
           contentContainerStyle={{ paddingBottom: 24 }}
         />
       </View>
+
+      </>
+      )}
 
       {/* Saved modal */}
       <Modal
@@ -465,6 +580,20 @@ export default function Flashcards() {
 }
 
 const styles = StyleSheet.create({
+  deckRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  studyLink: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 },
+  studyArea: { flexGrow: 1, justifyContent: "center", paddingVertical: 8 },
+  studyCard: { overflow: "hidden", backgroundColor: "#102E42", borderColor: "#39BFB4", borderRadius: 26, minHeight: 280, padding: 0, flexDirection: "column" },
+  subjectIcon: { width: 72, height: 72, borderRadius: 24, backgroundColor: "rgba(255,255,255,0.08)", borderColor: "rgba(255,255,255,0.14)", borderWidth: 1, alignItems: "center", justifyContent: "center", marginBottom: 22 },
+  revealed: { backgroundColor: "#24263C", borderColor: "#F0BD6E" },
+  studyFlip: { flex: 0, flexGrow: 1, alignItems: "center", paddingHorizontal: 20, paddingVertical: 44 },
+  studyText: { fontSize: 25, fontWeight: "800", lineHeight: 33, textAlign: "center", marginVertical: 16 },
+  studySave: { position: "absolute", right: 8, top: 8 },
+  flipHint: { color: "#B2D1E0", fontSize: 14, fontWeight: "600" },
+  studyActions: { flexDirection: "row", gap: 12 },
+  previous: { width: 56, minHeight: 54, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderRadius: 16 },
+  next: { flex: 1, minHeight: 54, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, backgroundColor: "#53E2D2", borderRadius: 16 },
+  nextLabel: { color: "#052532", fontWeight: "900", fontSize: 17, flexShrink: 1 },
   smartReviewBtn: { marginHorizontal: 12, marginBottom: 10, borderRadius: 12, backgroundColor: "#81e6ff", flexDirection: "row", alignItems: "center", padding: 13, gap: 9 },
   smartReviewText: { color: "#05202a", fontSize: 13, fontWeight: "800", flexShrink: 1 },
   header: {
@@ -487,6 +616,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   topicChip: {
+    minHeight: 44,
     paddingHorizontal: 10,
     paddingVertical: 6,
     marginRight: 8,

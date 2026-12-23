@@ -1,11 +1,14 @@
 // app/AppProviders.tsx
-import React from "react";
+import React, { useEffect } from "react";
 import {
   ActivityIndicator,
+  AppState,
   StyleSheet,
   View,
   Text,
 } from "react-native";
+import { installBrowserConnectivity, whenBackOnline } from "./_lib/connectivity";
+import { journalHasPending, journalSyncFailed, syncJournal } from "./_lib/journalStorage";
 
 import { ThemeProvider } from "./context/ThemeContext";
 import { CoinsProvider } from "./context/CoinsContext";
@@ -42,12 +45,36 @@ function UserGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function JournalReconnect() {
+  const { ready, session } = useUser();
+  const owner = session?.user?.id ?? null;
+  useEffect(() => installBrowserConnectivity(), []);
+  useEffect(() => {
+    if (!ready || !owner) return;
+    let stop = false;
+    const retry = () => {
+      if (!stop) void syncJournal(owner).catch(() => undefined);
+    };
+    const unsub = whenBackOnline(retry);
+    const app = AppState.addEventListener("change", state => {
+      if (state !== "active") return;
+      void journalHasPending(owner).then(pending => {
+        if (!stop && (pending || journalSyncFailed(owner))) retry();
+      }).catch(() => undefined);
+    });
+    void journalHasPending(owner).then(pending => { if (pending) retry(); }).catch(() => undefined);
+    return () => { stop = true; unsub(); app.remove(); };
+  }, [ready, owner]);
+  return null;
+}
+
 export function AppProviders(props: any) {
   const { children } = props;
 
   return (
     <UserProvider>
       <UserGate>
+        <JournalReconnect />
         <StudyProgressProvider>
           <IslandProvider>
             <IslandBuilderProvider>

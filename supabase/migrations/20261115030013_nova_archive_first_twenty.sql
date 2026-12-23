@@ -1,6 +1,6 @@
 begin;
 
-create table public.nova_archive_completions (
+create table if not exists public.nova_archive_completions (
   finish_number integer primary key check (finish_number > 0),
   user_id uuid unique references auth.users(id) on delete set null,
   completed_at timestamptz not null default now()
@@ -13,7 +13,7 @@ grant select, insert on public.nova_archive_completions to service_role;
 -- A single transaction orders completions, grants a wallet reward once, and
 -- records permanent badge/Star entitlement for finish numbers 1 through 20.
 -- A deleted account leaves its finish number occupied.
-create function public.nova_complete_archive(p_user_id uuid)
+create or replace function public.nova_complete_archive(p_user_id uuid)
 returns text
 language plpgsql
 security invoker

@@ -1,15 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   View,
   Text,
   ScrollView,
+  SectionList,
   Pressable,
   Image,
   LayoutAnimation,
   Animated,
   Modal,
   Dimensions,
+  useWindowDimensions,
   PanResponder,
   Platform,
   Alert,
@@ -21,7 +23,7 @@ import { Linking as RNLinking } from "react-native";
 import * as Haptics from "expo-haptics";
 import { createStoreSession, getStoreKit } from "../../features/commerce/storeKit";
 
-import { RABBIT_LABEL, PENCIL_TRACE, LANTERN_TRACE } from "../_lib/archiveArtifacts";
+import { PaperFold, InlineTrace } from "../components/PaperFold";
 import { useCoins } from "../context/CoinsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useCursor } from "../context/CursorContext";
@@ -31,19 +33,28 @@ import { useUser } from "../context/UserContext";
 import { usePurchases } from "../context/PurchasesContext";
 import { useDailyDeal } from "../context/DailyDealContext";
 import { useCompanion } from "../context/CompanionContext";
+import CompanionShopExtras from "../components/CompanionShopExtras";
+import CompanionPresence from "../components/CompanionPresence";
+import {
+  legendaryVisualForId,
+  type PresenceMotion,
+} from "../components/companionStageArt";
 import { useAiPlan } from "../context/AiPlanContext";
 
 import {
-  catalog,
+  catalog as shopCatalog,
   isRetiredNeonBundle,
   CATEGORY_BORDER,
   dollarsToCoins,
-  altImages,
+  altImages as shopAltImages,
   type Category,
   type CatalogItem,
 } from "../_lib/catalog";
+import { hydrateAltImages, hydrateShopCatalog, resolveCatalogArt } from "../_lib/catalogArt";
 
 import { getSizesFor } from "../constants/sizes";
+import { isPhoneModel } from "../constants/phoneModels";
+import PhoneModelField from "../components/PhoneModelPicker";
 import useSelectedSizes from "../utils/useSelectedSizes";
 
 import * as QuickRowNS from "../components/QuickRow";
@@ -60,15 +71,30 @@ const InsufficientCoinsModal =
 
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { canonId } from "../_lib/canonId";
+import {
+  COMING_SOON_PLUSHIE_LABEL,
+  isComingLaterPlushie,
+} from "../_lib/comingLaterPlushie";
 
-import { checkMerchAvailability, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
+import { MerchSpin } from "../../components/merch/MerchSpin";
+import { CatalogPhoto } from "../../components/merch/CatalogPhoto";
+import { catalogImage, hasIllustratedGallery } from "../../components/merch/productGallery";
+import { hasMerchSpin, variantsFor } from "../../features/commerce/merchVariants";
+import { MERCH_CHECKOUT_UNAVAILABLE, checkMerchAvailability, merchAppCheckoutEnabled, merchVariantAvailable, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { showToast } from "../utils/toast";
-import { getArgDiscoveryState, markWhiteRabbitDiscovered, markArchiveFlag } from "../utils/argState";
 
 import AddressSheet, { AddressPayload } from "../components/AddressSheet";
 import { STAGING_CHECKOUT_CLOSED } from "../../features/commerce/staging";
 import { supabase } from "../lib/supabase";
+
+function formatUsdPrice(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value) ? `$${value.toFixed(0)}` : "Price unavailable";
+}
+
+function usdPriceReady(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value);
+}
 
 import NovaAiPlansSection from "../components/NovaAiPlansSection";
 import {
@@ -80,9 +106,22 @@ import {
   requestNovaAiSubscriptionPurchase,
   verifyNovaAiSubscriptionOnServer,
 } from "../_lib/aiSubscriptionIap";
+import {
+  fetchOneTimePurchasesEnabled,
+  isConsumableOneTimeProduct,
+  isOneTimeAppleProductId,
+  requestOneTimeApplePurchase,
+  verifyOneTimeApplePurchaseOnServer,
+} from "../_lib/appleOneTimeIap";
+import { coinCreditNote } from "../_lib/coinCreditNote";
+import {
+  loadRevokedPurchaseAlerts,
+  mergeRevokedPurchaseAlerts,
+  rememberRevokedPurchaseAlert,
+} from "../_lib/revokedPurchaseAlerts";
 
-
-
+const catalog = hydrateShopCatalog(shopCatalog);
+const altImages = hydrateAltImages(shopAltImages);
 
 // Staging must not initiate payments or finish unverified Apple transactions.
 function showStagingCheckoutClosed() {
@@ -200,6 +239,57 @@ function showIapUnavailableAlert(
 }
 
 const COMING_SOON_TEXT = "Coming in the next update!";
+
+function characterChoices(it: any): string[] {
+  const skus = it?.meta?.characterSkus;
+  return skus && typeof skus === "object" ? Object.keys(skus) : [];
+}
+
+function characterSku(it: any, label: string | null | undefined): string {
+  const skus = it?.meta?.characterSkus || {};
+  if (label && skus[label]) return String(skus[label]);
+  const first = characterChoices(it)[0];
+  return first && skus[first] ? String(skus[first]) : String(it?.id || "");
+}
+
+function characterArt(it: any, label: string | null | undefined) {
+  const images = it?.meta?.characterImages;
+  if (images && label && images[label]) return images[label];
+  const first = characterChoices(it)[0];
+  return images && first ? images[first] : it?.image;
+}
+
+function pillowSizeRows(it: any): { label: string; inches?: number; priceUSD?: number }[] {
+  const sizes = it?.meta?.pillowSizes;
+  return Array.isArray(sizes) ? sizes : [];
+}
+
+function selectedPillowLabel(it: any, stored: string | null | undefined): string {
+  const sizes = pillowSizeRows(it);
+  if (stored && sizes.some((row) => row.label === stored)) return String(stored);
+  const fallback = it?.meta?.defaultPillowSize;
+  if (fallback && sizes.some((row) => row.label === fallback)) return String(fallback);
+  return sizes[0]?.label || "";
+}
+
+function galleryFrames(it: any, label: string | null | undefined): any[] {
+  const galleries = it?.meta?.characterGalleries;
+  const frames = galleries && label ? galleries[label] : null;
+  const source = (frame: any) => (typeof frame === "string" ? resolveCatalogArt(frame) : frame);
+  if (Array.isArray(frames) && frames.length) return frames.map(source).filter(Boolean);
+  const single = characterArt(it, label);
+  const resolved = typeof single === "string" ? resolveCatalogArt(single) : single;
+  return resolved ? [resolved] : [];
+}
+
+function sizesForShopItem(it: any): string[] {
+  for (const key of [it?.id, it?.stripeProductId, it?.productId, it?.stripe?.productId]) {
+    if (!key) continue;
+    const sizes = getSizesFor(String(key));
+    if (sizes.length) return sizes;
+  }
+  return [];
+}
 
 function isAskUpgradeItem(it: any): boolean {
   return (
@@ -366,6 +456,39 @@ function LegendaryBadge({
   );
 }
 
+function ComingLaterBadge() {
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        top: "34%",
+        backgroundColor: "rgba(15,23,42,0.94)",
+        borderTopWidth: 1,
+        borderBottomWidth: 1,
+        borderColor: "rgba(226,232,240,0.88)",
+        paddingVertical: 7,
+        alignItems: "center",
+      }}
+    >
+      <Text
+        style={{
+          color: "#f8fafc",
+          fontWeight: "900",
+          fontSize: 15,
+          letterSpacing: 0.4,
+        }}
+      >
+        {COMING_SOON_PLUSHIE_LABEL}
+      </Text>
+    </View>
+  );
+}
+
 function ComingSoonRibbon() {
   return (
     <View
@@ -453,6 +576,53 @@ const track = (event: string, props?: Record<string, any>) => {
     (globalThis as any).novaTrack?.(event, props ?? {});
   } catch {}
 };
+
+function CompanionPortrait({
+  source,
+  label,
+  textColor,
+}: {
+  source?: any;
+  label: string;
+  textColor: any;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [source]);
+  if (!source || failed) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          paddingHorizontal: 4,
+        }}
+      >
+        <Text
+          style={{
+            color: textColor,
+            fontSize: 11,
+            fontWeight: "700",
+            textAlign: "center",
+          }}
+          numberOfLines={2}
+        >
+          {label}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <Image
+      source={source}
+      style={{ width: "100%", height: "100%" }}
+      resizeMode="contain"
+      onError={() => setFailed(true)}
+    />
+  );
+}
 
 const SHOP_PURCHASE_COMPLETED_EVENT = "shop:purchase_completed";
 
@@ -827,6 +997,7 @@ function Section({
         </Text>
       </View>
 
+      {children ? (
       <View
         style={{
           flexDirection: "row",
@@ -837,22 +1008,131 @@ function Section({
       >
         {children}
       </View>
+      ) : null}
     </View>
   );
 }
 
+type ShopRowCard =
+  | { kind: "catalog"; item: CatalogItem; color: string; equipable?: "theme" | "cursor" }
+  | { kind: "companion"; item: any }
+  | { kind: "block"; id: string };
+
+type ShopCatalogRowModel = {
+  key: string;
+  cards: ShopRowCard[];
+};
+
+const ShopCatalogRow = React.memo(function ShopCatalogRow({
+  row,
+  revision,
+  apiRef,
+}: {
+  row: ShopCatalogRowModel;
+  revision: string;
+  apiRef: React.MutableRefObject<{
+    renderCatalog: (
+      it: CatalogItem,
+      color: string,
+      equipable: "theme" | "cursor" | undefined,
+      onOpenDetail: ((item: any) => void) | undefined,
+      tokensArg: any
+    ) => React.ReactNode;
+    renderCompanion: (it: any) => React.ReactNode;
+    renderBlock: (id: string) => React.ReactNode;
+    tokens: any;
+    onOpenDetail: (item: any) => void;
+  }>;
+}) {
+  void revision;
+  const api = apiRef.current;
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "space-between",
+        rowGap: 12,
+        marginBottom: 12,
+      }}
+    >
+      {row.cards.map((card) => {
+        if (card.kind === "block") {
+          return <View key={card.id} style={{ width: "100%" }}>{api.renderBlock(card.id)}</View>;
+        }
+        if (card.kind === "companion") {
+          return <React.Fragment key={card.item.id}>{api.renderCompanion(card.item)}</React.Fragment>;
+        }
+        return (
+          <React.Fragment key={card.item.id}>
+            {api.renderCatalog(card.item, card.color, card.equipable, api.onOpenDetail, api.tokens)}
+          </React.Fragment>
+        );
+      })}
+    </View>
+  );
+});
+
+function packShopRows(
+  items: CatalogItem[],
+  sectionKey: string,
+  color: string,
+  equipable: "theme" | "cursor" | undefined,
+  isWide: (item: CatalogItem) => boolean,
+): ShopCatalogRowModel[] {
+  const rows: ShopCatalogRowModel[] = [];
+  let pending: ShopRowCard | null = null;
+  const flushPending = () => {
+    if (!pending || pending.kind !== "catalog") return;
+    rows.push({ key: sectionKey + ":" + pending.item.id, cards: [pending] });
+    pending = null;
+  };
+  for (const item of items) {
+    const card: ShopRowCard = { kind: "catalog", item, color, equipable };
+    if (isWide(item)) {
+      flushPending();
+      rows.push({ key: sectionKey + ":" + item.id, cards: [card] });
+      continue;
+    }
+    if (!pending) {
+      pending = card;
+    } else if (pending.kind === "catalog") {
+      rows.push({
+        key: sectionKey + ":" + pending.item.id + ":" + item.id,
+        cards: [pending, card],
+      });
+      pending = null;
+    }
+  }
+  flushPending();
+  return rows;
+}
+
+function packCompanionRows(items: any[]): ShopCatalogRowModel[] {
+  const rows: ShopCatalogRowModel[] = [];
+  for (let i = 0; i < items.length; i += 2) {
+    const slice = items.slice(i, i + 2).map((item) => ({ kind: "companion" as const, item }));
+    rows.push({ key: "companions:" + slice.map((card) => card.item.id).join(":"), cards: slice });
+  }
+  return rows;
+}
+
 function Card({
   children,
+  wide = false,
   color,
   comingSoon,
   legendary = false,
   legendaryPalette,
+  muted = false,
 }: {
   children: React.ReactNode;
+  wide?: boolean;
   color: string;
   comingSoon?: boolean;
   legendary?: boolean;
   legendaryPalette?: LegendaryPalette;
+  muted?: boolean;
 }) {
   const { tokens } = useTheme();
 
@@ -936,22 +1216,126 @@ function Card({
   return (
     <View
       style={{
-        width: "48%",
+        width: wide ? "100%" : "48%",
         borderRadius: 14,
         padding: 12,
         borderWidth: 1,
-        borderColor: color,
-        backgroundColor: tokens.isDark
+        borderColor: muted ? "rgba(148,163,184,0.7)" : color,
+        backgroundColor: muted
+          ? "rgba(71,85,105,0.38)"
+          : tokens.isDark
           ? "rgba(255,255,255,0.03)"
           : "rgba(255,255,255,0.60)",
-        opacity: comingSoon ? 0.62 : 1,
+        opacity: muted ? 1 : comingSoon ? 0.62 : 1,
       }}
     >
       <View style={{ position: "relative" }}>
-        {comingSoon ? <ComingSoonRibbon /> : null}
+        {comingSoon && !muted ? <ComingSoonRibbon /> : null}
         {children}
       </View>
     </View>
+  );
+}
+
+type SpinSelection = {
+  sku: string;
+  onSelect: (sku: string) => void;
+  sizePicker: React.ReactNode;
+  checkout: React.ReactNode;
+};
+
+function ProductMedia({ spin, compact, children, onOpen }: {
+  spin?: SpinSelection;
+  compact?: boolean;
+  children: React.ReactNode;
+  onOpen?: () => void;
+}) {
+  if (!spin) return <>{children}</>;
+  const photo = catalogImage(spin.sku)
+    ? <CatalogPhoto key={spin.sku} sku={spin.sku} compact={compact} onOpen={onOpen} />
+    : hasIllustratedGallery(spin.sku)
+      ? <View style={{ backgroundColor: "#f1f5f9" }}>{children}</View>
+      : undefined;
+  return <MerchSpin sku={spin.sku} compact={compact} photo={photo} onSelect={spin.onSelect} />;
+}
+
+function merchDescription(item: CatalogItem) {
+  if (item.id === "keychain_nova") return "Choose the original keychain, the Nova logo, Lunis or Nova.";
+  if (item.id === "tee_nova_glow") return "Premium tee with a luminous Nova crest.";
+  return item.desc;
+}
+
+// Display the selection captured at checkout, even if the card later changes.
+function merchandiseSummary({ sku, size }: MerchSelection) {
+  const options = variantsFor(sku);
+  const item = catalog.find(entry => entry.id === (options[0]?.sku ?? sku));
+  const choice = options.find(option => option.sku === sku);
+  if (item) return [item.title, choice?.label, size].filter(Boolean).join(" · ");
+  const pillow = /^pillow_(nova|lunis)_(10|16|22)$/.exec(sku);
+  if (pillow) return (pillow[1] === "nova" ? "Nova" : "Lunis") + " Pillow · " + pillow[2] + " inch";
+  return sku;
+}
+
+// Keyed by option and size. A late reply about one selection can never
+// temporarily enable another while the shopper is switching swatches.
+function PhysicalOrderButton({ title, sku, choiceLabel, size, needsSize, price, pillowInches, onPress }: {
+  title: string;
+  sku: string;
+  choiceLabel?: string;
+  size?: string;
+  needsSize: boolean;
+  price?: number;
+  pillowInches?: number;
+  onPress: () => void;
+}) {
+  const { tokens } = useTheme();
+  const [available, setAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    if ((needsSize && !size) || !price || !Number.isFinite(price) || price <= 0) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      void merchVariantAvailable({
+        sku: pillowInches ? sku + "_" + pillowInches : sku,
+        size: pillowInches ? undefined : size,
+        catalogCents: Math.round(price * 100),
+      }).then(ready => {
+        if (current) setAvailable(ready);
+      });
+    }, 150);
+    return () => { current = false; clearTimeout(timer); };
+  }, [sku, size, needsSize, price, pillowInches]);
+
+  if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
+    return <Text style={{ color: tokens.text, textAlign: "center" }}>Price unavailable</Text>;
+  }
+  const priceText = "$" + price.toFixed(Number.isInteger(price) ? 0 : 2);
+  if ((needsSize && !size) || !available) {
+    return (
+      <Text accessibilityLiveRegion="polite" style={{
+        color: tokens.text, fontSize: 14, fontWeight: "700", paddingVertical: 12, textAlign: "center",
+      }}>
+        {priceText} · {needsSize && !size ? (sku === "phone_case" ? "Choose a phone model" : "Choose a size")
+          : available === null ? "Checking availability…" : "This option is currently unavailable"}
+      </Text>
+    );
+  }
+
+  const detail = [choiceLabel, size].filter(Boolean).join(" · ");
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Buy ${title} for ${priceText}`}
+      accessibilityHint={detail}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: 46, borderRadius: 13, padding: 10, justifyContent: "center",
+        backgroundColor: "#62E6D4", opacity: pressed ? 0.8 : 1,
+      })}
+    >
+      <Text style={{ color: "#072635", fontSize: 14, fontWeight: "800", textAlign: "center" }}>
+        {[`Buy · ${priceText}`, detail].filter(Boolean).join(" · ")}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -964,6 +1348,12 @@ function ItemDetailModal({
   onClose,
   onPrimaryAction,
   primaryLabel,
+  characterChoice,
+  onCharacterChoice,
+  pillowSize,
+  onPillowSize,
+  spin,
+  checkoutReady = false,
 }: {
   owner: string | null;
   visible: boolean;
@@ -973,36 +1363,32 @@ function ItemDetailModal({
   onClose: () => void;
   onPrimaryAction?: () => void;
   primaryLabel?: string;
+  characterChoice?: string | null;
+  onCharacterChoice?: (label: string) => void;
+  pillowSize?: string | null;
+  onPillowSize?: (label: string) => void;
+  spin?: SpinSelection;
+  checkoutReady?: boolean;
 }) {
   const { tokens } = useTheme();
   const [showAlt, setShowAlt] = useState(false);
-  const [showWhiteRabbitTrace, setShowWhiteRabbitTrace] = useState(false);
-  const [cursorTrace, setCursorTrace] = useState<string | null>(null);
-  const revealCursorTrace = (id: string) => {
-    setCursorTrace(id);
-    void markArchiveFlag(id === "cursor_star_trail" ? "pencilTraceRead" : "lanternTraceRead", owner).catch(() => undefined);
-  };
-  const [rabbitHintReady, setRabbitHintReady] = useState(false);
-
-  const readRabbitLabel = async () => {
-    if (await markWhiteRabbitDiscovered(owner)) setShowWhiteRabbitTrace(true);
-  };
-
+  const [galleryFrame, setGalleryFrame] = useState(0);
+  const [galleryWidth, setGalleryWidth] = useState(0);
+  const galleryRef = useRef<ScrollView | null>(null);
+  const galleryFrameRef = useRef(0);
+  galleryFrameRef.current = galleryFrame;
   useEffect(() => {
     setShowAlt(false);
-    setShowWhiteRabbitTrace(false);
-    setCursorTrace(null);
-    setRabbitHintReady(false);
-    if (visible && item?.id === "cursor_glow") void markArchiveFlag("glowDescriptionRead", owner).catch(() => undefined);
-    if (visible && item?.id === "cursor_orb") void markArchiveFlag("orbDescriptionRead", owner).catch(() => undefined);
-    if (visible && item?.id === "cursor_star_trail") void markArchiveFlag("starDescriptionRead", owner).catch(() => undefined);
-    if (!visible || item?.id !== "plushie_bunny_white") return;
-    let alive = true;
-    void getArgDiscoveryState(owner).then(state => {
-      if (alive) setRabbitHintReady(state.whiteRabbitClueUnlocked);
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [visible, item?.id, owner]);
+    setGalleryFrame(0);
+  }, [visible, item?.id, owner, characterChoice, spin?.sku]);
+
+  useEffect(() => {
+    if (galleryWidth <= 0) return;
+    galleryRef.current?.scrollTo({
+      x: galleryFrameRef.current * galleryWidth,
+      animated: false,
+    });
+  }, [galleryWidth]);
 
   if (!item) return null;
 
@@ -1010,19 +1396,32 @@ function ItemDetailModal({
   const locked = isComingSoon(item);
   const legendaryPalette = getLegendaryPalette(item.id);
 
-  const hasAlt = !!(item.altImageKey && altImages[item.altImageKey]);
-  const imgSrc =
-    showAlt && hasAlt
-      ? altImages[item.altImageKey]
+  const comingLater = isComingLaterPlushie(item);
+  const choices = characterChoices(item);
+  const activeCharacter = characterChoice && choices.includes(characterChoice)
+    ? characterChoice : choices[0] || null;
+  const frames = galleryFrames(item, activeCharacter);
+  const pillowSizes = pillowSizeRows(item);
+  const activePillowSize = pillowSizes.length
+    ? selectedPillowLabel(item, pillowSize)
+    : "";
+  const hasAlt = !choices.length && !!(item.altImageKey && altImages[item.altImageKey]);
+  const imgSrc = showAlt && hasAlt
+    ? altImages[item.altImageKey]
+    : frames.length
+      ? frames[Math.min(galleryFrame, frames.length - 1)]
       : item.image || (hasAlt ? altImages[item.altImageKey] : null);
 
   const priceCoins = isPhysicalMerchItem(item)
     ? null
     : item.priceCoins ?? item.coinPrice ?? null;
-  const priceUSD =
-    item.category === "companions"
+  const pillowPrice = pillowSizes.find((row) => row.label === activePillowSize)?.priceUSD;
+  const physicalCheckoutClosed = isPhysicalMerchItem(item) && !checkoutReady;
+  const priceUSD = comingLater || (spin && !physicalCheckoutClosed)
+    ? null
+    : item.category === "companions"
       ? getCompanionUsdPrice(item)
-      : item.priceUSD ?? null;
+      : pillowPrice ?? item.priceUSD ?? null;
 
   const abilityShort = getCompanionAbilityShort(item.id);
   const abilityNote = item.ability?.note ?? abilityShort ?? null;
@@ -1033,19 +1432,20 @@ function ItemDetailModal({
     item.category === "companions" && isWhiteLegendId(item.id);
 
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View
         style={{
           flex: 1,
           backgroundColor: "rgba(0,0,0,0.6)",
           alignItems: "center",
           justifyContent: "center",
-          padding: 24,
+          padding: spin ? 14 : 24,
         }}
       >
         <View
           style={{
             width: "100%",
+            maxHeight: "94%",
             maxWidth: 420,
             borderRadius: 18,
             overflow: "hidden",
@@ -1082,14 +1482,25 @@ function ItemDetailModal({
             }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={{ padding: 16 }}
+            style={{ padding: 16, flexShrink: 1 }}
           >
-            <ScrollView>
+            {spin && (
+              <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 8, gap: 12 }}>
+                <Text accessibilityRole="header" style={{ flex: 1, color: tokens.titleText, fontWeight: "900", fontSize: 19 }}>
+                  {item.title}
+                </Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose}
+                  style={{ minWidth: 48, minHeight: 44, justifyContent: "center", alignItems: "center" }}>
+                  <Text style={{ color: tokens.text, fontWeight: "800", fontSize: 15 }}>Close</Text>
+                </Pressable>
+              </View>
+            )}
+            <ScrollView keyboardShouldPersistTaps="handled">
               {isLegendaryDetail ? (
                 <LegendaryBadge palette={legendaryPalette} />
-              ) : locked ? (
+              ) : locked || comingLater ? (
                 <View style={{ marginBottom: 12 }}>
-                  <ComingSoonPill />
+                  <ComingSoonPill text={comingLater ? COMING_SOON_PLUSHIE_LABEL : undefined} />
                 </View>
               ) : null}
 
@@ -1120,19 +1531,24 @@ function ItemDetailModal({
                 </View>
               ) : null}
 
+              <ProductMedia spin={spin}>
               {imgSrc ? (
                 <View
+                  onLayout={(event) => {
+                    const next = Math.round(event.nativeEvent.layout.width);
+                    if (next > 0 && next !== galleryWidth) setGalleryWidth(next);
+                  }}
                   style={{
                     width: "100%",
-                    height: 240,
+                    height: frames.length > 1 ? 228 : spin ? 276 : 240,
                     borderRadius: 14,
                     overflow: "hidden",
-                    borderWidth: isLegendaryDetail ? 2 : 1,
+                    borderWidth: isLegendaryDetail ? 2 : spin ? 0 : 1,
                     borderColor: isLegendaryDetail
                       ? legendaryPalette.primary
                       : (tokens.border as any),
-                    marginBottom: 12,
-                    backgroundColor: isLegendaryDetail
+                    marginBottom: frames.length > 1 ? 8 : spin ? 0 : 12,
+                    backgroundColor: spin ? "#f1f5f9" : isLegendaryDetail
                       ? legendaryPalette.dark
                       : isWhiteLegendDetail
                       ? "#000"
@@ -1141,19 +1557,135 @@ function ItemDetailModal({
                       : "rgba(255,255,255,0.98)",
                   }}
                 >
-                  <Image
-                    source={imgSrc}
-                    style={{
-                      width: "100%",
-                      height: "100%",
-                      opacity: locked && !isLegendaryDetail ? 0.72 : 1,
-                      transform: [
-                        { scale: isLegendaryDetail ? 1.06 : 1 },
-                      ],
-                    }}
-                    resizeMode="contain"
-                  />
+                  {frames.length > 1 && galleryWidth > 0 ? (
+                    <ScrollView
+                      ref={galleryRef}
+                      key={`${item.id}-${activeCharacter}`}
+                      horizontal
+                      pagingEnabled
+                      onContentSizeChange={() => galleryRef.current?.scrollTo({
+                        x: galleryFrameRef.current * galleryWidth, animated: false,
+                      })}
+                      nestedScrollEnabled
+                      showsHorizontalScrollIndicator={false}
+                      onMomentumScrollEnd={(event) => {
+                        const width = event.nativeEvent.layoutMeasurement.width;
+                        if (width > 0) {
+                          const index = Math.round(event.nativeEvent.contentOffset.x / width);
+                          setGalleryFrame(Math.max(0, Math.min(index, frames.length - 1)));
+                        }
+                      }}
+                    >
+                      {frames.map((frame, index) => (
+                        <Image
+                          key={`${item.id}-${activeCharacter}-${index}`}
+                          source={frame}
+                          accessibilityLabel={
+                            index === 0
+                              ? `${activeCharacter} pillow illustration`
+                              : `${activeCharacter} pillow on a bed`
+                          }
+                          style={{
+                            width: galleryWidth,
+                            height: 228,
+                            opacity: comingLater ? 0.38 : 1,
+                          }}
+                          resizeMode="contain"
+                        />
+                      ))}
+                    </ScrollView>
+                  ) : (
+                    <Image
+                      key={
+                        choices.length
+                          ? `${item.id}-${activeCharacter}`
+                          : item.id
+                      }
+                      source={imgSrc}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        opacity: comingLater ? 0.38 : locked && !isLegendaryDetail ? 0.72 : 1,
+                        transform: [
+                          { scale: isLegendaryDetail ? 1.06 : 1 },
+                        ],
+                      }}
+                      resizeMode="contain"
+                    />
+                  )}
+                  {comingLater ? (
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                        backgroundColor: "rgba(100,116,139,0.62)",
+                      }}
+                    />
+                  ) : null}
+                  {comingLater ? <ComingLaterBadge /> : null}
                 </View>
+              ) : null}
+
+              {frames.length > 1 ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "center",
+                    marginBottom: 8,
+                    flexWrap: "wrap",
+                    gap: 6,
+                  }}
+                >
+                  {frames.map((_, index) => (
+                    <Pressable
+                      key={`${activeCharacter}-dot-${index}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: index === galleryFrame, disabled: false }}
+                      accessibilityLabel={
+                        index === 0
+                          ? `${activeCharacter} pillow illustration`
+                          : `${activeCharacter} pillow on a bed`
+                      }
+                      onPress={() => {
+                        setGalleryFrame(index);
+                        if (galleryWidth > 0) {
+                          galleryRef.current?.scrollTo({ x: index * galleryWidth, animated: true });
+                        }
+                      }}
+                      style={{
+                        minHeight: 44,
+                        minWidth: 76,
+                        paddingHorizontal: 10,
+                        justifyContent: "center",
+                        borderRadius: 10,
+                        backgroundColor: index === galleryFrame ? "#10213b" : "#dce7ef",
+                      }}
+                    >
+                      <Text style={{
+                        fontSize: 14, fontWeight: "700", textAlign: "center",
+                        color: index === galleryFrame ? "#55ece2" : "#10213b",
+                      }}>{index === 0 ? "Pillow" : "On a bed"}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+
+              {frames.length > 1 ? (
+                <Text
+                  style={{
+                    color: spin ? "#10213b" : tokens.text as any,
+                    fontSize: 11,
+                    textAlign: "center",
+                    marginBottom: 12,
+                    opacity: 0.75,
+                  }}
+                >
+                  Illustration, final product may vary
+                </Text>
               ) : null}
 
               {hasAlt && (
@@ -1167,9 +1699,9 @@ function ItemDetailModal({
                     paddingVertical: 6,
                     borderRadius: 999,
                     borderWidth: 1,
-                    borderColor: tokens.border as any,
+                    borderColor: spin ? "#627187" : tokens.border as any,
                     opacity: locked ? 0.5 : 1,
-                    backgroundColor: pressed
+                    backgroundColor: spin ? "#e2ebf2" : pressed
                       ? tokens.isDark
                         ? "rgba(148,163,184,0.3)"
                         : "rgba(148,163,184,0.2)"
@@ -1180,30 +1712,68 @@ function ItemDetailModal({
                 >
                   <Text
                     style={{
-                      color: tokens.text as any,
+                      color: spin ? "#10213b" : tokens.text as any,
                       fontSize: 12,
                       fontWeight: "800",
                     }}
                   >
-                    View {showAlt ? "front" : "back"} art
+                    {item.id === "tee_nova_glow" ? (showAlt ? "Show tee" : "Show glow detail") : "View " + (showAlt ? "front" : "back") + " art"}
                   </Text>
                 </Pressable>
               )}
+              </ProductMedia>
 
-              {/* [N.V.] some things only answer if you hold on to them. */}
-              <Pressable
-                disabled={!["plushie_bunny_white", "cursor_star_trail", "lantern_keychain"].includes(item.id)}
-                delayLongPress={1100}
-                onLongPress={() => {
-                  if (item.id === "cursor_star_trail" || item.id === "lantern_keychain") {
-                    revealCursorTrace(item.id);
-                  }
-                  if (item.id === "plushie_bunny_white") {
-                    void readRabbitLabel();
-                  }
-                }}
-              >
-                <Text
+              {choices.length > 0 ? (
+                <View style={{ marginBottom: 12 }}>
+                  <Text
+                    style={{
+                      color: tokens.text as any,
+                      fontSize: 12,
+                      fontWeight: "800",
+                      marginBottom: 6,
+                      textAlign: "center",
+                    }}
+                  >
+                    Character
+                  </Text>
+                  <SizeSelector
+                    sizes={choices}
+                    value={characterChoice || choices[0]}
+                    onChange={(next: string) => onCharacterChoice?.(next)}
+                  />
+                </View>
+              ) : null}
+
+              {pillowSizes.length > 0 ? (
+                <View style={{ marginBottom: 12 }}>
+                  <Text
+                    style={{
+                      color: tokens.text as any,
+                      fontSize: 12,
+                      fontWeight: "800",
+                      marginBottom: 6,
+                      textAlign: "center",
+                    }}
+                  >
+                    Size
+                  </Text>
+                  <SizeSelector
+                    sizes={pillowSizes.map((row) => row.label)}
+                    value={activePillowSize}
+                    onChange={(next: string) => onPillowSize?.(next)}
+                  />
+                </View>
+              ) : null}
+
+              {item.id === "phone_case" ? (
+                <PhoneModelField
+                  value={isPhoneModel(characterChoice) ? characterChoice : null}
+                  onChange={(model) => onCharacterChoice?.(model)}
+                />
+              ) : null}
+
+              {spin?.sizePicker}
+              {!spin && <Text
                   style={{
                     color: isLegendaryDetail
                       ? legendaryPalette.accent
@@ -1220,79 +1790,7 @@ function ItemDetailModal({
                   }}
                 >
                   {item.title}
-                </Text>
-              </Pressable>
-
-              {rabbitHintReady &&
-              !showWhiteRabbitTrace &&
-              item.id === "plushie_bunny_white" ? (
-                <Pressable accessibilityRole="button" onPress={() => void readRabbitLabel()}
-                  style={{ minHeight: 44, alignSelf: "center", justifyContent: "center" }}>
-                  <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Read the old inventory label</Text>
-                </Pressable>
-              ) : null}
-
-              {item.id === "cursor_star_trail" && cursorTrace !== item.id ? (
-                <Pressable accessibilityRole="button" onPress={() => revealCursorTrace(item.id)}
-                  style={{ minHeight: 44, alignSelf: "center", justifyContent: "center" }}>
-                  <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Inspect the pencil marks</Text>
-                </Pressable>
-              ) : null}
-
-              {cursorTrace === item.id ? (
-                <Text selectable style={{ color: tokens.text, textAlign: "center", marginBottom: 12 }}>
-                  {item.id === "cursor_star_trail"
-                    ? PENCIL_TRACE
-                    : LANTERN_TRACE}
-                </Text>
-              ) : null}
-
-              {showWhiteRabbitTrace &&
-              item.id === "plushie_bunny_white" ? (
-                <View
-                  style={{
-                    marginBottom: 12,
-                    borderWidth: 1,
-                    borderColor: "rgba(245,158,11,0.48)",
-                    borderRadius: 10,
-                    paddingHorizontal: 11,
-                    paddingVertical: 10,
-                    backgroundColor: tokens.isDark
-                      ? "rgba(120,53,15,0.16)"
-                      : "rgba(254,243,199,0.64)",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#B45309",
-                      fontSize: 10,
-                      lineHeight: 15,
-                      fontWeight: "900",
-                      letterSpacing: 0.8,
-                      fontFamily: Platform.select({
-                        ios: "Menlo",
-                        android: "monospace",
-                        default: "monospace",
-                      }),
-                    }}
-                  >
-                    [N.V.]
-                  </Text>
-                  <Text
-                    style={{
-                      color: tokens.isDark
-                        ? "#d6a447"
-                        : "#7c5200",
-                      fontSize: 12,
-                      lineHeight: 18,
-                      fontWeight: "700",
-                      marginTop: 4,
-                    }}
-                  >
-                    {RABBIT_LABEL}
-                  </Text>
-                </View>
-              ) : null}
+                </Text>}
 
               {item.desc ? (
                 <View style={{ marginBottom: 10 }}>
@@ -1307,8 +1805,12 @@ function ItemDetailModal({
                   >
                     {item.id === "lantern_keychain"
                       ? "A glowing lantern keychain for your Nova collection."
-                      : item.desc}
+                      : spin ? merchDescription(item) : item.desc}
                   </Text>
+                  {item.id === "lantern_keychain" && <InlineTrace id="lantern" />}
+                  {item.id === "cursor_glow" && <InlineTrace id="glow" />}
+                  {item.id === "cursor_orb" && <InlineTrace id="orb" />}
+                  {item.id === "cursor_star_trail" && <InlineTrace id="star" />}
                 </View>
               ) : null}
 
@@ -1499,7 +2001,17 @@ function ItemDetailModal({
                 )
               ) : null}
 
-              {(priceCoins || priceUSD) && !locked && !owned ? (
+              {item.id === "lantern_keychain" && (
+                <>
+                  <PaperFold id="tag" />
+                  <PaperFold id="relay" />
+                </>
+              )}
+              {item.id === "plushie_bunny_white" && <PaperFold id="rabbit" />}
+              {item.id === "cursor_star_trail" && <PaperFold id="pencil" />}
+              {item.id === "stationery_set" && <PaperFold id="thimble" />}
+
+              {(priceCoins || priceUSD) && !locked && !owned && !comingLater ? (
                 <View
                   style={{
                     marginTop: 8,
@@ -1555,7 +2067,22 @@ function ItemDetailModal({
                 </View>
               ) : null}
 
-              <View
+              {physicalCheckoutClosed && !comingLater ? (
+                <Text
+                  accessibilityRole="text"
+                  style={{
+                    color: tokens.text as any,
+                    fontSize: 13,
+                    fontWeight: "800",
+                    textAlign: "center",
+                    marginBottom: 12,
+                  }}
+                >
+                  Checkout unavailable
+                </Text>
+              ) : null}
+
+              {spin ? spin.checkout : <View
                 style={{
                   flexDirection: "row",
                   justifyContent: "center",
@@ -1563,7 +2090,7 @@ function ItemDetailModal({
                   columnGap: 10,
                 }}
               >
-                {onPrimaryAction && primaryLabel && !locked ? (
+                {onPrimaryAction && primaryLabel && !locked && !comingLater ? (
                   <Pressable
                     onPress={onPrimaryAction}
                     style={({ pressed }) => ({
@@ -1620,7 +2147,7 @@ function ItemDetailModal({
                     Close
                   </Text>
                 </Pressable>
-              </View>
+              </View>}
             </ScrollView>
           </LinearGradient>
         </View>
@@ -2157,21 +2684,37 @@ function ShopCatalog() {
   const [need, setNeed] = useState<number>(0);
   const [showInsufficient, setShowInsufficient] = useState(false);
   const [pendingMerch, setPendingMerch] = useState<MerchSelection | null>(null);
+  const [merchCheckoutEnabled, setMerchCheckoutEnabled] = useState<boolean | null>(null);
   const [addressSubmitting, setAddressSubmitting] = useState(false);
   const requestingMerch = useRef(false);
   const merchOwner = isAuthenticated && session.user.id === supabaseUserId ? String(supabaseUserId) : "";
   const merchOwnerRef = useRef(merchOwner);
   merchOwnerRef.current = merchOwner;
   useEffect(() => { setPendingMerch(null); }, [merchOwner]);
+  useEffect(() => {
+    let live = true;
+    merchAppCheckoutEnabled().then((enabled) => {
+      if (live) setMerchCheckoutEnabled(enabled);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   const { alert: alertMerch, feedback: merchFeedback } = useAuthAlert();
 
   const [detailItem, setDetailItem] = useState<any | null>(null);
 
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<SectionList<ShopCatalogRowModel> | null>(null);
   const sizeCtl = useSelectedSizes();
-
-  const themeSectionY = useRef<number>(0);
-  const cursorSectionY = useRef<number>(0);
+  const sizeMap = useRef(sizeCtl.map);
+  sizeMap.current = sizeCtl.map;
+  const { width: shopWidth } = useWindowDimensions();
+  const shopApiRef = useRef({
+    renderCatalog: (() => null) as any,
+    renderCompanion: (() => null) as any,
+    renderBlock: (() => null) as any,
+    tokens: null as any,
+    onOpenDetail: ((_item: any) => {}) as (item: any) => void,
+  });
+  const sectionIndexRef = useRef<Record<string, number>>({});
 
   const themePulse = useRef(new Animated.Value(0)).current;
   const cursorPulse = useRef(new Animated.Value(0)).current;
@@ -2218,6 +2761,10 @@ function ShopCatalog() {
 
   const [activeEffect, setActiveEffect] = useState<CompanionEffectType>(null);
   const [effectKey, setEffectKey] = useState(0);
+  const [shopCue, setShopCue] = useState<{
+    kind: PresenceMotion;
+    token: number;
+  }>({ kind: "idle", token: 0 });
 
   const pinchDistanceRef = useRef<number | null>(null);
   const pinchBaseScaleRef = useRef<number>(1);
@@ -2245,11 +2792,46 @@ function ShopCatalog() {
     useRef<Set<string>>(new Set());
   const aiSubscriptionCompletedIdsRef =
     useRef<Set<string>>(new Set());
+  const [oneTimeIapEnabled, setOneTimeIapEnabled] = useState(false);
+  const oneTimeIapEnabledRef = useRef(false);
+  const oneTimeProcessingIdsRef = useRef<Set<string>>(new Set());
+  const oneTimeRefusedIdsRef = useRef<Set<string>>(new Set());
+  const oneTimeRevokedAlertIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    oneTimeIapEnabledRef.current = false;
+    setOneTimeIapEnabled(false);
+    void fetchOneTimePurchasesEnabled().then((enabled) => {
+      if (cancelled) return;
+      oneTimeIapEnabledRef.current = enabled;
+      setOneTimeIapEnabled(enabled);
+    });
+    oneTimeRevokedAlertIdsRef.current = new Set();
+    if (supabaseUserId) {
+      const userId = String(supabaseUserId);
+      void loadRevokedPurchaseAlerts(userId).then((ids) => {
+        if (cancelled) return;
+        oneTimeRevokedAlertIdsRef.current = mergeRevokedPurchaseAlerts(
+          oneTimeRevokedAlertIdsRef.current,
+          ids
+        );
+      }).catch((error) => {
+        console.warn("[IAP] refunded purchase alerts could not load", error);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [supabaseUserId]);
 
   const panResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        Math.abs(gesture.dx) > 4 || Math.abs(gesture.dy) > 4,
+      onPanResponderTerminationRequest: () => true,
+      onShouldBlockNativeResponder: () => false,
       onPanResponderGrant: (evt) => {
         const touches = (evt.nativeEvent as any).touches || [];
         if (touches.length === 2) {
@@ -2342,10 +2924,27 @@ function ShopCatalog() {
     ]).start();
   };
 
-  const scrollTo = (y: number, meta?: { section?: "themes" | "cursors" }) => {
-    track("shop_scroll_to_section", { y, ...meta });
-    scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+  const scrollToSection = (sectionKey: string, meta?: { section?: "themes" | "cursors" }) => {
+    const sectionIndex = sectionIndexRef.current[sectionKey] ?? 0;
+    track("shop_scroll_to_section", { section: sectionKey, ...meta });
+    scrollRef.current?.scrollToLocation({
+      sectionIndex,
+      itemIndex: 0,
+      animated: true,
+      viewOffset: 12,
+    });
     if (meta?.section) runPulse(meta.section);
+  };
+
+  const scrollTo = (y: number, meta?: { section?: "themes" | "cursors" }) => {
+    if (meta?.section === "themes") return scrollToSection("theme", meta);
+    if (meta?.section === "cursors") return scrollToSection("cursor", meta);
+    track("shop_scroll_to_section", { y, ...meta });
+    scrollToSection("theme", meta);
+  };
+
+  const scrollToCoinPacks = () => {
+    scrollToSection("coin_pack");
   };
 
   useEffect(() => {
@@ -2593,6 +3192,212 @@ function ShopCatalog() {
       }
     };
 
+  async function processCompletedOneTimePurchase(
+    purchase: any,
+    options?: { restored?: boolean }
+  ) {
+    if (STAGING_CHECKOUT_CLOSED) return false;
+    const restored = options?.restored === true;
+    const productId = getPurchaseProductId(purchase);
+    if (!isOneTimeAppleProductId(productId)) return false;
+
+    if (!oneTimeIapEnabledRef.current) {
+      const enabled = await fetchOneTimePurchasesEnabled();
+      oneTimeIapEnabledRef.current = enabled;
+      setOneTimeIapEnabled(enabled);
+      if (!enabled) return false;
+    }
+
+    const transactionId = getNovaAiPurchaseTransactionId(purchase);
+    const expectedOwnerId =
+      iapPurchaseOwnerIdRef.current || supabaseUserId || null;
+    if (
+      !supabaseUserId ||
+      (expectedOwnerId && expectedOwnerId !== supabaseUserId)
+    ) {
+      if (!restored) {
+        Alert.alert(
+          "Sign in required",
+          "Sign in to the Nova account that started this purchase, then restore Apple purchases."
+        );
+      }
+      clearIapPurchasePendingState();
+      return false;
+    }
+
+    if (transactionId) {
+      if (oneTimeProcessingIdsRef.current.has(transactionId)) {
+        return false;
+      }
+      oneTimeProcessingIdsRef.current.add(transactionId);
+    }
+
+    try {
+      const verification = await verifyOneTimeApplePurchaseOnServer({
+        purchase,
+        expectedProductId: productId,
+        restore: restored && !isConsumableOneTimeProduct(productId),
+      });
+      await Promise.all([refreshCoins(), reload()]);
+      try {
+        await getStoreKit().finishTransaction({
+          purchase,
+          isConsumable: isConsumableOneTimeProduct(productId),
+        });
+      } catch (finishError) {
+        console.warn("[IAP] one-time finishTransaction warning", finishError);
+      }
+      if (!restored) {
+        const coins = Number(verification?.coins || 0);
+        const debtPaid = Number(verification?.debt_paid || 0);
+        const debtNote = coinCreditNote(coins, debtPaid);
+        const message = verification?.already_granted
+          ? "This Apple purchase is already on your Nova account."
+          : debtNote
+            ? debtNote
+            : coins > 0
+              ? `${coins.toLocaleString()} Nova Coins were added to your account.`
+              : "This item is now on your Nova account.";
+        Alert.alert(
+          verification?.already_granted ? "Already purchased" : "Purchase complete",
+          message
+        );
+      }
+      clearIapPurchasePendingState();
+      return true;
+    } catch (error: any) {
+      console.warn("[IAP] one-time verification failed", error);
+      if (error?.revoked) {
+        const seen =
+          !!transactionId &&
+          oneTimeRevokedAlertIdsRef.current.has(transactionId);
+        if (transactionId && supabaseUserId) {
+          void rememberRevokedPurchaseAlert(
+            String(supabaseUserId),
+            transactionId,
+            oneTimeRevokedAlertIdsRef.current
+          ).catch((error) => {
+            console.warn("[IAP] refunded purchase alert could not be saved", error);
+          });
+        }
+        if (!restored && !seen) {
+          Alert.alert(
+            "Purchase refunded",
+            error?.message ||
+              "Apple refunded this purchase, so it is not on your Nova account. If Apple reverses the refund, restore purchases to add it back."
+          );
+        }
+        clearIapPurchasePendingState();
+        return false;
+      }
+      if (error?.permanent) {
+        const seen =
+          !!transactionId &&
+          oneTimeRefusedIdsRef.current.has(transactionId);
+        if (transactionId) oneTimeRefusedIdsRef.current.add(transactionId);
+        if (!restored && !seen) {
+          Alert.alert(
+            "Purchase verification",
+            error?.message ||
+              "Nova cannot grant this Apple purchase."
+          );
+        }
+        try {
+          await getStoreKit().finishTransaction({
+            purchase,
+            isConsumable: isConsumableOneTimeProduct(productId),
+          });
+        } catch (finishError) {
+          console.warn("[IAP] one-time finishTransaction warning", finishError);
+        }
+      } else if (!restored) {
+        Alert.alert(
+          "Purchase verification",
+          error?.message ||
+            "Apple completed the purchase, but Nova could not verify it yet. You do not need to buy it again."
+        );
+      }
+      clearIapPurchasePendingState();
+      return false;
+    } finally {
+      if (transactionId) {
+        oneTimeProcessingIdsRef.current.delete(transactionId);
+      }
+    }
+  }
+
+  async function buyOneTimeDigitalItem(it: any) {
+    if (Platform.OS !== "ios") {
+      Alert.alert(
+        "App Store purchase",
+        "Coin packs, themes, cursors, and other digital items are purchased with Apple In-App Purchase on iOS."
+      );
+      return;
+    }
+    if (!isAuthenticated || !supabaseUserId) {
+      Alert.alert(
+        "Sign in required",
+        "Sign in before buying digital items so the purchase is saved to your Nova account."
+      );
+      return;
+    }
+    const productId = String(it?.meta?.iapProductId || "").trim();
+    if (
+      !productId ||
+      !isOneTimeAppleProductId(productId) ||
+      productId === "bundle_neon"
+    ) {
+      Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+      return;
+    }
+    if (iapPurchaseInFlightRef.current) {
+      const startedAt = iapPurchaseStartedAtRef.current ?? 0;
+      if (startedAt && Date.now() - startedAt <= 45000) {
+        Alert.alert(
+          "Purchase in progress",
+          "Please finish or cancel the current Apple purchase first."
+        );
+        return;
+      }
+      clearIapPurchasePendingState();
+    }
+
+    const session = storeSession.current;
+    const available = await isIapAvailable();
+    if (!available) {
+      showIapUnavailableAlert("module_missing");
+      return;
+    }
+    const connected = await session?.open();
+    if (!connected) {
+      showIapUnavailableAlert("connect_failed");
+      return;
+    }
+
+    try {
+      iapPurchaseOwnerIdRef.current = String(supabaseUserId);
+      iapPurchaseInFlightRef.current = true;
+      iapPurchaseStartedAtRef.current = Date.now();
+      pendingIapProductIdRef.current = productId;
+      await requestOneTimeApplePurchase({
+        productId,
+        appAccountToken: String(supabaseUserId),
+      });
+    } catch (error: any) {
+      const message = String(error?.message || error || "");
+      const code = String(error?.code || "").toLowerCase();
+      const cancelled =
+        code.includes("cancel") || message.toLowerCase().includes("cancel");
+      clearIapPurchasePendingState();
+      if (!cancelled) {
+        Alert.alert(
+          "Purchase error",
+          message || "Could not start the Apple purchase."
+        );
+      }
+    }
+  }
+
   const restoreAvailableIapPurchases = async (silent = true) => {
     if (STAGING_CHECKOUT_CLOSED) { if (!silent) showStagingCheckoutClosed(); return 0; }
     if (!isAuthenticated) {
@@ -2657,12 +3462,29 @@ function ShopCatalog() {
           continue;
         }
 
+        if (
+          oneTimeIapEnabledRef.current &&
+          isOneTimeAppleProductId(productId)
+        ) {
+          const ok = await processCompletedOneTimePurchase(purchase, {
+            restored: true,
+          });
+          if (ok) restoredCount += 1;
+          continue;
+        }
+
         hasUnsupportedItems = true;
       }
 
       if (hasUnsupportedItems) setUnverifiedOwner(supabaseUserId);
       if (!silent) {
-        const summary = restoredCount ? "Your verified subscription was restored." : "No subscription was restored.";
+        const summary = oneTimeIapEnabledRef.current
+          ? restoredCount
+            ? "Your verified Apple purchases were restored."
+            : "No Apple purchases were restored."
+          : restoredCount
+            ? "Your verified subscription was restored."
+            : "No subscription was restored.";
         Alert.alert("Restore Apple purchases", hasUnsupportedItems ? summary + " " + ONE_TIME_PENDING_COPY : summary);
       }
 
@@ -3018,6 +3840,20 @@ function ShopCatalog() {
             return;
           }
 
+          if (isOneTimeAppleProductId(productId)) {
+            const enabled =
+              oneTimeIapEnabledRef.current ||
+              (await fetchOneTimePurchasesEnabled());
+            oneTimeIapEnabledRef.current = enabled;
+            if (mounted) setOneTimeIapEnabled(enabled);
+            if (enabled) {
+              await processCompletedOneTimePurchase(purchase, {
+                restored: false,
+              });
+              return;
+            }
+          }
+
           // Leave unverified one-time transactions pending with Apple.
           setUnverifiedOwner(supabaseUserId);
         });
@@ -3081,7 +3917,7 @@ function ShopCatalog() {
   function unequipThemeImmediate(meta?: Record<string, any>) {
     const prev = themeId;
     if (typeof setThemeById === "function") {
-      setThemeById("theme:dark" as any);
+      setThemeById("theme:default" as any);
     }
     track("shop_unequip", { kind: "theme", id: prev, ...meta });
   }
@@ -3335,9 +4171,9 @@ function ShopCatalog() {
     });
 
     if (kindGuess === "theme")
-      return scrollTo(themeSectionY.current, { section: "themes" });
+      return scrollToSection("theme", { section: "themes" });
     if (kindGuess === "cursor")
-      return scrollTo(cursorSectionY.current, { section: "cursors" });
+      return scrollToSection("cursor", { section: "cursors" });
 
     const it = catalog.find((x) => canonId(x.id) === cid);
     if (it?.priceUSD) {
@@ -3348,7 +4184,7 @@ function ShopCatalog() {
     setNeed(1000);
     setShowInsufficient(true);
     track("shop_modal_insufficient_shown", { needed: 1000, via: "quick_row" });
-    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
+    setTimeout(() => scrollToCoinPacks(), 50);
   }
 
   const groups = useMemo(() => {
@@ -3372,6 +4208,10 @@ function ShopCatalog() {
 
   async function buyWithCoins(it: CatalogItem, meta?: { size?: string; dailyDeal?: boolean }) {
     if (redeeming.current || isRetiredNeonBundle(it?.id)) return;
+    if (isComingLaterPlushie(it)) {
+      alertMerch(COMING_SOON_PLUSHIE_LABEL, "Plushies stay in the Shop, and they are not for sale yet.");
+      return;
+    }
     if (isPhysicalMerchItem(it)) {
       alertMerch("Physical merchandise", PHYSICAL_CHECKOUT_MESSAGE);
       return;
@@ -3433,9 +4273,15 @@ function ShopCatalog() {
     }
   }
 
-  async function moneyBuy(it: any, meta?: { size?: string }) {
+  async function moneyBuy(it: any, meta?: {
+    size?: string; character?: string; variant?: string; stillSelected?: () => boolean;
+  }) {
     if (STAGING_CHECKOUT_CLOSED) {
       alertMerch("Purchases unavailable in this preview", "This test build does not process payments.");
+      return;
+    }
+    if (isComingLaterPlushie(it)) {
+      alertMerch(COMING_SOON_PLUSHIE_LABEL, "Plushies stay in the Shop, and they are not for sale yet.");
       return;
     }
     if (isComingSoon(it)) {
@@ -3443,21 +4289,92 @@ function ShopCatalog() {
       return;
     }
     if (!isPhysicalMerchItem(it)) {
-      Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+      if (!oneTimeIapEnabled) {
+        Alert.alert("One-time purchase unavailable", ONE_TIME_UNAVAILABLE_COPY);
+        return;
+      }
+      void buyOneTimeDigitalItem(it);
       return;
+    }
+    if (merchCheckoutEnabled !== true) return;
+    const pillowSizes = Array.isArray(it?.meta?.pillowSizes) ? it.meta.pillowSizes : [];
+    const characterOptions = characterChoices(it);
+    if (pillowSizes.length && characterOptions.length) {
+      const choice = meta?.character || sizeCtl.get(it.id) || characterOptions[0];
+      if (!characterOptions.includes(choice)) {
+        alertMerch("Choose a character", "Pick Nova or Lunis before checkout.");
+        return;
+      }
+      const requestedSize = meta?.size && pillowSizes.some((row: any) => row.label === meta.size)
+        ? meta.size
+        : sizeCtl.get(it.id + ":pillowSize");
+      const sizeLabel = pillowSizes.some((row: any) => row.label === requestedSize)
+        ? requestedSize
+        : (it.meta?.defaultPillowSize || pillowSizes[0]?.label);
+      if (!sizeLabel || !pillowSizes.some((row: any) => row.label === sizeLabel)) {
+        alertMerch("Choose a size", "Pick a size before checkout.");
+        return;
+      }
+      if (requestingMerch.current || pendingMerch) return;
+      requestingMerch.current = true;
+      try {
+        const base = characterSku(it, choice);
+        const row = pillowSizes.find((size: any) => size.label === sizeLabel);
+        if (!row?.inches || !Number.isFinite(row.priceUSD)) throw new Error("Pillow price unavailable.");
+        const sku = `${base}_${row.inches}`;
+        const selection = { sku, owner: merchOwner, catalogCents: Math.round(row.priceUSD * 100) };
+        await checkMerchAvailability(merchOwner, selection);
+        if (merchOwner !== merchOwnerRef.current || meta?.stillSelected?.() === false) return;
+        setPendingMerch(selection);
+      } catch (error) {
+        if (merchOwner !== merchOwnerRef.current) return;
+        const message = error instanceof Error ? error.message : "";
+        if (message === MERCH_CHECKOUT_UNAVAILABLE) {
+          setMerchCheckoutEnabled(false);
+          return;
+        }
+        alertMerch("Physical merchandise", message || "Checkout is unavailable.");
+      } finally {
+        requestingMerch.current = false;
+      }
+      return;
+    }
+    const sku = meta?.variant ?? it.id;
+    if (sku !== it.id && !variantsFor(it.id).some(option => option.sku === sku)) {
+      alertMerch("Choose an option", "Select an available option for this item.");
+      return;
+    }
+    let pickedSize = meta?.size || sizeCtl.get(it.id) || null;
+    if (it?.id === "phone_case") {
+      if (!isPhoneModel(pickedSize)) {
+        alertMerch("Choose your phone", "Pick a phone model before checkout.");
+        return;
+      }
+    } else {
+      const sizes = sizesForShopItem(it);
+      if (!pickedSize && sizes.length === 1) pickedSize = sizes[0];
+      if (sizes.length && (!pickedSize || !sizes.includes(pickedSize))) {
+        alertMerch("Choose a size", "Pick a size before checkout.");
+        return;
+      }
     }
     if (requestingMerch.current || pendingMerch) return;
     requestingMerch.current = true;
     try {
-      await checkMerchAvailability(merchOwner);
-      if (merchOwner !== merchOwnerRef.current) return;
-      const sizeKey = it.stripeProductId || it.productId || it.stripe?.productId || it.id;
-      const size = meta?.size || sizeCtl.get(sizeKey) || getSizesFor(sizeKey)[0];
-      setPendingMerch({ sku: it.id, size, owner: merchOwner });
+      if (!Number.isFinite(it.priceUSD)) throw new Error("Price unavailable.");
+      const selection = { sku, size: pickedSize || undefined, owner: merchOwner,
+        catalogCents: Math.round(it.priceUSD * 100) };
+      await checkMerchAvailability(merchOwner, selection);
+      if (merchOwner !== merchOwnerRef.current || meta?.stillSelected?.() === false) return;
+      setPendingMerch(selection);
     } catch (error) {
-      if (merchOwner === merchOwnerRef.current) {
-        alertMerch("Physical merchandise", error instanceof Error ? error.message : "Checkout is unavailable.");
+      if (merchOwner !== merchOwnerRef.current) return;
+      const message = error instanceof Error ? error.message : "";
+      if (message === MERCH_CHECKOUT_UNAVAILABLE) {
+        setMerchCheckoutEnabled(false);
+        return;
       }
+      alertMerch("Physical merchandise", message || "Checkout is unavailable.");
     } finally {
       requestingMerch.current = false;
     }
@@ -3599,26 +4516,14 @@ function ShopCatalog() {
 
     track("companion_click", { mode, id: floatingCompanion?.id });
 
-    switch (mode) {
-      case 0:
-        wiggleAction();
-        break;
-      case 1:
-        hopAction();
-        break;
-      case 2:
-        spinAction();
-        break;
-      case 3:
-        shimmyAction();
-        break;
-      case 4:
-      default:
-        swirlAction();
-        break;
-    }
-
-    if (activeEffect) setEffectKey((k) => k + 1);
+    const kinds: PresenceMotion[] = [
+      "hop",
+      "delight",
+      "lean",
+      "settle",
+      "delight",
+    ];
+    setShopCue({ kind: kinds[mode], token: Date.now() });
   }
 
   async function unequipCompanionNow(
@@ -3664,8 +4569,7 @@ function ShopCatalog() {
       pinchScaleRef.current = 1;
       pinchBaseScaleRef.current = 1;
       floatScale.setValue(1);
-
-      wiggleAction();
+      setShopCue({ kind: "delight", token: Date.now() });
     }
 
     setStripActiveId(id);
@@ -3685,7 +4589,75 @@ function ShopCatalog() {
         duration: 220,
         useNativeDriver: false,
       }),
-    ]).start(() => setStripActiveId(null));
+    ]).start(({ finished }) => {
+      if (finished) setStripActiveId(previous => previous === id ? null : previous);
+    });
+  }
+
+  // Card and expanded view share the same state. Color/design and clothing
+  // size use separate keys so a size can never be mistaken for a SKU.
+  function spinFor(it: CatalogItem, detail = false): SpinSelection | undefined {
+    if (!isPhysicalMerchItem(it)) return;
+    if (isComingLaterPlushie(it)) {
+      if (!hasMerchSpin(it.id)) return;
+      return { sku: it.id, onSelect: () => {}, sizePicker: null, checkout: null };
+    }
+    const variantKey = it.id + ":variant";
+    const pillowKey = it.id + ":pillowSize";
+    const options = variantsFor(it.id);
+    const choice = options.find(row => row.sku === sizeCtl.get(variantKey)) ?? options[0];
+    const character = characterChoices(it)[0] && (sizeCtl.get(it.id) || characterChoices(it)[0]);
+    const sku = character ? characterSku(it, character) : choice?.sku ?? it.id;
+    if (!hasMerchSpin(sku)) return;
+
+    const sizes = sizesForShopItem(it);
+    const picked = sizeCtl.get(it.id);
+    const size = sizes.includes(picked) ? picked : sizes.length === 1 ? sizes[0] : undefined;
+    const pillowSize = selectedPillowLabel(it, sizeCtl.get(pillowKey));
+    const pillowOption = pillowSizeRows(it).find(row => row.label === pillowSize);
+    const price = pillowSize ? pillowOption?.priceUSD : it.priceUSD;
+    const productSize = it.id === "phone_case" ? picked : pillowSize || size;
+    const stillSelected = () =>
+      [variantKey, it.id, pillowKey].every(key => sizeMap.current[key] === sizeCtl.get(key));
+
+    const checkout = merchCheckoutEnabled === true && !isComingSoon(it) && (
+      <PhysicalOrderButton
+        key={sku + "/" + productSize + "/" + price}
+        sku={sku}
+        title={it.title}
+        choiceLabel={choice?.label ?? character}
+        size={productSize}
+        price={price}
+        pillowInches={pillowOption?.inches}
+        needsSize={sizes.length > 0 || it.id === "phone_case"}
+        onPress={() => {
+          if (detail) setDetailItem(null);
+          void moneyBuy(it, { variant: choice?.sku, character, size: productSize, stillSelected });
+        }}
+      />
+    );
+
+    return {
+      sku,
+      onSelect: next => {
+        if (options.some(option => option.sku === next)) {
+          sizeCtl.set(variantKey, next);
+          void Haptics.selectionAsync().catch(() => {});
+        }
+      },
+      sizePicker: sizes.length > 0 ? (
+        <View style={{ marginVertical: 10 }}>
+          <Text style={{ color: tokens.text, fontSize: 13, fontWeight: "700", marginBottom: 6 }}>Size</Text>
+          <SizeSelector sizes={sizes} value={size ?? null} onChange={(next: string) => {
+            if (!sizes.includes(next)) return;
+            sizeCtl.set(it.id, next);
+            track("shop_size_change", { sku, sizeKey: it.id, size: next });
+            void Haptics.selectionAsync().catch(() => {});
+          }} />
+        </View>
+      ) : null,
+      checkout,
+    };
   }
 
   const renderItem = (
@@ -3695,6 +4667,7 @@ function ShopCatalog() {
     onOpenDetail: ((item: any) => void) | undefined,
     tokensArg: any
   ) => {
+    const spin = spinFor(it);
     const itemMemoryConfig = resolveAskMemoryConfigFromItem(it);
     const currentMemoryLimit = Number(
       (currentUser as any)?.askMemoryLimit ?? 0
@@ -3709,18 +4682,27 @@ function ShopCatalog() {
     const owned =
       isOwnedAny(it.id) || ownedByMemoryLevel;
 
-    const src =
-      it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
+    const comingLater = isComingLaterPlushie(it);
+    const choices = characterChoices(it);
+    const choice = choices.length ? sizeCtl.get(it.id) || choices[0] : null;
+    const pillowSizes = pillowSizeRows(it);
+    const pillowSize = pillowSizes.length
+      ? selectedPillowLabel(it, sizeCtl.get(it.id + ":pillowSize"))
+      : "";
+    const pillowPrice = pillowSizes.find((row) => row.label === pillowSize)?.priceUSD;
+    const listedPrice = pillowSize ? pillowPrice : it.priceUSD;
+    const src = choice
+      ? characterArt(it, choice)
+      : it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
 
-    const sizeKey =
-      (it as any).stripeProductId ||
-      (it as any).productId ||
-      ((it as any).stripe && (it as any).stripe.productId) ||
-      it.id;
-
-    let sizes = getSizesFor(sizeKey);
-    if (!sizes.length && it.category === "clothing") sizes = ["S", "M", "L", "XL"];
-    const selected = sizes.length ? sizeCtl.get(sizeKey) || sizes[0] : null;
+    const sizeKey = it.id;
+    const sizes = sizesForShopItem(it);
+    const storedSize = sizeCtl.get(sizeKey);
+    const selected = sizes.includes(storedSize) ? storedSize : null;
+    const checkoutClosed =
+      merchCheckoutEnabled !== true &&
+      isPhysicalMerchItem(it) &&
+      !comingLater;
 
     const cid = canonId(it.id);
     const eqTheme = canonId(themeId ?? "");
@@ -3745,7 +4727,7 @@ function ShopCatalog() {
       ownsLegacyCursorSet &&
       it.id === "cursor_star_trail"
         ? `${it.desc || ""} The first trail begins before the pointer moves.`
-        : it.desc;
+        : spin ? merchDescription(it) : it.desc;
 
     const detailItemForDisplay =
       displayDesc === it.desc
@@ -3755,56 +4737,92 @@ function ShopCatalog() {
             desc: displayDesc,
           };
 
+    const detailsButton = (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          comingLater
+            ? `${it.title}, ${COMING_SOON_PLUSHIE_LABEL}, not available yet`
+            : "View " + it.title + " details"
+        }
+        accessibilityHint={comingLater ? "Opens details" : undefined}
+        onPress={() => onOpenDetail?.(detailItemForDisplay)}
+        style={({ pressed }) => spin ? {
+          minHeight: 44, marginBottom: 6, flexDirection: "row", alignItems: "center", gap: 12,
+          opacity: pressed ? .75 : 1,
+        } : { minHeight: 32, justifyContent: "center" }}
+      >
+        <Text style={spin ? {
+          flex: 1, color: tokensLocal.titleText, fontSize: 18, fontWeight: "900",
+        } : {
+          color: tokensLocal.text, fontSize: 14, fontWeight: "700", textAlign: "center",
+          opacity: comingLater ? 0.5 : locked ? 0.85 : 1,
+        }}>
+          {it.title}
+        </Text>
+        {spin && <Text style={{ color: tokensLocal.accent, fontWeight: "800", fontSize: 14 }}>Details  ›</Text>}
+      </Pressable>
+    );
+
     return (
-      <Card key={it.id} color={color} comingSoon={locked}>
+      <Card
+        key={it.id}
+        color={color}
+        comingSoon={locked}
+        wide={!!spin && shopWidth < 740}
+        muted={comingLater}
+      >
+        {spin && detailsButton}
+        <ProductMedia compact spin={spin} onOpen={() => onOpenDetail?.(detailItemForDisplay)}>
         {src ? (
           <Pressable
+            importantForAccessibility={comingLater ? "no-hide-descendants" : "auto"}
+            accessibilityElementsHidden={comingLater}
             onPress={() => onOpenDetail?.(detailItemForDisplay)}
             onLongPress={() => onOpenDetail?.(detailItemForDisplay)}
             delayLongPress={180}
             style={{
               width: "100%",
-              height: 110,
+              height: spin ? 226 : 110,
               borderRadius: 10,
               overflow: "hidden",
-              borderWidth: 1,
-              borderColor: color,
-              marginBottom: 8,
-              backgroundColor: tokensLocal.isDark
+              borderWidth: spin ? 0 : 1,
+              borderColor: comingLater ? "rgba(148,163,184,0.55)" : color,
+              marginBottom: spin ? 0 : 8,
+              backgroundColor: spin ? "#f1f5f9" : tokensLocal.isDark
                 ? "rgba(255,255,255,0.02)"
                 : "rgba(255,255,255,0.55)",
             }}
           >
             <Image
+              key={choice ? `${it.id}-${choice}` : it.id}
               source={src}
               style={{
                 width: "100%",
                 height: "100%",
-                opacity: locked ? 0.72 : 1,
+                opacity: comingLater ? 0.38 : locked ? 0.72 : 1,
               }}
               resizeMode="contain"
             />
+            {comingLater ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  backgroundColor: "rgba(100,116,139,0.62)",
+                }}
+              />
+            ) : null}
+            {comingLater ? <ComingLaterBadge /> : null}
           </Pressable>
         ) : null}
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={"View " + it.title + " details"}
-          onPress={() => onOpenDetail?.(detailItemForDisplay)}
-          style={{ minHeight: 32, justifyContent: "center" }}
-        >
-          <Text
-            style={{
-              color: tokensLocal.text as any,
-              fontSize: 14,
-              fontWeight: "700",
-              textAlign: "center",
-              opacity: locked ? 0.85 : 1,
-            }}
-          >
-            {it.title}
-          </Text>
-        </Pressable>
+        </ProductMedia>
+        {!spin && detailsButton}
 
         {displayDesc ? (
           it.id === "lantern_keychain" ? (
@@ -3858,7 +4876,75 @@ function ShopCatalog() {
           )
         ) : null}
 
-        {sizes.length > 0 ? (
+        {it.id === "lantern_keychain" ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Look closer at the lantern keychain"
+            onPress={() => onOpenDetail?.(it)}
+            style={{ minHeight: 44, justifyContent: "center", marginTop: 8 }}
+          >
+            <Text style={{ color: tokensLocal.text as any, textAlign: "center", textDecorationLine: "underline" }}>
+              Look closer at the lantern keychain
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {choices.length > 0 ? (
+          <View style={{ marginTop: 10 }}>
+            <Text
+              style={{
+                color: tokensLocal.text as any,
+                fontSize: 12,
+                marginBottom: 6,
+              }}
+            >
+              Character
+            </Text>
+            <SizeSelector
+              sizes={choices}
+              value={choice}
+              onChange={async (next: string) => {
+                sizeCtl.set(it.id, next);
+                try {
+                  await Haptics.selectionAsync();
+                } catch {}
+              }}
+            />
+          </View>
+        ) : null}
+
+        {pillowSizes.length > 0 ? (
+          <View style={{ marginTop: 10 }}>
+            <Text
+              style={{
+                color: tokensLocal.text as any,
+                fontSize: 12,
+                marginBottom: 6,
+              }}
+            >
+              Size
+            </Text>
+            <SizeSelector
+              sizes={pillowSizes.map((row) => row.label)}
+              value={pillowSize}
+              onChange={async (next: string) => {
+                sizeCtl.set(it.id + ":pillowSize", next);
+                try {
+                  await Haptics.selectionAsync();
+                } catch {}
+              }}
+            />
+          </View>
+        ) : null}
+
+        {it.id === "phone_case" ? (
+          <PhoneModelField
+            value={isPhoneModel(storedSize) ? storedSize : null}
+            onChange={(model) => sizeCtl.set(it.id, model)}
+          />
+        ) : null}
+
+        {spin ? spin.sizePicker : sizes.length > 0 ? (
           <View
             style={{ marginTop: 10, opacity: locked ? 0.55 : 1 }}
             pointerEvents={locked ? "none" : "auto"}
@@ -3876,8 +4962,8 @@ function ShopCatalog() {
               sizes={sizes}
               value={selected}
               onChange={async (s: any) => {
-                sizeCtl.set(sizeKey, s);
-                track("shop_size_change", { sku: it.id, sizeKey, size: s });
+                sizeCtl.set(it.id, s);
+                track("shop_size_change", { sku: it.id, sizeKey: it.id, size: s });
 
                 if (it.category === "clothing") {
                   try {
@@ -3980,6 +5066,7 @@ function ShopCatalog() {
 
               <Pressable
                 onPress={() => moneyBuy(it)}
+                disabled={!usdPriceReady(it.priceUSD)}
                 style={({ pressed }) => ({
                   flex: 1,
                   alignItems: "center",
@@ -3988,11 +5075,11 @@ function ShopCatalog() {
                   borderWidth: 1,
                   borderColor: color,
                   backgroundColor: "transparent",
-                  opacity: pressed ? 0.9 : 1,
+                  opacity: !usdPriceReady(it.priceUSD) ? 0.55 : pressed ? 0.9 : 1,
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
@@ -4054,6 +5141,7 @@ function ShopCatalog() {
 
               <Pressable
                 onPress={() => moneyBuy(it)}
+                disabled={!usdPriceReady(it.priceUSD)}
                 style={({ pressed }) => ({
                   flex: 1,
                   alignItems: "center",
@@ -4062,11 +5150,11 @@ function ShopCatalog() {
                   borderWidth: 1,
                   borderColor: color,
                   backgroundColor: "transparent",
-                  opacity: pressed ? 0.9 : 1,
+                  opacity: !usdPriceReady(it.priceUSD) ? 0.55 : pressed ? 0.9 : 1,
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
@@ -4074,6 +5162,7 @@ function ShopCatalog() {
         ) : category === "coin_pack" ? (
           <Pressable
             onPress={() => moneyBuy(it)}
+            disabled={!usdPriceReady(it.priceUSD)}
             style={({ pressed }) => ({
               alignItems: "center",
               paddingVertical: 10,
@@ -4083,10 +5172,11 @@ function ShopCatalog() {
               backgroundColor: pressed
                 ? "rgba(245,158,11,0.15)"
                 : "rgba(245,158,11,0.08)",
+              opacity: !usdPriceReady(it.priceUSD) ? 0.55 : 1,
             })}
           >
             <Text style={{ color: color, fontWeight: "800" }}>
-              ${it.priceUSD?.toFixed(0)}
+              {formatUsdPrice(it.priceUSD)}
             </Text>
           </Pressable>
         ) : isAskMemory || isAskPersonality ? (
@@ -4116,6 +5206,7 @@ function ShopCatalog() {
           ) : (
             <Pressable
               onPress={() => moneyBuy(it)}
+              disabled={!usdPriceReady(it.priceUSD)}
               style={({ pressed }) => ({
                 alignItems: "center",
                 paddingVertical: 10,
@@ -4125,20 +5216,46 @@ function ShopCatalog() {
                 backgroundColor: pressed
                   ? "rgba(56,189,248,0.20)"
                   : "rgba(56,189,248,0.10)",
+                opacity: !usdPriceReady(it.priceUSD) ? 0.55 : 1,
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           )
-        ) : isPhysicalMerchItem(it) ? (
+        ) : comingLater || checkoutClosed ? (
+          <View
+            style={{
+              alignItems: "center",
+              paddingVertical: 10,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: "rgba(148,163,184,0.55)",
+              backgroundColor: "#20324b",
+            }}
+          >
+            <Text style={{ color: "#f8fafc", fontWeight: "900", textAlign: "center" }}>
+              {comingLater ? COMING_SOON_PLUSHIE_LABEL : [
+                typeof listedPrice === "number" && Number.isFinite(listedPrice) && listedPrice > 0
+                  ? "$" + listedPrice.toFixed(2) : "Price unavailable",
+                "Checkout unavailable",
+              ].join(" · ")}
+            </Text>
+          </View>
+        ) : spin ? spin.checkout : isPhysicalMerchItem(it) ? (
           <View style={{ gap: 8, opacity: locked ? 0.6 : 1 }}>
             <Pressable
               disabled={locked}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!locked, selected: false }}
+              accessibilityLabel={`Buy ${it.title} for $${(pillowPrice ?? it.priceUSD)?.toFixed(0)}`}
               onPress={() => {
-                const chosen =
-                  sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
+                if (pillowSizes.length && choices.length) {
+                  void moneyBuy(it, { character: choice || choices[0], size: pillowSize });
+                  return;
+                }
+                const chosen = choices.length ? choice : selected;
                 void moneyBuy(it, { size: chosen as any });
               }}
               style={({ pressed }) => ({
@@ -4152,7 +5269,7 @@ function ShopCatalog() {
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                ${(pillowPrice ?? it.priceUSD)?.toFixed(0)}
               </Text>
             </Pressable>
           </View>
@@ -4168,9 +5285,7 @@ function ShopCatalog() {
           >
             <Pressable
               onPress={() => {
-                const chosen =
-                  sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
-                buyWithCoins(it, { size: chosen as any });
+                buyWithCoins(it, { size: selected as any });
               }}
               style={({ pressed }) => ({
                 flex: 1,
@@ -4190,10 +5305,9 @@ function ShopCatalog() {
 
             <Pressable
               onPress={() => {
-                const chosen =
-                  sizeCtl.get(sizeKey) || (getSizesFor(sizeKey)[0] ?? null);
-                void moneyBuy(it, { size: chosen as any });
+                void moneyBuy(it, { size: selected as any });
               }}
+              disabled={!usdPriceReady(it.priceUSD)}
               style={({ pressed }) => ({
                 flex: 1,
                 alignItems: "center",
@@ -4202,11 +5316,11 @@ function ShopCatalog() {
                 borderWidth: 1,
                 borderColor: color,
                 backgroundColor: "transparent",
-                opacity: pressed ? 0.9 : 1,
+                opacity: !usdPriceReady(it.priceUSD) ? 0.55 : pressed ? 0.9 : 1,
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           </View>
@@ -4228,651 +5342,7 @@ function ShopCatalog() {
     ? "rgba(15,23,42,0.95)"
     : "rgba(255,255,255,0.95)";
 
-  return (
-    <LinearGradient
-      colors={tokens.gradient as any}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={{ flex: 1 }}
-    >
-      <ScrollView
-        ref={scrollRef}
-        style={{ flex: 1, backgroundColor: "transparent" }}
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingBottom: 32,
-          paddingTop: 0,
-          marginTop: 16,
-        }}
-      >
-        <View
-          data-shop-top-header
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          <Text
-            style={{
-              color: tokens.titleText as any,
-              fontSize: 24,
-              fontWeight: "800",
-              textShadowColor: tokens.isDark
-                ? "transparent"
-                : (tokens.softShadow as any),
-              textShadowOffset: tokens.isDark
-                ? undefined
-                : ({ width: 0, height: 1 } as any),
-              textShadowRadius: tokens.isDark ? 0 : 2,
-            }}
-          >
-            Shop
-          </Text>
-
-          <View
-            style={{
-              alignItems: "flex-end",
-              rowGap: 6,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                paddingHorizontal: 12,
-                paddingVertical: 6,
-                borderRadius: 999,
-                borderWidth: 1,
-                borderColor: tokens.pillBorder as any,
-                backgroundColor: tokens.pillBg as any,
-                shadowColor: "#000",
-                shadowOpacity: tokens.isDark ? 0.12 : 0.1,
-                shadowRadius: 6,
-                shadowOffset: { width: 0, height: 2 },
-                elevation: 2,
-              }}
-            >
-              <Text
-                style={{
-                  color: tokens.pillText as any,
-                  fontSize: 14,
-                  fontWeight: "800",
-                }}
-              >
-                {(coins ?? 0).toLocaleString()} coins
-              </Text>
-            </View>
-
-
-          </View>
-        </View>
-
-        {dailyDeal && dailyDealItem ? (
-          <View style={{
-            marginTop:16,marginBottom:6,borderRadius:18,borderWidth:1,
-            borderColor:"#FACC15",backgroundColor:"rgba(250,204,21,0.08)",padding:16
-          }}>
-            <Text style={{color:"#FDE047",fontSize:10,fontWeight:"900",letterSpacing:1.2}}>
-              TODAY'S NOVA DEAL · {dailyDeal.discountPercent}% OFF
-            </Text>
-            <Text style={{color:tokens.titleText as any,fontSize:18,fontWeight:"900",marginTop:5}}>
-              {dailyDeal.title}
-            </Text>
-            <View style={{flexDirection:"row",alignItems:"baseline",columnGap:10,marginTop:6,flexWrap:"wrap"}}>
-              <Text style={{color:tokens.cardText as any,fontSize:12,fontWeight:"700",textDecorationLine:"line-through"}}>
-                {dailyDeal.originalCoinPrice.toLocaleString()} coins
-              </Text>
-              <Text style={{color:"#FACC15",fontSize:17,fontWeight:"900"}}>
-                {dailyDeal.discountedCoinPrice.toLocaleString()} coins
-              </Text>
-            </View>
-            {dailyDealOwned ? (
-              <Text style={{color:"#86EFAC",fontSize:12,fontWeight:"800",marginTop:10}}>Owned ✓</Text>
-            ) : (
-              <Pressable
-                onPress={() => buyWithCoins(dailyDealItem, { dailyDeal: true })}
-                style={({pressed}) => ({
-                  marginTop:12,alignSelf:"flex-start",paddingHorizontal:15,paddingVertical:9,
-                  borderRadius:999,backgroundColor:pressed ? "rgba(8,145,178,0.72)" : "#0891B2"
-                })}
-              >
-                <Text style={{color:"#FFF",fontSize:12,fontWeight:"900"}}>Unlock Today's Deal</Text>
-              </Pressable>
-            )}
-          </View>
-        ) : null}
-
-        {supabaseUserId && unverifiedOwner === supabaseUserId && (
-          <Text accessibilityRole="alert" style={{color: tokens.cardText as any}}>
-            {ONE_TIME_PENDING_COPY}
-          </Text>
-        )}
-        {Platform.OS !== "web" && (
-          <Pressable
-            disabled={restoringIapPurchases}
-            onPress={() => void restoreAvailableIapPurchases(false)}
-            accessibilityRole="button"
-            accessibilityLabel={
-              isAuthenticated
-                ? "Restore Apple purchases"
-                : "Sign in to restore Apple purchases"
-            }
-            style={({ pressed }) => ({
-              alignSelf: "flex-end",
-              marginTop: 10,
-              marginBottom: 2,
-              paddingHorizontal: 12,
-              paddingVertical: 7,
-              borderRadius: 999,
-              borderWidth: 1,
-              borderColor: tokens.pillBorder as any,
-              backgroundColor: pressed
-                ? "rgba(0,229,255,0.14)"
-                : (tokens.pillBg as any),
-              opacity: restoringIapPurchases ? 0.55 : 1,
-            })}
-          >
-            <Text
-              style={{
-                color: tokens.pillText as any,
-                fontSize: 12,
-                fontWeight: "800",
-              }}
-            >
-              {restoringIapPurchases
-                ? "Restoring…"
-                : isAuthenticated
-                ? "Restore Apple Purchases"
-                : "Sign In to Restore"}
-            </Text>
-          </Pressable>
-        )}
-
-        {ownedCompanions.length > 0 && (
-          <View style={{ marginTop: 16, marginBottom: 12 }}>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: 8,
-              }}
-            >
-              <Text
-                style={{
-                  color: tokens.titleText as any,
-                  fontSize: 14,
-                  fontWeight: "800",
-                }}
-              >
-                My Companions
-              </Text>
-
-              {equippedCompanionId ? (
-                <Pressable
-                  onPress={() =>
-                    void unequipCompanionNow(
-                      "shop_header"
-                    )
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel="Show no companion"
-                  style={({ pressed }) => ({
-                    paddingHorizontal: 11,
-                    paddingVertical: 6,
-                    borderRadius: 999,
-                    borderWidth: 1,
-                    borderColor: "#FCA5A5",
-                    backgroundColor: pressed
-                      ? "rgba(239,68,68,0.22)"
-                      : "rgba(239,68,68,0.10)",
-                  })}
-                >
-                  <Text
-                    style={{
-                      color: "#FCA5A5",
-                      fontSize: 10,
-                      fontWeight: "900",
-                    }}
-                  >
-                    NO COMPANION
-                  </Text>
-                </Pressable>
-              ) : (
-                <Text
-                  style={{
-                    color: tokens.cardText as any,
-                    fontSize: 10,
-                    fontWeight: "800",
-                  }}
-                >
-                  NONE EQUIPPED
-                </Text>
-              )}
-            </View>
-
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {ownedCompanions.map((it: any) => {
-                const cid = canonId(it.id);
-                const isActive =
-                  equippedCompanionId && canonId(equippedCompanionId) === cid;
-
-                const scale =
-                  isActive || stripActiveId === it.id ? companionScale : 1;
-
-                const abilityShort = getCompanionAbilityShort(it.id);
-
-                const baseBorderColor = NEON_BORDER;
-                const borderColor = isActive ? "#FACC15" : baseBorderColor;
-
-                const isWhiteLegend = isWhiteLegendId(cid);
-                const bubbleRadius = isWhiteLegend ? 12 : 36;
-
-                const bubbleBg = isWhiteLegend
-                  ? "#000"
-                  : tokens.isDark
-                  ? "rgba(15,23,42,0.9)"
-                  : "rgba(255,255,255,0.9)";
-
-                return (
-                  <Animated.View
-                    key={it.id}
-                    style={{
-                      transform: [{ scale }],
-                      marginRight: 12,
-                    }}
-                  >
-                    <Pressable
-                      onPress={() =>
-                        isActive
-                          ? void unequipCompanionNow(
-                              "quick_row"
-                            )
-                          : triggerCompanion(it.id)
-                      }
-                      onLongPress={() => setDetailItem(it)}
-                      delayLongPress={350}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${
-                        isActive ? "Unequip" : "Equip"
-                      } ${it.shortLabel || it.title}`}
-                      accessibilityHint={
-                        isActive
-                          ? "Tap to show no companion. Press and hold for details."
-                          : "Tap to equip. Press and hold for details."
-                      }
-                      style={({ pressed }) => ({
-                        width: 72,
-                        height: 72,
-                        borderRadius: bubbleRadius,
-                        borderWidth: 4,
-                        borderColor,
-                        overflow: "hidden",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        backgroundColor: pressed
-                          ? isWhiteLegend
-                            ? "rgba(0,0,0,0.9)"
-                            : "rgba(96,165,250,0.24)"
-                          : bubbleBg,
-                      })}
-                    >
-                      {it.image ? (
-                        <Image
-                          source={it.image}
-                          style={{ width: "100%", height: "100%" }}
-                          resizeMode="contain"
-                        />
-                      ) : (
-                        <View
-                          style={{
-                            flex: 1,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            paddingHorizontal: 4,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: tokens.text as any,
-                              fontSize: 11,
-                              fontWeight: "700",
-                              textAlign: "center",
-                            }}
-                            numberOfLines={2}
-                          >
-                            {it.title}
-                          </Text>
-                        </View>
-                      )}
-                    </Pressable>
-
-                    <Text
-                      style={{
-                        color: tokens.text as any,
-                        fontSize: 11,
-                        fontWeight: "600",
-                        marginTop: 4,
-                        maxWidth: 80,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {it.shortLabel || it.title}
-                    </Text>
-
-                    {abilityShort && (
-                      <Text
-                        style={{
-                          color: "#FDE68A",
-                          fontSize: 9,
-                          fontWeight: "700",
-                          marginTop: 2,
-                          maxWidth: 90,
-                        }}
-                        numberOfLines={2}
-                      >
-                        {abilityShort}
-                      </Text>
-                    )}
-
-                    <Text
-                      style={{
-                        color: isActive ? "#FACC15" : "#9FEFFF",
-                        fontSize: 10,
-                        fontWeight: "800",
-                        marginTop: 2,
-                        textAlign: "center",
-                      }}
-                    >
-                      {isActive
-                        ? "Tap to unequip"
-                        : "Tap to equip"}
-                    </Text>
-                  </Animated.View>
-                );
-              })}
-            </ScrollView>
-          </View>
-        )}
-
-        {ownedLegendaryCompanions.length > 0 && (
-          <View
-            style={{
-              marginTop: 4,
-              marginBottom: 16,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: 8,
-              }}
-            >
-              <Text
-                style={{
-                  color: tokens.titleText as any,
-                  fontSize: 14,
-                  fontWeight: "900",
-                }}
-              >
-                My Legendary Companions
-              </Text>
-              <Text
-                style={{
-                  color: "#FDE68A",
-                  fontSize: 10,
-                  fontWeight: "900",
-                  letterSpacing: 0.7,
-                }}
-              >
-                {ownedLegendaryCompanions.length} OWNED
-              </Text>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-            >
-              {ownedLegendaryCompanions.map(
-                (it: any) => {
-                  const cid = canonId(it.id);
-                  const isActive =
-                    !!equippedCompanionId &&
-                    canonId(
-                      equippedCompanionId
-                    ) === cid;
-
-                  const palette =
-                    getLegendaryPalette(cid);
-
-                  const scale =
-                    isActive ||
-                    stripActiveId === it.id
-                      ? companionScale
-                      : 1;
-
-                  const abilityShort =
-                    getCompanionAbilityShort(
-                      it.id
-                    );
-
-                  return (
-                    <Animated.View
-                      key={it.id}
-                      style={{
-                        width: 104,
-                        marginRight: 13,
-                        transform: [{ scale }],
-                      }}
-                    >
-                      <Pressable
-                        onPress={() =>
-                          isActive
-                            ? void unequipCompanionNow(
-                                "legendary_quick_row"
-                              )
-                            : triggerCompanion(
-                                it.id
-                              )
-                        }
-                        onLongPress={() =>
-                          setDetailItem(it)
-                        }
-                        delayLongPress={350}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${
-                          isActive
-                            ? "Unequip"
-                            : "Equip"
-                        } ${
-                          it.shortLabel ||
-                          it.title
-                        }`}
-                        accessibilityHint={
-                          isActive
-                            ? "Tap to show no companion. Press and hold for details."
-                            : "Tap to equip. Press and hold for details."
-                        }
-                        style={({ pressed }) => ({
-                          width: 86,
-                          height: 86,
-                          borderRadius: 43,
-                          borderWidth: isActive
-                            ? 5
-                            : 4,
-                          borderColor: isActive
-                            ? "#FACC15"
-                            : palette.primary,
-                          overflow: "hidden",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor:
-                            pressed
-                              ? palette.glow
-                              : palette.dark,
-                          shadowColor:
-                            palette.primary,
-                          shadowOpacity: 0.68,
-                          shadowRadius: 11,
-                          shadowOffset: {
-                            width: 0,
-                            height: 0,
-                          },
-                          elevation: 7,
-                        })}
-                      >
-                        <LinearGradient
-                          pointerEvents="none"
-                          colors={[
-                            palette.glow,
-                            palette.dark,
-                            `${palette.secondary}33`,
-                          ]}
-                          style={{
-                            position: "absolute",
-                            top: 0,
-                            right: 0,
-                            bottom: 0,
-                            left: 0,
-                          }}
-                        />
-
-                        {it.image ? (
-                          <Image
-                            source={it.image}
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                            }}
-                            resizeMode="contain"
-                          />
-                        ) : (
-                          <Text
-                            style={{
-                              color: palette.accent,
-                              fontWeight: "900",
-                              textAlign: "center",
-                              paddingHorizontal: 6,
-                            }}
-                            numberOfLines={2}
-                          >
-                            {it.shortLabel ||
-                              it.title}
-                          </Text>
-                        )}
-                      </Pressable>
-
-                      <Text
-                        style={{
-                          color: palette.accent,
-                          fontSize: 11,
-                          fontWeight: "900",
-                          marginTop: 6,
-                          maxWidth: 100,
-                          textAlign: "center",
-                        }}
-                        numberOfLines={1}
-                      >
-                        {it.shortLabel ||
-                          it.title}
-                      </Text>
-
-                      {abilityShort ? (
-                        <Text
-                          style={{
-                            color: palette.secondary,
-                            fontSize: 9,
-                            fontWeight: "800",
-                            lineHeight: 12,
-                            marginTop: 3,
-                            maxWidth: 100,
-                            textAlign: "center",
-                          }}
-                          numberOfLines={2}
-                        >
-                          {abilityShort}
-                        </Text>
-                      ) : null}
-
-                      <Text
-                        style={{
-                          color: isActive
-                            ? "#FACC15"
-                            : "#C4B5FD",
-                          fontSize: 9,
-                          fontWeight: "900",
-                          marginTop: 3,
-                          textAlign: "center",
-                        }}
-                      >
-                        {isActive
-                          ? "TAP TO UNEQUIP"
-                          : "TAP TO EQUIP"}
-                      </Text>
-                    </Animated.View>
-                  );
-                }
-              )}
-            </ScrollView>
-          </View>
-        )}
-
-        <View data-quick-rows style={{ marginVertical: 16 }}>
-          <QuickRow
-            title="Themes"
-            items={THEMES_MENU}
-            onEquip={quickEquip}
-            onBuy={quickBuy}
-          />
-          <QuickRow
-            title="Cursors"
-            items={CURSORS_MENU}
-            onEquip={quickEquip}
-            onBuy={quickBuy}
-          />
-        </View>
-
-        <Section title="Plushies">
-          {groups.plushies.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.plushies,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
-
-        <Section title="Clothing">
-          {groups.clothing.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.clothing,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
-
-        <Section title="Tangibles">
-          {groups.tangibles.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.tangibles,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
-
-        <Section title="Companions">
-          {COMPANIONS.map((it: any) => {
+  const renderCompanionCard = (it: any) => {
             const cid = canonId(it.id);
 
             const owned =
@@ -5221,62 +5691,69 @@ function ShopCatalog() {
                 )}
               </Card>
             );
-          })}
-        </Section>
+  };
 
-        <View
-          onLayout={(e) => {
-            themeSectionY.current = e.nativeEvent.layout.y;
-          }}
-        >
-          <Section title="Themes" pulseAnim={themePulse}>
-            {groups.theme.map((it) =>
-              renderItem(
-                it,
-                CATEGORY_BORDER.theme,
-                "theme",
-                setDetailItem,
-                tokens
-              )
-            )}
-          </Section>
-        </View>
-
-        <View
-          onLayout={(e) => {
-            cursorSectionY.current = e.nativeEvent.layout.y;
-          }}
-        >
-          <Section title="Cursors" pulseAnim={cursorPulse}>
-            {groups.cursor.map((it) =>
-              renderItem(
-                it,
-                CATEGORY_BORDER.cursor,
-                "cursor",
-                setDetailItem,
-                tokens
-              )
-            )}
-          </Section>
-        </View>
-
-        <NovaAiPlansSection
-          storeProductsById={
-            aiSubscriptionProductsById
-          }
-          pendingProductId={
-            pendingAiSubscriptionProductId
-          }
-          isAuthenticated={
-            isAuthenticated
-          }
-          onSelectPlan={(plan) =>
-            void buyAiSubscription(
-              plan
-            )
-          }
-        />
-
+  const isWideShopCard = (it: CatalogItem) => shopWidth < 740 && !!spinFor(it);
+  const visibleCompanions = COMPANIONS.filter((it: any) => {
+    const cid = canonId(it.id);
+    const effectType = getCompanionEffect(it.id);
+    const isLegendary =
+      effectType === "legend_fire" ||
+      effectType === "legend_lightning" ||
+      effectType === "legend_bubbles" ||
+      effectType === "legend_sparkles" ||
+      effectType === "legend_spiral" ||
+      effectType === "shield";
+    const owned =
+      isOwnedAny(it.id) ||
+      (ownedCompanionIds || []).some((ownedId: string) => canonId(ownedId) === cid);
+    return !(owned && !isLegendary);
+  });
+  const catalogSections = [
+    { key: "clothing", title: "Clothing", data: packShopRows(groups.clothing, "clothing", CATEGORY_BORDER.clothing, undefined, isWideShopCard) },
+    { key: "tangibles", title: "Tangibles", data: packShopRows(groups.tangibles, "tangibles", CATEGORY_BORDER.tangibles, undefined, isWideShopCard) },
+    { key: "companions", title: "Companions", data: packCompanionRows(visibleCompanions) },
+    { key: "theme", title: "Themes", pulseAnim: themePulse, data: packShopRows(groups.theme, "theme", CATEGORY_BORDER.theme, "theme", isWideShopCard) },
+    { key: "cursor", title: "Cursors", pulseAnim: cursorPulse, data: packShopRows(groups.cursor, "cursor", CATEGORY_BORDER.cursor, "cursor", isWideShopCard) },
+    { key: "ai-plans", title: "", data: [{ key: "ai-plans", cards: [{ kind: "block" as const, id: "ai-plans" }] }] },
+    { key: "ask_personality", title: "Nova AI Experiences", data: packShopRows(groups.ask_personality, "ask_personality", CATEGORY_BORDER.ask_personality, undefined, isWideShopCard) },
+    { key: "coin_pack", title: "Coin Packs", data: packShopRows(groups.coin_pack, "coin_pack", CATEGORY_BORDER.coin_pack, undefined, isWideShopCard) },
+    { key: "plushies", title: "Plushies", data: packShopRows(groups.plushies, "plushies", CATEGORY_BORDER.plushies, undefined, isWideShopCard) },
+  ];
+  catalogSections.forEach((section, index) => {
+    sectionIndexRef.current[section.key] = index;
+  });
+  const listRevision = [
+    shopWidth,
+    merchCheckoutEnabled,
+    themeId,
+    cursorId,
+    coins,
+    equippedCompanionId,
+    (ownedCompanionIds || []).join(","),
+    JSON.stringify(sizeCtl.map),
+    oneTimeIapEnabled,
+  ].join("|");
+  shopApiRef.current = {
+    renderCatalog: renderItem,
+    renderCompanion: renderCompanionCard,
+    renderBlock: (id: string) => id === "ai-plans" ? (
+      <NovaAiPlansSection
+        storeProductsById={aiSubscriptionProductsById}
+        pendingProductId={pendingAiSubscriptionProductId}
+        isAuthenticated={isAuthenticated}
+        onSelectPlan={(plan) => {
+          void buyAiSubscription(plan);
+        }}
+      />
+    ) : null,
+    tokens,
+    onOpenDetail: setDetailItem,
+  };
+  const renderCatalogRow = useCallback(({ item }: { item: ShopCatalogRowModel }) => (
+    <ShopCatalogRow row={item} revision={listRevision} apiRef={shopApiRef} />
+  ), [listRevision]);
+  const shopAiIntro = (
         <View style={{ marginBottom: 8 }}>
           <Text
             style={{
@@ -5292,40 +5769,612 @@ function ShopCatalog() {
             explains, structures, and continues the same lesson.
           </Text>
         </View>
-
-        <Section title="Nova AI Experiences">
-          {groups.ask_personality.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.ask_personality,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
-
-        <Section title="Coin Packs">
-          <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
-            {NOVA_COIN_COPY} {ONE_TIME_UNAVAILABLE_COPY}
+  );
+  const shopListHeader = (
+      <View>
+        <View
+          data-shop-top-header
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <Text
+            style={{
+              color: tokens.titleText as any,
+              fontSize: 24,
+              fontWeight: "800",
+              textShadowColor: tokens.isDark
+                ? "transparent"
+                : (tokens.softShadow as any),
+              textShadowOffset: tokens.isDark
+                ? undefined
+                : ({ width: 0, height: 1 } as any),
+              textShadowRadius: tokens.isDark ? 0 : 2,
+            }}
+          >
+            Shop
           </Text>
-          {groups.coin_pack.map((it) =>
-            renderItem(
-              it,
-              CATEGORY_BORDER.coin_pack,
-              undefined,
-              setDetailItem,
-              tokens
-            )
-          )}
-        </Section>
-      </ScrollView>
+
+          <View
+            style={{
+              alignItems: "flex-end",
+              rowGap: 6,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                paddingHorizontal: 12,
+                paddingVertical: 6,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: tokens.pillBorder as any,
+                backgroundColor: tokens.pillBg as any,
+                shadowColor: "#000",
+                shadowOpacity: tokens.isDark ? 0.12 : 0.1,
+                shadowRadius: 6,
+                shadowOffset: { width: 0, height: 2 },
+                elevation: 2,
+              }}
+            >
+              <Text
+                style={{
+                  color: tokens.pillText as any,
+                  fontSize: 14,
+                  fontWeight: "800",
+                }}
+              >
+                {(coins ?? 0).toLocaleString()} coins
+              </Text>
+            </View>
+
+
+          </View>
+        </View>
+
+        {dailyDeal && dailyDealItem && !isComingLaterPlushie(dailyDealItem) ? (
+          <View style={{
+            marginTop:16,marginBottom:6,borderRadius:18,borderWidth:1,
+            borderColor:"#FACC15",backgroundColor:"rgba(250,204,21,0.08)",padding:16
+          }}>
+            <Text style={{color:"#FDE047",fontSize:10,fontWeight:"900",letterSpacing:1.2}}>
+              TODAY'S NOVA DEAL · {dailyDeal.discountPercent}% OFF
+            </Text>
+            <Text style={{color:tokens.titleText as any,fontSize:18,fontWeight:"900",marginTop:5}}>
+              {dailyDeal.title}
+            </Text>
+            <View style={{flexDirection:"row",alignItems:"baseline",columnGap:10,marginTop:6,flexWrap:"wrap"}}>
+              <Text style={{color:tokens.cardText as any,fontSize:12,fontWeight:"700",textDecorationLine:"line-through"}}>
+                {dailyDeal.originalCoinPrice.toLocaleString()} coins
+              </Text>
+              <Text style={{color:"#FACC15",fontSize:17,fontWeight:"900"}}>
+                {dailyDeal.discountedCoinPrice.toLocaleString()} coins
+              </Text>
+            </View>
+            {dailyDealOwned ? (
+              <Text style={{color:"#86EFAC",fontSize:12,fontWeight:"800",marginTop:10}}>Owned ✓</Text>
+            ) : (
+              <Pressable
+                onPress={() => buyWithCoins(dailyDealItem, { dailyDeal: true })}
+                style={({pressed}) => ({
+                  marginTop:12,alignSelf:"flex-start",paddingHorizontal:15,paddingVertical:9,
+                  borderRadius:999,backgroundColor:pressed ? "rgba(8,145,178,0.72)" : "#0891B2"
+                })}
+              >
+                <Text style={{color:"#FFF",fontSize:12,fontWeight:"900"}}>Unlock Today's Deal</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : null}
+
+        {supabaseUserId && unverifiedOwner === supabaseUserId && (
+          <Text accessibilityRole="alert" style={{color: tokens.cardText as any}}>
+            {ONE_TIME_PENDING_COPY}
+          </Text>
+        )}
+        {Platform.OS !== "web" && (
+          <Pressable
+            disabled={restoringIapPurchases}
+            onPress={() => void restoreAvailableIapPurchases(false)}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isAuthenticated
+                ? "Restore Apple purchases"
+                : "Sign in to restore Apple purchases"
+            }
+            style={({ pressed }) => ({
+              alignSelf: "flex-end",
+              marginTop: 10,
+              marginBottom: 2,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: tokens.pillBorder as any,
+              backgroundColor: pressed
+                ? "rgba(0,229,255,0.14)"
+                : (tokens.pillBg as any),
+              opacity: restoringIapPurchases ? 0.55 : 1,
+            })}
+          >
+            <Text
+              style={{
+                color: tokens.pillText as any,
+                fontSize: 12,
+                fontWeight: "800",
+              }}
+            >
+              {restoringIapPurchases
+                ? "Restoring…"
+                : isAuthenticated
+                ? "Restore Apple Purchases"
+                : "Sign In to Restore"}
+            </Text>
+          </Pressable>
+        )}
+
+        {ownedCompanions.length > 0 && (
+          <View style={{ marginTop: 16, marginBottom: 12 }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 8,
+              }}
+            >
+              <Text
+                style={{
+                  color: tokens.titleText as any,
+                  fontSize: 14,
+                  fontWeight: "800",
+                }}
+              >
+                My Companions
+              </Text>
+
+              {equippedCompanionId ? (
+                <Pressable
+                  onPress={() =>
+                    void unequipCompanionNow(
+                      "shop_header"
+                    )
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Show no companion"
+                  style={({ pressed }) => ({
+                    paddingHorizontal: 11,
+                    paddingVertical: 6,
+                    minHeight: 44,
+                    justifyContent: "center",
+                    borderRadius: 999,
+                    backgroundColor: pressed ? "#62172b" : "#912337",
+                  })}
+                >
+                  <Text
+                    style={{
+                      color: "#ffffff",
+                      fontSize: 12,
+                      fontWeight: "900",
+                    }}
+                  >
+                    NO COMPANION
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text
+                  style={{
+                    color: tokens.text as any,
+                    fontSize: 11,
+                    fontWeight: "800",
+                  }}
+                >
+                  NONE EQUIPPED
+                </Text>
+              )}
+            </View>
+
+            <CompanionShopExtras />
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              {ownedCompanions.map((it: any) => {
+                const cid = canonId(it.id);
+                const isActive =
+                  equippedCompanionId && canonId(equippedCompanionId) === cid;
+
+                const scale =
+                  isActive || stripActiveId === it.id ? companionScale : 1;
+
+                const abilityShort = getCompanionAbilityShort(it.id);
+
+                const baseBorderColor = NEON_BORDER;
+                const borderColor = isActive ? "#FACC15" : baseBorderColor;
+
+                const isWhiteLegend = isWhiteLegendId(cid);
+                const bubbleRadius = isWhiteLegend ? 12 : 36;
+
+                const bubbleBg = isWhiteLegend
+                  ? "#000"
+                  : tokens.isDark
+                  ? "rgba(15,23,42,0.9)"
+                  : "rgba(255,255,255,0.9)";
+
+                return (
+                  <Animated.View
+                    key={it.id}
+                    style={{
+                      transform: [{ scale }],
+                      marginRight: 12,
+                    }}
+                  >
+                    <Pressable
+                      onPress={() =>
+                        isActive
+                          ? void unequipCompanionNow(
+                              "quick_row"
+                            )
+                          : triggerCompanion(it.id)
+                      }
+                      onLongPress={() => setDetailItem(it)}
+                      delayLongPress={350}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${
+                        isActive ? "Unequip" : "Equip"
+                      } ${it.shortLabel || it.title}`}
+                      accessibilityHint={
+                        isActive
+                          ? "Tap to show no companion. Press and hold for details."
+                          : "Tap to equip. Press and hold for details."
+                      }
+                      style={({ pressed }) => ({
+                        width: 72,
+                        height: 72,
+                        borderRadius: bubbleRadius,
+                        borderWidth: 4,
+                        borderColor,
+                        overflow: "hidden",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: pressed
+                          ? isWhiteLegend
+                            ? "rgba(0,0,0,0.9)"
+                            : "rgba(96,165,250,0.24)"
+                          : bubbleBg,
+                      })}
+                    >
+                      <CompanionPortrait
+                        source={it.image}
+                        label={it.shortLabel || it.title}
+                        textColor={tokens.text}
+                      />
+                    </Pressable>
+
+                    <Text
+                      style={{
+                        color: tokens.text as any,
+                        fontSize: 11,
+                        fontWeight: "600",
+                        marginTop: 4,
+                        maxWidth: 80,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {it.shortLabel || it.title}
+                    </Text>
+
+                    {abilityShort && (
+                      <Text
+                        style={{
+                          color: tokens.isDark ? "#FDE68A" : "#663d08",
+                          fontSize: 11,
+                          fontWeight: "700",
+                          marginTop: 2,
+                          maxWidth: 90,
+                        }}
+                        numberOfLines={2}
+                      >
+                        {abilityShort}
+                      </Text>
+                    )}
+
+                    <Text
+                      style={{
+                        color: tokens.isDark ? (isActive ? "#FACC15" : "#9FEFFF") : (isActive ? "#65370a" : "#0b426b"),
+                        fontSize: 11,
+                        fontWeight: "800",
+                        marginTop: 2,
+                        textAlign: "center",
+                      }}
+                    >
+                      {isActive
+                        ? "Tap to unequip"
+                        : "Tap to equip"}
+                    </Text>
+                  </Animated.View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
+        {ownedLegendaryCompanions.length > 0 && (
+          <View
+            style={{
+              marginTop: 4,
+              marginBottom: 16,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 8,
+              }}
+            >
+              <Text
+                style={{
+                  color: tokens.titleText as any,
+                  fontSize: 14,
+                  fontWeight: "900",
+                }}
+              >
+                My Legendary Companions
+              </Text>
+              <Text
+                style={{
+                  color: tokens.isDark ? "#FDE68A" : "#663d08",
+                  fontSize: 11,
+                  fontWeight: "900",
+                  letterSpacing: 0.7,
+                }}
+              >
+                {ownedLegendaryCompanions.length} OWNED
+              </Text>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+            >
+              {ownedLegendaryCompanions.map(
+                (it: any) => {
+                  const cid = canonId(it.id);
+                  const isActive =
+                    !!equippedCompanionId &&
+                    canonId(
+                      equippedCompanionId
+                    ) === cid;
+
+                  const palette =
+                    getLegendaryPalette(cid);
+
+                  const scale =
+                    isActive ||
+                    stripActiveId === it.id
+                      ? companionScale
+                      : 1;
+
+                  const abilityShort =
+                    getCompanionAbilityShort(
+                      it.id
+                    );
+
+                  return (
+                    <Animated.View
+                      key={it.id}
+                      style={{
+                        width: 104,
+                        marginRight: 13,
+                        transform: [{ scale }],
+                      }}
+                    >
+                      <Pressable
+                        onPress={() =>
+                          isActive
+                            ? void unequipCompanionNow(
+                                "legendary_quick_row"
+                              )
+                            : triggerCompanion(
+                                it.id
+                              )
+                        }
+                        onLongPress={() =>
+                          setDetailItem(it)
+                        }
+                        delayLongPress={350}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${
+                          isActive
+                            ? "Unequip"
+                            : "Equip"
+                        } ${
+                          it.shortLabel ||
+                          it.title
+                        }`}
+                        accessibilityHint={
+                          isActive
+                            ? "Tap to show no companion. Press and hold for details."
+                            : "Tap to equip. Press and hold for details."
+                        }
+                        style={({ pressed }) => ({
+                          width: 86,
+                          height: 86,
+                          borderRadius: 43,
+                          borderWidth: isActive
+                            ? 5
+                            : 4,
+                          borderColor: isActive
+                            ? "#FACC15"
+                            : palette.primary,
+                          overflow: "hidden",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor:
+                            pressed
+                              ? palette.glow
+                              : palette.dark,
+                          shadowColor:
+                            palette.primary,
+                          shadowOpacity: 0.68,
+                          shadowRadius: 11,
+                          shadowOffset: {
+                            width: 0,
+                            height: 0,
+                          },
+                          elevation: 7,
+                        })}
+                      >
+                        <LinearGradient
+                          pointerEvents="none"
+                          colors={[
+                            palette.glow,
+                            palette.dark,
+                            `${palette.secondary}33`,
+                          ]}
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            right: 0,
+                            bottom: 0,
+                            left: 0,
+                          }}
+                        />
+
+                        <CompanionPortrait
+                          source={it.image}
+                          label={it.shortLabel || it.title}
+                          textColor={palette.accent}
+                        />
+                      </Pressable>
+
+                      <Text
+                        style={{
+                          color: tokens.text,
+                          fontSize: 11,
+                          fontWeight: "900",
+                          marginTop: 6,
+                          maxWidth: 100,
+                          textAlign: "center",
+                        }}
+                        numberOfLines={1}
+                      >
+                        {it.shortLabel ||
+                          it.title}
+                      </Text>
+
+                      {abilityShort ? (
+                        <Text
+                          style={{
+                            color: tokens.isDark ? "#e2e8f0" : "#43366f",
+                            fontSize: 11,
+                            fontWeight: "800",
+                            lineHeight: 15,
+                            marginTop: 3,
+                            maxWidth: 100,
+                            textAlign: "center",
+                          }}
+                          numberOfLines={2}
+                        >
+                          {abilityShort}
+                        </Text>
+                      ) : null}
+
+                      <Text
+                        style={{
+                          color: tokens.isDark ? (isActive ? "#FACC15" : "#C4B5FD") : (isActive ? "#65370a" : "#43366f"),
+                          fontSize: 11,
+                          fontWeight: "900",
+                          marginTop: 3,
+                          textAlign: "center",
+                        }}
+                      >
+                        {isActive
+                          ? "TAP TO UNEQUIP"
+                          : "TAP TO EQUIP"}
+                      </Text>
+                    </Animated.View>
+                  );
+                }
+              )}
+            </ScrollView>
+          </View>
+        )}
+
+        <View data-quick-rows style={{ marginVertical: 16 }}>
+          <QuickRow
+            title="Themes"
+            items={THEMES_MENU}
+            onEquip={quickEquip}
+            onBuy={quickBuy}
+          />
+          <QuickRow
+            title="Cursors"
+            items={CURSORS_MENU}
+            onEquip={quickEquip}
+            onBuy={quickBuy}
+          />
+        </View>
+      </View>
+  );
+
+  return (
+    <LinearGradient
+      colors={tokens.gradient as any}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={{ flex: 1 }}
+    >
+
+      <SectionList
+        ref={scrollRef}
+        style={{ flex: 1, backgroundColor: "transparent" }}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingBottom: 32,
+          paddingTop: 0,
+          marginTop: 16,
+        }}
+        sections={catalogSections}
+        extraData={listRevision}
+        keyExtractor={(item) => item.key}
+        initialNumToRender={6}
+        maxToRenderPerBatch={4}
+        windowSize={5}
+        updateCellsBatchingPeriod={40}
+        removeClippedSubviews={Platform.OS !== "web"}
+        stickySectionHeadersEnabled={false}
+        onScrollToIndexFailed={() => {}}
+        ListHeaderComponent={shopListHeader}
+        renderSectionHeader={({ section }) => (
+          <View>
+            {section.key === "ask_personality" ? shopAiIntro : null}
+            {section.key === "coin_pack" ? (
+              <Text style={{ color: tokens.cardText, marginBottom: 10 }}>
+                {NOVA_COIN_COPY}{oneTimeIapEnabled ? "" : ` ${ONE_TIME_UNAVAILABLE_COPY}`}
+              </Text>
+            ) : null}
+            {section.title ? (
+              <Section title={section.title} pulseAnim={section.pulseAnim}>
+                {null}
+              </Section>
+            ) : null}
+          </View>
+        )}
+        renderItem={renderCatalogRow}
+      />
 
       <ItemDetailModal
         key={session?.user?.id ?? "guest"}
         owner={session?.user?.id ?? null}
         visible={!!detailItem}
         item={detailItem}
+        spin={detailItem ? spinFor(detailItem, true) : undefined}
         owned={
           detailItem?.category === "companions"
             ? isCompanionOwned(detailItem?.id)
@@ -5398,6 +6447,19 @@ function ShopCatalog() {
             : undefined
         }
         onClose={() => setDetailItem(null)}
+        characterChoice={
+          detailItem ? sizeCtl.get(detailItem.id) || characterChoices(detailItem)[0] || null : null
+        }
+        onCharacterChoice={(label) => {
+          if (detailItem) sizeCtl.set(detailItem.id, label);
+        }}
+        pillowSize={
+          detailItem ? selectedPillowLabel(detailItem, sizeCtl.get(detailItem.id + ":pillowSize")) : null
+        }
+        onPillowSize={(label) => {
+          if (detailItem) sizeCtl.set(detailItem.id + ":pillowSize", label);
+        }}
+        checkoutReady={merchCheckoutEnabled === true}
       />
 
       <InsufficientCoinsModal
@@ -5406,7 +6468,7 @@ function ShopCatalog() {
         onClose={() => setShowInsufficient(false)}
         onGotoCoins={() => {
           setShowInsufficient(false);
-          scrollRef.current?.scrollToEnd({ animated: true });
+          scrollToCoinPacks();
         }}
       />
 
@@ -5415,6 +6477,7 @@ function ShopCatalog() {
           key={merchOwner}
           visible
           merchandise
+          merchandiseSummary={merchandiseSummary(pendingMerch)}
           submitting={addressSubmitting}
           primaryLabel="Continue to Stripe"
           onClose={() => { if (!requestingMerch.current) setPendingMerch(null); }}
@@ -5422,67 +6485,6 @@ function ShopCatalog() {
         />
       )}
       {merchFeedback}
-
-      {floatingCompanion && (
-        <Animated.View
-          {...panResponder.panHandlers}
-          style={{
-            position: "absolute",
-            left: floatPos.x,
-            top: floatPos.y,
-            width: FLOAT_SIZE,
-            height: FLOAT_SIZE,
-            borderRadius: FLOAT_BORDER_RADIUS,
-            borderWidth: 2,
-            borderColor: NEON_BORDER,
-            backgroundColor: FLOAT_BG_COLOR,
-            overflow: "hidden",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 9998,
-            transform: [
-              { translateY: floatHop },
-              { translateX: shakeX },
-              { scale: floatScale },
-              { rotate: floatRotation },
-            ],
-          }}
-        >
-          <Pressable
-            style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
-            onPress={handleFloatingPress}
-          >
-            {floatingCompanion.image ? (
-              <Image
-                source={floatingCompanion.image}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  opacity: isWhiteLegendId(
-                    floatingCompanion.canonId || floatingCompanion.id
-                  )
-                    ? 0.9
-                    : 1,
-                }}
-                resizeMode="contain"
-              />
-            ) : (
-              <Text
-                style={{
-                  color: tokens.text as any,
-                  fontSize: 12,
-                  fontWeight: "700",
-                  textAlign: "center",
-                  paddingHorizontal: 4,
-                }}
-              >
-                {floatingCompanion.title}
-              </Text>
-            )}
-            <CompanionEffectOverlay type={activeEffect} effectKey={effectKey} />
-          </Pressable>
-        </Animated.View>
-      )}
     </LinearGradient>
   );
 }

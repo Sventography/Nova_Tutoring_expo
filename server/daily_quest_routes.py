@@ -34,7 +34,10 @@ def quest_public(data):
         public.append({field: quest[field] for field in ('id', 'target', 'rewardCoins', 'progress', 'claimed')})
     if {q['id'] for q in public} != {'complete_quiz', 'quiz_correct_10', 'quiz_score_80'}:
         raise ValueError('Invalid quest IDs')
-    return {**{field: data[field] for field in ('status', 'dateKey', 'coins_awarded', 'balance', 'bonusClaimed', 'bonusRewardCoins')}, 'quests': public}
+    public_result = {**{field: data[field] for field in ('status', 'dateKey', 'coins_awarded', 'balance', 'bonusClaimed', 'bonusRewardCoins')}, 'quests': public}
+    if type(data.get('debt_paid')) is int and data['debt_paid'] >= 0:
+        public_result['debt_paid'] = data['debt_paid']
+    return public_result
 
 
 def register_daily_quest_routes(app, *, supabase_url, extract_bearer_token,

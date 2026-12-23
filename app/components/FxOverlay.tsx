@@ -1,6 +1,7 @@
 // app/components/FxOverlay.tsx
 
 import React, { useEffect, useMemo, useRef } from "react";
+import { useDecorativeMotion } from "../../features/immersive/useDecorativeMotion";
 import {
   View,
   StyleSheet,
@@ -100,6 +101,7 @@ export default function FxOverlay() {
   const { enabled } = useFx();
   const pathname = usePathname();
   const dims = useWindowDimensions();
+  const { paused, reduced } = useDecorativeMotion();
 
   const themeCtx = useThemeSafe
     ? (() => {
@@ -345,6 +347,10 @@ export default function FxOverlay() {
    * It is intentionally independent from the equipped shop theme and from
    * the normal in-app FX toggle.
    */
+  if (paused || reduced) {
+    return null;
+  }
+
   if (suppressOnSplash) {
     return (
       <View

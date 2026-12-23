@@ -43,12 +43,21 @@ class MerchEligibilityTests(unittest.TestCase):
         self.stripe.checkout.Session.create.assert_not_called()
 
     def test_ordinary_account_uses_fixed_callbacks_and_minimal_metadata(self):
-        reserved = {"order_id": ORDER, "merchandise_cash_due_cents": 850}
+        reserved = {"order_id": ORDER, "sku": "lantern_keychain", "currency":"usd",
+                    "merchandise_subtotal_cents":3999, "reward_discount_cents":0,
+                    "reward_points_reserved":0, "merchandise_cash_due_cents":3999}
         self.post.return_value = Mock(status_code=200, text="fixture", **{"json.return_value": reserved})
-        self.get.return_value = Mock(status_code=200, **{"json.return_value": [{"shipping_amount_cents": 695}]})
+        catalog = {"sku":"lantern_keychain", "currency":"usd", "category":"tangibles", "active":True,
+                   "unit_price_cents":3999, "requires_size":False, "metadata":{"nova_manual_ready":True},
+                   "reward_eligible":True,"reward_points_per_cent":2,"max_reward_discount_bps":2500,"min_cash_cents":3000}
+        order = {**reserved, "id":ORDER, "user_id":OWNER, "quantity":1, "unit_price_cents":3999,
+                 "status":"reserved", "shipping_amount_cents":695,
+                 "metadata":{"nova_sku":"lantern_keychain","nova_fulfillment":"manual"}}
+        self.get.side_effect = [Mock(status_code=200, **{"json.return_value":[row]}) for row in
+                                (catalog, order, {**order, "status":"pending_payment", "payment_reference":"fixture"})]
         self.stripe.checkout.Session.create.return_value = Mock(id="fixture", url="https://checkout.stripe.com/fixture")
         response = self.client.post(self.route, base_url="https://unrelated.example.invalid",
-                                    json={"sku": "fixture", "shipping": {
+                                    json={"sku": "lantern_keychain", "shipping": {
                                         "name": "Fixture", "address1": "1 Example St",
                                         "city": "Example", "state": "SC", "postalCode": "00000",
                                         "phone": "optional fixture", "notes": "optional fixture",

@@ -16,6 +16,7 @@ import {
 import {
   LinearGradient,
 } from "expo-linear-gradient";
+import { coinCreditNote } from "./_lib/coinCreditNote";
 import {
   useLocalSearchParams,
   useRouter,
@@ -44,6 +45,7 @@ export default function DailyQuestsScreen() {
     useSafeAreaInsets();
   const {
     ready,
+    questSync,
     quests,
     completedCount,
     allComplete,
@@ -108,10 +110,15 @@ export default function DailyQuestsScreen() {
       try {
         const reward =
           await claimQuest(id);
+        const coins = typeof reward === "number" ? reward : reward.coins;
+        const debtPaid = typeof reward === "number" ? 0 : reward.debtPaid;
+        const debtNote = coinCreditNote(coins, debtPaid);
 
-        if (reward > 0) {
+        if (debtNote) {
+          showToast(debtNote);
+        } else if (coins > 0) {
           showToast(
-            `Daily Quest complete! +${reward} coins`
+            `Daily Quest complete! +${coins} coins`
           );
         } else {
           showToast("This reward isn’t ready to claim. It may already have been claimed.");
@@ -132,10 +139,15 @@ export default function DailyQuestsScreen() {
       try {
         const reward =
           await claimBonus();
+        const coins = typeof reward === "number" ? reward : reward.coins;
+        const debtPaid = typeof reward === "number" ? 0 : reward.debtPaid;
+        const debtNote = coinCreditNote(coins, debtPaid);
 
-        if (reward > 0) {
+        if (debtNote) {
+          showToast(debtNote);
+        } else if (coins > 0) {
           showToast(
-            `All Daily Quests complete! +${reward} bonus coins`
+            `All Daily Quests complete! +${coins} bonus coins`
           );
         } else {
           showToast("This reward isn’t ready to claim. It may already have been claimed.");
@@ -203,6 +215,13 @@ export default function DailyQuestsScreen() {
               earn a little today.
               New quests arrive at midnight.
             </Text>
+            {questSync === "offline" || questSync === "cached" ? (
+              <Text accessibilityLiveRegion="polite" style={styles.muted}>
+                {questSync === "offline"
+                  ? "You're offline. These are your saved quests. Rewards confirm when Nova reconnects."
+                  : "Showing saved quests while Nova checks today's progress."}
+              </Text>
+            ) : null}
           </View>
         </View>
 

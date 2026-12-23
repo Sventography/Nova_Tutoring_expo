@@ -93,11 +93,24 @@ def quiz_public(value, nested=False):
         _integer(out["balance"])
         if "perfect_bonus" in out:
             _integer(out["perfect_bonus"])
-        if status == "duplicate" and out["coins_awarded"] != 0:
+        if "debt_paid" in value:
+            out["debt_paid"] = _integer(value["debt_paid"], 0)
+        if "perfect_debt_paid" in value:
+            out["perfect_debt_paid"] = _integer(value["perfect_debt_paid"], 0)
+        answer = out["coins_awarded"] + out.get("debt_paid", 0)
+        perfect = out.get("perfect_bonus", 0) + out.get("perfect_debt_paid", 0)
+        if status == "duplicate" and (answer or perfect or value.get("perfect_bonus", 0)):
             raise ValueError("Replay cannot award additional coins")
-        if not out["correct"] and (out["coins_awarded"] or out.get("perfect_bonus", 0)):
+        if answer > 5 or perfect > 50 or out["coins_awarded"] + out.get("perfect_bonus", 0) > out["balance"]:
+            raise ValueError("Invalid quiz credit")
+        if not out["correct"] and (
+            out["coins_awarded"] or out.get("perfect_bonus", 0)
+            or out.get("debt_paid", 0) or out.get("perfect_debt_paid", 0)
+        ):
             raise ValueError("Incorrect answer cannot award coins")
         out["next"] = quiz_public(out["next"], nested=True)
+        if perfect and (out["next"]["status"] != "complete" or out["next"]["correct_count"] != 20):
+            raise ValueError("Bonus requires a completed perfect quiz")
     if "island_quiz_xp" in value and status in ("complete", "question"):
         out["island_quiz_xp"] = _integer(value["island_quiz_xp"], 0, 90)
     return out
@@ -121,6 +134,9 @@ def night_public(value):
         _integer(out["balance"])
         if out["lesson_id"] not in NIGHT_RECALL:
             raise ValueError("Unknown lesson receipt")
+        if "net_coins" in value:
+            limit = min(out["balance"], 8) if out["status"] == "applied" else 0
+            out["net_coins"] = _integer(value["net_coins"], 0, limit)
     return out
 
 
@@ -159,16 +175,26 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
         except (requests.RequestException, RuntimeError, ValueError, TypeError):
             return response({"status": "unavailable"}, 503)
         try:
-            raw = request.stream.read(MAX_BODY + 1)
+            # Reuse the cached JSON bytes if an earlier Flask handler already
+            # parsed a length-bounded request. Keep chunked requests bounded too.
+            raw = (request.get_data(cache=True) if request.content_length is not None
+                   else request.stream.read(MAX_BODY + 1))
             if len(raw) > MAX_BODY:
                 return response({"status": "invalid"}, 413)
             body = json.loads(raw)
             if not isinstance(body, dict) or not required_keys <= body.keys() or not body.keys() <= allowed_keys:
+                if operation == "nova_begin_verified_quiz":
+                    app.logger.warning("Quiz start rejected: request fields")
                 return response({"status": "invalid"}, 400)
             arguments = params(body)
         except IncorrectRecall:
             return response({"status": "incorrect"})
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError) as error:
+            if operation == "nova_begin_verified_quiz":
+                reason = "JSON" if isinstance(error, json.JSONDecodeError) else (
+                    "topic" if str(error) == "Invalid topic" else "request ID"
+                )
+                app.logger.warning("Quiz start rejected: %s", reason)
             return response({"status": "invalid"}, 400)
         try:
             headers = headers_for_service({"Content-Type": "application/json"})
@@ -181,7 +207,10 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
             )
             if result.status_code != 200:
                 return response({"status": "unavailable"}, 503)
-            return response(sanitize(result.json()))
+            receipt = sanitize(result.json())
+            if operation == "nova_complete_discovery_lesson" and receipt["lesson_id"] != body["lesson_id"]:
+                raise ValueError("Mismatched lesson receipt")
+            return response(receipt)
         except (requests.RequestException, RuntimeError, ValueError, TypeError, KeyError):
             app.logger.warning("Verified wallet operation unavailable")
             return response({"status": "unavailable"}, 503)
@@ -206,6 +235,27 @@ def register_wallet_routes(app, *, supabase_url, extract_bearer_token,
         if not isinstance(item, str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", item):
             raise ValueError("Invalid item")
         return {"p_item_id": item, "p_max_coins": _integer(body["max_coins"], 1, 2147483647)}
+
+    @app.post("/api/wallet/lesson")
+    def verified_lesson():
+        def arguments(body):
+            lesson = body["lesson_id"]
+            if not isinstance(lesson, str) or not re.fullmatch(r"[a-z0-9-]{1,80}", lesson):
+                raise ValueError("Invalid lesson")
+            return {"p_lesson_id": lesson}
+
+        def receipt(value):
+            fields = ("lesson_id", "balance", "coins_awarded")
+            result = _public_fields(value, {"applied": fields, "duplicate": fields})
+            arguments(result)
+            _integer(result["balance"])
+            limit = min(5, result["balance"]) if result["status"] == "applied" else 0
+            _integer(result["coins_awarded"], 0, limit)
+            return result
+
+        keys = {"lesson_id"}
+        return run("NOVA_LESSON_REWARDS_ENABLED", keys, keys, "nova_complete_discovery_lesson",
+                   arguments, receipt)
 
     @app.post("/api/wallet/quiz/start")
     def verified_quiz_start():

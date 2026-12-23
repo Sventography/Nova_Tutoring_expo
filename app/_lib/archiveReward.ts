@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import { coinCreditNote } from "./coinCreditNote";
 
 export const ARCHIVE_STAR_ID = "seventeenth_star" as const;
 
@@ -19,6 +20,8 @@ export type ArchiveReward = {
   step?: number;
   total?: number;
   retry_after?: number;
+  coins?: number;
+  debt_paid?: number;
 };
 
 // Explicit staging/release gate. This client never uses the old fixed-phrase endpoint.
@@ -36,7 +39,14 @@ export async function completeArchive(base: string, token: string, evidence?: { 
     const payload = await response.json();
     const status = payload.status;
     if (status === "closed") return { status };
-    if (response.ok && ["awarded", "already_awarded", "completed", "wait"].includes(status)) return { status, retry_after: payload.retry_after };
+    if (response.ok && ["awarded", "already_awarded", "completed", "wait"].includes(status)) {
+      return {
+        status,
+        retry_after: payload.retry_after,
+        ...(Number.isInteger(payload.coins) && payload.coins >= 0 ? { coins: payload.coins } : {}),
+        ...(Number.isInteger(payload.debt_paid) && payload.debt_paid >= 0 ? { debt_paid: payload.debt_paid } : {}),
+      };
+    }
     if (response.ok && ["question", "incorrect", "stale"].includes(status) &&
         typeof payload.challenge === "string" && typeof payload.question === "string") {
       return { status, challenge: payload.challenge, question: payload.question, step: payload.step, total: payload.total };
@@ -55,8 +65,18 @@ export function archiveReceiptText(receipt: ArchiveReward): string {
         "Before I seal your account's record, help me check what survived (" + receipt.step + "/" + receipt.total + ").\n\n" +
         receipt.question + "\n\nReply with Archive: followed by a few words. You can return to studying at any time; replay Session 017 to resume.";
     case "wait": return "The record needs a little time before another attempt. Try replaying Session 017 in about " + Math.max(1, Math.ceil((receipt.retry_after ?? 900)/60)) + " minutes.";
-    case "awarded": return "First Twenty · 25,000 Nova Coins, the First Twenty badge, and the Seventeenth Star were added to your account.";
-    case "already_awarded": return "First Twenty · Your 25,000 Nova Coins, First Twenty badge, and Seventeenth Star are already recorded.";
+    case "awarded": {
+      if (!Number.isSafeInteger(receipt.coins) || receipt.coins! < 0) {
+        return "First Twenty · Your reward is recorded. Check the balance in your wallet.";
+      }
+      const coins = receipt.coins!;
+      const debtPaid = Number.isInteger(receipt.debt_paid) ? receipt.debt_paid! : 0;
+      const debtNote = coinCreditNote(coins, debtPaid);
+      return debtNote
+        ? `First Twenty · ${debtNote} The First Twenty badge and the Seventeenth Star were added to your account.`
+        : `First Twenty · ${coins.toLocaleString()} Nova Coins, the First Twenty badge, and the Seventeenth Star were added to your account.`;
+    }
+    case "already_awarded": return "First Twenty · Your reward, First Twenty badge, and Seventeenth Star are already recorded.";
     case "completed": return "Your archive completion is recorded. All twenty reward places have been claimed.";
     case "closed": return "Session 017 is closed. Reward claims are currently closed.";
     default: return "Your reveal is saved. Replay Session 017 to resume checking your account receipt.";

@@ -33,6 +33,7 @@ type SubmitHandler = (
 type Props = {
   visible: boolean;
   merchandise?: boolean;
+  merchandiseSummary?: string;
   onClose: () => void;
 
   /**
@@ -110,6 +111,7 @@ function normalizeAddress(
 export default function AddressSheet({
   visible,
   merchandise = false,
+  merchandiseSummary,
   onClose,
   onConfirm,
   onSubmit,
@@ -250,6 +252,9 @@ export default function AddressSheet({
             Shipping details
           </Text>
 
+          {merchandise && merchandiseSummary ? (
+            <Text style={styles.selection}>{merchandiseSummary}</Text>
+          ) : null}
           <Text style={styles.subtitle}>
             {merchandise
               ? "Nova needs a US shipping address to prepare your order. Stripe will confirm shipping and payment. Your receipt goes to your account email."
@@ -474,6 +479,13 @@ const styles = StyleSheet.create({
     color: "#eaffff",
     fontSize: 22,
     fontWeight: "800",
+  },
+  selection: {
+    color: "#71f2de",
+    fontSize: 15,
+    fontWeight: "800",
+    marginTop: 8,
+    marginBottom: 4,
   },
   subtitle: {
     color: "#9fe6ff",

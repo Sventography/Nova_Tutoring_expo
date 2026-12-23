@@ -2,10 +2,10 @@ begin;
 
 -- Unreleased cursor-only candidates could not distinguish divergent device restores.
 -- Retain their cursor positions, but never acknowledge a new intent by sequence alone.
-alter table public.journal_mutation_cursors add column last_mutation uuid;
-drop function public.nova_apply_journal_mutation(uuid,uuid,bigint,text,text,jsonb);
+alter table public.journal_mutation_cursors add column if not exists last_mutation uuid;
+drop function if exists public.nova_apply_journal_mutation(uuid,uuid,bigint,text,text,jsonb);
 
-create function public.nova_apply_journal_mutation(
+create or replace function public.nova_apply_journal_mutation(
   p_owner uuid, p_client uuid, p_sequence bigint, p_mutation uuid, p_op text, p_id text, p_note jsonb
 ) returns jsonb
 language plpgsql security definer set search_path = ''

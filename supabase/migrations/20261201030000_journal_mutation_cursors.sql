@@ -2,7 +2,7 @@ begin;
 
 -- One high-water mark per signed-in account and client installation. No note IDs,
 -- text or per-edit history are retained. Old devices can retry without a TTL.
-create table public.journal_mutation_cursors (
+create table if not exists public.journal_mutation_cursors (
   user_id uuid not null references auth.users(id) on delete cascade,
   client_id uuid not null,
   last_sequence bigint not null check (last_sequence > 0),
@@ -10,8 +10,9 @@ create table public.journal_mutation_cursors (
 );
 alter table public.journal_mutation_cursors enable row level security;
 revoke all on public.journal_mutation_cursors from public, anon, authenticated;
+grant select, delete on public.journal_mutation_cursors to service_role;
 
-create function public.nova_apply_journal_mutation(
+create or replace function public.nova_apply_journal_mutation(
   p_owner uuid, p_client uuid, p_sequence bigint, p_op text, p_id text, p_note jsonb
 ) returns jsonb
 language plpgsql security definer set search_path = ''

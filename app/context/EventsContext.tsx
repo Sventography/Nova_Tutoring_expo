@@ -25,6 +25,7 @@ import {
   DAILY_QUEST_PROGRESS_EVENT,
   type DailyQuestProgressEvent,
 } from "../_lib/dailyQuestEvents";
+import { celebrateExtra } from "../../features/learning/coinCelebration";
 import { useCoins } from "./CoinsContext";
 import { useIslandDecorations } from "./IslandDecorationContext";
 import { useUser } from "./UserContext";
@@ -241,6 +242,8 @@ export function EventsProvider({
   } = useUser();
   const {
     addCoins,
+    coins,
+    refreshCoins,
   } = useCoins();
   const {
     grantDecoration,
@@ -699,6 +702,12 @@ export function EventsProvider({
             }
           }
 
+          // Wait until any decoration has also succeeded so a rollback never celebrates.
+          if (!supabaseUserId && rewardCoins > 0) {
+            void refreshCoins({ onVerifiedBalance(balance) {
+              if (balance === coins + rewardCoins) celebrateExtra(null, "event", lockKey, rewardCoins, balance);
+            } });
+          }
           return rewardCoins;
         } catch (error) {
           console.warn(
@@ -720,6 +729,9 @@ export function EventsProvider({
       [
         activeEvent,
         addCoins,
+        coins,
+        refreshCoins,
+        supabaseUserId,
         grantDecoration,
         persistNow,
         rewardCoinsFor,
@@ -849,6 +861,12 @@ export function EventsProvider({
             }
           }
 
+          // Wait until any decoration has also succeeded so a rollback never celebrates.
+          if (!supabaseUserId && rewardCoins > 0) {
+            void refreshCoins({ onVerifiedBalance(balance) {
+              if (balance === coins + rewardCoins) celebrateExtra(null, "event", lockKey, rewardCoins, balance);
+            } });
+          }
           return rewardCoins;
         } catch (error) {
           console.warn(
@@ -870,6 +888,9 @@ export function EventsProvider({
       [
         activeEvent,
         addCoins,
+        coins,
+        refreshCoins,
+        supabaseUserId,
         grantDecoration,
         persistNow,
         premiumPassOwned,

@@ -3,6 +3,8 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
 import { useTheme } from "./context/ThemeContext";
 import { useUser } from "./context/UserContext";
 import { getTwentyCardsById } from "./_lib/cards20";
@@ -12,6 +14,7 @@ const PREFIX = "@nova/spaced-review:v1:";
 
 export default function SmartReview() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { topicId = "", title = "Flashcards" } = useLocalSearchParams<{ topicId?: string; title?: string }>();
   const { tokens } = useTheme();
   const { supabaseUserId } = useUser() as { supabaseUserId?: string | null };
@@ -67,7 +70,7 @@ export default function SmartReview() {
 
   return (
     <LinearGradient colors={tokens.gradient} style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={S.wrap}>
+      <ScrollView contentContainerStyle={[S.wrap, { paddingTop: topSafePadding(insets.top, 18) }]}>
         <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace("/flashcards")} style={S.back}>
           <Text style={[S.backText, { color: tokens.accent }]}>‹ Back to Flashcards</Text>
         </Pressable>
@@ -119,7 +122,7 @@ export default function SmartReview() {
 }
 const S = StyleSheet.create({
   wrap: { padding: 18, paddingBottom: 56, gap: 12, width: "100%", maxWidth: 640, alignSelf: "center" },
-  back: { paddingVertical: 8 },
+  back: { minHeight: BACK_TAP_TARGET, justifyContent: "center" },
   backText: { fontWeight: "800", fontSize: 15 },
   heading: { fontSize: 28, fontWeight: "900" },
   subtitle: { fontSize: 14, fontWeight: "700" },

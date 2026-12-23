@@ -19,6 +19,7 @@ declare
  v_day date := (pg_catalog.timezone('America/New_York',pg_catalog.now()))::date;
  v_count bigint;
  v_amount integer;
+ v_before bigint;
  v_balance bigint;
 begin
  if v_uid is null or coalesce(auth.jwt()->>'is_anonymous','false')='true' then raise exception 'Registered account required' using errcode='42501'; end if;
@@ -29,8 +30,9 @@ begin
  select count(*) into v_count from public.nova_daily_login_claims c where c.user_id=v_uid;
  v_amount := case when (v_count+1)%7=0 then 20 else 5 end;
  insert into public.nova_daily_login_claims(user_id,day_key,coins_awarded) values(v_uid,v_day,v_amount);
+ v_before := v_balance;
  update public.profiles set coins=coalesce(coins,0)+v_amount,updated_at=now() where id=v_uid returning coins into v_balance;
- return jsonb_build_object('awarded',true,'coins_awarded',v_amount,'balance',v_balance);
+ return jsonb_build_object('awarded',true,'coins_awarded',v_balance-v_before,'debt_paid',v_amount-(v_balance-v_before),'balance',v_balance);
 end; $$;
 revoke all on function public.nova_claim_daily_login() from public,anon,authenticated;
 grant execute on function public.nova_claim_daily_login() to authenticated;

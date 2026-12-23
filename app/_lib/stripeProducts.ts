@@ -63,6 +63,15 @@ type Sku = [
   "keychain_nova",
   "stationery_set",
   "phone_case",
+  "pillow_character",
+  "pillow_nova",
+  "pillow_lunis",
+  "pillow_nova_10",
+  "pillow_lunis_10",
+  "pillow_nova_16",
+  "pillow_lunis_16",
+  "pillow_nova_22",
+  "pillow_lunis_22",
   "cursor_glow",
   "cursor_orb",
   "cursor_star_trail",
@@ -100,6 +109,16 @@ export const SKU_TO_PRODUCT_ID: Partial<Record<Sku, string>> = {
   "keychain_nova": "prod_TEIhSDjINHWg7U", // ✔ Nova Keychain → Nova Keychain (score 1.15)
   "stationery_set": "prod_TEImuiJcIEerXG", // ✔ Stationery Set → Stationery Set (score 1.15)
   "phone_case": "prod_TEIj5rSF62hp5b", // ✔ Phone Case → Phone Case (score 1.15)
+  // Nova or Lunis Pillow. tax_code txcd_99999999. Default price is pillow_nova_16.
+  "pillow_character": "prod_Vntz78wTmqAphU",
+  "pillow_nova": "prod_Vntz78wTmqAphU",
+  "pillow_lunis": "prod_Vntz78wTmqAphU",
+  "pillow_nova_10": "prod_Vntz78wTmqAphU",
+  "pillow_lunis_10": "prod_Vntz78wTmqAphU",
+  "pillow_nova_16": "prod_Vntz78wTmqAphU",
+  "pillow_lunis_16": "prod_Vntz78wTmqAphU",
+  "pillow_nova_22": "prod_Vntz78wTmqAphU",
+  "pillow_lunis_22": "prod_Vntz78wTmqAphU",
   "cursor_glow": "prod_TEJ3Zx5MWLv9tV", // ✔ Cursor: Glow → Cursor — Glow (score 0.667)
   "cursor_orb": "prod_TEJ3nQpbnxBc8v", // ✔ Cursor: Orb Glow → Cursor — Orb (score 0.5)
   "cursor_star_trail": "prod_TEIyhPxZRyjm15", // ✔ Cursor: Star Trail → Cursor — Star (score 0.5)

@@ -19,10 +19,8 @@ import {
   type CompanionItem,
 } from "../_lib/companionsCatalog";
 import {
-  getCommonCompanionFriendshipProfile,
   getFriendshipLevelFromPoints,
   getFriendshipProgress,
-  normalizeCommonCompanionId,
   type CompanionActivityKey,
   type FriendshipLevel,
 } from "../_lib/commonCompanionFriendship";
@@ -135,7 +133,7 @@ const FRIENDSHIP_POINTS_PER_ACTION: Record<
 
 /*
  * Official friendship rule:
- * each regular companion can earn at most
+ * each companion can earn at most
  * 10 friendship points per local calendar day.
  */
 const DAILY_FRIENDSHIP_POINT_CAP = 10;
@@ -255,6 +253,12 @@ function findCompanion(
   );
 }
 
+// Keep the original catalog spelling for persisted points. Legendary points
+// only decorate the companion and its Island. They never go to the bond RPC.
+function friendshipId(rawId: string | null | undefined) {
+  return findCompanion(rawId)?.id ?? null;
+}
+
 function normalizeFriendshipMap(
   value: unknown
 ): Record<string, number> {
@@ -271,7 +275,7 @@ function normalizeFriendshipMap(
   for (const [rawId, rawPoints] of Object.entries(
     value as Record<string, unknown>
   )) {
-    const id = normalizeCommonCompanionId(rawId);
+    const id = friendshipId(rawId);
 
     if (!id) continue;
 
@@ -307,7 +311,7 @@ function normalizeDailyState(
     for (const [rawId, rawEntry] of Object.entries(
       raw.companions
     )) {
-      const id = normalizeCommonCompanionId(rawId);
+      const id = friendshipId(rawId);
 
       if (
         !id ||
@@ -642,7 +646,7 @@ export const CompanionProvider: React.FC<
       id: string | null | undefined
     ): number => {
       const normalized =
-        normalizeCommonCompanionId(id);
+        friendshipId(id);
 
       if (!normalized) return 0;
 
@@ -670,7 +674,7 @@ export const CompanionProvider: React.FC<
         id: string | null | undefined
       ): CompanionDailyStatus => {
         const normalized =
-          normalizeCommonCompanionId(id);
+          friendshipId(id);
 
         return statusFromState(
           dailyInteractionState,
@@ -687,20 +691,9 @@ export const CompanionProvider: React.FC<
     ): Promise<CompanionInteractionResult> => {
       if (session.active && !session.hydrated) await (session.pending ?? loadFromStorage());
       if (!session.active || !session.hydrated) return NO_AWARD;
-      const id =
-        normalizeCommonCompanionId(rawId);
-      const profile =
-        getCommonCompanionFriendshipProfile(
-          rawId
-        );
       const companion = findCompanion(rawId);
-
-      if (
-        !id ||
-        !profile ||
-        !companion ||
-        companion.role !== "cosmetic"
-      ) {
+      const id = companion?.id;
+      if (!id || (kind === "activity" && companion.role !== "cosmetic")) {
         return NO_AWARD;
       }
 

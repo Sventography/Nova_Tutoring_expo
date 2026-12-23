@@ -11,18 +11,15 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { FOCUS_MARGIN } from "./_lib/archiveArtifacts";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "./_lib/screenChrome";
+import { PaperFold } from "./components/PaperFold";
 import { LinearGradient } from "expo-linear-gradient";
 
 import {
   getFocusTopicInsights,
   type FocusTopicInsight,
 } from "./_lib/focusPracticeInsights";
-import {
-  getArgDiscoveryState,
-  markFocusPracticeNoteDiscovered,
-} from "./utils/argState";
-
 const CYAN = "#67e8f9";
 const CARD = "rgba(15,23,42,0.84)";
 const BORDER = "rgba(103,232,249,0.24)";
@@ -50,30 +47,17 @@ export default function FocusPracticeScreen() {
 }
 function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [topics, setTopics] = useState<FocusTopicInsight[]>([]);
-  const [showArgNote, setShowArgNote] = useState(false);
+
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadFailed(false);
     try {
-      const [nextTopics, discovery] = await Promise.all([
-        getFocusTopicInsights(owner),
-        getArgDiscoveryState(owner),
-      ]);
-
-      setTopics(nextTopics);
-
-      const revealArgNote =
-        discovery.focusPracticeUnlocked;
-
-      setShowArgNote(revealArgNote);
-
-      if (revealArgNote) {
-        void markFocusPracticeNoteDiscovered(owner);
-      }
+      setTopics(await getFocusTopicInsights(owner));
     } catch {
       setLoadFailed(true);
     } finally {
@@ -107,7 +91,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
       style={styles.page}
     >
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingTop: topSafePadding(insets.top, 18) }]}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
@@ -283,41 +267,7 @@ function FocusPracticeScreenBody({ owner }: { owner: string | null }) {
           </View>
         )}
 
-        {showArgNote ? (
-          <View
-            style={{
-              borderRadius: 14,
-              borderWidth: 1,
-              borderColor: "rgba(245,158,11,0.42)",
-              backgroundColor: "rgba(120,53,15,0.12)",
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-            }}
-          >
-            <Text
-              style={{
-                color: "#d6a447",
-                fontSize: 10,
-                lineHeight: 15,
-                fontWeight: "900",
-                letterSpacing: 0.9,
-              }}
-            >
-              [N.V.]
-            </Text>
-            <Text
-              style={{
-                marginTop: 4,
-                color: "#d6a447",
-                fontSize: 12,
-                lineHeight: 18,
-                fontWeight: "700",
-              }}
-            >
-              {FOCUS_MARGIN}
-            </Text>
-          </View>
-        ) : null}
+        <PaperFold id="margin" />
 
         <View style={styles.note}>
           <Ionicons
@@ -339,7 +289,6 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: "#020617" },
   content: {
     paddingHorizontal: 18,
-    paddingTop: 62,
     paddingBottom: 44,
     gap: 18,
   },
@@ -349,8 +298,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   back: {
-    width: 42,
-    height: 42,
+    width: BACK_TAP_TARGET,
+    height: BACK_TAP_TARGET,
     borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",

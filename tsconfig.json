@@ -24,6 +24,12 @@
   "include": [
     "app/**/*.ts",
     "app/**/*.tsx",
+    "features/nightStudio/**/*.ts",
+    "features/nightStudio/**/*.tsx",
+    "features/nightStudio/studios/**/*.ts",
+    "features/nightStudio/studios/**/*.tsx",
+    "features/singingCoach/pitchDetector.ts",
+    "app/_lib/guitarNeck.ts",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ],
@@ -34,6 +40,9 @@
     "**/QUARANTINE_*/**",
     "**/checkpoints/**",
     "_archive/**",
-    "bak/**"
+    "bak/**",
+    "features/nightStudio/**/*.test.ts",
+    "features/nightStudio/**/*.test.tsx",
+    "features/nightStudio/studios/**/*.test.ts"
   ]
 }

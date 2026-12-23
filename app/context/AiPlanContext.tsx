@@ -27,6 +27,7 @@ import React, {
 import { AppState } from "react-native";
 
 import { supabase } from "../lib/supabase";
+import { batchProfileRead } from "../_lib/profileReadBatch";
 import { refreshNovaAiSubscriptionOnServer } from "../_lib/aiSubscriptionIap";
 import { useUser } from "./UserContext";
 import { useAskPrivacy } from "../_lib/askPrivacy";
@@ -567,16 +568,19 @@ export function AiPlanProvider({
             )
             .maybeSingle(),
 
-          supabase
-            .from("profiles")
-            .select(
-              "ask_memory_limit"
-            )
-            .eq(
-              "id",
-              supabaseUserId
-            )
-            .maybeSingle(),
+          batchProfileRead(
+            supabaseUserId,
+            "ask_memory_limit",
+            select =>
+              supabase
+                .from("profiles")
+                .select(select)
+                .eq(
+                  "id",
+                  supabaseUserId
+                )
+                .maybeSingle()
+          ),
         ]);
 
         if (

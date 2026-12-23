@@ -14,7 +14,10 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-import { fetchDailyQuests, type QuestReply } from "../_lib/dailyQuestClient";
+import { celebrateQuest } from "../../features/learning/coinCelebration";
+import { fetchDailyQuests, parseDailyQuestReply, type QuestReply } from "../_lib/dailyQuestClient";
+import { contentCacheKey, readContent, ttlUntilLocalMidnight, writeContent } from "../_lib/deviceCache";
+import { noteTransportFailure, noteTransportSuccess } from "../_lib/connectivity";
 import { useCoins } from "./CoinsContext";
 import { useUser } from "./UserContext";
 import { useLegendaryCompanions } from "../hooks/useLegendaryCompanions";
@@ -61,8 +64,9 @@ type DailyQuestsContextValue = {
   bonusRewardCoins: number;
   claimQuest: (
     id: DailyQuestId
-  ) => Promise<number>;
-  claimBonus: () => Promise<number>;
+  ) => Promise<number | { coins: number; debtPaid: number }>;
+  claimBonus: () => Promise<number | { coins: number; debtPaid: number }>;
+  questSync: "live" | "cached" | "offline" | "local";
 };
 
 const STORAGE_PREFIX =
@@ -336,20 +340,35 @@ export function DailyQuestsProvider({
   } = useLegendaryCompanions();
 
   const [serverReply, setServerState] = useState<(QuestReply & { owner: string }) | null>(null);
+  const [questSync, setQuestSync] = useState<"live" | "cached" | "offline" | "local">("local");
   const serverState = serverReply?.owner === supabaseUserId ? serverReply : null;
   const serverQueue = useRef<Promise<unknown>>(Promise.resolve());
   const serverOwnerRef = useRef(supabaseUserId);
+  const serverReplyRef = useRef(serverReply);
+  const lastStatusAt = useRef(0);
   serverOwnerRef.current = supabaseUserId;
+  serverReplyRef.current = serverReply;
   const token = session?.user.id === supabaseUserId ? session?.access_token : undefined;
-  const syncServer = useCallback((claim?: DailyQuestId | 'bonus') => {
+  const syncServer = useCallback((claim?: DailyQuestId | 'bonus', force = false) => {
     const run = serverQueue.current.catch(() => {}).then(async () => {
     if (!supabaseUserId || !token) throw new Error('Signed-in session required.');
     const account = supabaseUserId;
+    const cached = serverReplyRef.current;
+    if (!claim && !force && cached?.owner === account && Date.now() - lastStatusAt.current < 20000) return cached;
     const result = await fetchDailyQuests(token, claim);
     if (serverOwnerRef.current !== account) throw new Error('Account changed.');
+    lastStatusAt.current = Date.now();
     setServerState({ ...result, owner: account });
+    setQuestSync("live");
+    noteTransportSuccess();
+    // Display copy only: balance stays on the wallet request, never in this cache.
+    void writeContent(contentCacheKey(account, "daily-quest-board", result.dateKey), {
+      status: "status", dateKey: result.dateKey, coins_awarded: 0, balance: 0,
+      quests: result.quests, bonusClaimed: result.bonusClaimed, bonusRewardCoins: result.bonusRewardCoins,
+    }, ttlUntilLocalMidnight()).catch(() => undefined);
     // Read the authoritative wallet, never call local addCoins for an account.
     await refreshCoins({ throwOnError: true });
+    if (claim && serverOwnerRef.current === account) celebrateQuest(account, claim, result);
     return result;
     });
     serverQueue.current = run;
@@ -358,13 +377,20 @@ export function DailyQuestsProvider({
   const syncRef = useRef(syncServer);
   syncRef.current = syncServer;
   useEffect(() => {
-    setServerState(null);
-    if (!supabaseUserId || !token) return;
-    const refresh = () => { void syncRef.current().catch(error => console.warn('[DailyQuests] sync unavailable', error)); };
+    if (!supabaseUserId || !token) { setQuestSync("local"); return; }
+    const refresh = (force = false) => {
+      const visibility = AppState.currentState;
+      if (!force && (visibility === "background" || visibility === "inactive")) return;
+      void syncRef.current(undefined, force).catch(error => {
+        setQuestSync("offline");
+        noteTransportFailure();
+        console.warn('[DailyQuests] sync unavailable', error);
+      });
+    };
     refresh();
-    const timer = setInterval(refresh, 60000);
-    const active = AppState.addEventListener('change', value => { if (value === 'active') refresh(); });
-    const progress = DeviceEventEmitter.addListener(DAILY_QUEST_PROGRESS_EVENT, refresh);
+    const timer = setInterval(() => refresh(false), 60000);
+    const active = AppState.addEventListener('change', value => { if (value === 'active') refresh(false); });
+    const progress = DeviceEventEmitter.addListener(DAILY_QUEST_PROGRESS_EVENT, () => refresh(true));
     return () => { clearInterval(timer); active.remove(); progress.remove(); };
   }, [supabaseUserId, token]);
 
@@ -534,6 +560,21 @@ export function DailyQuestsProvider({
               blankState(
                 dateKey
               );
+          }
+        }
+
+        if (!cancelled && owner !== "guest") {
+          try {
+            const hit = await readContent<QuestReply>(contentCacheKey(owner, "daily-quest-board", dateKey));
+            if (!cancelled && hit?.value && serverOwnerRef.current === owner) {
+              const board = parseDailyQuestReply(hit.value);
+              if (board.dateKey === dateKey) {
+                setServerState(current => current?.owner === owner ? current : { ...board, owner });
+                setQuestSync(current => current === "live" ? current : "cached");
+              }
+            }
+          } catch {
+            // A broken display copy must not block today's quests.
           }
         }
 
@@ -796,7 +837,7 @@ export function DailyQuestsProvider({
     useCallback(
       async (
         id: DailyQuestId
-      ): Promise<number> => {
+      ): Promise<number | { coins: number; debtPaid: number }> => {
         const lockKey =
           `quest:${id}`;
 
@@ -810,7 +851,19 @@ export function DailyQuestsProvider({
 
         if (supabaseUserId) {
           claimLocks.current.add(lockKey);
-          try { return (await syncServer(id)).coins_awarded; }
+          try {
+            const result = await syncServer(id);
+            const awarded = result.coins_awarded;
+            const debtPaid = Number(result.debt_paid || 0);
+            if (awarded > 0 || debtPaid > 0) {
+              DeviceEventEmitter.emit("companion:activity", {
+                activity: "daily_quest",
+                summary: "Daily Quest claimed.",
+                award: true,
+              });
+            }
+            return { coins: awarded, debtPaid } as { coins: number; debtPaid: number };
+          }
           finally { claimLocks.current.delete(lockKey); }
         }
 
@@ -866,6 +919,11 @@ export function DailyQuestsProvider({
             next
           );
 
+          DeviceEventEmitter.emit("companion:activity", {
+            activity: "daily_quest",
+            summary: "Daily Quest claimed.",
+            award: true,
+          });
           await addCoins(
             reward,
             "daily_quest",
@@ -908,7 +966,7 @@ export function DailyQuestsProvider({
 
   const claimBonus =
     useCallback(
-      async (): Promise<number> => {
+      async (): Promise<number | { coins: number; debtPaid: number }> => {
         const lockKey =
           "bonus";
 
@@ -922,7 +980,20 @@ export function DailyQuestsProvider({
 
         if (supabaseUserId) {
           claimLocks.current.add(lockKey);
-          try { return (await syncServer('bonus')).coins_awarded; }
+          try {
+            const bonus = await syncServer('bonus');
+            const awarded = bonus.coins_awarded;
+            const debtPaid = Number(bonus.debt_paid || 0);
+            if (awarded > 0 || debtPaid > 0) {
+              DeviceEventEmitter.emit("companion:activity", {
+                activity: "daily_quest",
+                summary: "Daily Quest bonus claimed.",
+                award: true,
+              });
+              DeviceEventEmitter.emit("companion:study-context", { type: "quest-bonus" });
+            }
+            return { coins: awarded, debtPaid };
+          }
           finally { claimLocks.current.delete(lockKey); }
         }
 
@@ -965,6 +1036,12 @@ export function DailyQuestsProvider({
             next
           );
 
+          DeviceEventEmitter.emit("companion:activity", {
+            activity: "daily_quest",
+            summary: "Daily Quest bonus claimed.",
+            award: true,
+          });
+          DeviceEventEmitter.emit("companion:study-context", { type: "quest-bonus" });
           await addCoins(
             reward,
             "daily_quest_bonus",
@@ -1018,6 +1095,7 @@ export function DailyQuestsProvider({
         bonusRewardCoins: supabaseUserId ? (serverState?.bonusRewardCoins ?? BONUS_BASE_COINS) : bonusRewardCoins,
         claimQuest,
         claimBonus,
+        questSync,
       }}
     >
       {children}

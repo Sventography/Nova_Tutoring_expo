@@ -18,6 +18,8 @@ import * as ImagePicker from "expo-image-picker";
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { deviceDiagnostics } from "../_lib/crashLog";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { useUser } from "../context/UserContext";
 import { useTheme } from "../context/ThemeContext";
@@ -166,15 +168,21 @@ export default function AccountScreen() {
       if (Platform.OS === "web") {
         storedUri = await pickAvatarWeb();
       } else {
-        const permission =
-          await ImagePicker.requestMediaLibraryPermissionsAsync();
+        // Android uses the system photo picker, which does not need storage
+        // permission. Requesting it on API 24-32 asks for READ/WRITE_EXTERNAL_STORAGE,
+        // and those permissions are removed from this release, so the request would
+        // fail and the picker would never open. iOS still asks for photo access.
+        if (Platform.OS === "ios") {
+          const permission =
+            await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-        if (!permission.granted) {
-          alert(
-            "Permission required",
-            "Please allow Nova Tutoring to access your photos."
-          );
-          return;
+          if (!permission.granted) {
+            alert(
+              "Permission required",
+              "Please allow Nova Tutoring to access your photos."
+            );
+            return;
+          }
         }
 
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -216,9 +224,10 @@ export default function AccountScreen() {
       // Never leave a temporary preview behind after a failed upload.
       setAvatarLocal(previousAvatar);
 
+      console.warn("[Profile] avatar save failed", error);
       alert(
         "Avatar error",
-        error?.message || "The selected photo could not be saved."
+        "That photo could not be saved. Try a smaller picture, or pick another one."
       );
     } finally {
       setSavingAvatar(false);
@@ -415,6 +424,14 @@ export default function AccountScreen() {
     );
   }
 
+  if (!ready) {
+    return (
+      <View style={[S.flex, { alignItems: "center", justifyContent: "center" }]}>
+        <ActivityIndicator accessibilityLabel="Loading Account" />
+      </View>
+    );
+  }
+
   return (
     <LinearGradient colors={tokens.gradient} style={S.flex}>
       <ScrollView
@@ -425,6 +442,20 @@ export default function AccountScreen() {
         <Text style={[S.h1, { color: tokens.accent }]}>
           Account Settings
         </Text>
+
+        <Pressable
+          onPress={() => router.push("/parent-corner")}
+          style={[
+            S.card,
+            { borderColor: tokens.border, backgroundColor: tokens.card },
+          ]}
+        >
+          <Text style={[S.sectionTitle, { color: tokens.text }]}>Parent Corner</Text>
+          <Text style={[S.smallNote, { color: tokens.cardText }]}>
+            Weekly progress for this account. A PIN keeps it private on a shared device.
+          </Text>
+          <Text style={S.textLink}>Open weekly progress</Text>
+        </Pressable>
 
         <View
           style={[
@@ -646,7 +677,10 @@ export default function AccountScreen() {
             </Text>
           </Pressable>
 
-          <Pressable onPress={onContactUs} style={S.textLinkWrap}>
+          <Pressable onPress={onContactUs} style={S.textLinkWrap}
+            accessibilityRole="button"
+            accessibilityHint="Tap to contact support or hold to view device diagnostics"
+            onLongPress={async () => alert("Device diagnostics", await deviceDiagnostics(AsyncStorage))}>
             <Text style={S.textLink}>Contact Us</Text>
           </Pressable>
 

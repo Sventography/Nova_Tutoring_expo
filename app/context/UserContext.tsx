@@ -29,6 +29,10 @@ import {
   usernameForNewAccount,
   usernameRepair,
 } from "../_lib/profileIdentity";
+import {
+  USERNAME_REJECTED_MESSAGE,
+  isUsernameAllowed,
+} from "../_lib/usernameFilter";
 
 type LocalUserProfile = {
   id: string;
@@ -455,6 +459,7 @@ function usernameStatusError(status: string): Error {
     same: "That is already your username.",
     cooldown:
       "You can change your username only once every 30 days.",
+    not_allowed: USERNAME_REJECTED_MESSAGE,
   };
 
   const error: any = new Error(
@@ -597,6 +602,13 @@ function toFriendlyAuthError(error: any) {
   }
 
   if (
+    msg.includes("that name isn't allowed") ||
+    msg.includes("username_not_allowed")
+  ) {
+    return new Error(USERNAME_REJECTED_MESSAGE);
+  }
+
+  if (
     msg.includes("profiles_ask_memory_tier_check") ||
     msg.includes("violates check constraint") ||
     msg.includes("check constraint")
@@ -672,9 +684,12 @@ async function seedProfileIfNeeded(
      * fail the insert and leave the saved row untouched. The photo column is
      * omitted so a new row does not explicitly store an empty avatar.
      */
+    const requestedUsername = usernameForNewAccount(username);
     const row: Record<string, string> = {
       id: userId,
-      username: usernameForNewAccount(username),
+      // A new profile must not store a public name the filter rejects.
+      // Existing rows are never rewritten here.
+      username: isUsernameAllowed(requestedUsername) ? requestedUsername : "Student",
       ask_personality: "encouraging",
       updated_at: new Date().toISOString(),
     };
@@ -842,7 +857,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
       if (row) {
         const repair: Record<string, string> = {};
         const repairedUsername = usernameRepair(row.username, savedUsername);
-        if (repairedUsername) repair.username = repairedUsername;
+        if (repairedUsername && isUsernameAllowed(repairedUsername)) {
+          repair.username = repairedUsername;
+        }
 
         const repairedAvatar = avatarRepair(
           { url: row.avatar_url, key: row.avatar_key },
@@ -941,7 +958,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
           await AsyncStorage.removeItem(SUPABASE_JWT_KEY);
         }
         if (sess?.user && version === ownerVersion.current) {
-          await hydrateProfileFromSupabase(sess.user.id, sess.user);
+          // Cached profile is already restored. Do not hold the first screen on this request.
+          void hydrateProfileFromSupabase(sess.user.id, sess.user);
         }
       } catch (e) {
         console.warn("[UserContext] init error:", e);
@@ -1306,6 +1324,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
   const checkUsername = async (name: string): Promise<string> => {
     const candidate = String(name || "").trim();
 
+    if (candidate && !isUsernameAllowed(candidate)) return "not_allowed";
+
     const { data, error, status } = await supabase.rpc("check_username", {
       desired_username: candidate,
     });
@@ -1323,6 +1343,11 @@ export function UserProvider({ children }: { children: ReactNode }) {
     }
 
     const candidate = String(name || "").trim();
+    const current = String(profileRef.current?.username || "").trim();
+    if (candidate !== current && !isUsernameAllowed(candidate)) {
+      throw new Error(USERNAME_REJECTED_MESSAGE);
+    }
+
     const status = await checkUsername(candidate);
 
     if (status !== "ok" && status !== "same") {

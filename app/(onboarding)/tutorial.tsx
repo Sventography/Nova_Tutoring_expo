@@ -17,6 +17,8 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BACK_TAP_TARGET, topSafePadding } from "../_lib/screenChrome";
 import * as Haptics from "expo-haptics";
 
 const TUTORIAL_KEY =
@@ -44,6 +46,7 @@ function justifyFor(
 
 export default function Tutorial() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { width, height } =
     useWindowDimensions();
 
@@ -202,7 +205,7 @@ export default function Tutorial() {
   };
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { paddingTop: topSafePadding(insets.top, 16) }]}>
       <FlatList
         ref={(ref) => {
           listRef.current = ref;
@@ -217,6 +220,9 @@ export default function Tutorial() {
           false
         }
         keyExtractor={(item) => item.key}
+        initialNumToRender={2}
+        maxToRenderPerBatch={2}
+        windowSize={5}
         getItemLayout={(_, itemIndex) => ({
           length: width,
           offset: width * itemIndex,
@@ -328,7 +334,6 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: "black",
-    paddingTop: 56,
   },
   page: {
     flex: 1,
@@ -391,7 +396,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   skipButton: {
-    paddingVertical: 4,
+    minHeight: BACK_TAP_TARGET,
+    justifyContent: "center",
   },
   skip: {
     color: "#888",

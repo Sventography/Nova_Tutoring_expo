@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["jest", "react", "react-native", "expo-router"],
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "esModuleInterop": true
+  },
+  "include": [
+    "features/nightStudio/**/*.ts",
+    "features/nightStudio/**/*.tsx",
+    "features/nightStudio/studios/**/*.ts",
+    "features/singingCoach/pitchDetector.ts",
+    "features/singingCoach/iosFlushedMic.ts",
+    "features/singingCoach/micCleanup.ts",
+    "features/singingCoach/micCapture.ts",
+    "app/_lib/guitarNeck.ts"
+  ]
+}

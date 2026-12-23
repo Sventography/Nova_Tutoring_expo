@@ -8,6 +8,18 @@ const path = require('node:path');
 const vm = require('node:vm');
 const root = process.env.NOVA_TEST_ROOT || path.resolve(__dirname, '..');
 const ts = require(path.join(root, 'node_modules/typescript'));
+function islandHelper(file) {
+  const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020},
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(js, {exports, process: {env: {}}, require(name) {
+    if (!name.startsWith('.')) throw Error('Unexpected helper import: ' + name);
+    return islandHelper(path.resolve(path.dirname(file), name + '.ts'));
+  }}, {filename: file});
+  return exports;
+}
+const bridges = islandHelper(path.join(root, 'app/_lib/islandBridges.ts'));
 const reward = 'noras_last_lantern_017';
 const star = 'seventeenth_star';
 const storageKey = id => `@island/decorations/state.v1:${id || 'guest'}`;
@@ -102,6 +114,7 @@ function providerHarness(account = 'owner', initial = snapshot()) {
       ISLAND_DECORATION_CATALOG_BY_ID: Object.fromEntries(catalog.map(item => [item.id, item])),
       isIslandDecorationCoinShopItem: item => !item.collectorOnly && item.shopVisible !== false,
     };
+    if (name === '../_lib/islandBridges') return bridges;
     if (name === '../_lib/islandBuilderBounds') return {clampIslandBuildPosition: (x, z) => ({x, z})};
     if (name === '../_lib/islandAutoPlacement') return {
       COLLECTOR_CASTLE_PREFERRED_GROUND: {x: 10, z: -10},

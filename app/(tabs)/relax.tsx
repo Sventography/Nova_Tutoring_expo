@@ -13,6 +13,8 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import SoundBar from "../../components/SoundBar";
+import { useUser } from "../context/UserContext";
+import { usePracticeSession } from "../parentCorner/usePracticeSession";
 
 type Technique = {
   id: string;
@@ -45,10 +47,12 @@ const TEXT_SECONDARY = "#8a566a";
 // pink was the correct answer. no further questions.
 
 export default function RelaxScreen() {
+  const { session } = useUser();
   const [techId, setTechId] = useState<Technique["id"]>("box");
   const tech = useMemo(() => TECHNIQUES.find((t) => t.id === techId)!, [techId]);
 
   const [running, setRunning] = useState(false);
+  usePracticeSession(session?.user?.id ?? null, "relax", tech.name, running);
   const [phase, setPhase] = useState<Phase>("inhale");
   const [timeLeft, setTimeLeft] = useState<number>(tech.inhale);
 
