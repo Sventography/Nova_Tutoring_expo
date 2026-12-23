@@ -8,12 +8,17 @@ type SceneComponent = typeof import("./NovaIsland3DScene").default;
  * The 3D module stays out of the first Island evaluation and is released with
  * the screen that renders it.
  */
-export default function LazyNovaIslandScene(props: React.ComponentProps<SceneComponent>) {
+export default function LazyNovaIslandScene({
+  retryKey = 0,
+  ...props
+}: React.ComponentProps<SceneComponent> & { retryKey?: number }) {
   const [Scene, setScene] = useState<SceneComponent | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let live = true;
+    setFailed(false);
+    setScene(null);
     import("./NovaIsland3DScene")
       .then((mod) => {
         if (live) setScene(() => mod.default);
@@ -24,7 +29,7 @@ export default function LazyNovaIslandScene(props: React.ComponentProps<SceneCom
     return () => {
       live = false;
     };
-  }, []);
+  }, [retryKey]);
 
   if (failed) {
     throw new Error("Nova Island couldn't load its 3D view.");

@@ -153,6 +153,7 @@ export default function GuitarUkuleleStudio({
   const currentChordIndex = useRef(0);
   const switchCountRef = useRef(0);
   const drillStartedAt = useRef(0);
+  const stepRef = useRef(0);
 
   const lesson = GUITAR_LESSONS.find((item) => item.id === lessonId) ?? GUITAR_LESSONS[0];
   const video = musicLessonVideo("guitar-ukulele", lesson.id);
@@ -181,22 +182,22 @@ export default function GuitarUkuleleStudio({
     if (!running) return;
     const beatMs = (60000 / bpm) * (pattern.meter === "6/8" ? 0.5 : 0.5);
     const timer = setInterval(() => {
-      setStep((prev) => {
-        const next = prev + 1;
-        if (next % pattern.strokes.length === 0) {
-          setBars((barCount) => {
-            const completed = barCount + 1;
-            setBpm((current) => nextRampBpm(current, completed, ramp));
-            return completed;
-          });
-        }
-        return next;
-      });
-      const currentStroke = strokeAtBeat(pattern, step);
+      const current = stepRef.current;
+      const currentStroke = strokeAtBeat(pattern, current);
       if (currentStroke === "D" || currentStroke === "U") void playClick(currentStroke === "D");
+      const next = current + 1;
+      stepRef.current = next;
+      setStep(next);
+      if (next % pattern.strokes.length === 0) {
+        setBars((barCount) => {
+          const completed = barCount + 1;
+          setBpm((value) => nextRampBpm(value, completed, ramp));
+          return completed;
+        });
+      }
     }, beatMs);
     return () => clearInterval(timer);
-  }, [running, bpm, pattern, ramp, step]);
+  }, [running, bpm, pattern, ramp]);
 
   useEffect(() => {
     if (!drillOn) return;
@@ -318,7 +319,7 @@ export default function GuitarUkuleleStudio({
           <Text style={styles.kicker}>STRUMMING PATTERN</Text>
           <View style={styles.wrap}>
             {STRUM_PATTERNS.map((item) => (
-              <Chip key={item.id} label={item.title} selected={patternId === item.id} onPress={() => { setPatternId(item.id); setStep(0); }} />
+              <Chip key={item.id} label={item.title} selected={patternId === item.id} onPress={() => { setPatternId(item.id); stepRef.current = 0; setStep(0); }} />
             ))}
           </View>
           <View style={styles.patternRow}>
@@ -406,7 +407,12 @@ export default function GuitarUkuleleStudio({
       storyboard={video.entry?.storyboard}
       missionPrompt={lesson.missionPrompt}
       reviewQuestions={lesson.reviewQuestions}
-      onNextLesson={nextId ? () => setLessonId(nextId) : undefined}
+      onNextLesson={nextId ? () => {
+        setRunning(false);
+        setDrillOn(false);
+        stopCoachSpeech();
+        setLessonId(nextId);
+      } : undefined}
       renderPractice={() => practice}
     />
   );

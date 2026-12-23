@@ -418,7 +418,13 @@ export default function PianoStudio({
       storyboard={video.entry?.storyboard}
       missionPrompt={lesson.missionPrompt}
       reviewQuestions={lesson.reviewQuestions}
-      onNextLesson={nextId ? () => setLessonId(nextId) : undefined}
+      onNextLesson={nextId ? () => {
+        setMetroOn(false);
+        clearScaleTimers();
+        clearSightTimer();
+        stopCoachSpeech();
+        setLessonId(nextId);
+      } : undefined}
       renderPractice={() => practice}
     />
   );

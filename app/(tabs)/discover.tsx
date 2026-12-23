@@ -126,7 +126,13 @@ function groupSections(items: readonly Discovery[], interests: readonly Interest
 
 export default function DiscoverScreen() {
   const { ready, session } = useUser();
-  if (!ready) return <ActivityIndicator />;
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <ActivityIndicator accessibilityLabel="Loading Discover" />
+      </View>
+    );
+  }
   const owner = session?.user?.id ?? null;
   return <DiscoverBody key={discoveryStorageKey(owner)} owner={owner} />;
 }
@@ -152,6 +158,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
   const [interestRetry, setInterestRetry] = useState(0);
   const [journeyRetry, setJourneyRetry] = useState(0);
   const [progressRevision, setProgressRevision] = useState(0);
+  const [progressError, setProgressError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [day, setDay] = useState(localDay);
@@ -244,7 +251,8 @@ function DiscoverBody({ owner }: { owner: string | null }) {
         setJourneyStatus("");
       })
       .catch(() => {
-        if (live) setJourneyStatus("Your saved journey could not be loaded. Use Retry loading below; existing data has not been overwritten.");
+        if (!live) return;
+        setJourneyStatus("Your saved journey could not be loaded. Use Retry loading below; existing data has not been overwritten.");
       });
     return () => {
       live = false;
@@ -283,7 +291,10 @@ function DiscoverBody({ owner }: { owner: string | null }) {
       openedRef.current = opened;
       setStreak(streak);
       setOpened(opened);
-    }).catch(() => {});
+      setProgressError(false);
+    }).catch(() => {
+      if (live) setProgressError(true);
+    });
     return () => { live = false; };
   }, [owner, catalogIds, progressRevision]);
 
@@ -620,9 +631,12 @@ function DiscoverBody({ owner }: { owner: string | null }) {
               <Text style={[s.body, ink]}>{journey.saved.length} saved discoveries · {completedLessons.length} lessons completed · {journey.completed.length} adventures explored</Text>
               <Text style={[s.small, muted]}>A private collection of things you chose to explore, stored on this device. No streaks or rankings.</Text>
               {!!journeyStatus && <Text accessibilityLiveRegion="polite" style={ink}>{journeyStatus}</Text>}
-              {!journeyReady && !!journeyStatus && (
+              {!!journeyStatus && (
                 <ActionButton tokens={tokens} title="Retry loading journey" onPress={() => setJourneyRetry((n) => n + 1)} />
               )}
+              {progressError ? (
+                <ActionButton tokens={tokens} title="Retry loading progress" onPress={() => setProgressRevision((n) => n + 1)} />
+              ) : null}
               {savedDiscoveries.length > 0 && (
                 <FlatList
                   horizontal
@@ -638,7 +652,7 @@ function DiscoverBody({ owner }: { owner: string | null }) {
                     <Pressable
                       accessibilityRole="button"
                       onPress={() => openDiscovery(item)}
-                      style={[s.savedChip, { borderColor: tokens.border, backgroundColor: tokens.bg }]}
+                      style={({ pressed }) => [s.savedChip, { borderColor: tokens.border, backgroundColor: tokens.bg, opacity: pressed ? 0.78 : 1 }]}
                     >
                       <Text numberOfLines={2} style={[s.buttonText, ink]}>{displayTitle(item)}</Text>
                     </Pressable>
@@ -786,13 +800,14 @@ const DiscoveryCard = memo(function DiscoveryCard({
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
       onPress={() => onOpen(discovery)}
-      style={[
+      style={({ pressed }) => [
         s.topicCard,
         {
           width,
           backgroundColor: tokens.card,
           borderColor: active ? tokens.accent : tokens.border,
           borderTopColor: tokens.accent,
+          opacity: pressed ? 0.78 : 1,
         },
       ]}
     >
@@ -844,8 +859,8 @@ const DiscoveryCarousel = memo(function DiscoveryCarousel({
       showsHorizontalScrollIndicator={false}
       directionalLockEnabled
       nestedScrollEnabled
-      initialNumToRender={items.length}
-      maxToRenderPerBatch={10}
+      initialNumToRender={Math.min(6, items.length)}
+      maxToRenderPerBatch={6}
       windowSize={13}
       removeClippedSubviews={Platform.OS === "android"}
       getItemLayout={(_, index) => ({ length: stride, offset: stride * index, index })}
@@ -927,12 +942,12 @@ function ActionButton({
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[
+      style={({ pressed }) => [
         s.button,
         {
           backgroundColor: primary ? tokens.accent : tokens.card,
           borderColor: primary ? tokens.accent : tokens.border,
-          opacity: disabled ? 0.5 : 1,
+          opacity: disabled ? 0.5 : pressed ? 0.78 : 1,
           flexGrow: flex ? 1 : undefined,
           flexBasis: flex ? "46%" : undefined,
         },

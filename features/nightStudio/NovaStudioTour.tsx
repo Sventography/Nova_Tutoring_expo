@@ -1,5 +1,6 @@
 import React from "react";
 import { Image, Pressable, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StudioText } from "./StudioText";
 import { NIGHT_STUDIO_THEME as T } from "./theme";
 
@@ -35,12 +36,13 @@ type Props = {
 export function NovaStudioTour({ step, onNext, onSkip }: Props) {
   const current = NIGHT_STUDIO_TOUR_STEPS[step] ?? NIGHT_STUDIO_TOUR_STEPS[0];
   const last = step >= NIGHT_STUDIO_TOUR_STEPS.length - 1;
+  const insets = useSafeAreaInsets();
   return (
-    <View style={styles.overlay} pointerEvents="box-none">
+    <View style={[styles.overlay, { paddingBottom: 16 + insets.bottom, paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right }]} pointerEvents="box-none">
       <View style={styles.card} accessibilityRole="summary">
         <View style={styles.row}>
           <StudioText style={styles.kicker}>{step + 1} of {NIGHT_STUDIO_TOUR_STEPS.length}</StudioText>
-          <Pressable accessibilityRole="button" accessibilityLabel="Skip tour" onPress={onSkip} style={styles.skip}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Skip tour" onPress={onSkip} style={({ pressed }) => [styles.skip, pressed && { opacity: 0.72 }]}>
             <StudioText style={styles.skipText}>Skip</StudioText>
           </Pressable>
         </View>
@@ -65,7 +67,7 @@ export function NovaStudioTour({ step, onNext, onSkip }: Props) {
           accessibilityRole="button"
           accessibilityLabel={last ? "Got it" : "Next"}
           onPress={onNext}
-          style={styles.next}
+          style={({ pressed }) => [styles.next, pressed && { opacity: 0.82 }]}
         >
           <StudioText style={styles.nextText}>{last ? "Got it" : "Next"}</StudioText>
         </Pressable>

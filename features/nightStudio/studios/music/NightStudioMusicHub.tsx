@@ -77,7 +77,7 @@ export default function NightStudioMusicHub({
             accessibilityRole="button"
             accessibilityState={{ selected: active === module.id }}
             onPress={() => setActive(module.id)}
-            style={[styles.card, active === module.id ? styles.cardOn : null]}
+            style={({ pressed }) => [styles.card, active === module.id ? styles.cardOn : null, pressed && { borderColor: NIGHT_GOLD.gold, opacity: 0.86 }]}
           >
             <Text style={styles.cardTitle}>{module.title}</Text>
             <Text style={styles.secondary}>{module.summary}</Text>

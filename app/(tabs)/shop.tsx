@@ -88,6 +88,14 @@ import AddressSheet, { AddressPayload } from "../components/AddressSheet";
 import { STAGING_CHECKOUT_CLOSED } from "../../features/commerce/staging";
 import { supabase } from "../lib/supabase";
 
+function formatUsdPrice(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value) ? `$${value.toFixed(0)}` : "Price unavailable";
+}
+
+function usdPriceReady(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 import NovaAiPlansSection from "../components/NovaAiPlansSection";
 import {
   fetchNovaAiSubscriptionProducts,
@@ -5058,6 +5066,7 @@ function ShopCatalog() {
 
               <Pressable
                 onPress={() => moneyBuy(it)}
+                disabled={!usdPriceReady(it.priceUSD)}
                 style={({ pressed }) => ({
                   flex: 1,
                   alignItems: "center",
@@ -5066,11 +5075,11 @@ function ShopCatalog() {
                   borderWidth: 1,
                   borderColor: color,
                   backgroundColor: "transparent",
-                  opacity: pressed ? 0.9 : 1,
+                  opacity: !usdPriceReady(it.priceUSD) ? 0.55 : pressed ? 0.9 : 1,
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
@@ -5132,6 +5141,7 @@ function ShopCatalog() {
 
               <Pressable
                 onPress={() => moneyBuy(it)}
+                disabled={!usdPriceReady(it.priceUSD)}
                 style={({ pressed }) => ({
                   flex: 1,
                   alignItems: "center",
@@ -5140,11 +5150,11 @@ function ShopCatalog() {
                   borderWidth: 1,
                   borderColor: color,
                   backgroundColor: "transparent",
-                  opacity: pressed ? 0.9 : 1,
+                  opacity: !usdPriceReady(it.priceUSD) ? 0.55 : pressed ? 0.9 : 1,
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
@@ -5152,6 +5162,7 @@ function ShopCatalog() {
         ) : category === "coin_pack" ? (
           <Pressable
             onPress={() => moneyBuy(it)}
+            disabled={!usdPriceReady(it.priceUSD)}
             style={({ pressed }) => ({
               alignItems: "center",
               paddingVertical: 10,
@@ -5161,10 +5172,11 @@ function ShopCatalog() {
               backgroundColor: pressed
                 ? "rgba(245,158,11,0.15)"
                 : "rgba(245,158,11,0.08)",
+              opacity: !usdPriceReady(it.priceUSD) ? 0.55 : 1,
             })}
           >
             <Text style={{ color: color, fontWeight: "800" }}>
-              ${it.priceUSD?.toFixed(0)}
+              {formatUsdPrice(it.priceUSD)}
             </Text>
           </Pressable>
         ) : isAskMemory || isAskPersonality ? (
@@ -5194,6 +5206,7 @@ function ShopCatalog() {
           ) : (
             <Pressable
               onPress={() => moneyBuy(it)}
+              disabled={!usdPriceReady(it.priceUSD)}
               style={({ pressed }) => ({
                 alignItems: "center",
                 paddingVertical: 10,
@@ -5203,10 +5216,11 @@ function ShopCatalog() {
                 backgroundColor: pressed
                   ? "rgba(56,189,248,0.20)"
                   : "rgba(56,189,248,0.10)",
+                opacity: !usdPriceReady(it.priceUSD) ? 0.55 : 1,
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           )
@@ -5293,6 +5307,7 @@ function ShopCatalog() {
               onPress={() => {
                 void moneyBuy(it, { size: selected as any });
               }}
+              disabled={!usdPriceReady(it.priceUSD)}
               style={({ pressed }) => ({
                 flex: 1,
                 alignItems: "center",
@@ -5301,11 +5316,11 @@ function ShopCatalog() {
                 borderWidth: 1,
                 borderColor: color,
                 backgroundColor: "transparent",
-                opacity: pressed ? 0.9 : 1,
+                opacity: !usdPriceReady(it.priceUSD) ? 0.55 : pressed ? 0.9 : 1,
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           </View>

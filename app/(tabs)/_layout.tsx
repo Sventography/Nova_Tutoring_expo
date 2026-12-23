@@ -3037,6 +3037,10 @@ function InnerTabsLayout() {
         tabBar={(props) => immersive ? null : <ScrollableTabBar {...props} />}
       >
         <Tabs.Screen
+          name="home"
+          options={{ href: null }}
+        />
+        <Tabs.Screen
           name="discover"
           options={{ title: "DISCOVER", tabBarIcon: ({ color, size }) => <Ionicons name="compass-outline" color={color} size={size} /> }}
         />

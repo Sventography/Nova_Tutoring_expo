@@ -118,15 +118,18 @@ export function useNightStudioDemo(owner: string | null) {
       setClock(next);
       void writeDemoClock(owner, next, stamp);
     }, 1000);
+    let live = true;
     const beat = setInterval(() => {
       const stamp = Date.now();
       const current = persistElapsed(clockRef.current, stamp);
       void syncHeartbeats(current).then((next) => {
+        if (!live) return;
         setClock(next);
         void writeDemoClock(owner, next);
       });
     }, 15000);
     return () => {
+      live = false;
       clearInterval(tick);
       clearInterval(beat);
     };

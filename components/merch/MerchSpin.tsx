@@ -266,7 +266,11 @@ export function MerchSpin({sku, compact, photo, onSelect}: GalleryProps) {
                       {selected && <Text style={[styles.tick,option.label === "Sport Grey" && {color:navy}]}>✓</Text>}
                     </View>
                   ) : (
-                    <Image source={spins[option.sku].poster} style={styles.thumb} accessible={false} />
+                    spins[option.sku]?.poster ? (
+                      <Image source={spins[option.sku].poster} style={styles.thumb} accessible={false} />
+                    ) : (
+                      <View style={[styles.thumb, { backgroundColor: ice }]} />
+                    )
                   )}
                   <Text style={[styles.name, selected && {color:aqua}]}>{option.label}</Text>
                 </Pressable>

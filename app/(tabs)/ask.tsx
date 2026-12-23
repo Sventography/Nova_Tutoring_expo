@@ -1163,7 +1163,13 @@ const isolatedPreview = process.env.EXPO_PUBLIC_ISOLATED_PREVIEW === "true";
 
 export default function Ask() {
   const { ready, session } = useUser();
-  if (!ready) return null;
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <ActivityIndicator accessibilityLabel="Loading Ask" />
+      </View>
+    );
+  }
   const archiveOwner = session?.user?.id ?? null;
   return <AskBody key={archiveOwner ?? "guest"} archiveOwner={archiveOwner} />;
 }
@@ -2590,7 +2596,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               keyboardShouldPersistTaps="handled"
             />
 
-            <View style={{ paddingHorizontal: 10, paddingTop: 4, paddingBottom: 8 }}>
+            <View style={{ paddingHorizontal: 10, paddingTop: 4, paddingBottom: Math.max(8, insets.bottom) }}>
               {speaking ? (
                 <Pressable
                   accessibilityRole="button"
