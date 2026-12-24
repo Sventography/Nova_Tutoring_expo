@@ -34,6 +34,7 @@ import HeaderBar from "../components/HeaderBar";
 import StarTrailOverlay from "../components/StarTrailOverlay";
 import ToastHost from "../components/ToastHost";
 import DailyWelcomeModal from "../components/DailyWelcomeModal";
+import { DailyWelcomeGateProvider } from "../../features/engagement/DailyWelcomeGate";
 import AchievementsAutoTracker from "../context/AchievementsAutoTracker";
 import AchievementsCoinsBridge from "../context/AchievementsCoinsBridge";
 import FxOverlay from "../components/FxOverlay";
@@ -2854,13 +2855,13 @@ function AchievementCelebrationOverlay() {
 
 export default function TabsLayout() {
   return (
-    <>
+    <DailyWelcomeGateProvider>
       <GlobalTextDefaults />
       <ToastHost />
       <DailyWelcomeModal />
       <InnerTabsLayout />
       {Platform.OS === "web" ? <CursorOverlay /> : null}
-    </>
+    </DailyWelcomeGateProvider>
   );
 }
 

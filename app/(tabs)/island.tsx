@@ -21,6 +21,8 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
+import { usePauseDailyWelcome } from "../../features/engagement/DailyWelcomeGate";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -861,6 +863,7 @@ export default function IslandScreen() {
   return <IslandScreenBody key={owner ?? "guest"} owner={owner} />;
 }
 function IslandScreenBody({ owner }: { owner: string | null }) {
+  const focusedScreen = useIsFocused();
   const { width, height: windowHeight } = useWindowDimensions();
   const [walking, setWalking] = useState(false);
   const [sceneRetry, setSceneRetry] = useState(0);
@@ -958,6 +961,9 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     showIslandGuide,
     setShowIslandGuide,
   ] = useState(false);
+
+  const [guideChecked, setGuideChecked] = useState(false);
+  usePauseDailyWelcome(focusedScreen && (!guideChecked || showIslandGuide));
 
   const [
     learningPulseToken,
@@ -1207,6 +1213,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
   }, [reactionMilestoneId]);
 
   useEffect(() => {
+    setGuideChecked(false);
     if (!islandBuilder.ready) {
       return;
     }
@@ -1252,6 +1259,8 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
               true
             );
           }
+        } finally {
+          if (!cancelled) setGuideChecked(true);
         }
       };
 
@@ -3048,7 +3057,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
 
       <NovaGuideOverlay
         visible={
-          showIslandGuide
+          focusedScreen && showIslandGuide
         }
         onDismiss={() =>
           setShowIslandGuide(
