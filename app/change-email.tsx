@@ -270,9 +270,9 @@ export default function ChangeEmailScreen() {
               ]}
             >
               {sending ? (
-                <ActivityIndicator color="#001018" />
+                <ActivityIndicator color={tokens.onAccent} />
               ) : (
-                <Text style={styles.primaryText}>
+                <Text style={[styles.primaryText, { color: tokens.onAccent }]}>
                   Send Confirmation to New Email
                 </Text>
               )}

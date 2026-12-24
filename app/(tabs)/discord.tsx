@@ -97,7 +97,7 @@ export default function DiscordScreen() {
               pressed && { opacity: 0.85 },
             ]}
           >
-            <Text style={styles.primaryBtnText}>
+            <Text style={[styles.primaryBtnText, { color: tokens.onAccent }]}>
               {Platform.OS === "ios" || Platform.OS === "android"
                 ? "Open in Discord App"
                 : "Open Discord"}

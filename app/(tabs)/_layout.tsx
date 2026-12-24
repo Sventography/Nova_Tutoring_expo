@@ -48,6 +48,7 @@ import {
 import { useUser } from "../context/UserContext";
 import { useCompanion } from "../context/CompanionContext";
 import { usePurchases } from "../context/PurchasesContext";
+import { useTheme } from "../context/ThemeContext";
 import { recordCompanionBond } from "../_lib/companionServer";
 import { COMPANIONS } from "../_lib/companionsCatalog";
 import { AchieveEmitter } from "../context/AchievementsContext"; // 🌟 listen for celebrate events
@@ -1337,6 +1338,10 @@ function FriendshipProgressModal({
   dailyStatus: CompanionDailyStatus;
   image: any;
 }) {
+  const [portraitFailed, setPortraitFailed] = useState(false);
+  useEffect(() => {
+    setPortraitFailed(false);
+  }, [image, profile.id]);
   const progress =
     getFriendshipProgress(points);
   const nextReward =
@@ -1378,11 +1383,21 @@ function FriendshipProgressModal({
                 },
               ]}
             >
-              <Image
-                source={image}
-                style={S.friendshipPortraitImage}
-                resizeMode="contain"
-              />
+              {image && !portraitFailed ? (
+                <Image
+                  source={image}
+                  style={S.friendshipPortraitImage}
+                  resizeMode="contain"
+                  onError={() => setPortraitFailed(true)}
+                />
+              ) : (
+                <Text
+                  accessibilityLabel={profile.title}
+                  style={S.friendshipPortraitFallback}
+                >
+                  {profile.friendshipEmoji || "★"}
+                </Text>
+              )}
             </View>
 
             <View style={{ flex: 1 }}>
@@ -1476,7 +1491,7 @@ function FriendshipProgressModal({
               {" "}{dailyStatus.tapsRemaining} taps and {dailyStatus.petsRemaining} holds left for points.
             </Text>
             <Text style={S.friendshipDailyText}>
-              Drag to move. Pinch to resize. Tap to play or hold to pet.
+              Drag to move. Pinch to resize. Tap for 1 point or hold to pet for up to 3. Earn up to {dailyStatus.friendshipPointCap} points each day.
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
               {(["Smaller", "Larger", "Reset"] as const).map((label) => (
@@ -2100,9 +2115,9 @@ function FloatingCompanionOverlay({
       : ["That felt good!", "Thank you for the pats."];
     const resultLine = friendshipResultText(result);
 
-    performAnimation("heart_pulse");
+    performAnimation("heart_twirl");
     triggerBurst(
-      ["💜", "🩷", "💙", "❤️", "💜"],
+      ["💜", "🩷", "✨", "💖", "⭐", "❤️"],
       "heart_trail"
     );
 
@@ -2325,7 +2340,7 @@ function FloatingCompanionOverlay({
     if (legendaryPresentation) {
       legendaryEntrance.setValue(0);
 
-      Animated.spring(
+      const entrance = Animated.spring(
         legendaryEntrance,
         {
           toValue: 1,
@@ -2333,7 +2348,8 @@ function FloatingCompanionOverlay({
           tension: 72,
           useNativeDriver: false,
         }
-      ).start();
+      );
+      entrance.start();
 
       const timer = setTimeout(() => {
         if (speechVisibleRef.current) return;
@@ -2359,7 +2375,11 @@ function FloatingCompanionOverlay({
         } catch {}
       }, 360);
 
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        entrance.stop();
+        legendaryEntrance.stopAnimation();
+      };
     }
 
     legendaryEntrance.setValue(1);
@@ -2594,7 +2614,7 @@ function FloatingCompanionOverlay({
 
   const perkWidth = isLegendary ? 188 : frame.width;
   const columnWidth = Math.max(frame.width, perkWidth);
-  const badgeLane = 32;
+  const badgeLane = 48;
   const perkBlock = isLegendary ? 78 : 0;
   const stackHeight =
     badgeLane + frame.height + perkBlock;
@@ -2626,7 +2646,7 @@ function FloatingCompanionOverlay({
           <>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${card.title}, friendship level ${friendshipProgress.level}, ${points} points. View friendship and size controls.`}
+              accessibilityLabel={`${card.title}, friendship level ${friendshipProgress.level}, ${points} points total. ${dailyStatus.friendshipPointsEarned} of ${dailyStatus.friendshipPointCap} points today. View friendship and size controls.`}
               onPress={() => setFriendshipOpen(true)}
               style={({ pressed }) => [
                 S.companionFriendshipBadge,
@@ -2635,8 +2655,9 @@ function FloatingCompanionOverlay({
               hitSlop={4}
             >
               <Text style={S.companionFriendshipText}>{card.friendshipEmoji} {friendshipProgress.level}</Text>
+              <Text style={S.companionDailyCapText}>{dailyStatus.friendshipPointsEarned}/{dailyStatus.friendshipPointCap}</Text>
               <View style={{ width: 38, height: 3, borderRadius: 2, backgroundColor: "#52546a", marginTop: 2 }}>
-                <View style={{ width: `${friendshipProgress.progress * 100}%`, height: 3, borderRadius: 2, backgroundColor: card.accent }} />
+                <View style={{ width: `${Math.min(1, dailyStatus.friendshipPointsEarned / Math.max(1, dailyStatus.friendshipPointCap)) * 100}%`, height: 3, borderRadius: 2, backgroundColor: card.accent }} />
               </View>
             </Pressable>
             {friendshipOpen && (
@@ -2688,7 +2709,11 @@ function FloatingCompanionOverlay({
           }}
         >
           <CompanionPresence
+            key={activeId}
             companionId={activeId}
+            fallbackLabel={
+              activeCompanion.title || profile?.shortLabel || "Friend"
+            }
             image={
               (activeCompanion as any).image
             }
@@ -2874,6 +2899,8 @@ function InnerTabsLayout() {
   const cursorRef = useRef<TouchCursorHandle | null>(null);
 
   const { ready, supabaseUserId } = useUser();
+  const { tokens } = useTheme();
+  const headerChromeBg = tokens.isDark ? "#06121a" : tokens.gradient[0];
 
   useEffect(() => {
     if (Platform.OS === "web") return;
@@ -2908,7 +2935,7 @@ function InnerTabsLayout() {
       style={{
         flex: 1,
         position: "relative",
-        backgroundColor: "#06121a",
+        backgroundColor: headerChromeBg,
       }}
       onTouchStart={
         Platform.OS === "web"
@@ -2960,7 +2987,7 @@ function InnerTabsLayout() {
           right: 0,
           zIndex: 1000,
           backgroundColor:
-            "#06121a",
+            headerChromeBg,
         }}
       >
         <HeaderBar />
@@ -3009,6 +3036,7 @@ function InnerTabsLayout() {
         }}
         tabBar={(props) => immersive ? null : <ScrollableTabBar {...props} />}
       >
+        <Tabs.Screen name="home" options={{ href: null }} />
         <Tabs.Screen
           name="discover"
           options={{ title: "DISCOVER", tabBarIcon: ({ color, size }) => <Ionicons name="compass-outline" color={color} size={size} /> }}
@@ -3415,7 +3443,7 @@ export const S = StyleSheet.create({
     top: 0,
     alignSelf: "center",
     minWidth: 54,
-    height: 29,
+    height: 44,
     borderRadius: 999,
     borderWidth: 1.5,
     backgroundColor: "rgba(30,5,38,0.98)",
@@ -3427,6 +3455,12 @@ export const S = StyleSheet.create({
     shadowRadius: 7,
     shadowOffset: { width: 0, height: 3 },
     elevation: 10,
+  },
+  companionDailyCapText: {
+    color: "#e2e8f0",
+    fontSize: 9,
+    fontWeight: "800",
+    marginTop: 1,
   },
   companionFriendshipText: {
     color: "#fdf4ff",
@@ -3473,6 +3507,11 @@ export const S = StyleSheet.create({
   friendshipPortraitImage: {
     width: 50,
     height: 50,
+  },
+  friendshipPortraitFallback: {
+    color: "#f8fafc",
+    fontSize: 26,
+    lineHeight: 30,
   },
   friendshipModalEyebrow: {
     fontSize: 10,

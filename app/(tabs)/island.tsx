@@ -807,7 +807,7 @@ function IslandScene({
 }
 
 class IslandSceneBoundary extends React.Component<
-  React.PropsWithChildren<{ onError: () => void }>,
+  React.PropsWithChildren<{ onError: () => void; onRetry: () => void }>,
   { failed: boolean }
 > {
   state = { failed: false };
@@ -835,7 +835,10 @@ class IslandSceneBoundary extends React.Component<
         </Text>
         <Pressable
           accessibilityRole="button"
-          onPress={() => this.setState({ failed: false })}
+          onPress={() => {
+            this.props.onRetry();
+            this.setState({ failed: false });
+          }}
           style={styles.refresh}
         >
           <Text style={styles.nextText}>Retry 3D</Text>
@@ -847,13 +850,20 @@ class IslandSceneBoundary extends React.Component<
 
 export default function IslandScreen() {
   const { ready, session } = useUser();
-  if (!ready) return null;
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#06121a" }}>
+        <ActivityIndicator color="#67e8f9" accessibilityLabel="Loading Island" />
+      </View>
+    );
+  }
   const owner = session?.user?.id ?? null;
   return <IslandScreenBody key={owner ?? "guest"} owner={owner} />;
 }
 function IslandScreenBody({ owner }: { owner: string | null }) {
   const { width, height: windowHeight } = useWindowDimensions();
   const [walking, setWalking] = useState(false);
+  const [sceneRetry, setSceneRetry] = useState(0);
   const [sceneHeight, setSceneHeight] = useState(windowHeight);
   const page = useRef<ScrollView>(null);
   const overviewOffset = useRef(0);
@@ -1577,6 +1587,10 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     setSceneInteracting,
   ] = useState(false);
 
+  useFocusEffect(
+    React.useCallback(() => () => { setSceneInteracting(false); }, [])
+  );
+
   const gainAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -1595,7 +1609,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     if (!lastGain || lastGainToken <= 0) return;
 
     gainAnim.setValue(0);
-    Animated.sequence([
+    const animation = Animated.sequence([
       Animated.spring(gainAnim, {
         toValue: 1,
         friction: 6,
@@ -1608,7 +1622,12 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
         duration: 350,
         useNativeDriver: true,
       }),
-    ]).start();
+    ]);
+    animation.start();
+    return () => {
+      animation.stop();
+      gainAnim.stopAnimation();
+    };
   }, [gainAnim, lastGain, lastGainToken]);
 
   const selected =
@@ -2058,11 +2077,13 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
 
         </View>
         <View style={walking ? undefined : styles.sceneCard}>
-          <IslandSceneBoundary onError={() => {
+          <IslandSceneBoundary onRetry={() => setSceneRetry(value => value + 1)} onError={() => {
             setSceneInteracting(false);
             if (walking) onWalkingChange(false);
           }}>
           <LazyNovaIslandScene
+            key={sceneRetry}
+            retryKey={sceneRetry}
             onWalkingChange={onWalkingChange}
             onDistrictPress={setFocusedDistrict}
             focusedDistrict={focused}

@@ -8,9 +8,9 @@ export const HABITAT_LEVEL = 10;
 export const LEGENDARY_VISITS: Record<string, { label: string; href: string }> = {
   mechaOwl: { label: "Review achievements", href: "/(tabs)/achievements" },
   chronoFox: { label: "Open a quiz", href: "/(tabs)/quiz" },
-  axolotlOracle: { label: "See the streak shield", href: "/(tabs)/home" },
+  axolotlOracle: { label: "See the streak shield", href: "/(tabs)/island" },
   astralNova: { label: "Open today's riddles", href: "/(tabs)/brainteasers" },
-  celestra: { label: "See the streak", href: "/(tabs)/home" },
+  celestra: { label: "See the streak", href: "/(tabs)/island" },
   aetherwyrm: { label: "Open the shop", href: "/(tabs)/shop" },
 };
 

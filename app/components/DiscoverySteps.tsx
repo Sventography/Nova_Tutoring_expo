@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useTheme, type Tokens } from "../context/ThemeContext";
+import { onAccentColor } from "../../features/theme/themeContrast";
 import { useUser } from "../context/UserContext";
 import { INTERESTS, type Discovery, type Interest } from "../_lib/discoveryModel";
 import { writingFeedback, type WritingNotes } from "../_lib/discoveryWriting";
@@ -311,7 +312,7 @@ function StepButton({
         opacity: disabled ? 0.5 : 1,
       }]}
     >
-      <Text style={{ color: primary ? "#071018" : tokens.text, fontWeight: "700", textAlign: "center", fontSize: 16 }}>{title}</Text>
+      <Text style={{ color: primary ? onAccentColor(lessonAccent(tokens)) : tokens.text, fontWeight: "700", textAlign: "center", fontSize: 16 }}>{title}</Text>
     </Pressable>
   );
 }

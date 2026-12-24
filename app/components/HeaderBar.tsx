@@ -21,6 +21,7 @@ import { useStreak } from "../context/StreakContext";
 import { useFx } from "../context/FxProvider";
 import { useDailyQuests } from "../context/DailyQuestsContext";
 import { useNovaEvents } from "../context/EventsContext";
+import { useTheme } from "../context/ThemeContext";
 
 // This module also compiles against React Native types, without the DOM library.
 declare const window: { location: { origin: string } };
@@ -42,6 +43,14 @@ export default function HeaderBar() {
     unclaimedRewardCount,
   } = useNovaEvents();
   const { coins = 0 } = useCoins();
+  const { tokens } = useTheme();
+  const lightHeader = !tokens.isDark;
+  const headerBg = lightHeader ? tokens.gradient[0] : "#06121a";
+  const headerText = lightHeader ? tokens.titleText : "#e8fbff";
+  const headerMuted = lightHeader ? tokens.titleText : "#cfeff6";
+  const iconIdle = lightHeader ? tokens.titleText : "#8ecae6";
+  const pillBg = lightHeader ? tokens.card : "#0b2030";
+  const pillBorder = lightHeader ? tokens.pillBorder : "rgba(0,229,255,0.3)";
   const { loaded, count, todayChecked, markToday } =
     (useStreak() || {}) as any;
 
@@ -165,7 +174,7 @@ export default function HeaderBar() {
   const iconSize = 18;
 
   return (
-    <View style={[S.wrap, { paddingTop: topPad, paddingBottom: 8 }]}>
+    <View style={[S.wrap, { paddingTop: topPad, paddingBottom: 8, backgroundColor: headerBg }]}>
       <View style={S.left}>
       <Pressable
         onPress={goAccount}
@@ -178,19 +187,19 @@ export default function HeaderBar() {
           {avatar ? (
             <Image source={{ uri: avatar }} style={S.avatar} />
           ) : (
-            <View style={[S.avatar, S.avatarFallback]}>
-              <Text style={S.initial}>{name.slice(0, 1).toUpperCase()}</Text>
+            <View style={[S.avatar, S.avatarFallback, { backgroundColor: pillBg }]}>
+              <Text style={[S.initial, { color: headerText }]}>{name.slice(0, 1).toUpperCase()}</Text>
             </View>
           )}
         </View>
 
-        <Text style={S.name} numberOfLines={1}>
+        <Text style={[S.name, { color: headerText }]} numberOfLines={1}>
           {name}
         </Text>
 
-        <View style={S.coinPill}>
+        <View style={[S.coinPill, { backgroundColor: pillBg, borderColor: pillBorder }]}>
           <Image source={COIN_IMG} style={S.coinImg} resizeMode="contain" />
-          <Text style={S.coinText}>
+          <Text style={[S.coinText, { color: headerMuted }]}>
             {displayCoins.toLocaleString()}
           </Text>
         </View>
@@ -209,7 +218,7 @@ export default function HeaderBar() {
         <Pressable
           onPress={goDailyQuests}
           hitSlop={hit}
-          style={S.iconBtn}
+          style={[S.iconBtn, lightHeader ? { backgroundColor: tokens.pillBg, borderColor: tokens.pillBorder } : null]}
           accessibilityRole="button"
           accessibilityLabel="Open Daily Quests"
         >
@@ -224,8 +233,8 @@ export default function HeaderBar() {
             color={
               claimableCount > 0 ||
               (allComplete && !bonusClaimed)
-                ? "#FDE047"
-                : "#8ecae6"
+                ? (lightHeader ? "#854D0E" : "#FDE047")
+                : iconIdle
             }
           />
 
@@ -243,7 +252,7 @@ export default function HeaderBar() {
         <Pressable
           onPress={goEvents}
           hitSlop={hit}
-          style={S.iconBtn}
+          style={[S.iconBtn, lightHeader ? { backgroundColor: tokens.pillBg, borderColor: tokens.pillBorder } : null]}
           accessibilityRole="button"
           accessibilityLabel="Open Nova Events"
         >
@@ -256,8 +265,8 @@ export default function HeaderBar() {
             size={iconSize}
             color={
               activeEvent
-                ? "#C4B5FD"
-                : "#8ecae6"
+                ? (lightHeader ? "#6D28D9" : "#C4B5FD")
+                : iconIdle
             }
           />
 
@@ -276,14 +285,14 @@ export default function HeaderBar() {
             toggleFx();
           }}
           hitSlop={hit}
-          style={S.iconBtn}
+          style={[S.iconBtn, lightHeader ? { backgroundColor: tokens.pillBg, borderColor: tokens.pillBorder } : null]}
           accessibilityRole="button"
           accessibilityLabel="Toggle FX"
         >
           <Ionicons
             name={fxOn ? "sparkles" : "sparkles-outline"}
             size={iconSize}
-            color={fxOn ? "#5cfcc8" : "#8ecae6"}
+            color={fxOn ? (lightHeader ? "#0F766E" : "#5cfcc8") : iconIdle}
           />
         </Pressable>
       </View>

@@ -334,9 +334,9 @@ export default function ChangeUsernameScreen() {
               ]}
             >
               {saving ? (
-                <ActivityIndicator color="#001018" />
+                <ActivityIndicator color={tokens.onAccent} />
               ) : (
-                <Text style={styles.primaryText}>
+                <Text style={[styles.primaryText, { color: tokens.onAccent }]}>
                   Confirm Username Change
                 </Text>
               )}

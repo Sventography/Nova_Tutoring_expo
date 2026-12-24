@@ -12,8 +12,9 @@ function version(env) {
     module: {exports: {}}, __dirname: root, process: {env},
     require(name) {
       if (name === 'expo/metro-config') {
-        return {getDefaultConfig: () => ({cacheVersion: 'expo-default', resolver: {assetExts: []}})};
+        return {getDefaultConfig: () => ({cacheVersion: 'expo-default', resolver: {assetExts: []}, server: {}})};
       }
+      if (name === './compat/metro-watcher-events.cjs') return require(path.join(root, 'compat/metro-watcher-events.cjs'));
       return require(name);
     },
   };

@@ -107,6 +107,7 @@ function load(file) {
 }
 
 async function test() {
+  mocks["../../features/theme/themeContrast"] = load("features/theme/themeContrast.ts");
   const { Canvas } = load("components/islandFiber.ts");
   const lifecycle = mount(load("features/adaptiveIsland/useIslandCanvasLifecycle.ts").useIslandCanvasLifecycle);
   const motion = mount(load("features/immersive/useDecorativeMotion.ts").useDecorativeMotion);

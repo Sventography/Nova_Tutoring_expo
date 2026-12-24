@@ -9,6 +9,7 @@ import { useIsland } from "../context/IslandContext";
 import { useTheme } from "../context/ThemeContext";
 import { useUser } from "../context/UserContext";
 import { BACK_TAP_TARGET, topSafePadding } from "../_lib/screenChrome";
+import { onAccentColor } from "../../features/theme/themeContrast";
 import {
   GUITAR_EAR_XP_VISITS,
   ROOTS,
@@ -308,7 +309,7 @@ export default function GuitarNeckStudio({ onBack }: { onBack: () => void }) {
         <View style={styles.controls}>
           <View style={styles.row}>
             <Pressable accessibilityRole="button" testID="guitar-hear" onPress={() => hear(false)} style={[styles.primary, { backgroundColor: tokens.accent }]}>
-              <Text style={styles.primaryText}>{mystery ? "Hear it again" : "Hear the chord"}</Text>
+              <Text style={[styles.primaryText, { color: tokens.onAccent }]}>{mystery ? "Hear it again" : "Hear the chord"}</Text>
             </Pressable>
           </View>
           <View style={styles.row}>
@@ -382,7 +383,7 @@ function ModeChip({
       onPress={onPress}
       style={[styles.chip, { borderColor: selected ? accent : border, backgroundColor: selected ? accent : card }]}
     >
-      <Text style={{ color: selected ? "#071018" : text, fontWeight: "700" }}>{label}</Text>
+      <Text style={{ color: selected ? onAccentColor(accent) : text, fontWeight: "700" }}>{label}</Text>
     </Pressable>
   );
 }

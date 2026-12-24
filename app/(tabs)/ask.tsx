@@ -1159,7 +1159,14 @@ const isolatedPreview = process.env.EXPO_PUBLIC_ISOLATED_PREVIEW === "true";
 
 export default function Ask() {
   const { ready, session } = useUser();
-  if (!ready) return null;
+  const { tokens } = useTheme();
+  if (!ready) {
+    return (
+      <LinearGradient colors={tokens.gradient} style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <ActivityIndicator color={tokens.accent} accessibilityLabel="Loading Ask" />
+      </LinearGradient>
+    );
+  }
   const archiveOwner = session?.user?.id ?? null;
   return <AskBody key={archiveOwner ?? "guest"} archiveOwner={archiveOwner} />;
 }
@@ -1394,8 +1401,10 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    let scrollTimer: ReturnType<typeof setTimeout> | undefined;
     const revealLatest = () => {
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
     };
     const showSub = Keyboard.addListener(showEvent, () => {
       setKeyboardOpen(true);
@@ -1406,6 +1415,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
     return () => {
       showSub.remove();
       hideSub.remove();
+      clearTimeout(scrollTimer);
     };
   }, []);
 
@@ -1707,11 +1717,12 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
         );
         await presentMeteredAsk(apiRes, trimmed, userMsg.id, askedAt);
       } catch (e: any) {
+        if (currentAccount.current !== accountId) return;
         setErrorCode(null);
-        setError(e?.message || "Something went wrong.");
+        setError(askErrorText(e));
       } finally {
         sendLock.current = false;
-        setLoading(false);
+        if (currentAccount.current === accountId) setLoading(false);
       }
     },
     [
@@ -2191,7 +2202,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                       opacity: privacy.busy ? 0.6 : 1,
                     }}
                   >
-                    <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Turn on online tutoring</Text>
+                    <Text style={{ color: tokens.onAccent, fontWeight: "900", fontSize: 16 }}>Turn on online tutoring</Text>
                   </Pressable>
                 ) : null}
                 {privacy.failure === "unavailable" ? (
@@ -2477,7 +2488,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
               keyboardShouldPersistTaps="handled"
             />
 
-            <View style={{ paddingHorizontal: 10, paddingTop: 4, paddingBottom: 8 }}>
+            <View style={{ paddingHorizontal: 10, paddingTop: 4, paddingBottom: keyboardOpen ? 8 : Math.max(8, insets.bottom) }}>
               {speaking ? (
                 <Pressable
                   accessibilityRole="button"
@@ -2727,7 +2738,7 @@ function AskBody({ archiveOwner }: { archiveOwner: string | null }) {
                   opacity: privacy.busy ? 0.6 : 1,
                 }}
               >
-                <Text style={{ color: "#05202a", fontWeight: "900", fontSize: 16 }}>Allow sharing with OpenAI</Text>
+                <Text style={{ color: tokens.onAccent, fontWeight: "900", fontSize: 16 }}>Allow sharing with OpenAI</Text>
               </Pressable>
             ) : null}
             {privacySheet === "manage" && accountToken ? (

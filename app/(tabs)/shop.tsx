@@ -1,3 +1,4 @@
+import { formatUsdPrice, hasUsdPrice } from "../../features/commerce/priceDisplay";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -569,6 +570,53 @@ const track = (event: string, props?: Record<string, any>) => {
   } catch {}
 };
 
+function CompanionPortrait({
+  source,
+  label,
+  textColor,
+}: {
+  source?: any;
+  label: string;
+  textColor: any;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [source]);
+  if (!source || failed) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          paddingHorizontal: 4,
+        }}
+      >
+        <Text
+          style={{
+            color: textColor,
+            fontSize: 11,
+            fontWeight: "700",
+            textAlign: "center",
+          }}
+          numberOfLines={2}
+        >
+          {label}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <Image
+      source={source}
+      style={{ width: "100%", height: "100%" }}
+      resizeMode="contain"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 const SHOP_PURCHASE_COMPLETED_EVENT = "shop:purchase_completed";
 
 function makeLocalPurchaseKey(source: string, sku: string) {
@@ -610,7 +658,9 @@ function makeIsOwnedAny(isOwnedFn: (id: string) => boolean) {
     const v3 = swapUnderscoreHyphen(a);
     const v4 = swapUnderscoreHyphen(c);
 
-    return isOwnedFn(v1) || isOwnedFn(v2) || isOwnedFn(v3) || isOwnedFn(v4);
+    // Old Pink Dawn purchases may still be keyed by the long display name.
+    return isOwnedFn(v1) || isOwnedFn(v2) || isOwnedFn(v3) || isOwnedFn(v4) ||
+      (c === "theme:pink" && (isOwnedFn("theme:pink-dawn") || isOwnedFn("pink_dawn")));
   };
 }
 
@@ -1900,7 +1950,7 @@ function ItemDetailModal({
                           fontSize: 13,
                         }}
                       >
-                        ${priceUSD.toFixed(2)}
+                        {formatUsdPrice(priceUSD)}
                       </Text>
                     </View>
                   ) : null}
@@ -3763,7 +3813,7 @@ function ShopCatalog() {
   function unequipThemeImmediate(meta?: Record<string, any>) {
     const prev = themeId;
     if (typeof setThemeById === "function") {
-      setThemeById("theme:dark" as any);
+      setThemeById("theme:default" as any);
     }
     track("shop_unequip", { kind: "theme", id: prev, ...meta });
   }
@@ -4537,6 +4587,7 @@ function ShopCatalog() {
       : "";
     const pillowPrice = pillowSizes.find((row) => row.label === pillowSize)?.priceUSD;
     const listedPrice = pillowSize ? pillowPrice : it.priceUSD;
+    const usdAvailable = hasUsdPrice(listedPrice);
     const src = choice
       ? characterArt(it, choice)
       : it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
@@ -4858,8 +4909,12 @@ function ShopCatalog() {
               </Pressable>
 
               <Pressable
+                disabled={!usdAvailable}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !usdAvailable }}
                 onPress={() => moneyBuy(it)}
                 style={({ pressed }) => ({
+                  minHeight: 44, justifyContent: "center",
                   flex: 1,
                   alignItems: "center",
                   paddingVertical: 10,
@@ -4867,11 +4922,11 @@ function ShopCatalog() {
                   borderWidth: 1,
                   borderColor: color,
                   backgroundColor: "transparent",
-                  opacity: pressed ? 0.9 : 1,
+                  opacity: !usdAvailable ? 0.45 : pressed ? 0.9 : 1,
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
@@ -4932,8 +4987,12 @@ function ShopCatalog() {
               </Pressable>
 
               <Pressable
+                disabled={!usdAvailable}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !usdAvailable }}
                 onPress={() => moneyBuy(it)}
                 style={({ pressed }) => ({
+                  minHeight: 44, justifyContent: "center",
                   flex: 1,
                   alignItems: "center",
                   paddingVertical: 10,
@@ -4941,19 +5000,24 @@ function ShopCatalog() {
                   borderWidth: 1,
                   borderColor: color,
                   backgroundColor: "transparent",
-                  opacity: pressed ? 0.9 : 1,
+                  opacity: !usdAvailable ? 0.45 : pressed ? 0.9 : 1,
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
           )
         ) : category === "coin_pack" ? (
           <Pressable
+            disabled={!usdAvailable}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !usdAvailable }}
             onPress={() => moneyBuy(it)}
             style={({ pressed }) => ({
+              minHeight: 44, justifyContent: "center",
+              opacity: usdAvailable ? 1 : 0.45,
               alignItems: "center",
               paddingVertical: 10,
               borderRadius: 10,
@@ -4965,7 +5029,7 @@ function ShopCatalog() {
             })}
           >
             <Text style={{ color: color, fontWeight: "800" }}>
-              ${it.priceUSD?.toFixed(0)}
+              {formatUsdPrice(it.priceUSD)}
             </Text>
           </Pressable>
         ) : isAskMemory || isAskPersonality ? (
@@ -4994,8 +5058,13 @@ function ShopCatalog() {
             <ComingSoonPill />
           ) : (
             <Pressable
+              disabled={!usdAvailable}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !usdAvailable }}
               onPress={() => moneyBuy(it)}
               style={({ pressed }) => ({
+                minHeight: 44, justifyContent: "center",
+                opacity: usdAvailable ? 1 : 0.45,
                 alignItems: "center",
                 paddingVertical: 10,
                 borderRadius: 10,
@@ -5007,7 +5076,7 @@ function ShopCatalog() {
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           )
@@ -5033,10 +5102,10 @@ function ShopCatalog() {
         ) : spin ? spin.checkout : isPhysicalMerchItem(it) ? (
           <View style={{ gap: 8, opacity: locked ? 0.6 : 1 }}>
             <Pressable
-              disabled={locked}
+              disabled={locked || !usdAvailable}
               accessibilityRole="button"
-              accessibilityState={{ disabled: !!locked, selected: false }}
-              accessibilityLabel={`Buy ${it.title} for $${(pillowPrice ?? it.priceUSD)?.toFixed(0)}`}
+              accessibilityState={{ disabled: !!locked || !usdAvailable, selected: false }}
+              accessibilityLabel={usdAvailable ? `Buy ${it.title} for ${formatUsdPrice(listedPrice)}` : `${it.title}: Price unavailable`}
               onPress={() => {
                 if (pillowSizes.length && choices.length) {
                   void moneyBuy(it, { character: choice || choices[0], size: pillowSize });
@@ -5046,17 +5115,18 @@ function ShopCatalog() {
                 void moneyBuy(it, { size: chosen as any });
               }}
               style={({ pressed }) => ({
+                minHeight: 44, justifyContent: "center",
                 alignItems: "center",
                 paddingVertical: 10,
                 borderRadius: 10,
                 borderWidth: 1,
                 borderColor: color,
                 backgroundColor: "transparent",
-                opacity: pressed ? 0.9 : 1,
+                opacity: !usdAvailable ? 0.45 : pressed ? 0.9 : 1,
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${(pillowPrice ?? it.priceUSD)?.toFixed(0)}
+                {formatUsdPrice(pillowPrice ?? it.priceUSD)}
               </Text>
             </Pressable>
           </View>
@@ -5091,10 +5161,14 @@ function ShopCatalog() {
             </Pressable>
 
             <Pressable
+              disabled={!usdAvailable}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !usdAvailable }}
               onPress={() => {
                 void moneyBuy(it, { size: selected as any });
               }}
               style={({ pressed }) => ({
+                minHeight: 44, justifyContent: "center",
                 flex: 1,
                 alignItems: "center",
                 paddingVertical: 10,
@@ -5102,11 +5176,11 @@ function ShopCatalog() {
                 borderWidth: 1,
                 borderColor: color,
                 backgroundColor: "transparent",
-                opacity: pressed ? 0.9 : 1,
+                opacity: !usdAvailable ? 0.45 : pressed ? 0.9 : 1,
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           </View>
@@ -5395,6 +5469,7 @@ function ShopCatalog() {
                       }
                       onLongPress={() => setDetailItem(it)}
                       delayLongPress={350}
+                      hitSlop={8}
                       accessibilityRole="button"
                       accessibilityLabel={`${
                         isActive ? "Unequip" : "Equip"
@@ -5420,34 +5495,11 @@ function ShopCatalog() {
                           : bubbleBg,
                       })}
                     >
-                      {it.image ? (
-                        <Image
-                          source={it.image}
-                          style={{ width: "100%", height: "100%" }}
-                          resizeMode="contain"
-                        />
-                      ) : (
-                        <View
-                          style={{
-                            flex: 1,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            paddingHorizontal: 4,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: tokens.text as any,
-                              fontSize: 11,
-                              fontWeight: "700",
-                              textAlign: "center",
-                            }}
-                            numberOfLines={2}
-                          >
-                            {it.title}
-                          </Text>
-                        </View>
-                      )}
+                      <CompanionPortrait
+                        source={it.image}
+                        label={it.shortLabel || it.title}
+                        textColor={tokens.text}
+                      />
                     </Pressable>
 
                     <Text
@@ -5642,29 +5694,11 @@ function ShopCatalog() {
                           }}
                         />
 
-                        {it.image ? (
-                          <Image
-                            source={it.image}
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                            }}
-                            resizeMode="contain"
-                          />
-                        ) : (
-                          <Text
-                            style={{
-                              color: palette.accent,
-                              fontWeight: "900",
-                              textAlign: "center",
-                              paddingHorizontal: 6,
-                            }}
-                            numberOfLines={2}
-                          >
-                            {it.shortLabel ||
-                              it.title}
-                          </Text>
-                        )}
+                        <CompanionPortrait
+                          source={it.image}
+                          label={it.shortLabel || it.title}
+                          textColor={palette.accent}
+                        />
                       </Pressable>
 
                       <Text
@@ -6004,6 +6038,9 @@ function ShopCatalog() {
                     </Pressable>
                   ) : (
                     <Pressable
+                      disabled={!hasUsdPrice(priceUSD)}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !hasUsdPrice(priceUSD) }}
                       onPress={() =>
                         moneyBuy(
                           {
@@ -6015,6 +6052,8 @@ function ShopCatalog() {
                         )
                       }
                       style={({ pressed }) => ({
+                        minHeight: 44, justifyContent: "center",
+                        opacity: hasUsdPrice(priceUSD) ? 1 : 0.45,
                         alignItems: "center",
                         paddingVertical: 11,
                         paddingHorizontal: 10,
@@ -6034,7 +6073,7 @@ function ShopCatalog() {
                           textAlign: "center",
                         }}
                       >
-                        UNLOCK · ${priceUSD.toFixed(2)}
+                        UNLOCK · {formatUsdPrice(priceUSD)}
                       </Text>
                     </Pressable>
                   )
@@ -6077,6 +6116,9 @@ function ShopCatalog() {
                     </Pressable>
 
                     <Pressable
+                      disabled={!hasUsdPrice(priceUSD)}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !hasUsdPrice(priceUSD) }}
                       onPress={() =>
                         moneyBuy(
                           { ...it, category: "companions", priceUSD },
@@ -6084,6 +6126,8 @@ function ShopCatalog() {
                         )
                       }
                       style={({ pressed }) => ({
+                        minHeight: 44, justifyContent: "center",
+                        opacity: hasUsdPrice(priceUSD) ? 1 : 0.45,
                         flex: 1,
                         alignItems: "center",
                         paddingVertical: 10,
@@ -6102,7 +6146,7 @@ function ShopCatalog() {
                           fontSize: 12,
                         }}
                       >
-                        ${priceUSD.toFixed(2)}
+                        {formatUsdPrice(priceUSD)}
                       </Text>
                     </Pressable>
                   </View>

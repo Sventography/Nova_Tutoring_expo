@@ -423,6 +423,14 @@ export default function AccountScreen() {
     );
   }
 
+  if (!ready) {
+    return (
+      <LinearGradient colors={tokens.gradient} style={[S.flex, { alignItems: "center", justifyContent: "center" }]}>
+        <ActivityIndicator color={tokens.accent} accessibilityLabel="Loading Account" />
+      </LinearGradient>
+    );
+  }
+
   return (
     <LinearGradient colors={tokens.gradient} style={S.flex}>
       <ScrollView

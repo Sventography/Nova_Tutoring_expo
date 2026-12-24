@@ -7,7 +7,8 @@ vm.runInNewContext(fs.readFileSync('metro.config.js','utf8'), {
   module:moduleFixture, __dirname:process.cwd(), process:{env:{}},
   require(name){
     if(name==='node:crypto') return require(name);
-    if(name==='expo/metro-config')return {getDefaultConfig:()=>({cacheVersion:'fixture',resolver:{assetExts:[]}})};
+    if(name==='expo/metro-config')return {getDefaultConfig:()=>({cacheVersion:'fixture',resolver:{assetExts:[]},server:{}})};
+    if(name==='./compat/metro-watcher-events.cjs')return require('../compat/metro-watcher-events.cjs');
     throw Error('Unexpected import '+name);
   }
 });

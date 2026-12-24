@@ -35,6 +35,7 @@ const rn = {
   PanResponder: { create: () => ({ panHandlers: {} }) },
 };
 const shared = {
+  "../../features/theme/themeContrast": load("features/theme/themeContrast.ts"),
   react: { ...React, default: React },
   "react-native": rn,
   "react-native-svg": new Proxy({}, { get: () => basic }),
