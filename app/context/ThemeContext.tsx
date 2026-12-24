@@ -13,6 +13,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { useUser } from "./UserContext";
 import { usePurchases } from "./PurchasesContext";
+import { onAccentColor } from "../../features/theme/themeContrast";
 
 export type ProviderThemeId =
   | "theme:default"
@@ -41,6 +42,7 @@ export type Tokens = {
 
   border: string;
   accent: string;
+  onAccent: string;
 
   gradient: [string, string];
   barStyle:
@@ -94,6 +96,12 @@ const canonMap: Record<
   starry_night: "theme:starry",
 
   "theme:pink": "theme:pink",
+  "theme:pink-dawn": "theme:pink",
+  "theme:pink_dawn": "theme:pink",
+  "pink-dawn": "theme:pink",
+  theme_pink: "theme:pink",
+  pink: "theme:pink",
+  pink_dawn: "theme:pink",
   "theme:dark": "theme:dark",
   "theme:mint": "theme:mint",
   "theme:glitter": "theme:glitter",
@@ -156,6 +164,7 @@ function withReadability(
     | "pillText"
     | "pillBorder"
     | "softShadow"
+    | "onAccent"
   > &
     Partial<
       Pick<
@@ -196,6 +205,7 @@ function withReadability(
 
   return {
     ...theme,
+    onAccent: onAccentColor(theme.accent),
     titleText,
     pillBg,
     pillText,
@@ -240,7 +250,7 @@ export const THEMES: Record<
     border: "#1EE3FF",
     accent: "#00C8FF",
     gradient: [
-      "#00E5FF",
+      "#05343C",
       "#00121A",
     ],
     barStyle: "light-content",
@@ -261,7 +271,7 @@ export const THEMES: Record<
     border: "#6BA7FF",
     accent: "#3D7EFF",
     gradient: [
-      "#1E3A8A",
+      "#0F1935",
       "#0B1020",
     ],
     barStyle: "light-content",
@@ -280,7 +290,7 @@ export const THEMES: Record<
     card: "#FFE6EF",
     cardText: "#2A0F18",
     border: "#FF87B0",
-    accent: "#FF4FA0",
+    accent: "#B01060",
     gradient: [
       "#FFD1E1",
       "#FFFFFF",
@@ -326,7 +336,7 @@ export const THEMES: Record<
     card: "#E3FBF3",
     cardText: "#06231B",
     border: "#9EF6D0",
-    accent: "#3ED3A2",
+    accent: "#0B6B4A",
     gradient: [
       "#C9FFE9",
       "#FFFFFF",
@@ -396,7 +406,7 @@ export const THEMES: Record<
     border: "#C084FC",
     accent: "#A855F7",
     gradient: [
-      "#3B1A6D",
+      "#1A0B2C",
       "#0A0610",
     ],
     barStyle: "light-content",
@@ -415,7 +425,7 @@ export const THEMES: Record<
     card: "#E9EEF5",
     cardText: "#0D1B2A",
     border: "#A7B7C9",
-    accent: "#5C7A99",
+    accent: "#34506C",
     gradient: [
       "#FFFFFF",
       "#E9EEF5",
@@ -442,7 +452,7 @@ export const THEMES: Record<
     border: "#00E6A8",
     accent: "#00C28A",
     gradient: [
-      "#046C54",
+      "#033D30",
       "#03120E",
     ],
     barStyle: "light-content",
@@ -463,7 +473,7 @@ export const THEMES: Record<
     border: "#FF848F",
     accent: "#FF5162",
     gradient: [
-      "#7A1320",
+      "#4F1019",
       "#180607",
     ],
     barStyle: "light-content",
@@ -535,8 +545,14 @@ export function ThemeProvider({
       for (const sku of Object.keys(
         purchases
       )) {
+        if (purchases[sku] !== true) continue;
+        const rawSku = String(sku)
+          .trim()
+          .toLowerCase();
         if (
-          !sku.startsWith("theme:")
+          !rawSku.startsWith("theme:") &&
+          !rawSku.startsWith("theme_") &&
+          !Object.prototype.hasOwnProperty.call(canonMap, rawSku)
         ) {
           continue;
         }

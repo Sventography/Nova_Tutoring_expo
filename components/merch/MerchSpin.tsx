@@ -44,6 +44,8 @@ function Turntable({ sku, compact, photo, showPhoto, togglePhoto }: Omit<Gallery
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [width, setWidth] = useState(0);
+  const [onScreen, setOnScreen] = useState(true);
+  const stageRef = useRef<View>(null);
   const current = useRef(0);
   const start = useRef(0);
   const span = useRef(260);
@@ -53,6 +55,21 @@ function Turntable({ sku, compact, photo, showPhoto, togglePhoto }: Omit<Gallery
     setFrame(0);
   }, []);
   React.useEffect(() => () => { if (active === clear) active = null; }, [clear]);
+  React.useEffect(() => {
+    if (Platform.OS !== "web" || typeof IntersectionObserver === "undefined") return;
+    const node = stageRef.current as unknown as Element | null;
+    if (!node || typeof (node as any).nodeType !== "number") return;
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.some(entry => entry.isIntersecting && entry.intersectionRatio > 0);
+      setOnScreen(visible);
+      if (!visible && active === clear) {
+        active = null;
+        clear();
+      }
+    }, { root: null, threshold: 0.01 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [clear, sku]);
   const turn = React.useCallback((value: number) => {
     if (active !== clear) {
       active?.();
@@ -63,11 +80,18 @@ function Turntable({ sku, compact, photo, showPhoto, togglePhoto }: Omit<Gallery
     setFrame(next);
   }, [clear]);
   const drag = React.useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onStartShouldSetPanResponderCapture: () => false,
     onMoveShouldSetPanResponder: (_, {dx, dy}) =>
-      Math.abs(dx) > 5 && Math.abs(dx) > 1.35 * Math.abs(dy),
+      Math.abs(dx) > 8 && Math.abs(dx) > 1.5 * Math.abs(dy),
+    onMoveShouldSetPanResponderCapture: () => false,
     onPanResponderGrant: () => { start.current = current.current; },
-    onPanResponderMove: (_, {dx}) => turn(start.current + Math.round(dx * FRAMES / span.current)),
+    onPanResponderMove: (_, {dx}) => {
+      const next = wrap(start.current + Math.round(dx * FRAMES / span.current));
+      if (next !== current.current) turn(next);
+    },
     onPanResponderTerminationRequest: () => true,
+    onShouldBlockNativeResponder: () => false,
   }), [turn]);
   const height = compact ? 226 : 300;
   const side = Math.max(1, Math.floor(Math.min(width || height, height)));
@@ -86,7 +110,7 @@ function Turntable({ sku, compact, photo, showPhoto, togglePhoto }: Omit<Gallery
   const words = shown === 0 ? "Front" : shown === 18 ? "Back" :
     shown === 9 || shown === 27 ? "Side" : shown * 10 + "°";
   return (
-    <View style={styles.stage} testID={"spin-" + sku}>
+    <View ref={stageRef} style={styles.stage} testID={"spin-" + sku} collapsable={false}>
       {photoMode ? photo : (
         <View
           onLayout={e => setWidth(e.nativeEvent.layout.width)}
@@ -100,7 +124,7 @@ function Turntable({ sku, compact, photo, showPhoto, togglePhoto }: Omit<Gallery
         >
           <View style={{width:side,height:side,overflow:"hidden"}} pointerEvents="none">
             <Image source={data.poster} fadeDuration={0} style={{width:side,height:side}} accessible={false} />
-            {(frame !== 0 || ready) && !failed && (
+            {onScreen && (frame !== 0 || ready) && !failed && (
               <Image source={data.atlas} resizeMethod="scale" resizeMode="stretch" fadeDuration={0}
                 onLoad={() => setReady(true)} onError={() => { clear(); setFailed(true); }}
                 accessible={false}
@@ -204,7 +228,11 @@ export function MerchSpin({sku, compact, photo, onSelect}: GalleryProps) {
                       {selected && <Text style={[styles.tick,option.label === "Sport Grey" && {color:navy}]}>✓</Text>}
                     </View>
                   ) : (
-                    <Image source={spins[option.sku].poster} style={styles.thumb} accessible={false} />
+                    spins[option.sku]?.poster ? (
+                      <Image source={spins[option.sku].poster} style={styles.thumb} accessible={false} />
+                    ) : (
+                      <View style={[styles.thumb, { backgroundColor: ice }]} />
+                    )
                   )}
                   <Text style={[styles.name, selected && {color:aqua}]}>{option.label}</Text>
                 </Pressable>

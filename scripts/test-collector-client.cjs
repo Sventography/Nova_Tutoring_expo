@@ -129,6 +129,7 @@ function certificate({enabled = true, platform = 'web', browser = true,
       useRouter: () => ({push(route) {calls.navigate.push(route);}}),
       useLocalSearchParams: () => params,
     };
+    if (name === '../components/PaperFold') return {};
     if (name === '../context/UserContext') return {useUser: () => account};
     if (name === '../context/IslandDecorationContext') return {useIslandDecorations: () => ({
       getInventoryCount: () => 1,

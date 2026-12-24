@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextProps } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextProps } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { StudyStage } from "../features/immersive/StudyStage";
@@ -49,7 +49,13 @@ function Text({ style, ...props }: TextProps) {
 
 export default function NightStudioScreen() {
   const { ready, session } = useUser();
-  if (!ready) return null;
+  const tokens = useStudioPalette();
+  if (!ready) return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: tokens.bg }}>
+      <ActivityIndicator color={tokens.accent} accessibilityLabel="Loading Night Studio" />
+      <Text>Opening Night Studio…</Text>
+    </View>
+  );
   const owner = session?.user?.is_anonymous ? null : session?.user?.id ?? null;
   return <NightStudioBody key={studioKey(owner)} owner={owner} />;
 }
@@ -95,7 +101,9 @@ function NightStudioBody({ owner }: { owner: string | null }) {
   }
 
   async function finish(challenge: Challenge) {
-    if (!save || save.done.includes(challenge.id) || !lock()) return;
+    if (!save) return false;
+    if (save.done.includes(challenge.id)) return true;
+    if (!lock()) return false;
     try {
       const copy = buildJournalCopy("night-studio", challenge.id, challenge.title, challenge.lesson, "Night Studio");
       const saved = await saveJournalCopy(owner, copy);
@@ -105,11 +113,12 @@ function NightStudioBody({ owner }: { owner: string | null }) {
         setSave(next);
         setStatus(saved.syncFailed ? "Lesson saved on this device. Journal sync can retry." : "Lesson filed in your Journal.");
       }
+      return true;
     } catch {
       if (active.current) {
-        setStatus("Could not confirm the lesson save. Try the activity again.");
-        setAttempt(value => value + 1);
+        setStatus("Could not confirm the lesson save. Your work is still here; retry saving below.");
       }
+      return false;
     } finally { unlock(); }
   }
 
@@ -279,7 +288,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
             <View style={{ gap: 14 }}>
               <Text accessibilityRole="header" style={styles.title}>{lesson.title}</Text>
               {visible && notice}
-              <Bench key={attempt} challenge={lesson} done={done} onSolved={() => void finish(lesson)} />
+              <Bench challenge={lesson} done={done} onSolved={() => finish(lesson)} />
               {done && <>
                 <Text>{lesson.lesson}</Text>
                 <Pressable accessibilityRole="button" style={styles.back} onPress={() =>
@@ -289,7 +298,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
                 </Pressable>
                 {reward(id)}
                 <Pressable accessibilityRole="button" onPress={closeLesson} style={[styles.primary, { backgroundColor: tokens.accent }]}>
-                  <Text style={styles.primaryText}>Back to Night Studio</Text>
+                  <Text style={[styles.primaryText, { color: tokens.onAccent }]}>Back to Night Studio</Text>
                 </Pressable>
               </>}
             </View>
@@ -333,24 +342,61 @@ function Picker({ chosen, done, onSave }: { chosen: InterestId[]; done: string[]
       })}
       <Text style={ink}>{pick.length} of 3 tonight</Text>
       <Pressable accessibilityRole="button" disabled={pick.length !== 3} onPress={() => onSave(pick)} style={[styles.primary, { backgroundColor: tokens.accent, opacity: pick.length === 3 ? 1 : 0.4 }]}>
-        <Text style={styles.primaryText}>Open tonight’s three</Text>
+        <Text style={[styles.primaryText, { color: tokens.onAccent }]}>Open tonight’s three</Text>
       </Pressable>
     </View>
   );
 }
 
-function Bench({ challenge, done, onSolved }: { challenge: Challenge; done: boolean; onSolved: () => void }) {
+function Bench({ challenge, done, onSolved }: { challenge: Challenge; done: boolean; onSolved: () => void | boolean | Promise<void | boolean> }) {
+  const tokens = useStudioPalette();
   const sent = useRef(false);
-  function solved() {
-    if (sent.current || done) return;
+  const doneRef = useRef(done);
+  const onSolvedRef = useRef(onSolved);
+  const mounted = useRef(true);
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState(false);
+  doneRef.current = done;
+  onSolvedRef.current = onSolved;
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const solved = useCallback(async () => {
+    if (sent.current || doneRef.current) return;
     sent.current = true;
-    onSolved();
-  }
+    setRetry(false);
+    setSaving(true);
+    try {
+      const confirmed = await onSolvedRef.current();
+      if (confirmed === false) {
+        sent.current = false;
+        if (mounted.current) setRetry(true);
+      }
+    } catch {
+      sent.current = false;
+      if (mounted.current) setRetry(true);
+    } finally {
+      if (mounted.current) setSaving(false);
+    }
+  }, []);
   if (done) return null;
-  if (challenge.kind === "dial") return <Dial challenge={challenge} onSolved={solved} />;
-  if (challenge.kind === "order") return <Order challenge={challenge} onSolved={solved} />;
-  if (challenge.kind === "switches") return <Switches challenge={challenge} onSolved={solved} />;
-  return <Hands challenge={challenge} onSolved={solved} />;
+  const activity = challenge.kind === "dial" ? <Dial challenge={challenge} onSolved={solved} />
+    : challenge.kind === "order" ? <Order challenge={challenge} onSolved={solved} />
+    : challenge.kind === "switches" ? <Switches challenge={challenge} onSolved={solved} />
+    : <Hands challenge={challenge} onSolved={solved} />;
+  return (
+    <View style={{ gap: 12 }}>
+      {activity}
+      {saving ? <Text accessibilityLiveRegion="polite">Saving your lesson…</Text> : null}
+      {retry ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Retry lesson save" onPress={() => void solved()}
+          style={[styles.answer, { borderColor: tokens.border, backgroundColor: tokens.card }]}>
+          <Text>Retry lesson save</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
 }
 
 function Dial({ challenge, onSolved }: { challenge: Extract<Challenge, { kind: "dial" }>; onSolved: () => void }) {
@@ -530,7 +576,7 @@ function Photo({ onSolved }: { onSolved: () => void }) {
       </Pressable>
       <Text accessibilityLiveRegion="polite" style={{ color: tokens.gold }}>{hint}</Text>
       {rembrandt && <Pressable accessibilityRole="button" onPress={onSolved} style={[styles.primary, { backgroundColor: tokens.accent }]}>
-        <Text style={styles.primaryText}>Finish lesson</Text>
+        <Text style={[styles.primaryText, { color: tokens.onAccent }]}>Finish lesson</Text>
       </Pressable>}
     </View>
   );
@@ -565,7 +611,7 @@ function Chord({ onSolved }: { onSolved: () => void }) {
           const on = lit.includes(note.id);
           return (
             <Pressable key={note.id} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => { void playKey(note.key); setLit((current) => on ? current.filter((id) => id !== note.id) : [...current, note.id]); }} style={[styles.key, { borderColor: tokens.border, backgroundColor: on ? tokens.accent : tokens.card }]}>
-              <Text style={[styles.heading, { color: on ? "#071018" : tokens.text }]}>{note.id === "Eb" ? "E♭" : note.id}</Text>
+              <Text style={[styles.heading, { color: on ? tokens.onAccent : tokens.text }]}>{note.id === "Eb" ? "E♭" : note.id}</Text>
             </Pressable>
           );
         })}
@@ -615,7 +661,7 @@ function Write({ onSolved }: { onSolved: () => void }) {
       <Text>Write a short scene. A person, a place, and something they do.</Text>
       <TextInput accessibilityLabel="Your scene" value={text} onChangeText={setText} multiline maxLength={4000} placeholder="Write here" placeholderTextColor={tokens.text} style={[styles.input, { color: tokens.text, borderColor: tokens.border, minHeight: 140 }]} />
       <Pressable accessibilityRole="button" onPress={() => { const read = readStory(text); setNotes(read.lines); setHelp(read.crisis); if (text.trim().length >= 40) onSolved(); }} style={[styles.primary, { backgroundColor: tokens.accent }]}>
-        <Text style={styles.primaryText}>Read it</Text>
+        <Text style={[styles.primaryText, { color: tokens.onAccent }]}>Read it</Text>
       </Pressable>
       {notes.map((line) => <Text key={line}>{line}</Text>)}
       {help ? <Text>If you need someone, call or text 988. The notes above are about the writing.</Text> : null}
@@ -625,11 +671,13 @@ function Write({ onSolved }: { onSolved: () => void }) {
 
 function Paint({ onSolved }: { onSolved: () => void }) {
   const [tones, setTones] = useState([0.5, 0.5, 0.5]);
-  const distinct = new Set(tones.map((tone) => Math.round(tone * 10))).size === 3;
-  useEffect(() => { if (distinct) onSolved(); }, [distinct, onSolved]);
+  const [light, middle, shadow] = tones.map(tone => Math.round(tone * 10));
+  const separated = light > middle && middle > shadow;
+  useEffect(() => { if (separated) onSolved(); }, [separated, onSolved]);
   return (
     <View style={{ gap: 8 }}>
       <Text>Give the light, the middle, and the shadow three different values.</Text>
+      <Text accessibilityLiveRegion="polite">{separated ? "The light is brightest, the middle sits between, and the shadow is darkest." : "Keep Light brighter than Middle, and Middle brighter than Shadow."}</Text>
       <View style={{ flexDirection: "row", height: 96, borderRadius: 16, overflow: "hidden" }}>
         {tones.map((tone, index) => {
           const shade = Math.round(tone * 255);

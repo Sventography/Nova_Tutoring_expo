@@ -173,9 +173,9 @@ export default function ResetPasswordScreen() {
               ]}
             >
               {saving ? (
-                <ActivityIndicator color="#001018" />
+                <ActivityIndicator color={tokens.onAccent} />
               ) : (
-                <Text style={styles.primaryText}>
+                <Text style={[styles.primaryText, { color: tokens.onAccent }]}>
                   Update Password
                 </Text>
               )}

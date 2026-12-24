@@ -3,6 +3,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../context/ThemeContext";
+import { useIsFocused } from "@react-navigation/native";
+import { usePauseDailyWelcome } from "../../features/engagement/DailyWelcomeGate";
 import ShadowLab from "./ShadowLab";
 
 const steps = [
@@ -15,11 +17,16 @@ const steps = [
 export default function DiscoveryTour({ storageKey }: { storageKey: string }) {
   const { tokens } = useTheme();
   const [index, setIndex] = useState<number | null>(null);
+  const focused = useIsFocused();
+  // The initial storage lookup is part of onboarding too: a slow read must
+  // not let a daily promotion appear before we know whether to show the tour.
+  usePauseDailyWelcome(focused && (index === null || index >= 0));
   useEffect(() => {
     let active = true;
+    setIndex(null);
     AsyncStorage.getItem(storageKey).then(value => {
-      if (active && value === null) setIndex(0);
-    }).catch(() => {});
+      if (active) setIndex(current => current === null ? (value === null ? 0 : -1) : current);
+    }).catch(() => { if (active) setIndex(current => current === null ? -1 : current); });
     return () => { active = false; };
   }, [storageKey]);
 

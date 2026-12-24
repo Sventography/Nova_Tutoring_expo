@@ -19,7 +19,7 @@ import { useImmersiveMode } from "../../../features/immersive/useImmersiveMode";
 
 import { useVerifiedQuizSession } from "../../hooks/useVerifiedQuizSession";
 import { celebrateExtra, createQuizSummary } from "../../../features/learning/coinCelebration";
-import type { Question } from "../../../features/quiz/verifiedQuiz";
+import { kidSafeQuizMessage, type Question } from "../../../features/quiz/verifiedQuiz";
 import { withStorageLock } from "../../../features/storage/withStorageLock";
 import { awardGuestCertificate } from "../../../features/quiz/guestQuizRewards";
 import { buildQuiz } from "../../_lib/quiz";
@@ -135,16 +135,24 @@ function QuizShell({
 }
 
 
+function routeParam(value: string | string[] | undefined) {
+  const text = Array.isArray(value) ? value[0] : value;
+  return typeof text === "string" ? text.trim() : "";
+}
+
 export default function TopicQuiz() {
-  const { topic, id = topic ?? "" } = useLocalSearchParams<{ id?: string; topic?: string }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; topic?: string | string[] }>();
+  const id = routeParam(params.id) || routeParam(params.topic);
   const { ready, session } = useUser();
   if (!ready) return null;
   const owner = session?.user.id ?? null;
   return <TopicQuizBody key={`${owner ?? "guest"}:${id}`} owner={owner} />;
 }
 function TopicQuizBody({ owner }: { owner: string | null }) {
-  const { topic, id = topic ?? "", title = "" } =
-    useLocalSearchParams<{ id?: string; topic?: string; title?: string }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; topic?: string | string[]; title?: string | string[] }>();
+  const topic = routeParam(params.topic);
+  const id = routeParam(params.id) || topic;
+  const title = routeParam(params.title);
   const router = useRouter();
   const verifiedSession = useVerifiedQuizSession(owner);
   const verifiedQuestion = useRef<Question | null>(null);
@@ -314,7 +322,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
 
   // The nested quiz stack and the root route share the same visible and
   // hardware exit. Keep the active-attempt warning on both paths.
-  const inTabs = useSegments().includes("(tabs)");
+  const inTabs = (useSegments() as readonly string[]).includes("(tabs)");
   const exitQuiz = () => {
     const leave = () => {
       if (inTabs) return router.replace("/(tabs)/quiz");
@@ -398,7 +406,6 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
         setDone(true);
       }
       setItems(nextItems);
-      quizLive.current = true;
       setConnectionNote("");
       if (owner && state.status === "question") {
         void writeContent(contentCacheKey(owner, "quiz-question", String(id)), state, 6 * 60 * 60 * 1000).catch(() => undefined);
@@ -408,10 +415,13 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
       const resumedPerfect = receipt ? verifiedPerfectAward(receipt, String(id)) : null;
       setPerfectBonusAward(resumedPerfect);
       setLastXp(state.island_quiz_xp ?? 0);
-      await Promise.all([refreshCoins(), refreshIsland()]);
+      // A cached question is visible during resume. Only accept a choice once
+      // the load lock can be released, so reconciliation can always run.
+      await Promise.allSettled([refreshCoins(), refreshIsland()]);
+      if (active.current) quizLive.current = true;
     } catch (error) {
       if (active.current) {
-        const message = error instanceof Error ? error.message : "Quiz could not load. Retry to resume.";
+        const message = kidSafeQuizMessage(error, "Quiz could not load. Retry to resume.");
         if (showedCache) {
           setRetryCached(true);
           setConnectionNote(message + " The saved question is still here.");
@@ -555,12 +565,22 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
     const chosen = current.choices[i];
     let isCorrect = chosen === current.answer;
     if (owner) {
-      if (!verifiedQuestion.current) return;
+      if (!verifiedQuestion.current) {
+        answered.current = false;
+        setLocked(false);
+        setSelected(null);
+        setVerifiedError("Nova lost this question. Retry to resume.");
+        return;
+      }
       try {
         const receipt = await verifiedSession.answer(verifiedQuestion.current, i + 1);
         if (!active.current) return;
         if (receipt.next.status === "question" && receipt.next.step !== idx + 2) {
-          await loadVerified(); return;
+          answered.current = false;
+          setLocked(false);
+          setSelected(null);
+          await loadVerified();
+          return;
         }
         isCorrect = receipt.correct;
         quizCoins.current?.answer(idx, receipt);
@@ -572,7 +592,9 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
         const perfectAward = verifiedPerfectAward(receipt, String(id));
         if (perfectAward) setPerfectBonusAward(perfectAward);
         setLastXp(receipt.next.island_quiz_xp ?? 0);
-        await Promise.all([refreshCoins(), refreshIsland()]);
+        // A delayed balance refresh cannot invalidate a confirmed answer.
+        await Promise.allSettled([refreshCoins(), refreshIsland()]);
+        if (!active.current) return;
         const debtNote = coinCreditNote(receipt.coins_awarded, receipt.debt_paid || 0);
         showToast(debtNote
           ? `Correct answer! ${debtNote}`
@@ -582,7 +604,12 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
               ? "Correct! Your answer is saved."
               : "Your answer is saved.");
       } catch (error) {
-        if (active.current) setVerifiedError(error instanceof Error ? error.message : "Answer could not save. Retry the saved quiz.");
+        if (active.current) {
+          answered.current = false;
+          setLocked(false);
+          setSelected(null);
+          setVerifiedError(kidSafeQuizMessage(error, "Answer could not save. Retry the saved quiz."));
+        }
         return;
       }
     }
@@ -787,7 +814,7 @@ function TopicQuizBody({ owner }: { owner: string | null }) {
       quizLive.current = false;
       void deleteContent(contentCacheKey(owner, "quiz-question", String(id))).catch(() => undefined);
       void verifiedSession.restart().then(() => { if (active.current) setReloadNonce(n => n + 1); })
-        .catch(error => { if (active.current) { setLoading(false); setVerifiedError(error.message); } });
+        .catch(error => { if (active.current) { setLoading(false); setVerifiedError(kidSafeQuizMessage(error, "Quiz could not load. Retry to resume.")); } });
       return;
     }
     if (autoRef.current) clearTimeout(autoRef.current);

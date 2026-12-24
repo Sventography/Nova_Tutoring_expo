@@ -10,6 +10,36 @@ export function quizRequestError(status: number, path: string) {
   return Error("The quiz service is unavailable. Retry to resume where you left off.");
 }
 
+// Only pass through complete, locally authored messages. Transport errors can
+// start with the same words as Nova's prompts and still contain private details.
+const quizMessages = new Set([
+  quizRequestError(400, "start").message,
+  quizRequestError(400, "answer").message,
+  quizRequestError(401, "answer").message,
+  quizRequestError(404, "answer").message,
+  quizRequestError(429, "answer").message,
+  quizRequestError(0, "answer").message,
+  "This question has changed. Retry to load the current question.",
+  "This quiz session has ended. Retry to start a new one.",
+  "This quiz is unavailable or expired. Return to topics to try another quiz.",
+  "An answer is still waiting for confirmation. Retry your saved quiz first.",
+  "Retry the answer already being saved.",
+  "You’ve reached the quiz attempt limit. Try again later.",
+  "Saved quiz data is unreadable. Choose Start new quiz to reset it.",
+  "Saved quiz data is incomplete. Choose Start new quiz to reset it.",
+  "Choose a quiz from the topic list.",
+]);
+
+export function kidSafeQuizMessage(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message.trim() : "";
+  if (quizMessages.has(message)) return message;
+  if (message === "The signed-in account changed.") {
+    return "This quiz belongs to a different sign-in. Open Quiz again.";
+  }
+  if (message === "Quiz service is not configured.") return quizRequestError(0, "answer").message;
+  return fallback;
+}
+
 const validTopic = (value: unknown): value is string =>
   typeof value === "string" && /^[a-z0-9_-]{1,100}$/.test(value);
 

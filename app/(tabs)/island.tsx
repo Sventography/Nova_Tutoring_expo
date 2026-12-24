@@ -21,6 +21,8 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
+import { usePauseDailyWelcome } from "../../features/engagement/DailyWelcomeGate";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -28,7 +30,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import ShoreAmbience from "../../features/adaptiveIsland/ShoreAmbience";
 import {useDistrictView} from "../../features/adaptiveIsland/useDistrictView";
 import {districts} from "../../features/adaptiveIsland/districts";
-import { GARDEN_NOTE, NORA_NOTEBOOK, TELESCOPE } from "../_lib/archiveArtifacts";
+import { PageText, PaperFold } from "../components/PaperFold";
+import { canFind, findPage, readPages } from "../_lib/hiddenArchive";
 import LazyNovaIslandScene from "../components/island3d/LazyNovaIslandScene";
 import type { Island3DDiscovery } from "../components/island3d/NovaIsland3DScene";
 
@@ -62,12 +65,8 @@ import {
   type CompanionIslandKeepsake,
   type CompanionIslandResident,
 } from "../_lib/commonCompanionFriendship";
-import {
-  getArgDiscoveryState,
-  markEntryNoteDiscovered,
-  markLibraryNotebookDiscovered,
-  markSeventeenthStarDiscovered,
-} from "../utils/argState";
+
+type IslandPaper = "garden" | "chart" | "notebook";
 
 const ISLAND_GUIDE_PREFIX =
   "@nova/islandGuide.v2:";
@@ -810,7 +809,7 @@ function IslandScene({
 }
 
 class IslandSceneBoundary extends React.Component<
-  React.PropsWithChildren<{ onError: () => void }>,
+  React.PropsWithChildren<{ onError: () => void; onRetry: () => void }>,
   { failed: boolean }
 > {
   state = { failed: false };
@@ -838,7 +837,10 @@ class IslandSceneBoundary extends React.Component<
         </Text>
         <Pressable
           accessibilityRole="button"
-          onPress={() => this.setState({ failed: false })}
+          onPress={() => {
+            this.props.onRetry();
+            this.setState({ failed: false });
+          }}
           style={styles.refresh}
         >
           <Text style={styles.nextText}>Retry 3D</Text>
@@ -850,13 +852,21 @@ class IslandSceneBoundary extends React.Component<
 
 export default function IslandScreen() {
   const { ready, session } = useUser();
-  if (!ready) return null;
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#06121a" }}>
+        <ActivityIndicator color="#67e8f9" accessibilityLabel="Loading Island" />
+      </View>
+    );
+  }
   const owner = session?.user?.id ?? null;
   return <IslandScreenBody key={owner ?? "guest"} owner={owner} />;
 }
 function IslandScreenBody({ owner }: { owner: string | null }) {
+  const focusedScreen = useIsFocused();
   const { width, height: windowHeight } = useWindowDimensions();
   const [walking, setWalking] = useState(false);
+  const [sceneRetry, setSceneRetry] = useState(0);
   const [sceneHeight, setSceneHeight] = useState(windowHeight);
   const page = useRef<ScrollView>(null);
   const overviewOffset = useRef(0);
@@ -951,6 +961,9 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     showIslandGuide,
     setShowIslandGuide,
   ] = useState(false);
+
+  const [guideChecked, setGuideChecked] = useState(false);
+  usePauseDailyWelcome(focusedScreen && (!guideChecked || showIslandGuide));
 
   const [
     learningPulseToken,
@@ -1200,6 +1213,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
   }, [reactionMilestoneId]);
 
   useEffect(() => {
+    setGuideChecked(false);
     if (!islandBuilder.ready) {
       return;
     }
@@ -1245,6 +1259,8 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
               true
             );
           }
+        } finally {
+          if (!cancelled) setGuideChecked(true);
         }
       };
 
@@ -1273,39 +1289,40 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     setSelectedDecorationPlacementId,
   ] = useState<string | null>(null);
 
-  const [
-    showSeventeenthStarModal,
-    setShowSeventeenthStarModal,
-  ] = useState(false);
-
-  const [
-    showArgEntryNote,
-    setShowArgEntryNote,
-  ] = useState(false);
-  const [archiveAvailable, setArchiveAvailable] = useState(false);
-  const [
-    libraryNotebookUnlocked,
-    setLibraryNotebookUnlocked,
-  ] = useState(false);
-  const [
-    showLibraryNotebook,
-    setShowLibraryNotebook,
-  ] = useState(false);
+  const [paper, setPaper] = useState<IslandPaper | "error" | null>(null);
+  const [libraryNotebookUnlocked, setLibraryNotebookUnlocked] = useState(false);
+  const paperRequest = useRef(0);
 
   useFocusEffect(
     React.useCallback(() => {
       let active = true;
-      void getArgDiscoveryState(owner).then((state) => {
-        if (active) {
-          setLibraryNotebookUnlocked(state.libraryNotebookUnlocked);
-          setArchiveAvailable(state.entryNoteDiscovered);
-        }
+      void readPages(owner).then(found => {
+        if (active) setLibraryNotebookUnlocked(found.has("notebook") || canFind("notebook", found));
       }).catch(() => {
         if (active) setLibraryNotebookUnlocked(false);
       });
-      return () => { active = false; };
-    }, [])
+      return () => {
+        active = false;
+        paperRequest.current++;
+        setPaper(null);
+      };
+    }, [owner])
   );
+
+  // Only the physical objects open these pages. A late save must not reopen a
+  // letter after the learner leaves the Island or chooses a different object.
+  async function openPaper(id: IslandPaper) {
+    const request = ++paperRequest.current;
+    try {
+      if (id !== "garden") {
+        const found = await readPages(owner);
+        if (request !== paperRequest.current || (!found.has(id) && !canFind(id, found))) return;
+      }
+      if (await findPage(id, owner) && request === paperRequest.current) setPaper(id);
+    } catch {
+      if (request === paperRequest.current) setPaper("error");
+    }
+  }
 
   useEffect(() => {
     if (
@@ -1579,6 +1596,10 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     setSceneInteracting,
   ] = useState(false);
 
+  useFocusEffect(
+    React.useCallback(() => () => { setSceneInteracting(false); }, [])
+  );
+
   const gainAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -1597,7 +1618,7 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
     if (!lastGain || lastGainToken <= 0) return;
 
     gainAnim.setValue(0);
-    Animated.sequence([
+    const animation = Animated.sequence([
       Animated.spring(gainAnim, {
         toValue: 1,
         friction: 6,
@@ -1610,7 +1631,12 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
         duration: 350,
         useNativeDriver: true,
       }),
-    ]).start();
+    ]);
+    animation.start();
+    return () => {
+      animation.stop();
+      gainAnim.stopAnimation();
+    };
   }, [gainAnim, lastGain, lastGainToken]);
 
   const selected =
@@ -2057,40 +2083,16 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
             <Text style={styles.nextText}>{shore.motion||shore.celebrating?"Skip animation":"Watch the district residents"}</Text>
           </Pressable>}
         </View>}
-        {archiveAvailable ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Review recovered notes"
-            onPress={() => router.push("/archive" as any)}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 10,
-              borderWidth: 1,
-              borderColor: "rgba(214,164,71,0.48)",
-              backgroundColor: "rgba(97,58,18,0.16)",
-              borderRadius: 13,
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              marginBottom: 10,
-            }}
-          >
-            <Ionicons name="document-text-outline" color="#d6a447" size={21} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: "#f2d28b", fontWeight: "900", fontSize: 12, letterSpacing: 0.8 }}>N.V. / RETAINED NOTES</Text>
-              <Text style={{ color: "#d9c5a0", fontSize: 12, marginTop: 3 }}>Pieces of the same story. Review what you've found.</Text>
-            </View>
-            <Ionicons name="chevron-forward" color="#d6a447" size={18}/>
-          </Pressable>
-        ) : null}
 
         </View>
         <View style={walking ? undefined : styles.sceneCard}>
-          <IslandSceneBoundary onError={() => {
+          <IslandSceneBoundary onRetry={() => setSceneRetry(value => value + 1)} onError={() => {
             setSceneInteracting(false);
             if (walking) onWalkingChange(false);
           }}>
           <LazyNovaIslandScene
+            key={sceneRetry}
+            retryKey={sceneRetry}
             onWalkingChange={onWalkingChange}
             onDistrictPress={setFocusedDistrict}
             focusedDistrict={focused}
@@ -2139,16 +2141,9 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
             onOpenDailyQuests={
               openDailyQuests
             }
-            onOpenArgEntryNote={() => {
-              void markEntryNoteDiscovered(owner).then(() => setArchiveAvailable(true));
-              setShowArgEntryNote(true);
-            }}
+            onOpenArgEntryNote={() => void openPaper("garden")}
             libraryNotebookUnlocked={libraryNotebookUnlocked}
-            onOpenLibraryNotebook={() => {
-              void markLibraryNotebookDiscovered(owner).then((unlocked) => {
-                if (unlocked) setShowLibraryNotebook(true);
-              });
-            }}
+            onOpenLibraryNotebook={() => void openPaper("notebook")}
             selectedMilestoneId={
               sceneSelectedMilestoneId
             }
@@ -2275,19 +2270,8 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
                 placementId
               );
 
-              if (
-                seventeenthStarTelescopeIds.has(
-                  placementId
-                )
-              ) {
-                void markSeventeenthStarDiscovered(owner)
-                  .then((unlocked) => {
-                    if (unlocked) {
-                      setShowSeventeenthStarModal(
-                        true
-                      );
-                    }
-                  });
+              if (seventeenthStarTelescopeIds.has(placementId)) {
+                void openPaper("chart");
               }
             }}
           />
@@ -3032,125 +3016,48 @@ function IslandScreenBody({ owner }: { owner: string | null }) {
         </View>
       </ScrollView>
 
-      <Modal
-        visible={
-          showArgEntryNote
-        }
-        transparent
-        animationType="fade"
-        onRequestClose={() =>
-          setShowArgEntryNote(
-            false
-          )
-        }
-      >
-        <Pressable
-          style={
-            styles.argNoteBackdrop
-          }
-          onPress={() =>
-            setShowArgEntryNote(
-              false
-            )
-          }
-        >
-          <View
-            pointerEvents="none"
-            style={
-              styles.argNoteCard
-            }
-          >
-            <View
-              style={
-                styles.argNoteRule
-              }
-            />
-            <Text
-              style={
-                styles.argNoteBody
-              }
-            >
-              {GARDEN_NOTE}
-            </Text>
+      {paper !== null && (
+        <Modal transparent animationType="fade" onRequestClose={() => setPaper(null)}>
+          <View style={styles.argNoteBackdrop}>
+            <View style={styles.argNoteCard} accessibilityViewIsModal>
+              <View style={styles.paperTop}>
+                <View style={styles.argNoteRule} />
+                <Pressable accessibilityRole="button" onPress={() => setPaper(null)} style={styles.paperClose}>
+                  <Text style={styles.argNoteBody}>Close</Text>
+                </Pressable>
+              </View>
+              <ScrollView key={paper} contentContainerStyle={styles.paperContents}>
+                {paper === "error" && (
+                  <Text accessibilityRole="alert" style={styles.argNoteBody}>The page didn’t open. Close and try again.</Text>
+                )}
+                {paper === "garden" && (
+                  <>
+                    <PageText id="garden" />
+                    <PaperFold id="chart" />
+                    <PaperFold id="return" />
+                  </>
+                )}
+                {paper === "chart" && (
+                  <>
+                    <PageText id="chart" />
+                    <PaperFold id="signature" />
+                  </>
+                )}
+                {paper === "notebook" && (
+                  <>
+                    <PageText id="notebook" />
+                    <PaperFold id="ticket" />
+                  </>
+                )}
+              </ScrollView>
+            </View>
           </View>
-        </Pressable>
-      </Modal>
-
-      <Modal
-        visible={showLibraryNotebook}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowLibraryNotebook(false)}
-      >
-        <Pressable
-          style={styles.argNoteBackdrop}
-          onPress={() => setShowLibraryNotebook(false)}
-        >
-          <View pointerEvents="none" style={styles.argNoteCard}>
-            <View style={styles.argNoteRule} />
-            <Text style={styles.argNoteBody}>
-              {NORA_NOTEBOOK}
-            </Text>
-          </View>
-        </Pressable>
-      </Modal>
-
-      <Modal
-        visible={
-          showSeventeenthStarModal
-        }
-        transparent
-        animationType="fade"
-        onRequestClose={() =>
-          setShowSeventeenthStarModal(
-            false
-          )
-        }
-      >
-        <Pressable
-          style={
-            styles.seventeenthStarBackdrop
-          }
-          onPress={() =>
-            setShowSeventeenthStarModal(
-              false
-            )
-          }
-        >
-          <View
-            pointerEvents="none"
-            style={
-              styles.seventeenthStarCard
-            }
-          >
-            <Text
-              style={
-                styles.seventeenthStarText
-              }
-            >
-              {TELESCOPE.count}
-            </Text>
-            <Text
-              style={
-                styles.seventeenthStarExpected
-              }
-            >
-              {TELESCOPE.chart}
-            </Text>
-            <Text
-              style={
-                styles.seventeenthStarNova
-              }
-            >
-              {TELESCOPE.note}
-            </Text>
-          </View>
-        </Pressable>
-      </Modal>
+        </Modal>
+      )}
 
       <NovaGuideOverlay
         visible={
-          showIslandGuide
+          focusedScreen && showIslandGuide
         }
         onDismiss={() =>
           setShowIslandGuide(
@@ -3564,94 +3471,34 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(2,6,23,0.62)",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 28,
+    paddingHorizontal: 14,
   },
   argNoteCard: {
     width: "100%",
-    maxWidth: 360,
-    borderRadius: 14,
+    maxWidth: 440,
+    maxHeight: "85%",
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: "rgba(202,138,4,0.72)",
-    backgroundColor: "#efe3c5",
-    paddingHorizontal: 24,
-    paddingVertical: 24,
+    borderColor: "#d3ae78",
+    backgroundColor: "#fff5e6",
     shadowColor: "#000",
     shadowOpacity: 0.32,
     shadowRadius: 16,
-    shadowOffset: {
-      width: 0,
-      height: 8,
-    },
+    shadowOffset: { width: 0, height: 8 },
     elevation: 12,
-    transform: [
-      {
-        rotate: "-0.8deg",
-      },
-    ],
+    transform: [{ rotate: "-0.8deg" }],
   },
-  argNoteRule: {
-    width: 54,
-    height: 2,
-    backgroundColor: "rgba(202,138,4,0.62)",
-    marginBottom: 18,
-  },
-  argNoteBody: {
-    color: "#7c5200",
-    fontSize: 15,
-    lineHeight: 23,
-    fontWeight: "600",
-  },
-  seventeenthStarBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(2,6,23,0.72)",
+  paperTop: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 28,
+    justifyContent: "space-between",
+    paddingLeft: 18,
+    paddingRight: 6,
   },
-  seventeenthStarCard: {
-    width: "100%",
-    maxWidth: 360,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: "#8b5cf6",
-    backgroundColor: "rgba(10,6,24,0.97)",
-    paddingHorizontal: 24,
-    paddingVertical: 26,
-    alignItems: "center",
-    shadowColor: "#8b5cf6",
-    shadowOpacity: 0.72,
-    shadowRadius: 20,
-    shadowOffset: {
-      width: 0,
-      height: 0,
-    },
-    elevation: 16,
-  },
-  seventeenthStarText: {
-    color: "#e0f2fe",
-    fontSize: 21,
-    lineHeight: 28,
-    fontWeight: "900",
-    letterSpacing: 0.8,
-    textAlign: "center",
-  },
-  seventeenthStarExpected: {
-    color: "#c4b5fd",
-    fontSize: 15,
-    lineHeight: 22,
-    fontWeight: "800",
-    letterSpacing: 0.55,
-    textAlign: "center",
-    marginTop: 8,
-  },
-  seventeenthStarNova: {
-    color: "#dc2626",
-    fontSize: 15,
-    lineHeight: 22,
-    fontWeight: "800",
-    textAlign: "center",
-    marginTop: 18,
-  },
+  paperClose: { minHeight: 48, justifyContent: "center", paddingHorizontal: 12 },
+  paperContents: { paddingHorizontal: 18, paddingBottom: 20, gap: 10 },
+  argNoteRule: { width: 54, height: 2, backgroundColor: "#d3ae78" },
+  argNoteBody: { color: "#754e51", fontSize: 15, fontWeight: "600" },
   detail: {
     flexDirection: "row",
     gap: 12,

@@ -3,8 +3,18 @@
 
 const { createHash } = require("node:crypto");
 const { getDefaultConfig } = require("expo/metro-config");
+const { installLegacyMetroWatcherEvents } = require("./compat/metro-watcher-events.cjs");
 
 const config = getDefaultConfig(__dirname);
+
+// Keep Expo SDK 54's dev-server observers compatible with patched Metro's
+// aggregated watcher events. Bundle/export behavior and existing middleware
+// stay unchanged.
+const enhanceMiddleware = config.server.enhanceMiddleware;
+config.server.enhanceMiddleware = (middleware, server) => {
+  installLegacyMetroWatcherEvents(server);
+  return enhanceMiddleware ? enhanceMiddleware(middleware, server) : middleware;
+};
 
 // Expo inlines its public environment in web and native transforms. A cached
 // transform from a different build can otherwise retain its backend or flags.

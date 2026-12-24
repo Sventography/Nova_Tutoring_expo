@@ -5,6 +5,7 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BACK_TAP_TARGET, topSafePadding } from "../_lib/screenChrome";
+import { InlineTrace } from "../components/PaperFold";
 import { useUser } from "../context/UserContext";
 import { useIslandDecorations } from "../context/IslandDecorationContext";
 import {
@@ -190,15 +191,7 @@ export default function CollectorCertificate() {
           Some things were never meant to be forgotten. This lantern was one of them.
         </Text>
         <Text style={styles.quote}>“I kept the light on. Just in case.”</Text>
-        {validCollectorCode(code) ? (
-          <>
-            <Text style={styles.description}>If the old chart comes up again, let Nova hear “Nora’s Last Lantern.”</Text>
-            <TouchableOpacity accessibilityRole="button" style={styles.button}
-              onPress={() => router.push("/(tabs)/ask")}>
-              <Text style={styles.buttonLabel}>Open Ask Nova</Text>
-            </TouchableOpacity>
-          </>
-        ) : null}
+        {validCollectorCode(code) && <InlineTrace id="lantern" />}
         {verified ? (
           <>
             <Text style={styles.certificate}>

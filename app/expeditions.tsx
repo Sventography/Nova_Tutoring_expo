@@ -171,7 +171,7 @@ export default function StudyExpeditionsScreen() {
             <Text style={[S.panelHeading, { color: tokens.text }]}>Expedition completed!</Text>
             <Text style={[S.body, { color: tokens.cardText }]}>You can revisit today's lesson whenever you'd like. Tomorrow brings another expedition.</Text>
             <Pressable style={[S.primary, { backgroundColor: tokens.accent }]} onPress={review}>
-              <Text style={S.primaryText}>Review today's lesson</Text>
+              <Text style={[S.primaryText, { color: tokens.onAccent }]}>Review today's lesson</Text>
             </Pressable>
           </View>
         ) : isDone ? (
@@ -181,11 +181,11 @@ export default function StudyExpeditionsScreen() {
             <Text style={[S.body, { color: tokens.cardText }]}>{reviewing ? "Review complete. You've already earned today's reward." : !islandReady ? "Your answers are ready. Load your Island progress before saving this reward." : "Finish to save your progress and earn 5 Island XP once today."}</Text>
             {reviewing ? (
               <Pressable style={[S.primary, { backgroundColor: tokens.accent }]} onPress={() => { setReviewing(false); setCompleted(true); }}>
-                <Text style={S.primaryText}>Return to expedition</Text>
+                <Text style={[S.primaryText, { color: tokens.onAccent }]}>Return to expedition</Text>
               </Pressable>
             ) : (
               <Pressable style={[S.primary, { backgroundColor: tokens.accent }]} onPress={() => { void complete(); }} disabled={saving || islandLoading}>
-                <Text style={S.primaryText}>{islandLoading ? "Loading Island progress…" : !islandReady ? "Retry Island progress" : saving ? "Saving..." : "Complete expedition"}</Text>
+                <Text style={[S.primaryText, { color: tokens.onAccent }]}>{islandLoading ? "Loading Island progress…" : !islandReady ? "Retry Island progress" : saving ? "Saving..." : "Complete expedition"}</Text>
               </Pressable>
             )}
           </View>
@@ -212,7 +212,7 @@ export default function StudyExpeditionsScreen() {
                 <Text style={[S.correct, { color: tokens.accent }]}>That's right!</Text>
                 <Text style={[S.body, { color: tokens.text }]}>{question.explanation}</Text>
                 <Pressable style={[S.primary, { backgroundColor: tokens.accent }]} onPress={next}>
-                  <Text style={S.primaryText}>{step + 1 === expedition.questions.length ? "See results" : "Continue"}</Text>
+                  <Text style={[S.primaryText, { color: tokens.onAccent }]}>{step + 1 === expedition.questions.length ? "See results" : "Continue"}</Text>
                 </Pressable>
               </>
             ) : null}

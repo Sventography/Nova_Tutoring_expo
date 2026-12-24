@@ -13,11 +13,13 @@ import {
   Image,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import {
@@ -220,6 +222,7 @@ function SplashShimmer() {
 
 export default function HomeScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const {
     isLoggedIn,
@@ -394,7 +397,7 @@ export default function HomeScreen() {
 
         dailyLoginToastTimerRef.current =
           setTimeout(() => {
-            setDailyLoginReward(null);
+            if (!cancelled) setDailyLoginReward(null);
             dailyLoginToastTimerRef.current = null;
           }, 5200);
       })
@@ -407,6 +410,10 @@ export default function HomeScreen() {
 
     return () => {
       cancelled = true;
+      if (dailyLoginToastTimerRef.current) {
+        clearTimeout(dailyLoginToastTimerRef.current);
+        dailyLoginToastTimerRef.current = null;
+      }
     };
   }, [
     grantDailyLoginXpIfNeeded,
@@ -608,14 +615,14 @@ export default function HomeScreen() {
 
   return (
     <View
-      style={styles.container}
+      style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}
     >
       {!reduceMotion && <SplashShimmer />}
 
       {dailyLoginReward && isLoggedIn ? (
         <View
           pointerEvents="none"
-          style={styles.dailyLoginToast}
+          style={[styles.dailyLoginToast, { top: Math.max(64, insets.top + 12) }]}
         >
           <Text style={styles.dailyLoginToastTitle}>
             🔥 {dailyLoginReward.streakDays} Day Streak
@@ -648,12 +655,15 @@ export default function HomeScreen() {
         </View>
       ) : null}
 
-      <View
-        style={
-          styles.splashContent
-        }
+      <ScrollView
+        style={styles.splashScroll}
+        contentContainerStyle={styles.splashContent}
+        showsVerticalScrollIndicator={false}
       >
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Replay the tutorial"
+          onAccessibilityTap={() => void handleResetTutorial()}
           onLongPress={
             handleResetTutorial
           }
@@ -666,9 +676,11 @@ export default function HomeScreen() {
         </Pressable>
 
         <Pressable
+          accessibilityRole="button"
           onPress={
             handleLetsLearn
           }
+          style={({ pressed }) => [styles.action, { opacity: pressed ? 0.82 : 1 }]}
         >
           <Animated.View
             style={{
@@ -712,9 +724,11 @@ export default function HomeScreen() {
         </Pressable>
 
         <Pressable
+          accessibilityRole="button"
           onPress={
             handleLoginPress
           }
+          style={({ pressed }) => [styles.action, { opacity: pressed ? 0.82 : 1 }]}
         >
           <Animated.View
             style={{
@@ -774,7 +788,7 @@ export default function HomeScreen() {
           Tip: Long-press the logo
           to replay the tutorial.
         </Text>
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -818,15 +832,21 @@ const styles =
     splashContent: {
       position: "relative",
       zIndex: 2,
+      flexGrow: 1,
+      paddingHorizontal: 16,
+      paddingVertical: 24,
       alignItems: "center",
       justifyContent: "center",
     },
+    splashScroll: { flex: 1, width: "100%" },
+    action: { width: "100%", maxWidth: 360 },
     dailyLoginToast: {
       position: "absolute",
       top: 64,
       alignSelf: "center",
       zIndex: 80,
       elevation: 80,
+      maxWidth: "92%",
       borderRadius: 999,
       borderWidth: 1,
       borderColor:

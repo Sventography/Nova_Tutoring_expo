@@ -2,6 +2,7 @@
 import React, {
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -17,6 +18,8 @@ import {
 } from "expo-router";
 
 import NovaGuideOverlay from "./NovaGuideOverlay";
+import { useDailyWelcomePaused } from "../../features/engagement/DailyWelcomeGate";
+import { useIsImmersive } from "../../features/immersive/useImmersiveMode";
 import {
   useDailyDeal,
 } from "../context/DailyDealContext";
@@ -54,6 +57,12 @@ function hello() {
 export default function DailyWelcomeModal() {
   const router =
     useRouter();
+  const onboarding = useDailyWelcomePaused();
+  const immersive = useIsImmersive();
+  const quiet = onboarding || immersive;
+  const quietRef = useRef(quiet);
+  quietRef.current = quiet;
+  const checkRef = useRef<(() => void) | null>(null);
 
   const {
     supabaseUserId,
@@ -87,9 +96,9 @@ export default function DailyWelcomeModal() {
       : 0;
 
   const [
-    visible,
+    pending,
     setVisible,
-  ] = useState(false);
+  ] = useState<{ owner: string; day: string } | null>(null);
 
   const owner =
     supabaseUserId ||
@@ -117,9 +126,13 @@ export default function DailyWelcomeModal() {
 
     let cancelled =
       false;
+    let checking = false;
+    setVisible(null);
 
     const checkForNewDay =
       async () => {
+        if (cancelled || checking || quietRef.current) return;
+        checking = true;
         try {
           const day =
             dateKey();
@@ -134,6 +147,7 @@ export default function DailyWelcomeModal() {
 
           if (
             cancelled ||
+            quietRef.current ||
             lastShown === day
           ) {
             return;
@@ -149,21 +163,20 @@ export default function DailyWelcomeModal() {
           );
 
           if (!cancelled) {
-            setVisible(true);
+            // If a tour starts during this write, retain the pending greeting
+            // for this owner and reveal it only after that flow has finished.
+            setVisible({ owner, day });
           }
         } catch (error) {
           console.warn(
             "[DailyWelcome] state failed",
             error
           );
+        } finally {
+          checking = false;
         }
       };
-
-    const initialTimer =
-      setTimeout(
-        checkForNewDay,
-        700
-      );
+    checkRef.current = checkForNewDay;
 
     /*
      * If Nova remains open through midnight,
@@ -194,9 +207,7 @@ export default function DailyWelcomeModal() {
 
     return () => {
       cancelled = true;
-      clearTimeout(
-        initialTimer
-      );
+      if (checkRef.current === checkForNewDay) checkRef.current = null;
       clearInterval(
         dayTimer
       );
@@ -207,8 +218,14 @@ export default function DailyWelcomeModal() {
     owner,
   ]);
 
+  useEffect(() => {
+    if (!ready || quiet) return;
+    const timer = setTimeout(() => checkRef.current?.(), 700);
+    return () => clearTimeout(timer);
+  }, [ready, owner, quiet]);
+
   const dismiss = () => {
-    setVisible(false);
+    setVisible(null);
   };
 
   const openDeal = () => {
@@ -249,7 +266,7 @@ export default function DailyWelcomeModal() {
 
   return (
     <NovaGuideOverlay
-      visible={visible}
+      visible={ready && !quiet && pending?.owner === owner && pending.day === dateKey()}
       onDismiss={dismiss}
       pose="welcome"
       eyebrow="NOVA DAILY"

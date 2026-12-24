@@ -71,7 +71,7 @@ const part = (start, end) => {
 function simulation() {
   const noop = () => {};
   const ref = current => ({current});
-  const state = {messages: [], calls: [], errors: [], responses: [], spoken: [], removed: []};
+  const state = {messages: [], calls: [], errors: [], responses: [], spoken: [], removed: [], storyCalls: []};
   const globals = {
     ...run(read("app/_lib/voiceTurn.ts")), ...run(read("app/_lib/askSafetyReply.ts")),
     useCallback: fn => fn,
@@ -80,6 +80,16 @@ function simulation() {
     spokenRepliesRef: ref(true), screenActive: ref(true), voiceEpoch: ref(0), followVoice: ref(false),
     sendLock: ref(false), voiceStarting: ref(false), heldVoiceRef: ref(null), transcriptLoaded: true,
     blockLiveTutoring: async () => false, aiLimitReached: false, isOnline: () => true,
+    // The archive resolver has its own earned-page tests. Model its two
+    // outcomes here so the real voice handler can route either kind of turn.
+    answerFromJournal: async user => {
+      state.storyCalls.push(user);
+      if (!state.archiveAnswer) return false;
+      state.messages.push({...user, novaIntrusion: true}, {
+        id: user.id + "-archive", role: "assistant", text: state.archiveAnswer, novaIntrusion: true,
+      });
+      return true;
+    },
     stopSpeaking: noop, setSpeaking: noop, AppState: {currentState: "active"},
     speakAnswer: async text => state.spoken.push(text),
     setVoiceRetryReady: x => { state.retry = x; }, setUnansweredVoice: x => { state.unanswered = x; },
@@ -133,6 +143,8 @@ async function screenChecks() {
   assert.equal(state.retry, false);
   assert.equal(state.busy, false);
   assert.deepEqual(state.spoken, ["It orbits Earth."]);
+  assert.equal(state.storyCalls.length, 1);
+  assert.equal(state.storyCalls[0].text, question[1].transcript);
   assert.deepEqual(visible(state.messages, true, false).map(m => m.text), ["Where is the moon?", "It orbits Earth."]);
   assert.deepEqual(visible(state.messages, false, false), []);
   assert.deepEqual(visible([{role:"assistant",text:"intro"}], true, false), []);
@@ -150,6 +162,20 @@ async function screenChecks() {
   await safe.send();
   assert.equal(safe.state.calls.length, 1);
   assert.equal(safe.state.messages.length, 2);
+  assert.equal(safe.state.storyCalls.length, 0, "transcription safety answers precede local story replies");
+
+  const story = simulation();
+  story.state.archiveAnswer = "I kept the page she asked me to keep.";
+  story.state.responses.push([200, {ok: true, transcript: "What does the garden note mean?"}]);
+  await story.send();
+  assert.equal(story.state.calls.length, 1, "earned local replies never call the metered Ask endpoint");
+  assert.equal(story.state.storyCalls.length, 1);
+  assert.deepEqual(story.state.messages.map(message => [message.role, message.text]), [
+    ["user", "What does the garden note mean?"], ["assistant", story.state.archiveAnswer],
+  ]);
+  assert.equal(story.state.busy, false);
+  assert.equal(story.state.retry, false);
+  assert.deepEqual(story.state.removed, ["file:///fixture.m4a"]);
 
   globals.screenActive.current = false;
   await send();
@@ -158,5 +184,5 @@ async function screenChecks() {
 (async () => {
   await recordingChecks();
   await screenChecks();
-  console.log("PASS: failed mic start, interrupted audio, retry, single Ask, receipt visibility and missing reply.");
+  console.log("PASS: failed mic start, interrupted audio, retry, single Ask, local story, safety routing, receipt visibility and missing reply.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

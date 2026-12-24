@@ -1,3 +1,4 @@
+import { formatUsdPrice, hasUsdPrice } from "../../features/commerce/priceDisplay";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -22,7 +23,8 @@ import { Linking as RNLinking } from "react-native";
 import * as Haptics from "expo-haptics";
 import { createStoreSession, getStoreKit } from "../../features/commerce/storeKit";
 
-import { RABBIT_LABEL, PENCIL_TRACE, LANTERN_TRACE } from "../_lib/archiveArtifacts";
+import { useIsFocused } from "@react-navigation/native";
+import { PageText, PaperFold, InlineTrace } from "../components/PaperFold";
 import { useCoins } from "../context/CoinsContext";
 import { useTheme } from "../context/ThemeContext";
 import { useCursor } from "../context/CursorContext";
@@ -82,7 +84,6 @@ import { hasMerchSpin, variantsFor } from "../../features/commerce/merchVariants
 import { MERCH_CHECKOUT_UNAVAILABLE, checkMerchAvailability, merchAppCheckoutEnabled, merchVariantAvailable, openMerchCheckout, type MerchSelection } from "../../features/commerce/merchCheckout";
 import { useAuthAlert } from "../_lib/useAuthAlert";
 import { showToast } from "../utils/toast";
-import { getArgDiscoveryState, markWhiteRabbitDiscovered, markArchiveFlag } from "../utils/argState";
 
 import AddressSheet, { AddressPayload } from "../components/AddressSheet";
 import { STAGING_CHECKOUT_CLOSED } from "../../features/commerce/staging";
@@ -569,6 +570,53 @@ const track = (event: string, props?: Record<string, any>) => {
   } catch {}
 };
 
+function CompanionPortrait({
+  source,
+  label,
+  textColor,
+}: {
+  source?: any;
+  label: string;
+  textColor: any;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [source]);
+  if (!source || failed) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          paddingHorizontal: 4,
+        }}
+      >
+        <Text
+          style={{
+            color: textColor,
+            fontSize: 11,
+            fontWeight: "700",
+            textAlign: "center",
+          }}
+          numberOfLines={2}
+        >
+          {label}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <Image
+      source={source}
+      style={{ width: "100%", height: "100%" }}
+      resizeMode="contain"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 const SHOP_PURCHASE_COMPLETED_EVENT = "shop:purchase_completed";
 
 function makeLocalPurchaseKey(source: string, sku: string) {
@@ -610,7 +658,9 @@ function makeIsOwnedAny(isOwnedFn: (id: string) => boolean) {
     const v3 = swapUnderscoreHyphen(a);
     const v4 = swapUnderscoreHyphen(c);
 
-    return isOwnedFn(v1) || isOwnedFn(v2) || isOwnedFn(v3) || isOwnedFn(v4);
+    // Old Pink Dawn purchases may still be keyed by the long display name.
+    return isOwnedFn(v1) || isOwnedFn(v2) || isOwnedFn(v3) || isOwnedFn(v4) ||
+      (c === "theme:pink" && (isOwnedFn("theme:pink-dawn") || isOwnedFn("pink_dawn")));
   };
 }
 
@@ -1178,6 +1228,16 @@ function PhysicalOrderButton({ title, sku, choiceLabel, size, needsSize, price, 
   );
 }
 
+// The printed description and the handwritten line have separate layouts.
+function productDescription(item: CatalogItem) {
+  const description = item.desc ?? "";
+  if (item.id === "lantern_keychain") return description.split(". ")[0] + ".";
+  if (["cursor_glow", "cursor_orb", "cursor_star_trail"].includes(item.id)) {
+    return description.replace(/\. .+$/, ".");
+  }
+  return description;
+}
+
 function ItemDetailModal({
   owner,
   visible,
@@ -1216,33 +1276,10 @@ function ItemDetailModal({
   const galleryRef = useRef<ScrollView | null>(null);
   const galleryFrameRef = useRef(0);
   galleryFrameRef.current = galleryFrame;
-  const [showWhiteRabbitTrace, setShowWhiteRabbitTrace] = useState(false);
-  const [cursorTrace, setCursorTrace] = useState<string | null>(null);
-  const revealCursorTrace = (id: string) => {
-    setCursorTrace(id);
-    void markArchiveFlag(id === "cursor_star_trail" ? "pencilTraceRead" : "lanternTraceRead", owner).catch(() => undefined);
-  };
-  const [rabbitHintReady, setRabbitHintReady] = useState(false);
-
-  const readRabbitLabel = async () => {
-    if (await markWhiteRabbitDiscovered(owner)) setShowWhiteRabbitTrace(true);
-  };
 
   useEffect(() => {
     setShowAlt(false);
     setGalleryFrame(0);
-    setShowWhiteRabbitTrace(false);
-    setCursorTrace(null);
-    setRabbitHintReady(false);
-    if (visible && item?.id === "cursor_glow") void markArchiveFlag("glowDescriptionRead", owner).catch(() => undefined);
-    if (visible && item?.id === "cursor_orb") void markArchiveFlag("orbDescriptionRead", owner).catch(() => undefined);
-    if (visible && item?.id === "cursor_star_trail") void markArchiveFlag("starDescriptionRead", owner).catch(() => undefined);
-    if (!visible || item?.id !== "plushie_bunny_white") return;
-    let alive = true;
-    void getArgDiscoveryState(owner).then(state => {
-      if (alive) setRabbitHintReady(state.whiteRabbitClueUnlocked);
-    }).catch(() => {});
-    return () => { alive = false; };
   }, [visible, item?.id, owner, characterChoice, spin?.sku]);
 
   useEffect(() => {
@@ -1293,15 +1330,6 @@ function ItemDetailModal({
 
   const isWhiteLegendDetail =
     item.category === "companions" && isWhiteLegendId(item.id);
-
-  const titleAction = {
-    disabled: !["plushie_bunny_white", "cursor_star_trail", "lantern_keychain"].includes(item.id),
-    delayLongPress: 1100,
-    onLongPress: () => {
-      if (item.id === "cursor_star_trail" || item.id === "lantern_keychain") revealCursorTrace(item.id);
-      if (item.id === "plushie_bunny_white") void readRabbitLabel();
-    },
-  };
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -1358,11 +1386,11 @@ function ItemDetailModal({
           >
             {spin && (
               <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 8, gap: 12 }}>
-                <Pressable {...titleAction} style={{ flex: 1, minHeight: 44, justifyContent: "center" }}>
+                <View style={{ flex: 1, minHeight: 44, justifyContent: "center" }}>
                   <Text accessibilityRole="header" style={{ color: tokens.titleText, fontWeight: "900", fontSize: 19 }}>
                     {item.title}
                   </Text>
-                </Pressable>
+                </View>
                 <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose}
                   style={{ minWidth: 48, minHeight: 44, justifyContent: "center", alignItems: "center" }}>
                   <Text style={{ color: tokens.text, fontWeight: "800", fontSize: 15 }}>Close</Text>
@@ -1647,8 +1675,7 @@ function ItemDetailModal({
               ) : null}
 
               {spin?.sizePicker}
-              {!spin && <Pressable {...titleAction}>
-                <Text
+              {!spin && <Text
                   style={{
                     color: isLegendaryDetail
                       ? legendaryPalette.accent
@@ -1665,79 +1692,7 @@ function ItemDetailModal({
                   }}
                 >
                   {item.title}
-                </Text>
-              </Pressable>}
-
-              {rabbitHintReady &&
-              !showWhiteRabbitTrace &&
-              item.id === "plushie_bunny_white" ? (
-                <Pressable accessibilityRole="button" onPress={() => void readRabbitLabel()}
-                  style={{ minHeight: 44, alignSelf: "center", justifyContent: "center" }}>
-                  <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Read the old inventory label</Text>
-                </Pressable>
-              ) : null}
-
-              {item.id === "cursor_star_trail" && cursorTrace !== item.id ? (
-                <Pressable accessibilityRole="button" onPress={() => revealCursorTrace(item.id)}
-                  style={{ minHeight: 44, alignSelf: "center", justifyContent: "center" }}>
-                  <Text style={{ color: tokens.text, textDecorationLine: "underline" }}>Inspect the pencil marks</Text>
-                </Pressable>
-              ) : null}
-
-              {cursorTrace === item.id ? (
-                <Text selectable style={{ color: tokens.text, textAlign: "center", marginBottom: 12 }}>
-                  {item.id === "cursor_star_trail"
-                    ? PENCIL_TRACE
-                    : LANTERN_TRACE}
-                </Text>
-              ) : null}
-
-              {showWhiteRabbitTrace &&
-              item.id === "plushie_bunny_white" ? (
-                <View
-                  style={{
-                    marginBottom: 12,
-                    borderWidth: 1,
-                    borderColor: "rgba(245,158,11,0.48)",
-                    borderRadius: 10,
-                    paddingHorizontal: 11,
-                    paddingVertical: 10,
-                    backgroundColor: tokens.isDark
-                      ? "rgba(120,53,15,0.16)"
-                      : "rgba(254,243,199,0.64)",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#B45309",
-                      fontSize: 10,
-                      lineHeight: 15,
-                      fontWeight: "900",
-                      letterSpacing: 0.8,
-                      fontFamily: Platform.select({
-                        ios: "Menlo",
-                        android: "monospace",
-                        default: "monospace",
-                      }),
-                    }}
-                  >
-                    [N.V.]
-                  </Text>
-                  <Text
-                    style={{
-                      color: tokens.isDark
-                        ? "#d6a447"
-                        : "#7c5200",
-                      fontSize: 12,
-                      lineHeight: 18,
-                      fontWeight: "700",
-                      marginTop: 4,
-                    }}
-                  >
-                    {RABBIT_LABEL}
-                  </Text>
-                </View>
-              ) : null}
+                </Text>}
 
               {item.desc ? (
                 <View style={{ marginBottom: 10 }}>
@@ -1750,10 +1705,12 @@ function ItemDetailModal({
                       opacity: locked ? 0.85 : 1,
                     }}
                   >
-                    {item.id === "lantern_keychain"
-                      ? "A glowing lantern keychain for your Nova collection."
-                      : spin ? merchDescription(item) : item.desc}
+                    {spin ? merchDescription(item) : productDescription(item)}
                   </Text>
+                  {item.id === "lantern_keychain" && <InlineTrace id="lantern" />}
+                  {item.id === "cursor_glow" && <InlineTrace id="glow" />}
+                  {item.id === "cursor_orb" && <InlineTrace id="orb" />}
+                  {item.id === "cursor_star_trail" && <InlineTrace id="star" />}
                 </View>
               ) : null}
 
@@ -1993,7 +1950,7 @@ function ItemDetailModal({
                           fontSize: 13,
                         }}
                       >
-                        ${priceUSD.toFixed(2)}
+                        {formatUsdPrice(priceUSD)}
                       </Text>
                     </View>
                   ) : null}
@@ -2014,6 +1971,16 @@ function ItemDetailModal({
                   Checkout unavailable
                 </Text>
               ) : null}
+
+              {item.id === "lantern_keychain" && (
+                <>
+                  <PaperFold id="tag" />
+                  <PaperFold id="relay" />
+                </>
+              )}
+              {item.id === "plushie_bunny_white" && <PaperFold id="rabbit" />}
+              {item.id === "cursor_star_trail" && <PaperFold id="pencil" />}
+              {item.id === "stationery_set" && <PaperFold id="thimble" />}
 
               {spin ? spin.checkout : <View
                 style={{
@@ -2609,11 +2576,6 @@ function ShopCatalog() {
   );
   const dailyDealOwned = !!dailyDealItem && isOwnedAny(dailyDealItem.id);
 
-  const ownsLegacyCursorSet =
-    isOwnedAny("cursor_glow") &&
-    isOwnedAny("cursor_orb") &&
-    isOwnedAny("cursor_star_trail");
-
   const [need, setNeed] = useState<number>(0);
   const [showInsufficient, setShowInsufficient] = useState(false);
   const [pendingMerch, setPendingMerch] = useState<MerchSelection | null>(null);
@@ -2636,6 +2598,24 @@ function ShopCatalog() {
   const [detailItem, setDetailItem] = useState<any | null>(null);
 
   const scrollRef = useRef<ScrollView | null>(null);
+  const lanternLine = useRef<View>(null);
+  const [lanternSeen, setLanternSeen] = useState(false);
+  const focused = useIsFocused();
+
+  // ScrollView mounts offscreen products too. Only log the line when it's in view.
+  const checkLantern = React.useCallback(() => {
+    if (lanternSeen || !focused || detailItem) return;
+    const viewport = scrollRef.current?.getNativeScrollRef();
+    viewport?.measureInWindow((_, top, width, height) => {
+      if (!width || !height) return;
+      lanternLine.current?.measureInWindow((_, y, w, h) => {
+        const overlap = Math.min(y + h, top + height) - Math.max(y, top);
+        if (w > 0 && h > 0 && overlap >= Math.min(h, height) / 2) setLanternSeen(true);
+      });
+    });
+  }, [lanternSeen, focused, detailItem]);
+  useEffect(checkLantern, [checkLantern]);
+
   const sizeCtl = useSelectedSizes();
   const sizeMap = useRef(sizeCtl.map);
   sizeMap.current = sizeCtl.map;
@@ -3833,7 +3813,7 @@ function ShopCatalog() {
   function unequipThemeImmediate(meta?: Record<string, any>) {
     const prev = themeId;
     if (typeof setThemeById === "function") {
-      setThemeById("theme:dark" as any);
+      setThemeById("theme:default" as any);
     }
     track("shop_unequip", { kind: "theme", id: prev, ...meta });
   }
@@ -4607,6 +4587,7 @@ function ShopCatalog() {
       : "";
     const pillowPrice = pillowSizes.find((row) => row.label === pillowSize)?.priceUSD;
     const listedPrice = pillowSize ? pillowPrice : it.priceUSD;
+    const usdAvailable = hasUsdPrice(listedPrice);
     const src = choice
       ? characterArt(it, choice)
       : it.image || (it.altImageKey && altImages[it.altImageKey]) || null;
@@ -4639,20 +4620,6 @@ function ShopCatalog() {
 
     const locked = isComingSoon(it) && !owned;
 
-    const displayDesc =
-      ownsLegacyCursorSet &&
-      it.id === "cursor_star_trail"
-        ? `${it.desc || ""} The first trail begins before the pointer moves.`
-        : spin ? merchDescription(it) : it.desc;
-
-    const detailItemForDisplay =
-      displayDesc === it.desc
-        ? it
-        : {
-            ...it,
-            desc: displayDesc,
-          };
-
     const detailsButton = (
       <Pressable
         accessibilityRole="button"
@@ -4662,7 +4629,7 @@ function ShopCatalog() {
             : "View " + it.title + " details"
         }
         accessibilityHint={comingLater ? "Opens details" : undefined}
-        onPress={() => onOpenDetail?.(detailItemForDisplay)}
+        onPress={() => onOpenDetail?.(it)}
         style={({ pressed }) => spin ? {
           minHeight: 44, marginBottom: 6, flexDirection: "row", alignItems: "center", gap: 12,
           opacity: pressed ? .75 : 1,
@@ -4689,13 +4656,13 @@ function ShopCatalog() {
         muted={comingLater}
       >
         {spin && detailsButton}
-        <ProductMedia compact spin={spin} onOpen={() => onOpenDetail?.(detailItemForDisplay)}>
+        <ProductMedia compact spin={spin} onOpen={() => onOpenDetail?.(it)}>
         {src ? (
           <Pressable
             importantForAccessibility={comingLater ? "no-hide-descendants" : "auto"}
             accessibilityElementsHidden={comingLater}
-            onPress={() => onOpenDetail?.(detailItemForDisplay)}
-            onLongPress={() => onOpenDetail?.(detailItemForDisplay)}
+            onPress={() => onOpenDetail?.(it)}
+            onLongPress={() => onOpenDetail?.(it)}
             delayLongPress={180}
             style={{
               width: "100%",
@@ -4740,57 +4707,31 @@ function ShopCatalog() {
         </ProductMedia>
         {!spin && detailsButton}
 
-        {displayDesc ? (
-          it.id === "lantern_keychain" ? (
-            <View
-              style={{
-                marginTop: 16,
-                paddingHorizontal: 8,
-              }}
-            >
-              <Text
-                style={{
-                  color: tokensLocal.text as any,
-                  fontSize: 12,
-                  lineHeight: 16,
-                  textAlign: "center",
-                  opacity: locked ? 0.8 : 1,
-                }}
-              >
-                {String(displayDesc).split("\n\n")[0]}
-              </Text>
-              <Text
-                style={{
-                  color: "#dc2626",
-                  fontSize: 12,
-                  lineHeight: 16,
-                  fontWeight: "800",
-                  textAlign: "center",
-                  marginTop: 8,
-                  opacity: locked ? 0.8 : 1,
-                }}
-                numberOfLines={4}
-              >
-                {String(displayDesc).split("\n\n").slice(1).join("\n\n")}
-              </Text>
-            </View>
-          ) : (
-            <Text
-              style={{
-                color: tokensLocal.text as any,
-                fontSize: 12,
-                lineHeight: 16,
-                textAlign: "center",
-                marginTop: 16,
-                paddingHorizontal: 8,
-                opacity: locked ? 0.8 : 1,
-              }}
-              numberOfLines={isAskPersonality ? 4 : 3}
-            >
-              {displayDesc}
-            </Text>
-          )
+        {it.desc ? (
+          <Text
+            style={{
+              color: tokensLocal.text as any,
+              fontSize: 12,
+              lineHeight: 16,
+              textAlign: "center",
+              marginTop: 16,
+              paddingHorizontal: 8,
+              opacity: locked ? 0.8 : 1,
+            }}
+            numberOfLines={it.id === "lantern_keychain" ? undefined : isAskPersonality ? 4 : 3}
+          >
+            {spin ? merchDescription(it) : productDescription(it)}
+          </Text>
         ) : null}
+        {it.id === "lantern_keychain" && (
+          <View ref={lanternLine} collapsable={false} onLayout={checkLantern} style={{ marginTop: 8 }}>
+            {lanternSeen ? <InlineTrace id="lantern" /> : (
+              <View style={{ padding: 10, borderRadius: 6, backgroundColor: "#fff5e6" }}>
+                <PageText id="lantern" />
+              </View>
+            )}
+          </View>
+        )}
 
         {choices.length > 0 ? (
           <View style={{ marginTop: 10 }}>
@@ -4968,8 +4909,12 @@ function ShopCatalog() {
               </Pressable>
 
               <Pressable
+                disabled={!usdAvailable}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !usdAvailable }}
                 onPress={() => moneyBuy(it)}
                 style={({ pressed }) => ({
+                  minHeight: 44, justifyContent: "center",
                   flex: 1,
                   alignItems: "center",
                   paddingVertical: 10,
@@ -4977,11 +4922,11 @@ function ShopCatalog() {
                   borderWidth: 1,
                   borderColor: color,
                   backgroundColor: "transparent",
-                  opacity: pressed ? 0.9 : 1,
+                  opacity: !usdAvailable ? 0.45 : pressed ? 0.9 : 1,
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
@@ -5042,8 +4987,12 @@ function ShopCatalog() {
               </Pressable>
 
               <Pressable
+                disabled={!usdAvailable}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !usdAvailable }}
                 onPress={() => moneyBuy(it)}
                 style={({ pressed }) => ({
+                  minHeight: 44, justifyContent: "center",
                   flex: 1,
                   alignItems: "center",
                   paddingVertical: 10,
@@ -5051,19 +5000,24 @@ function ShopCatalog() {
                   borderWidth: 1,
                   borderColor: color,
                   backgroundColor: "transparent",
-                  opacity: pressed ? 0.9 : 1,
+                  opacity: !usdAvailable ? 0.45 : pressed ? 0.9 : 1,
                 })}
               >
                 <Text style={{ color: color, fontWeight: "800" }}>
-                  ${it.priceUSD?.toFixed(0)}
+                  {formatUsdPrice(it.priceUSD)}
                 </Text>
               </Pressable>
             </View>
           )
         ) : category === "coin_pack" ? (
           <Pressable
+            disabled={!usdAvailable}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !usdAvailable }}
             onPress={() => moneyBuy(it)}
             style={({ pressed }) => ({
+              minHeight: 44, justifyContent: "center",
+              opacity: usdAvailable ? 1 : 0.45,
               alignItems: "center",
               paddingVertical: 10,
               borderRadius: 10,
@@ -5075,7 +5029,7 @@ function ShopCatalog() {
             })}
           >
             <Text style={{ color: color, fontWeight: "800" }}>
-              ${it.priceUSD?.toFixed(0)}
+              {formatUsdPrice(it.priceUSD)}
             </Text>
           </Pressable>
         ) : isAskMemory || isAskPersonality ? (
@@ -5104,8 +5058,13 @@ function ShopCatalog() {
             <ComingSoonPill />
           ) : (
             <Pressable
+              disabled={!usdAvailable}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !usdAvailable }}
               onPress={() => moneyBuy(it)}
               style={({ pressed }) => ({
+                minHeight: 44, justifyContent: "center",
+                opacity: usdAvailable ? 1 : 0.45,
                 alignItems: "center",
                 paddingVertical: 10,
                 borderRadius: 10,
@@ -5117,7 +5076,7 @@ function ShopCatalog() {
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           )
@@ -5143,10 +5102,10 @@ function ShopCatalog() {
         ) : spin ? spin.checkout : isPhysicalMerchItem(it) ? (
           <View style={{ gap: 8, opacity: locked ? 0.6 : 1 }}>
             <Pressable
-              disabled={locked}
+              disabled={locked || !usdAvailable}
               accessibilityRole="button"
-              accessibilityState={{ disabled: !!locked, selected: false }}
-              accessibilityLabel={`Buy ${it.title} for $${(pillowPrice ?? it.priceUSD)?.toFixed(0)}`}
+              accessibilityState={{ disabled: !!locked || !usdAvailable, selected: false }}
+              accessibilityLabel={usdAvailable ? `Buy ${it.title} for ${formatUsdPrice(listedPrice)}` : `${it.title}: Price unavailable`}
               onPress={() => {
                 if (pillowSizes.length && choices.length) {
                   void moneyBuy(it, { character: choice || choices[0], size: pillowSize });
@@ -5156,17 +5115,18 @@ function ShopCatalog() {
                 void moneyBuy(it, { size: chosen as any });
               }}
               style={({ pressed }) => ({
+                minHeight: 44, justifyContent: "center",
                 alignItems: "center",
                 paddingVertical: 10,
                 borderRadius: 10,
                 borderWidth: 1,
                 borderColor: color,
                 backgroundColor: "transparent",
-                opacity: pressed ? 0.9 : 1,
+                opacity: !usdAvailable ? 0.45 : pressed ? 0.9 : 1,
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${(pillowPrice ?? it.priceUSD)?.toFixed(0)}
+                {formatUsdPrice(pillowPrice ?? it.priceUSD)}
               </Text>
             </Pressable>
           </View>
@@ -5201,10 +5161,14 @@ function ShopCatalog() {
             </Pressable>
 
             <Pressable
+              disabled={!usdAvailable}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !usdAvailable }}
               onPress={() => {
                 void moneyBuy(it, { size: selected as any });
               }}
               style={({ pressed }) => ({
+                minHeight: 44, justifyContent: "center",
                 flex: 1,
                 alignItems: "center",
                 paddingVertical: 10,
@@ -5212,11 +5176,11 @@ function ShopCatalog() {
                 borderWidth: 1,
                 borderColor: color,
                 backgroundColor: "transparent",
-                opacity: pressed ? 0.9 : 1,
+                opacity: !usdAvailable ? 0.45 : pressed ? 0.9 : 1,
               })}
             >
               <Text style={{ color: color, fontWeight: "800" }}>
-                ${it.priceUSD?.toFixed(0)}
+                {formatUsdPrice(it.priceUSD)}
               </Text>
             </Pressable>
           </View>
@@ -5247,6 +5211,8 @@ function ShopCatalog() {
     >
       <ScrollView
         ref={scrollRef}
+        onScroll={lanternSeen ? undefined : checkLantern}
+        scrollEventThrottle={120}
         style={{ flex: 1, backgroundColor: "transparent" }}
         contentContainerStyle={{
           paddingHorizontal: 16,
@@ -5503,6 +5469,7 @@ function ShopCatalog() {
                       }
                       onLongPress={() => setDetailItem(it)}
                       delayLongPress={350}
+                      hitSlop={8}
                       accessibilityRole="button"
                       accessibilityLabel={`${
                         isActive ? "Unequip" : "Equip"
@@ -5528,34 +5495,11 @@ function ShopCatalog() {
                           : bubbleBg,
                       })}
                     >
-                      {it.image ? (
-                        <Image
-                          source={it.image}
-                          style={{ width: "100%", height: "100%" }}
-                          resizeMode="contain"
-                        />
-                      ) : (
-                        <View
-                          style={{
-                            flex: 1,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            paddingHorizontal: 4,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: tokens.text as any,
-                              fontSize: 11,
-                              fontWeight: "700",
-                              textAlign: "center",
-                            }}
-                            numberOfLines={2}
-                          >
-                            {it.title}
-                          </Text>
-                        </View>
-                      )}
+                      <CompanionPortrait
+                        source={it.image}
+                        label={it.shortLabel || it.title}
+                        textColor={tokens.text}
+                      />
                     </Pressable>
 
                     <Text
@@ -5750,29 +5694,11 @@ function ShopCatalog() {
                           }}
                         />
 
-                        {it.image ? (
-                          <Image
-                            source={it.image}
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                            }}
-                            resizeMode="contain"
-                          />
-                        ) : (
-                          <Text
-                            style={{
-                              color: palette.accent,
-                              fontWeight: "900",
-                              textAlign: "center",
-                              paddingHorizontal: 6,
-                            }}
-                            numberOfLines={2}
-                          >
-                            {it.shortLabel ||
-                              it.title}
-                          </Text>
-                        )}
+                        <CompanionPortrait
+                          source={it.image}
+                          label={it.shortLabel || it.title}
+                          textColor={palette.accent}
+                        />
                       </Pressable>
 
                       <Text
@@ -6112,6 +6038,9 @@ function ShopCatalog() {
                     </Pressable>
                   ) : (
                     <Pressable
+                      disabled={!hasUsdPrice(priceUSD)}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !hasUsdPrice(priceUSD) }}
                       onPress={() =>
                         moneyBuy(
                           {
@@ -6123,6 +6052,8 @@ function ShopCatalog() {
                         )
                       }
                       style={({ pressed }) => ({
+                        minHeight: 44, justifyContent: "center",
+                        opacity: hasUsdPrice(priceUSD) ? 1 : 0.45,
                         alignItems: "center",
                         paddingVertical: 11,
                         paddingHorizontal: 10,
@@ -6142,7 +6073,7 @@ function ShopCatalog() {
                           textAlign: "center",
                         }}
                       >
-                        UNLOCK · ${priceUSD.toFixed(2)}
+                        UNLOCK · {formatUsdPrice(priceUSD)}
                       </Text>
                     </Pressable>
                   )
@@ -6185,6 +6116,9 @@ function ShopCatalog() {
                     </Pressable>
 
                     <Pressable
+                      disabled={!hasUsdPrice(priceUSD)}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !hasUsdPrice(priceUSD) }}
                       onPress={() =>
                         moneyBuy(
                           { ...it, category: "companions", priceUSD },
@@ -6192,6 +6126,8 @@ function ShopCatalog() {
                         )
                       }
                       style={({ pressed }) => ({
+                        minHeight: 44, justifyContent: "center",
+                        opacity: hasUsdPrice(priceUSD) ? 1 : 0.45,
                         flex: 1,
                         alignItems: "center",
                         paddingVertical: 10,
@@ -6210,7 +6146,7 @@ function ShopCatalog() {
                           fontSize: 12,
                         }}
                       >
-                        ${priceUSD.toFixed(2)}
+                        {formatUsdPrice(priceUSD)}
                       </Text>
                     </Pressable>
                   </View>

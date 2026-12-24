@@ -109,7 +109,7 @@ export default function SmartReview() {
               </>
             ) : (
               <Pressable accessibilityRole="button" style={[S.primary, { backgroundColor: tokens.accent }]} onPress={() => setRevealed(true)}>
-                <Text style={S.primaryText}>Reveal answer</Text>
+                <Text style={[S.primaryText, { color: tokens.onAccent }]}>Reveal answer</Text>
               </Pressable>
             )}
           </View>

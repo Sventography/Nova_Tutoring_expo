@@ -18,6 +18,13 @@
       "distribution": "internal",
       "environment": "preview"
     },
+    "testflight-integration": {
+      "extends": "production",
+      "distribution": "store",
+      "ios": {
+        "credentialsSource": "remote"
+      }
+    },
     "production": {
       "node": "22.23.5",
       "environment": "production",
