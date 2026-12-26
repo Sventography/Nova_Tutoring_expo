@@ -303,3 +303,17 @@ export function setNativeSynthRuntimeForTests(runtime: NativeSynthRuntime | null
 export function nativePlayGeneration(): number {
   return nativePlayGen;
 }
+
+export async function releaseTones() {
+  nativePlayGen++;
+  const [sound, file, ctx] = [nativeSound, nativeFile, shared] as const;
+  nativeSound = null;
+  nativeFile = null;
+  shared = null;
+  await ctx?.close?.().catch(() => {});
+  await unloadNativeSound(sound);
+  if (file) {
+    const runtime = nativeRuntimeOverride ?? await defaultNativeRuntime();
+    await runtime.deleteFile(file).catch(() => {});
+  }
+}

@@ -1,3 +1,4 @@
+import { LabShelf } from "../features/nightStudio/LabShelf";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextProps } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -223,6 +224,7 @@ function NightStudioBody({ owner }: { owner: string | null }) {
             <Text style={{ color: tokens.gold, fontWeight: "700" }}>{coins} Nova Coins</Text>
           </View>
           <Text accessibilityRole="header" style={styles.title}>Night Studio</Text>
+          <LabShelf owner={owner} />
           {notice}
           {!save && !status ? <Text>Opening tonight…</Text> : null}
           {!save && !!status && <Pressable accessibilityRole="button" style={styles.back} onPress={() => setAttempt(value => value + 1)}><Text>Retry loading</Text></Pressable>}
