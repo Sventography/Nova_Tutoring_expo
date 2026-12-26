@@ -89,7 +89,7 @@ function Fretboard({
                     cx={x}
                     cy={y}
                     r={11}
-                    accessible accessibilityRole="button"
+                    accessible
                     accessibilityLabel={`String ${stringIndex + 1}, ${open}, fret ${fret}`}
                     stroke={tapped ? NIGHT_GOLD.ivory : "transparent"} strokeWidth={2}
                     fill={tapped && !showFinger ? "#DC7764" : active || showFinger ? NIGHT_GOLD.gold : "transparent"}

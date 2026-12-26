@@ -24,4 +24,8 @@ export const labs: Lab[] = [
     summary: "Balance exposure, compare portraits and plan a sequence.", screen: lazy(() => import("./studios/visualArts/CinematographyStudio")) },
   { id: "writing", title: "Screenwriting", category: "Visual arts", icon: "create-outline", lessons: 3, enabled: true,
     summary: "Outline a scene, write dialogue and revise a character arc.", screen: lazy(() => import("./studios/visualArts/ScreenwritingStudio")) },
+  { id: "singing", title: "Learn to Sing", category: "Music", icon: "mic-outline", lessons: 4, enabled: true,
+    summary: "Match a pitch or explore the meter without a microphone.", screen: lazy(() => import("./studios/music/LearnToSingStudio")) },
+  { id: "anatomy", title: "Anatomy & Biology", category: "Science & code", icon: "body-outline", lessons: 3, enabled: true,
+    summary: "Explore body systems, cell structures and spaced recall.", screen: lazy(() => import("./studios/codingScience/AnatomyBiologyStudio")) },
 ];
