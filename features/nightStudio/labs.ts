@@ -20,4 +20,8 @@ export const labs: Lab[] = [
     summary: "Build a palette, place the subject and critique your own work.", screen: lazy(() => import("./studios/visualArts/PaintingDrawingStudio")) },
   { id: "astronomy", title: "Astronomy", category: "Science & code", icon: "planet-outline", lessons: 3, enabled: true,
     summary: "Trace constellations and predict the next phase of the Moon.", screen: lazy(() => import("./studios/codingScience/AstronomyStudio")) },
+  { id: "film", title: "Cinematography", category: "Visual arts", icon: "videocam-outline", lessons: 3, enabled: true,
+    summary: "Balance exposure, compare portraits and plan a sequence.", screen: lazy(() => import("./studios/visualArts/CinematographyStudio")) },
+  { id: "writing", title: "Screenwriting", category: "Visual arts", icon: "create-outline", lessons: 3, enabled: true,
+    summary: "Outline a scene, write dialogue and revise a character arc.", screen: lazy(() => import("./studios/visualArts/ScreenwritingStudio")) },
 ];
