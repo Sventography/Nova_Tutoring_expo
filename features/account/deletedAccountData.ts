@@ -11,6 +11,7 @@ import { collectionKey } from "../collections/store";
 import { withStorageLock } from "../storage/withStorageLock";
 
 import { studioKey } from "../nightStudio/studioKey";
+import { clearLabs } from "../nightStudio/labStore";
 import { clearAdventureOwner } from "../discover/adventureCheckpoint";
 import { parentCornerStorageKeys } from "../parentCorner/activity";
 
@@ -78,6 +79,7 @@ async function clearOwnerData(owner: string) {
   const owned = keys.filter(key => exact.has(key) || prefixes.some(prefix => key.startsWith(prefix)) ||
     (key.startsWith("@achieve/") && key.endsWith(".user." + owner)));
   await Promise.all([
+    clearLabs(owner),
     withStorageLock(studioKey(owner), () => AsyncStorage.removeItem(studioKey(owner))), clearAdventureOwner(owner),
     clearJournalOwner(owner), clearLearningHistoryOwner(owner), clearArgOwner(owner), clearPersistedIdentity(owner),
     clearOwnerContentCache(owner),
