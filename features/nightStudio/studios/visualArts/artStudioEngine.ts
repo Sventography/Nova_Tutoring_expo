@@ -556,4 +556,3 @@ export function scoreArtworkRubric(rubric: ArtworkRubric) {
   else notes.push("Color is supporting the form. Watch for a second accent that steals the focal point.");
   return { composition, value, color, total, max: 15, notes };
 }
-

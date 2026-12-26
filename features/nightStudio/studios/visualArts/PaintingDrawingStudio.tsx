@@ -249,13 +249,13 @@ export default function PaintingDrawingStudio() {
       input.click();
       return;
     }
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      setCritique("Photo access is needed to look at a picture from your library.");
-      return;
+    // The system picker grants access to the selected item without broad library access.
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.6 });
+      if (!result.canceled) replacePhoto(result.assets[0]?.uri ?? null);
+    } catch {
+      setCritique("Couldn’t open the photo. You can try again or continue with your own scores.");
     }
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.6 });
-    if (!result.canceled) replacePhoto(result.assets[0]?.uri ?? null);
   }
 
   function runCritique() {
@@ -470,8 +470,10 @@ export default function PaintingDrawingStudio() {
             Add a photo if you want. It stays on this device so you can look at it while you read. Only your notes, title, scores and practice settings are saved here. This tool does not upload or analyze your photo.
           </StudioText>
           <GoldButton label={photo ? "Replace photo" : "Add artwork photo"} onPress={() => void pickArtwork()} />
+          {photo && <GoldButton label="Remove photo" onPress={() => replacePhoto(null)} />}
           {photo ? <Image source={{ uri: photo }} style={styles.photo} accessibilityLabel="Artwork photo on this device" /> : null}
           <TextInput
+            maxLength={120} accessibilityLabel="Study title"
             value={title}
             onChangeText={setTitle}
             placeholder="Study title"
@@ -479,6 +481,7 @@ export default function PaintingDrawingStudio() {
             style={styles.input}
           />
           <TextInput
+            maxLength={4000} accessibilityLabel="Study notes"
             value={note}
             onChangeText={setNote}
             placeholder="What were you trying to solve?"
@@ -490,7 +493,7 @@ export default function PaintingDrawingStudio() {
             <View key={key} style={styles.row}>
               <StudioText>{RUBRIC_LABELS[key]}</StudioText>
               {[1, 2, 3, 4, 5].map((n) => (
-                <Pressable key={n} onPress={() => setRubric((prev) => ({ ...prev, [key]: n }))} style={[styles.score, rubric[key] === n ? styles.scoreOn : null]}>
+                <Pressable key={n} accessibilityRole="button" accessibilityLabel={RUBRIC_LABELS[key] + " " + n + " of 5"} accessibilityState={{selected:rubric[key]===n}} onPress={() => setRubric((prev) => ({ ...prev, [key]: n }))} style={[styles.score, rubric[key] === n ? styles.scoreOn : null]}>
                   <StudioText style={rubric[key] === n ? { color: T.ink } : undefined}>{n}</StudioText>
                 </Pressable>
               ))}

@@ -334,6 +334,7 @@ export default function ScreenwritingStudio() {
             <View key={key} style={{ gap: 4 }}>
               <StudioText muted>{label}</StudioText>
               <TextInput
+                maxLength={1000} accessibilityLabel={label}
                 value={arc[key]}
                 onChangeText={(value) => setArc((prev) => ({ ...prev, [key]: value }))}
                 placeholderTextColor={T.muted}

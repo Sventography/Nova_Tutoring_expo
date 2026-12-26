@@ -325,6 +325,7 @@ export default function CinematographyStudio() {
           </StudioText>
           <StudioText muted>{shot.use}</StudioText>
           <TextInput
+            maxLength={500} accessibilityLabel="Shot description"
             value={action}
             onChangeText={setAction}
             placeholder="What happens in this shot?"
@@ -332,10 +333,12 @@ export default function CinematographyStudio() {
             style={styles.input}
           />
           <GoldButton
-            label="Add shot to list"
-            onPress={() =>
-              setShots((prev) => [...prev, { id: `s${Date.now()}`, type: shotType, action }])
-            }
+            label={shots.length >= 60 ? "Shot list full · 60 shots" : "Add shot to list"}
+            disabled={!action.trim() || shots.length >= 60}
+            onPress={() => {
+              setShots(prev => prev.length >= 60 ? prev : [...prev, { id: `s${Date.now()}-${prev.length}`, type: shotType, action:action.trim() }]);
+              setAction("");
+            }}
           />
           {shots.map((item, index) => (
             <View key={item.id} style={styles.shotRow}>

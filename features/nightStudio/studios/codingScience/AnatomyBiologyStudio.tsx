@@ -1,3 +1,4 @@
+import { optionOrder } from "../../v2/review";
 import { BodyDiagram, CellDetail } from "./BodyDiagram";
 import { useField } from "../../LabContext";
 import React, { useMemo, useState } from "react";
@@ -55,6 +56,7 @@ export default function AnatomyBiologyStudio() {
   const [cellMatchId, setCellMatchId] = useField("cellMatchId", "mitochondria");
   const [cellMatchNote, setCellMatchNote] = useField("cellMatchNote", "Pick the cell part that does the named job.");
   const [caseId, setCaseId] = useField("caseId", DIAGNOSTIC_CASES[0].id);
+  const [round, setRound] = useField("round", 0);
   const [choice, setChoice] = useField<number | null>("choice", null);
   const [steps, setSteps] = useField("steps", 0);
   const [showAnswer, setShowAnswer] = useField("showAnswer", false);
@@ -237,6 +239,7 @@ export default function AnatomyBiologyStudio() {
                 onPress={() => {
                   setCaseId(item.id);
                   setChoice(null);
+                  setRound(previous => previous + 1);
                   setSteps(0);
                   setShowAnswer(false);
                   setDiagNote("Read the clues, then choose. Hints stay hidden until you ask.");
@@ -251,10 +254,11 @@ export default function AnatomyBiologyStudio() {
             </Text>
           ))}
           <Text style={s.gold}>{diagnostic.question}</Text>
-          {diagnostic.choices.map((label, index) => (
+          {optionOrder({id:diagnostic.id, options:diagnostic.choices}, round).map(index => (
             <Pressable
-              key={label}
+              key={index}
               accessibilityRole="button"
+              accessibilityState={{selected: choice === index}}
               onPress={() => {
                 const graded = scoreDiagnostic(diagnostic.id, index, steps);
                 setChoice(index);
@@ -270,7 +274,7 @@ export default function AnatomyBiologyStudio() {
               }}
               style={[s.button, choice === index ? s.buttonSelected : s.buttonIdle]}
             >
-              <Text style={[s.buttonText, choice === index ? s.buttonTextSelected : null]}>{label}</Text>
+              <Text style={[s.buttonText, choice === index ? s.buttonTextSelected : null]}>{diagnostic.choices[index]}</Text>
             </Pressable>
           ))}
           <ChipRow>

@@ -404,4 +404,3 @@ export function critiqueStoryboard(shots: StoryboardShot[]) {
   if (notes.length === 0) notes.push("Coverage has geography and a face. Now check that each cut changes information, not just size.");
   return { score: clamp(coverage - penalty, 0, 100), notes };
 }
-

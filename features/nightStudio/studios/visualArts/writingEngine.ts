@@ -387,4 +387,3 @@ export const SCREENPLAY_ELEMENT_HINTS: Record<ScreenplayElement, string> = {
   dialogue: "The words the character says out loud.",
   transition: "How we leave the scene, like CUT TO:.",
 };
-

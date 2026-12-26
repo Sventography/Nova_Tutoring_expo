@@ -12,7 +12,7 @@ export const LEARN_TO_SING_LESSONS: readonly MusicStudioLesson[] = [
   {
     id: "live-pitch",
     title: "Match the home pitch",
-    missionPrompt: "Start the mic and lock the gold home note inside ±15 cents.",
+    missionPrompt: "Play the home note. Try to land within ±15 cents using the meter or simulator.",
     takeaways: [
       "Hear the target before you sing.",
       "Aim for the gold center, not the edges.",

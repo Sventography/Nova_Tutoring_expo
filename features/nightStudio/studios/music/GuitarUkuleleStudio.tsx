@@ -131,7 +131,7 @@ export default function GuitarUkuleleStudio() {
   const [lessonId, setLessonId] = useField("lessonId", GUITAR_LESSONS[0].id);
   const [instrument, setInstrument] = useField<InstrumentId>("instrument", "guitar");
   const [chordId, setChordId] = useField("chordId", "g-g");
-  const [inspect, setInspect] = useState("Tap a fret to inspect its note.");
+  const [inspect, setInspect] = useState("Tap a fret to hear it. Swipe sideways for more frets.");
   const [selected, setSelected] = useField<{ stringIndex: number; fret: number } | null>("selected", null);
   const [shapeTaps, setShapeTaps] = useState<FretTap[]>([]);
   const [patternId, setPatternId] = useField("patternId", STRUM_PATTERNS[0].id);

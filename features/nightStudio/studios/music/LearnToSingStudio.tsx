@@ -120,7 +120,7 @@ export default function LearnToSingStudio() {
   const [listening, setListening] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [simHz, setSimHz] = useState(440);
-  const [simOpen, setSimOpen] = useState(false);
+  const [simOpen, setSimOpen] = useState(Platform.OS === "android");
   const [liveHz, setLiveHz] = useState(0);
   const [status, setStatus] = useState("Choose an easy range. Try the simulator or match the target.");
   const [graph, setGraph] = useState<GraphPoint[]>([]);
@@ -131,7 +131,7 @@ export default function LearnToSingStudio() {
   const sessionRef = useRef<MicSession | null>(null);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAt = useRef(0);
-  const simHzRef = useRef(simHz);
+  const simOffset = useRef(0);
   const mountedRef = useRef(true);
   const listenGen = useRef(0);
 
@@ -157,10 +157,6 @@ export default function LearnToSingStudio() {
   const tally = useRef({ hits: 0, total: 0 });
   const [history, setHistory] = useField<number[]>("accuracy", []);
   const starting = useRef(false);
-
-  useEffect(() => {
-    simHzRef.current = simHz;
-  }, [simHz]);
 
   useEffect(() => {
     if (lesson.id === "warmups" && !VOCAL_WARMUPS.some(item => item.id === exerciseId)) setExerciseId(VOCAL_WARMUPS[0].id);
@@ -198,18 +194,25 @@ export default function LearnToSingStudio() {
     setGraph((prev) => [...prev.slice(-47), { t: Date.now(), midi, target: targetMidi }]);
   };
 
-  const runSimulator = (targetMidi: number) => {
+  const runSimulator = () => {
+    if (tickRef.current) return;
+    setHoldProgress(0);
+    setGraph([]);
     setSimulating(true);
     setListening(true);
     startedAt.current = Date.now();
     tickRef.current = setInterval(() => {
       const elapsed = Date.now() - startedAt.current;
       const wobble = Math.sin(elapsed / 280) * 8;
-      const hz = simHzRef.current * Math.pow(2, wobble / 1200);
+      const targetMidi = targetNoteAtTime(Math.min(durationMs - 1, elapsed), notes).midi;
+      const base = simulatorHzForTarget(targetMidi, simOffset.current);
+      setSimHz(base);
+      const hz = base * Math.pow(2, wobble / 1200);
       const pcm = syntheticSinePcm(hz, 16000, 2048);
       const detected = detectPitchHz(pcm, 16000) || hz;
       setLiveHz(detected);
       pushGraph(detected, targetMidi);
+      if (elapsed >= 60000) { void stopAll(); return; }
       if (lesson.id !== "live-pitch") {
         setHoldProgress(Math.min(1, elapsed / durationMs));
         if (elapsed >= durationMs) void stopAll();
@@ -249,6 +252,8 @@ export default function LearnToSingStudio() {
         setLiveHz(hz);
         pushGraph(hz, current);
       });
+      // A browser permission prompt can outlast the entire exercise.
+      startedAt.current = Date.now();
       if (!mountedRef.current || gen !== listenGen.current) {
         await session.stop().catch(() => {});
         return;
@@ -278,12 +283,13 @@ export default function LearnToSingStudio() {
 
   function applySimulatorCents(offset: number) {
     if (starting.current || (listening && !simulating)) return;
+    simOffset.current = offset;
     const hz = simulatorHzForTarget(target.midi, offset);
     setSimHz(hz);
     setLiveHz(hz);
     pushGraph(hz, target.midi);
     void playToneHz(hz, 700);
-    if (!listening) runSimulator(target.midi);
+    if (!listening) runSimulator();
   }
 
   function startBreath() {

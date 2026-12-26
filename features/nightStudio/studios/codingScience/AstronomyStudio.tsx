@@ -1,3 +1,4 @@
+import { optionOrder } from "../../v2/review";
 import { useField } from "../../LabContext";
 import React, { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -71,6 +72,7 @@ export default function AstronomyStudio() {
   const [bortle, setBortle] = useField("bortle", 5);
   const [aperture, setAperture] = useField("aperture", 70);
   const [quizId, setQuizId] = useField("quizId", ASTRONOMY_QUIZZES[0].id);
+  const [round, setRound] = useField("round", 0);
   const [choice, setChoice] = useField<number | null>("choice", null);
 
   const [solvedQuizzes, setSolvedQuizzes] = useField<string[]>("solvedQuizzes", []);
@@ -362,16 +364,18 @@ export default function AstronomyStudio() {
                 onPress={() => {
                   setQuizId(item.id);
                   setChoice(null);
+                  setRound(previous => previous + 1);
                   setQuizNote("Choose an answer. The explanation appears immediately.");
                 }}
               />
             ))}
           </ChipRow>
           <Text style={s.body}>{quiz.prompt}</Text>
-          {quiz.choices.map((label, index) => (
+          {optionOrder({id:quiz.id, options:quiz.choices}, round).map(index => (
             <Pressable
-              key={label}
+              key={index}
               accessibilityRole="button"
+              accessibilityState={{selected: choice === index}}
               onPress={() => {
                 const graded = gradeAstronomyQuiz(quiz.id, index);
                 setChoice(index);
@@ -383,7 +387,7 @@ export default function AstronomyStudio() {
               }}
               style={[s.button, choice === index ? s.buttonSelected : s.buttonIdle]}
             >
-              <Text style={[s.buttonText, choice === index ? s.buttonTextSelected : null]}>{label}</Text>
+              <Text style={[s.buttonText, choice === index ? s.buttonTextSelected : null]}>{quiz.choices[index]}</Text>
             </Pressable>
           ))}
           <Text accessibilityLiveRegion="polite" style={s.body}>
