@@ -28,4 +28,6 @@ export const labs: Lab[] = [
     summary: "Match a pitch or explore the meter without a microphone.", screen: lazy(() => import("./studios/music/LearnToSingStudio")) },
   { id: "anatomy", title: "Anatomy & Biology", category: "Science & code", icon: "body-outline", lessons: 3, enabled: true,
     summary: "Explore body systems, cell structures and spaced recall.", screen: lazy(() => import("./studios/codingScience/AnatomyBiologyStudio")) },
+  { id: "coding", title: "Coding Lab", category: "Science & code", icon: "code-slash-outline", lessons: 3, enabled: true,
+    summary: "Practice small programs and fix bugs in a local teaching interpreter.", screen: lazy(() => import("./studios/codingScience/CodingLabStudio")) },
 ];

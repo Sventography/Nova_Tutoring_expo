@@ -144,9 +144,9 @@ function LightingFloor({ setupId }: { setupId: LightingSetupId }) {
 export default function CinematographyStudio() {
   const [lessonId, setLessonId] = useField("lessonId", CINEMA_LESSONS[0].id);
   const [tab, setTab] = useField("tab", "exposure");
-  const [aperture, setAperture] = useField<("aperture", typeof APERTURES)[number]>(2.8);
-  const [shutter, setShutter] = useField<("shutter", typeof SHUTTERS)[number]>(1 / 60);
-  const [iso, setIso] = useField<("iso", typeof ISOS)[number]>(400);
+  const [aperture, setAperture] = useField<(typeof APERTURES)[number]>("aperture", 2.8);
+  const [shutter, setShutter] = useField<(typeof SHUTTERS)[number]>("shutter", 1 / 60);
+  const [iso, setIso] = useField<(typeof ISOS)[number]>("iso", 400);
   const [sceneEv, setSceneEv] = useField("sceneEv", sceneEvForChallenge(EXPOSURE_CHALLENGES[0].id));
   const [challengeId, setChallengeId] = useField("challengeId", EXPOSURE_CHALLENGES[0].id);
   const [challengeResult, setChallengeResult] = useField("challengeResult", "");
