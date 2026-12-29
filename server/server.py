@@ -48,6 +48,7 @@ from merch_checkout import (
   merch_checkout_configuration_status,
   register_merch_checkout_routes,
 )
+from night_studio_temp_grant import register_night_studio_temp_grant
 
 # -------------------------------------------------
 # Optional deps (Stripe, dotenv, OpenAI)
@@ -520,6 +521,12 @@ register_merch_checkout_routes(
   checkout_enabled=MERCH_CHECKOUT_ENABLED,
   public_origin=os.getenv("MERCH_PUBLIC_ORIGIN") or os.getenv("RENDER_EXTERNAL_URL")
     or "https://nove-tutoring-backend.onrender.com",
+  extract_bearer_token=_extract_bearer_token,
+  verify_access_token=_verify_supabase_access_token,
+)
+
+register_night_studio_temp_grant(
+  app,
   extract_bearer_token=_extract_bearer_token,
   verify_access_token=_verify_supabase_access_token,
 )
